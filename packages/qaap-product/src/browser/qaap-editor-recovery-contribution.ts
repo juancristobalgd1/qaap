@@ -101,21 +101,20 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
         if (this.recovery !== recovery || !recovery.contains(draft)) {
             return;
         }
-        if (action === true) {
+        if (action === false) {
+            recovery.forget(draft);
+        } else if (action === true) {
             // Never reopen the original as dirty. Autosave could overwrite a newer version on the server.
             try {
                 const resource = await this.untitled.createUntitledResource(draft.text);
-                if (!await open(this.opener, resource.uri)) {
+                if (await open(this.opener, resource.uri) && recovery.confirmCopy(draft, this.models.get(resource.uri.toString()))) {
                     return;
                 }
             } catch {
-                await this.messages.error(nls.localize('qaap/editorRecovery/failed', 'Could not open the copy. Reload this tab to try again.'));
-                return;
+                // Leave the backup in place if opening or restoring the model failed.
             }
-        } else if (action !== false) {
-            return;
+            await this.messages.error(nls.localize('qaap/editorRecovery/failed', 'Could not open the copy. Reload this tab to try again.'));
         }
-        recovery.forget(draft);
     }
 
     onStop(): void {

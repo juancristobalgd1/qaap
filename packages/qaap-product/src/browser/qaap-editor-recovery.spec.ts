@@ -49,6 +49,36 @@ describe('IDE draft recovery after a reload', () => {
         expect(recovery.read().map(draft => draft.text)).to.deep.equal(['a later edit', first.getText(), second.getText()]);
     });
 
+    it('recaptures a recovered deletion on a second reload until it is discarded', () => {
+        recovery.capture([model('file:///project/main.ts', '')]);
+        const [draft] = recovery.read();
+        let dirty = false;
+        const copy = Object.assign(model('untitled:Untitled-1', '', false), {
+            applySnapshot: (snapshot: { value: string }): void => {
+                expect(snapshot.value).to.equal('');
+                dirty = true;
+            }
+        });
+        Object.defineProperty(copy, 'dirty', { get: () => dirty });
+        expect(recovery.confirmCopy(draft, copy)).to.equal(true);
+        expect(recovery.read()).to.have.length(0);
+        recovery.capture([copy]);
+        const [next] = recovery.read();
+        expect(next).to.include({ uri: copy.uri, text: '' });
+        recovery.forget(next);
+        expect(recovery.read()).to.have.length(0);
+    });
+
+    it('keeps the backup when the copy is unavailable or stays clean', () => {
+        recovery.capture([model('file:///project/main.ts', '')]);
+        const [draft] = recovery.read();
+        const clean = Object.assign(model('untitled:Untitled-1', '', false), { applySnapshot: () => undefined });
+        expect(recovery.confirmCopy(draft, undefined)).to.equal(false);
+        expect(recovery.confirmCopy(draft, clean)).to.equal(false);
+        expect(recovery.confirmCopy(draft, first)).to.equal(false);
+        expect(recovery.contains(draft)).to.equal(true);
+    });
+
     it('never offers another workspace or account its copies and clears them on account switch', () => {
         recovery.capture([first]);
         expect(new QaapEditorRecovery(storage, 'github:alice', 'file:///different').read()).to.have.length(0);

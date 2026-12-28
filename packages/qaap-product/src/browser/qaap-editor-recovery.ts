@@ -90,6 +90,22 @@ export class QaapEditorRecovery {
         return this.read().some(item => this.matches(item, draft));
     }
 
+    /** Only release a backup once the new editor can be captured on the next reload. */
+    confirmCopy(draft: EditorDraft, copy: MonacoEditorModel | undefined): boolean {
+        if (!copy || copy.isDisposed() || !copy.uri.startsWith('untitled:')) {
+            return false;
+        }
+        // Theia opens empty untitled resources as clean. An intentional deletion is still an edit.
+        if (!copy.dirty && draft.text === '' && copy.getText() === '') {
+            copy.applySnapshot({ value: '' });
+        }
+        if (!copy.dirty) {
+            return false;
+        }
+        this.forget(draft);
+        return true;
+    }
+
     protected matches(item: EditorDraft, draft: EditorDraft): boolean {
         return item.uri === draft.uri && item.at === draft.at && item.text === draft.text;
     }
