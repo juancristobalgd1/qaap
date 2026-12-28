@@ -423,6 +423,18 @@ remote exit code, or dies by the remote signal. A signal to the client is forwar
 process group; when the client dies (even by SIGKILL) the server sees the socket close and sends
 TERM, then KILL after 2 s, to the whole remote tree.
 
+Short commands skip that client process. Callers of `spawnArgvPreparedAsync` that pass `shortLived` (the review
+panel's git, `rm` and `cp`) get a `QaapSandboxDirectExec`: the backend opens the same connection itself, with the same
+request, token, environment filter and frames, one connection per command. Starting Node was most of the time of such
+a command. If the server cannot be reached within 1 s nothing was sent and the client process is used; a connection
+lost later fails the command (255) and never runs it again. The client process then starts for the same sandbox, also
+when that one ended meanwhile: it fails to connect, and the command never runs outside a sandbox. Processes in the
+sandbox run as the server's uid, so the backend does not trust the answers. It reads them as a stream, holding one
+socket read and 64 KB per output; it pauses the connection while the reader is behind and yields to the event loop every
+2048 frames. An unknown or empty frame, one over 1 MB, more than 250,000 frames, or an end that is neither an exit code
+nor a signal ends the command.
+`QAAP_SANDBOX_DIRECT_EXEC=0` on the control plane turns this off.
+
 **Terminals.** `wrapShellForTenant()` routes a terminal whose cwd belongs to a live sandbox into it:
 broker mode runs the shell under a pseudo-terminal in the sandbox (`script`, util-linux) and
 forwards window-size changes (`stty` on the inner pty); direct mode uses `docker exec -i[t]` under
@@ -515,6 +527,7 @@ the Work Hub UI with both previews.
 |---|---|---|
 | `QAAP_TASK_SANDBOX` | off | Enable per-task sandboxes (direct mode; on a per-tenant control plane, the broker and its tenant backends) |
 | `QAAP_TASK_SANDBOX_IMAGE` | `QAAP_TENANT_DOCKER_IMAGE` / `QAAP_THEIA_IMAGE` | Base image |
+| `QAAP_SANDBOX_DIRECT_EXEC` | on | `0` runs short commands through the exec client process again (broker mode) |
 | `QAAP_TASK_SANDBOX_LINGER_MS` | 600000 | Keep the sandbox after the last task (0 = end immediately) |
 | `QAAP_TASK_SANDBOX_ON_END` | `destroy` | `archive` = stop + rename instead of remove |
 | `QAAP_TASK_SANDBOX_ARCHIVE_TTL_MS` | 86400000 | Archives older than this are reaped at boot |

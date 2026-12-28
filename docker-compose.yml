@@ -127,6 +127,7 @@ x-theia: &theia-service
       QAAP_TASK_SANDBOX_PULL_ALLOWLIST: ${QAAP_TASK_SANDBOX_PULL_ALLOWLIST:-}
       QAAP_TASK_SANDBOX_PULLS_PER_TENANT: ${QAAP_TASK_SANDBOX_PULLS_PER_TENANT:-}
       QAAP_TASK_SANDBOX_PULLS_PER_DAY: ${QAAP_TASK_SANDBOX_PULLS_PER_DAY:-}
+      QAAP_SANDBOX_DIRECT_EXEC: ${QAAP_SANDBOX_DIRECT_EXEC:-}
       # Production boot exits if OAuth is missing (NODE_ENV=production). Override only on a private box:
       # Tasks started from GitHub issues (doc/qaap-external-task-inputs.md). The webhook secret signs
       # every delivery to /qaap/api/github/webhook; without it the route answers 503. The flag is passed

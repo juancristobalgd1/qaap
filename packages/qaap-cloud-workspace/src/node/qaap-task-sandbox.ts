@@ -20,6 +20,7 @@ import { QaapTaskSandboxBrokerClient } from './qaap-task-sandbox-broker-client';
 import type { QaapTaskSandboxBrokerSandbox } from './qaap-task-sandbox-broker-protocol';
 import type { QaapSandboxExecClientRequest } from './qaap-task-sandbox-exec-client-main';
 import { isQaapRunscConfigured } from './qaap-tenant-runtime';
+import { isQaapSandboxDirectExecEnabled, QaapSandboxDirectExec } from './qaap-task-sandbox-direct-exec';
 import { encodeQaapSandboxFrame, parseQaapListeningPorts, QaapSandboxFrame, QaapSandboxFrameDecoder } from './qaap-task-sandbox-exec-protocol';
 import { QAAP_PERSISTENT_HOME_DIRECTORIES, QAAP_PERSISTENT_HOME_FILES, QAAP_TENANT_BACKEND_HOME } from './qaap-tenant-persistent-home';
 import { isQaapBackendOnlyEnvKey } from './qaap-child-process-env';
@@ -507,6 +508,29 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
             this.expectPreviewPort(sandbox, port);
         }
         return child;
+    }
+
+    /**
+     * Run a short command in the sandbox over this process's own connection to its exec server, without the local client
+     * process {@link spawnInSandbox} starts. Same request in every respect. `undefined` when that is not possible (direct
+     * mode, switched off, server unreachable): nothing has run then, and the caller uses {@link spawnInSandbox}.
+     */
+    async execInSandboxDirectly(
+        sandbox: QaapTaskSandbox,
+        file: string,
+        args: readonly string[],
+        options: { cwd: string; env: NodeJS.ProcessEnv; stdio?: readonly ('pipe' | 'ignore')[] },
+    ): Promise<ChildProcess | undefined> {
+        if (!sandbox.exec || !isQaapSandboxDirectExecEnabled()) {
+            return undefined;
+        }
+        const { host, port, token } = sandbox.exec;
+        return QaapSandboxDirectExec.start({
+            host,
+            port,
+            request: { token, op: 'exec', file, args: [...args], cwd: options.cwd, env: this.sandboxExecEnv(sandbox, options.env) },
+            stdio: options.stdio ?? ['pipe', 'pipe', 'pipe'],
+        });
     }
 
     /**

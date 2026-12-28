@@ -6,10 +6,11 @@
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { Application, Request, Response } from '@theia/core/shared/express';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
-import { execFile } from 'child_process';
+import { type ChildProcess, execFile } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { StringDecoder } from 'string_decoder';
 import {
     QAAP_GIT_PUSH_BRANCH_API_PATH,
     QAAP_GIT_REVIEW_API_PATH,
@@ -100,10 +101,13 @@ const UNTRACKED_COUNT_CONCURRENCY = 8;
 /** git calls a file binary when a NUL byte appears in its first 8000 bytes (the same window xdiff sniffs). */
 const BINARY_SNIFF_BYTES = 8000;
 
-/** Rejects with `message` when `work` has not settled within `timeoutMs`; `work` itself is left to its own bounds. */
-export function qaapWithDeadline<T>(work: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+/** Reject all readers at the deadline, even when a pending spawn has not returned a child yet. */
+export function qaapWithDeadline<T>(work: Promise<T>, timeoutMs: number, message: string, controller?: AbortController): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+        const timer = setTimeout(() => {
+            reject(new Error(message));
+            controller?.abort();
+        }, timeoutMs);
         work.then(
             value => {
                 clearTimeout(timer);
@@ -1220,8 +1224,9 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         current.startedAt = Date.now();
         // Bounded for the read that starts it and every read that joins it: past the deadline they all fail and the
         // entry is freed, so the next read snapshots afresh (each snapshot uses its own throwaway index).
-        const snapshot: Promise<string> = qaapWithDeadline(this.takeTaskSnapshot(root), this.taskSnapshotDeadlineMs,
-            `Snapshotting the worktree took longer than ${Math.ceil(this.taskSnapshotDeadlineMs / 1000)} seconds.`)
+        const controller = new AbortController();
+        const snapshot: Promise<string> = qaapWithDeadline(this.takeTaskSnapshot(root, controller.signal), this.taskSnapshotDeadlineMs,
+            `Snapshotting the worktree took longer than ${Math.ceil(this.taskSnapshotDeadlineMs / 1000)} seconds.`, controller)
             .then(tree => {
                 current.tree = tree;
                 return tree;
@@ -1236,13 +1241,15 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     }
 
     /** One snapshot of the worktree through a throwaway index seeded from the real index (never written). */
-    protected async takeTaskSnapshot(root: string): Promise<string> {
-        const indexDir = await resolveTemporaryIndexDir(root, (cwd, args) => this.gitResult(cwd, args));
+    protected async takeTaskSnapshot(root: string, signal?: AbortSignal): Promise<string> {
+        const indexDir = await resolveTemporaryIndexDir(root, (cwd, args) => this.gitResult(cwd, args, signal));
+        signal?.throwIfAborted();
         const tree = indexDir
-            ? await snapshotWorktreeTree(root, (cwd, args, env, timeoutMs) => this.gitWithIndexFile(cwd, args, env, timeoutMs), indexDir, path.join(indexDir, 'index'),
+            ? await snapshotWorktreeTree(root, (cwd, args, env, timeoutMs) => this.gitWithIndexFile(cwd, args, env, timeoutMs, signal), indexDir, path.join(indexDir, 'index'),
                 this.runsGitInTenant() ? {
                     // `cp -p` keeps the timestamps the racy-git check relies on, like copyIndexKeepingTimes.
-                    copyIndex: (source, target) => this.runTenantCommand(root, 'cp', ['-p', '--', source, target]),
+                    copyIndex: (source, target) => this.runTenantCommand(root, 'cp', ['-p', '--', source, target], this.tenantHelperTimeoutMs, signal),
+                    // Always clean up the temporary index, even after cancellation.
                     remove: files => this.removeGitDirFiles(root, files),
                 } : undefined)
             : undefined;
@@ -1441,56 +1448,19 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
      * like {@link gitInTenant}: on timeout the process group is killed and the call rejects once it has closed (or
      * after a grace period), so a stuck helper can never hold the shared worktree snapshot.
      */
-    protected async runTenantCommand(root: string, file: string, args: readonly string[], timeoutMs: number = this.tenantHelperTimeoutMs): Promise<void> {
+    protected async runTenantCommand(root: string, file: string, args: readonly string[], timeoutMs: number = this.tenantHelperTimeoutMs, signal?: AbortSignal): Promise<void> {
+        signal?.throwIfAborted();
         if (!this.tenantProcess) {
             throw new Error('Hosted git execution is unavailable: the tenant worker is not bound.');
         }
         const child = await this.tenantProcess.spawnArgvPreparedAsync(file, args, {
             cwd: root,
             env: this.tenantProcess.resolveProcessEnv(root, { PATH: process.env.PATH ?? '/usr/bin:/bin' }),
-            stdio: ['ignore', 'ignore', 'pipe'],
+            stdio: ['ignore', 'pipe', 'pipe'],
             detached: true,
+            shortLived: true,
         });
-        await new Promise<void>((resolve, reject) => {
-            let stderr = '';
-            let settled = false;
-            let timedOut = false;
-            let grace: ReturnType<typeof setTimeout> | undefined;
-            const timedOutError = (): Error => new Error(`${file} timed out after ${Math.ceil(timeoutMs / 1000)} seconds.`);
-            const complete = (callback: () => void): void => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timeout);
-                if (grace) {
-                    clearTimeout(grace);
-                }
-                callback();
-            };
-            child.stderr?.on('data', chunk => {
-                stderr = (stderr + String(chunk)).slice(-2000);
-            });
-            child.on('error', error => complete(() => reject(error)));
-            child.on('close', code => complete(() => {
-                if (timedOut) {
-                    reject(timedOutError());
-                } else if (code === 0) {
-                    resolve();
-                } else {
-                    reject(new Error(`${file} failed (${code}): ${stderr.trim()}`));
-                }
-            }));
-            const timeout = setTimeout(() => {
-                timedOut = true;
-                console.warn(`[qaap-git-review] tenant ${file} timed out after ${timeoutMs} ms, killing it`);
-                killProcessGroup(child);
-                grace = setTimeout(() => {
-                    child.stderr?.destroy();
-                    complete(() => reject(timedOutError()));
-                }, GIT_KILL_GRACE_MS);
-            }, timeoutMs);
-        });
+        await this.collectTenantOutput(child, timeoutMs, { helper: file, signal });
     }
 
     /** HEAD commit id, or `undefined` in a repository without commits. */
@@ -1508,9 +1478,9 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     }
 
     /** Runs a hardened git command and reports its exit status instead of rejecting. */
-    protected async gitResult(root: string, args: readonly string[]): Promise<QaapTreeGitResult> {
+    protected async gitResult(root: string, args: readonly string[], signal?: AbortSignal): Promise<QaapTreeGitResult> {
         try {
-            return { status: 0, stdout: await this.git(root, [...args]) };
+            return { status: 0, stdout: await this.git(root, [...args], signal) };
         } catch (error) {
             const code = (error as { code?: unknown }).code;
             return { status: typeof code === 'number' ? code : 1, stdout: '' };
@@ -1522,15 +1492,16 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
      * Refuses an unset index or the repository's real index. On timeout the child is killed and this
      * resolves only after it has exited, so the caller may remove the index afterwards.
      */
-    protected async gitWithIndexFile(root: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number = QAAP_GIT_TREE_ADD_ALL_TIMEOUT_MS): Promise<QaapTreeGitResult> {
+    protected async gitWithIndexFile(root: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number = QAAP_GIT_TREE_ADD_ALL_TIMEOUT_MS, signal?: AbortSignal): Promise<QaapTreeGitResult> {
+        signal?.throwIfAborted();
         const indexFile = assertTemporaryIndexFile(env.GIT_INDEX_FILE, root);
         const gitArgs = this.hardenedGitArgs(args);
         const indexEnv: NodeJS.ProcessEnv = { GIT_INDEX_FILE: indexFile };
         const run = this.runsGitInTenant()
-            ? this.gitInTenant(root, gitArgs, undefined, indexEnv, timeoutMs)
+            ? this.gitInTenant(root, gitArgs, undefined, indexEnv, timeoutMs, signal)
             : new Promise<string>((resolve, reject) => {
                 // execFile kills with SIGKILL on timeout and calls back only after the child has exited.
-                execFile('git', gitArgs, { cwd: root, maxBuffer: GIT_MAX_BUFFER, timeout: timeoutMs, killSignal: 'SIGKILL', env: { ...qaapGitReadEnv(), ...indexEnv } }, (error, stdout) => {
+                execFile('git', gitArgs, { cwd: root, maxBuffer: GIT_MAX_BUFFER, timeout: timeoutMs, signal, killSignal: 'SIGKILL', env: { ...qaapGitReadEnv(), ...indexEnv } }, (error, stdout) => {
                     if (error) {
                         reject(error);
                     } else {
@@ -1886,13 +1857,13 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         return isQaapHostedEnvironment() || isQaapTenantBackendMode();
     }
 
-    protected git(root: string, args: string[]): Promise<string> {
+    protected git(root: string, args: string[], signal?: AbortSignal): Promise<string> {
         const gitArgs = this.hardenedGitArgs(args);
         if (this.runsGitInTenant()) {
-            return this.gitInTenant(root, gitArgs);
+            return this.gitInTenant(root, gitArgs, undefined, undefined, GIT_OPERATION_TIMEOUT_MS, signal);
         }
         return new Promise((resolve, reject) => {
-            execFile('git', gitArgs, { cwd: root, maxBuffer: GIT_MAX_BUFFER, env: qaapGitReadEnv() }, (error, stdout, stderr) => {
+            execFile('git', gitArgs, { cwd: root, maxBuffer: GIT_MAX_BUFFER, signal, env: qaapGitReadEnv() }, (error, stdout, stderr) => {
                 if (error) {
                     reject(Object.assign(error, { stdout, stderr }));
                 } else {
@@ -1935,7 +1906,8 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     }
 
     /** Run git inside the authenticated tenant worker, never as the shared backend uid. */
-    protected async gitInTenant(root: string, args: readonly string[], input?: string, extraEnv?: NodeJS.ProcessEnv, timeoutMs: number = GIT_OPERATION_TIMEOUT_MS): Promise<string> {
+    protected async gitInTenant(root: string, args: readonly string[], input?: string, extraEnv?: NodeJS.ProcessEnv, timeoutMs: number = GIT_OPERATION_TIMEOUT_MS, signal?: AbortSignal): Promise<string> {
+        signal?.throwIfAborted();
         if (!this.tenantProcess) {
             throw new Error('Hosted git execution is unavailable: the tenant worker is not bound.');
         }
@@ -1955,71 +1927,95 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             env: this.tenantProcess.resolveProcessEnv(root, { ...baseEnv, ...extraEnv }),
             stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
             detached: true,
+            shortLived: true,
         });
+        return this.collectTenantOutput(child, timeoutMs, { input, signal });
+    }
+
+    /** Count both pipes before decoding, including the ignored stdout of cp/rm. Wait for close before index cleanup. */
+    protected collectTenantOutput(
+        child: ChildProcess, timeoutMs: number, options: { helper?: string; input?: string; signal?: AbortSignal }
+    ): Promise<string> {
+        const { helper, input, signal } = options;
         return new Promise((resolve, reject) => {
+            const text = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
             let stdout = '';
             let stderr = '';
+            let outputBytes = 0;
             let settled = false;
-            let timeout: ReturnType<typeof setTimeout> | undefined;
+            let stopping: Error | undefined;
             let grace: ReturnType<typeof setTimeout> | undefined;
-            let timedOut = false;
-            const complete = (callback: () => void): void => {
+            const complete = (error?: Error): void => {
                 if (settled) {
                     return;
                 }
                 settled = true;
-                if (timeout) {
-                    clearTimeout(timeout);
+                signal?.removeEventListener('abort', onTimeout);
+                clearTimeout(timeout);
+                clearTimeout(grace);
+                const failure = stopping ?? error;
+                if (failure) {
+                    reject(failure);
+                } else {
+                    resolve(stdout);
                 }
-                if (grace) {
-                    clearTimeout(grace);
-                }
-                callback();
             };
-            const collect = (target: 'stdout' | 'stderr', chunk: unknown): void => {
-                if (settled) {
+            const stop = (error: Error): void => {
+                if (settled || stopping) {
                     return;
                 }
-                const value = String(chunk);
-                if (target === 'stdout') {
-                    stdout += value;
-                } else {
-                    stderr += value;
-                }
-                if (stdout.length + stderr.length > GIT_MAX_BUFFER) {
-                    child.kill();
-                    complete(() => reject(new Error(`Git output exceeded ${GIT_MAX_BUFFER} bytes.`)));
-                }
-            };
-            child.stdout?.on('data', chunk => collect('stdout', chunk));
-            child.stderr?.on('data', chunk => collect('stderr', chunk));
-            child.on('error', error => complete(() => reject(error)));
-            child.on('close', code => complete(() => {
-                if (timedOut) {
-                    reject(new Error(`Git operation timed out after ${Math.ceil(timeoutMs / 1000)} seconds.`));
-                } else if (code === 0) {
-                    resolve(stdout);
-                } else {
-                    reject(Object.assign(new Error(stderr.trim() || `git exited with status ${code}`), { stdout, stderr }));
-                }
-            }));
-            if (input !== undefined) {
-                child.stdin?.end(input);
-            }
-            // Timeout: kill the whole process group (the child is spawned detached, so its pgid is its pid), then
-            // reject once it has closed. A descendant that left the group can keep the pipes open, so after a
-            // grace period the streams are destroyed and the call rejects anyway: nothing may hang a caller
-            // (an in-flight snapshot would block every later read).
-            timeout = setTimeout(() => {
-                timedOut = true;
-                killProcessGroup(child);
+                stopping = error;
+                // A descendant can hold a pipe open after the process group has exited.
                 grace = setTimeout(() => {
                     child.stdout?.destroy();
                     child.stderr?.destroy();
                     child.stdin?.destroy();
-                    complete(() => reject(new Error(`Git operation timed out after ${Math.ceil(timeoutMs / 1000)} seconds.`)));
+                    complete();
                 }, GIT_KILL_GRACE_MS);
-            }, timeoutMs);
+                killProcessGroup(child);
+            };
+            const onTimeout = (): void => stop(new Error(
+                `${helper ?? 'Git operation'} timed out after ${Math.ceil(timeoutMs / 1000)} seconds.`));
+            const timeout = setTimeout(onTimeout, timeoutMs);
+            const collect = (target: 'stdout' | 'stderr', chunk: Buffer): void => {
+                if (settled || stopping) {
+                    return;
+                }
+                outputBytes += chunk.byteLength;
+                if (outputBytes > GIT_MAX_BUFFER) {
+                    stop(new Error(`${helper ?? 'Git'} output exceeded ${GIT_MAX_BUFFER} bytes.`));
+                } else if (target === 'stderr') {
+                    stderr += text.stderr.write(chunk);
+                    if (helper) {
+                        stderr = stderr.slice(-2000);
+                    }
+                } else if (!helper) {
+                    stdout += text.stdout.write(chunk);
+                }
+            };
+            child.stdout?.on('data', chunk => collect('stdout', chunk));
+            child.stderr?.on('data', chunk => collect('stderr', chunk));
+            child.on('error', complete);
+            child.on('close', code => {
+                stdout += text.stdout.end();
+                stderr += text.stderr.end();
+                if (code === 0 || stopping) {
+                    complete();
+                } else if (helper) {
+                    complete(new Error(`${helper} failed (${code}): ${stderr.trim()}`));
+                } else {
+                    complete(Object.assign(new Error(stderr.trim() || `git exited with status ${code}`), { stdout, stderr }));
+                }
+            });
+            // The snapshot deadline may have expired while waiting for the tenant executor to return the child.
+            if (signal?.aborted) {
+                onTimeout();
+            } else {
+                signal?.addEventListener('abort', onTimeout, { once: true });
+                if (input !== undefined) {
+                    child.stdin?.end(input);
+                }
+            }
         });
     }
 

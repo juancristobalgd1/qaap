@@ -5,6 +5,8 @@
 
 import { expect } from 'chai';
 import { execFileSync, spawn } from 'child_process';
+import { EventEmitter } from 'events';
+import { PassThrough } from 'stream';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -37,6 +39,10 @@ class TenantExecGitReviewEndpoint extends QaapGitReviewEndpoint {
 
     snapshotTaskTreeForTest(root: string, reuseSnapshot: boolean): Promise<string> {
         return this.snapshotTaskTree(root, reuseSnapshot);
+    }
+
+    setDeadlineForTest(deadlineMs: number): void {
+        this.taskSnapshotDeadlineMs = deadlineMs;
     }
 
     setTaskSnapshotForTest(take: (root: string) => Promise<string>, deadlineMs: number): void {
@@ -109,6 +115,23 @@ describe('qaap-git-review-endpoint git execution in a per-tenant backend', funct
         expect(spawned[0].args).to.include('core.hooksPath=/dev/null');
     });
 
+    it('marks its git and helper commands as short, so a task sandbox answers them without a local process each', async () => {
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new TenantExecGitReviewEndpoint();
+        const marks: unknown[] = [];
+        endpoint.setTenantProcessForTest({
+            ...tenantProcess,
+            spawnArgvPreparedAsync: (file: string, args: readonly string[], options: Parameters<typeof tenantProcess.spawnArgvPreparedAsync>[2] & { shortLived?: boolean }) => {
+                marks.push(options.shortLived);
+                return tenantProcess.spawnArgvPreparedAsync(file, args, options);
+            },
+        });
+        await endpoint.gitForTest(repo, ['status', '--porcelain']);
+        await endpoint.gitStdinForTest(repo, ['hash-object', '--stdin'], 'probe\n');
+        await endpoint.runTenantCommandForTest(repo, 'git', ['--version'], 5_000);
+        expect(marks).to.deep.equal([true, true, true]);
+    });
+
     it('keeps running git as this process in a plain local backend', async () => {
         const endpoint = new TenantExecGitReviewEndpoint();
         endpoint.setTenantProcessForTest(tenantProcess);
@@ -162,6 +185,95 @@ describe('qaap-git-review-endpoint git execution in a per-tenant backend', funct
         expect((error as Error | undefined)?.message).to.match(/sleep timed out after 1 seconds/);
         expect(Date.now() - startedAt).to.be.lessThan(5_000);
     });
+
+    it('keeps a character that is split between two chunks', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new TenantExecGitReviewEndpoint();
+        const split = (stream: string, code: number) => ['-c', `printf 'espa\\303' >&${stream}; sleep 0.1; printf '\\261a' >&${stream}; exit ${code}`];
+        endpoint.setTenantProcessForTest({
+            ...tenantProcess,
+            spawnArgvPreparedAsync: (_file: string, args: readonly string[], options: Parameters<typeof tenantProcess.spawnArgvPreparedAsync>[2]) =>
+                tenantProcess.spawnArgvPreparedAsync('/bin/sh', args.includes('fail') ? split('2', 1) : split('1', 0), options),
+        });
+        const failure = (e: Error): string => e.message;
+        expect(await endpoint.gitForTest(repo, ['status'])).to.equal('espa\u00f1a');
+        expect(await endpoint.gitForTest(repo, ['fail']).then(() => '', failure)).to.equal('espa\u00f1a');
+        expect(await endpoint.runTenantCommandForTest(repo, 'rm', ['fail'], 5_000).then(() => '', failure)).to.contain('espa\u00f1a');
+    });
+
+    it('counts UTF-8 bytes from both pipes before decoding, including helper stdout', async () => {
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new TenantExecGitReviewEndpoint();
+        const block = Buffer.alloc(64 * 1024, 'ñ');
+        let kills = 0;
+        endpoint.setTenantProcessForTest({
+            ...tenantProcess,
+            spawnArgvPreparedAsync: async () => {
+                const child = Object.assign(new EventEmitter(), {
+                    stdout: new PassThrough(), stderr: new PassThrough(),
+                    kill: () => { kills++; }
+                });
+                setImmediate(() => {
+                    for (let i = 0; i < 256; i++) {
+                        child.stdout.write(block);
+                    }
+                    child.stderr.write(Buffer.from('x'));
+                    child.emit('close', 0);
+                });
+                return child;
+            }
+        });
+        const failure = (error: Error): string => error.message;
+        expect(await endpoint.gitForTest(repo, ['status']).then(() => '', failure)).to.include('exceeded 16777216 bytes');
+        expect(await endpoint.runTenantCommandForTest(repo, 'cp', [], 5000).then(() => '', failure)).to.include('exceeded 16777216 bytes');
+        expect(kills).to.equal(2);
+    });
+
+    for (const late of [false, true]) {
+        it(`stops a tenant snapshot on its shared deadline when spawn returns ${late ? 'after' : 'before'} it`, async () => {
+            process.env.QAAP_TENANT_BACKEND_MODE = '1';
+            const endpoint = new TenantExecGitReviewEndpoint();
+            endpoint.setDeadlineForTest(100);
+            const calls: string[] = [];
+            let killed = false;
+            let release!: () => void;
+            const pending = new Promise<void>(resolve => { release = resolve; });
+            let cleaned!: () => void;
+            const cleanup = new Promise<void>(resolve => { cleaned = resolve; });
+            endpoint.setTenantProcessForTest({
+                ...tenantProcess,
+                spawnArgvPreparedAsync: async (file: string) => {
+                    calls.push(file);
+                    const child = Object.assign(new EventEmitter(), {
+                        kill: () => {
+                            killed = true;
+                            setImmediate(() => child.emit('close', 1));
+                        }
+                    });
+                    if (file === 'rm') {
+                        setImmediate(() => {
+                            child.emit('close', 0);
+                            cleaned();
+                        });
+                    } else if (file === 'cp' && !late) {
+                        setImmediate(() => child.emit('close', 0));
+                    } else if (late) {
+                        await pending;
+                    }
+                    return child;
+                }
+            });
+            const failure = await endpoint.snapshotTaskTreeForTest(repo, true).then(() => '', (error: Error) => error.message);
+            expect(failure).to.include('Snapshotting the worktree took longer');
+            release();
+            await cleanup;
+            expect(killed).to.equal(true);
+            expect(calls).to.deep.equal(late ? ['cp', 'rm'] : ['cp', 'git', 'rm']);
+        });
+    }
 
     it('never lets a stuck worktree snapshot hang the read that started it or a read that joined it', async () => {
         const endpoint = new TenantExecGitReviewEndpoint();
