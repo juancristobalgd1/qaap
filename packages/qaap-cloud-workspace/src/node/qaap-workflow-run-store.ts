@@ -201,7 +201,12 @@ export class QaapWorkflowRunStore {
      * job runtime and the agent task runner, reporting dead nodes through {@link interrupt}.
      */
     listUnfinished(ownerLogin?: string): QaapPersistedWorkflowRun[] {
-        return this.list(ownerLogin).filter(record => this.isUnfinished(record));
+        // Filter before sorting and cloning: finished runs are never returned, so copying them is wasted work.
+        const owner = this.normalizeOwner(ownerLogin);
+        return [...this.records.values()]
+            .filter(record => record.ownerLogin === owner && this.isUnfinished(record))
+            .sort((left, right) => right.updatedAt - left.updatedAt)
+            .map(record => this.clone(record));
     }
 
     /**
