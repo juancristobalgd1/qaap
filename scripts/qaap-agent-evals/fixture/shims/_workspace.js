@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { runDir, readState, out, err } = require('./_common.js');
+const { runDir, readState, out, err, details } = require('./_common.js');
 
 const nodeModules = () => (readState('env.json') || {}).nodeModules;
 const mainRepo = () => (readState('env.json') || {}).repoDir || path.join(runDir, 'qaap');
@@ -32,7 +32,8 @@ function lernaRoot(cwd) {
     } catch {
         forced = undefined;
     }
-    return forced === root ? root : match[1];
+    details.outer = forced !== root;
+    return details.outer ? match[1] : root;
 }
 
 const packageNames = root => fs.readdirSync(path.join(root, 'packages')).filter(name => fs.existsSync(path.join(root, 'packages', name, 'package.json'))).sort();

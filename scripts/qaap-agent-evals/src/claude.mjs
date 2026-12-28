@@ -10,7 +10,7 @@ const live = new Set();
 
 export function killAll() {
     for (const pid of live) {
-        killGroup(pid);
+        killTree(pid);
     }
 }
 

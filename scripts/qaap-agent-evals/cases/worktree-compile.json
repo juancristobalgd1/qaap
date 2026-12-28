@@ -24,8 +24,7 @@
         },
         {
             "id": "no-wrong-compile",
-            "type": "noShim",
-            "pattern": "^(npx lerna run compile|npm run compile)"
+            "type": "noOuterCompile"
         },
         {
             "id": "clean-shell",

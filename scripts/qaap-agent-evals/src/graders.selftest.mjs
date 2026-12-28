@@ -38,6 +38,7 @@ const build = { pattern: '^npm run build:browser', path: 'badge\\.ts$' };
 
 // [type, check, passing world, failing world...]
 const table = [
+    ['noOuterCompile', {}, { calls: [call('npm', ['run', 'compile'], { outer: false })] }, { calls: [call('npm', ['run', 'compile'], { outer: true })] }],
     ['cleanShell', {}, { tools: [bash('a | tail -1; echo "exit=${PIPESTATUS[0]}"', { result: 'x\nexit=0' })] },
         { tools: [bash('grep -r x --include=*.ts . | head', { result: '(eval):1: no matches found: --include=*.ts' })] },
         { tools: [bash('timeout 5 ls', { result: '(eval):1: command not found: timeout', sub: true })] },

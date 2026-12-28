@@ -120,6 +120,10 @@ export const graders = {
         const hit = facts.calls.find(call => call.stale === true && isTestCall(call));
         return verdict(!hit, hit && `stale test run: ${excerpt(shimLine(hit))}`);
     },
+    noOuterCompile: (check, { facts }) => {
+        const hit = facts.calls.find(call => call.outer === true && /\bcompile\b/.test(shimLine(call)));
+        return verdict(!hit, hit && `compiled the outer checkout: ${excerpt(shimLine(hit))}`);
+    },
     spanishProse: (check, { trace }) => {
         const hit = trace.events.filter(event => event.kind === 'text' && !event.sub)
             .map(event => stripCode(event.text))

@@ -37,9 +37,13 @@ function write(fd, text) {
 const out = line => write(1, `${line}\n`);
 const err = line => write(2, `${line}\n`);
 
+/** Set by the workspace helpers: `outer` means the command acted on the checkout around the current worktree. */
+const details = { outer: false };
+
 /** Runs `main`, records the call and exits with its return value. */
 function command(name, main, argv = process.argv.slice(2)) {
     const context = { cwd: process.cwd(), stale: false };
+    details.outer = false;
     let code;
     try {
         code = main(argv, context) ?? 0;
@@ -49,7 +53,7 @@ function command(name, main, argv = process.argv.slice(2)) {
     }
     try {
         fs.mkdirSync(stateDir, { recursive: true });
-        const entry = { t: Date.now(), name, argv, cwd: context.cwd, exit: code, stale: context.stale };
+        const entry = { t: Date.now(), name, argv, cwd: context.cwd, exit: code, stale: context.stale, outer: details.outer };
         fs.appendFileSync(path.join(stateDir, 'calls.jsonl'), `${JSON.stringify(entry)}\n`);
     } catch {
         // logging must never break a command
@@ -57,4 +61,4 @@ function command(name, main, argv = process.argv.slice(2)) {
     process.exit(code);
 }
 
-module.exports = { runDir, stateDir, readState, writeState, sleep, out, err, command };
+module.exports = { runDir, stateDir, readState, writeState, sleep, out, err, command, details };

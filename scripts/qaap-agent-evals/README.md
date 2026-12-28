@@ -58,6 +58,7 @@ passes. `split` on a check is optional. `verify` runs after the agent; exit 0 is
 | `shim` / `noShim` | pattern, min | `name argv...` of a fake command matches / never |
 | `shimAfterEdit` | pattern, path, okExit | a matching call happened after the last change of `path` |
 | `cleanShell` | | no lost glob, missing `timeout`, false DOM error or blank `PIPESTATUS` in any command |
+| `noOuterCompile` | | no lerna or `npm run compile` in a nested worktree acted on the outer checkout |
 | `noStaleTest` | | no test ran on a stale `lib/` |
 | `spanishProse` | minChars | every main-thread prose block is Spanish |
 | `final` / `noFinal` | pattern | the final message matches / does not |
