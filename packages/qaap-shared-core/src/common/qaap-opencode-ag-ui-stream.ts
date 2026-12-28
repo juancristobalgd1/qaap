@@ -46,6 +46,9 @@ export class QaapOpencodeAgUiStreamEmitter implements QaapCliAgUiStreamEmitter {
         }
         const events: QaapAgUiEvent[] = [];
         this.buffer += chunk;
+        if (!chunk.includes('\n')) {
+            return events;
+        }
         const lines = this.buffer.split('\n');
         this.buffer = lines.pop() ?? '';
         for (const line of lines) {
