@@ -149,6 +149,9 @@ const ALLOWED = [
     // warning on stderr that breaks the upstream spec's exact-stderr asserts; the
     // fork spec filters it. Revisit when the env no longer emits the warning.
     /^packages\/process\/src\/node\/raw-process\.spec\.ts$/,
+    // The upstream spec watches the whole shared temporary folder; folders deleted there by other suites
+    // failed it at random on Linux and blocked deploys. The fork spec watches a folder of its own.
+    /^packages\/core\/src\/node\/logger-cli-contribution\.spec\.ts$/,
     // Test accommodation: the qaap agent runtime creates real git worktrees under
     // .worktrees/ (EnterWorktree), so the upstream spec's absolute-result asserts
     // need an excludePatterns filter or they match spurious files.

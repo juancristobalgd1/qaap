@@ -18,6 +18,7 @@ import { expect } from 'chai';
 import * as yargs from 'yargs';
 import * as temp from 'temp';
 import * as fs from 'fs';
+import * as path from 'path';
 import { ContainerModule, Container } from 'inversify';
 import { LogLevel } from '../common/logger';
 import { LogLevelCliContribution } from './logger-cli-contribution';
@@ -27,7 +28,25 @@ import { Disposable, DisposableCollection } from '../common';
 // Allow creating temporary files, but remove them when we are done.
 const track = temp.track();
 
-let cli: LogLevelCliContribution;
+/**
+ * Opens a config file in a folder of its own. The contribution watches the folder of the file recursively, and in the
+ * shared temporary folder that covers folders which other suites delete meanwhile: on Linux the watcher then fails with
+ * "Unable to remove watcher: Invalid argument" in whatever test is running.
+ */
+function openConfigFile(): { fd: number, path: string } {
+    const file = path.join(track.mkdirSync('log-config'), 'log-config.json');
+    return { fd: fs.openSync(file, 'w+'), path: file };
+}
+
+/** `dispose` does not wait for the watchers, which must be gone before their folders are. */
+class TestLogLevelCliContribution extends LogLevelCliContribution {
+    override async dispose(): Promise<void> {
+        await Promise.all(this.asyncSubscriptions.splice(0).map(subscription => subscription.unsubscribe()));
+        await super.dispose();
+    }
+}
+
+let cli: TestLogLevelCliContribution;
 let consoleErrorSpy: sinon.SinonSpy;
 let container: Container;
 let toDisposeAfter: DisposableCollection;
@@ -48,12 +67,12 @@ describe('log-level-cli-contribution', () => {
         container = new Container();
 
         const module = new ContainerModule(bind => {
-            bind(LogLevelCliContribution).toSelf().inSingletonScope();
+            bind(TestLogLevelCliContribution).toSelf().inSingletonScope();
         });
 
         container.load(module);
 
-        cli = container.get(LogLevelCliContribution);
+        cli = container.get(TestLogLevelCliContribution);
         yargs.global([]);
         cli.configure(yargs);
 
@@ -74,7 +93,7 @@ describe('log-level-cli-contribution', () => {
     });
 
     it('should read json config file', async () => {
-        const file = track.openSync();
+        const file = openConfigFile();
         fs.writeFileSync(file.fd, JSON.stringify({
             defaultLevel: 'info',
             levels: {
@@ -104,7 +123,7 @@ describe('log-level-cli-contribution', () => {
     });
 
     it('should reject wrong default log level', async () => {
-        const file = track.openSync();
+        const file = openConfigFile();
         fs.writeFileSync(file.fd, JSON.stringify({
             defaultLevel: 'potato',
             levels: {
@@ -119,7 +138,7 @@ describe('log-level-cli-contribution', () => {
     });
 
     it('should reject wrong logger log level', async () => {
-        const file = track.openSync();
+        const file = openConfigFile();
         fs.writeFileSync(file.fd, JSON.stringify({
             defaultLevel: 'info',
             levels: {
@@ -140,7 +159,7 @@ describe('log-level-cli-contribution', () => {
     });
 
     it('should reject config file with invalid JSON', async () => {
-        const file = track.openSync();
+        const file = openConfigFile();
         const text = JSON.stringify({
             defaultLevel: 'info',
             levels: {
@@ -163,7 +182,7 @@ describe('log-level-cli-contribution', () => {
     it.skip('should watch the config file', async () => {
         let filename: string;
         {
-            const file = track.openSync();
+            const file = openConfigFile();
             filename = file.path;
             fs.writeFileSync(file.fd, JSON.stringify({
                 defaultLevel: 'info',
@@ -214,7 +233,7 @@ describe('log-level-cli-contribution', () => {
     it('should keep original levels when changing the log levels file with a broken one', async function (): Promise<void> {
         this.timeout(5000);
 
-        const file = track.openSync();
+        const file = openConfigFile();
         fs.writeFileSync(file.fd, JSON.stringify({
             defaultLevel: 'info',
             levels: {
@@ -261,7 +280,7 @@ describe('log-level-cli-contribution', () => {
     describe('Wildcard Matching', () => {
 
         async function setupLogLevels(levels: { [key: string]: string }): Promise<void> {
-            const file = track.openSync();
+            const file = openConfigFile();
             fs.writeFileSync(file.fd, JSON.stringify({
                 defaultLevel: 'info',
                 levels
