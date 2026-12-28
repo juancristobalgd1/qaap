@@ -201,6 +201,8 @@ x-theia: &theia-service
       # with the backend and agents: 6 Vite servers (~250 MiB each) fit next to a working agent in
       # 3 GiB; 20 (the code default, kept for local development) did not. Excess opens get a 429.
       QAAP_PREVIEW_MAX_PER_OWNER: ${QAAP_PREVIEW_MAX_PER_OWNER:-6}
+      # 0 sends the IDE's RPC socket uncompressed again, here and in every tenant backend; 1 restores compression.
+      QAAP_RPC_COMPRESSION: ${QAAP_RPC_COMPRESSION:-}
       # Agent-independent job scheduler: global/per-user caps and isolated resource lanes.
       QAAP_JOB_MAX_CONCURRENT: ${QAAP_JOB_MAX_CONCURRENT:-4}
       QAAP_JOB_MAX_CONCURRENT_PER_USER: ${QAAP_JOB_MAX_CONCURRENT_PER_USER:-2}

@@ -599,6 +599,11 @@ describe('QaapDockerOrchestrator', () => {
             ]);
         });
 
+        it('passes the switch of the RPC socket compression', () => {
+            expect(limitsEnv({ QAAP_RPC_COMPRESSION: '0' })).to.deep.equal(['QAAP_RPC_COMPRESSION=0']);
+            expect(limitsEnv({ QAAP_RPC_COMPRESSION: '' })).to.deep.equal([]);
+        });
+
         it('drops non-numeric values that could smuggle another variable', () => {
             expect(limitsEnv({ QAAP_API_RATE_LIMIT_BURST: '10\nNODE_OPTIONS=--inspect', QAAP_PREVIEW_MAX_PER_OWNER: '-1' }))
                 .to.deep.equal([]);
