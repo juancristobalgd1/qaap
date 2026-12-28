@@ -18,7 +18,9 @@ import { QaapTaskSandbox, QaapTaskSandboxService } from './qaap-task-sandbox';
 import { QaapTaskSandboxBroker } from './qaap-task-sandbox-broker';
 import { QaapTaskSandboxBrokerClient } from './qaap-task-sandbox-broker-client';
 import { QaapTaskSandboxBrokerAuth, type QaapTaskSandboxBrokerCreateArgs, type QaapTaskSandboxBrokerSandbox } from './qaap-task-sandbox-broker-protocol';
-import { encodeQaapSandboxFrame, parseQaapListeningPorts, QaapSandboxFrame, QaapSandboxFrameDecoder } from './qaap-task-sandbox-exec-protocol';
+import {
+    encodeQaapSandboxFrame, parseQaapListeningPorts, QAAP_SANDBOX_MAX_FRAME_BYTES, QaapSandboxFrame, QaapSandboxFrameDecoder,
+} from './qaap-task-sandbox-exec-protocol';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 
@@ -85,6 +87,13 @@ describe('task sandbox exec protocol', () => {
         expect(frames.map(frame => [frame.type, frame.payload.toString()])).to.deep.equal([
             [QaapSandboxFrame.Stdout, 'hello'], [QaapSandboxFrame.StdinEnd, ''], [QaapSandboxFrame.Exit, '{"code":3}'],
         ]);
+    });
+
+    it('refuses a frame over the limit as soon as it is announced', () => {
+        const header = Buffer.from([QaapSandboxFrame.Stdout, 0xff, 0xff, 0xff, 0xff]);
+        expect(() => new QaapSandboxFrameDecoder().push(header)).to.throw('frame of 4294967295 bytes');
+        const largest = encodeQaapSandboxFrame(QaapSandboxFrame.Stdout, Buffer.alloc(QAAP_SANDBOX_MAX_FRAME_BYTES));
+        expect(new QaapSandboxFrameDecoder().push(largest)).to.have.length(1);
     });
 
     it('reads listening ports from /proc/net/tcp and tcp6 text, skipping Docker\'s embedded DNS', () => {
@@ -388,6 +397,91 @@ class FakeDocker {
         this.pendingPulls.push(error => callback(error, {}));
     }
 }
+
+describe('a sandbox that answers with hostile data', function (): void {
+    this.timeout(20_000);
+
+    class TestSandboxService extends QaapTaskSandboxService {
+        run(sandbox: QaapTaskSandbox, timeoutMs: number): Promise<{ code: number; output: string }> {
+            return this.runRemote(sandbox, 'x', [], '/', timeoutMs);
+        }
+        protected override sandboxExecEnv(): Record<string, string> { return {}; }
+    }
+
+    let server: net.Server;
+    let sockets: net.Socket[];
+    let port: number;
+    let answer: (socket: net.Socket) => void;
+
+    beforeEach(async () => {
+        sockets = [];
+        server = net.createServer(socket => {
+            sockets.push(socket);
+            socket.on('error', () => undefined);
+            socket.once('data', () => answer(socket));
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()));
+        port = (server.address() as net.AddressInfo).port;
+    });
+    afterEach(() => {
+        sockets.forEach(socket => socket.destroy());
+        server.close();
+    });
+
+    const run = (timeoutMs = 10_000): Promise<string> => new TestSandboxService()
+        .run({ name: 'spec', root: '/', remoteEnv: {}, exec: { host: '127.0.0.1', port, token: 't' } } as unknown as QaapTaskSandbox, timeoutMs)
+        .then(({ code, output }) => `${code} ${output}`, (error: Error) => error.message);
+    const huge = Buffer.from([QaapSandboxFrame.Stdout, 0xff, 0xff, 0xff, 0xff]);
+
+    it('fails postCreateCommand at once instead of gathering an endless frame', async () => {
+        let closed = false;
+        answer = socket => {
+            socket.on('close', () => closed = true);
+            socket.write(huge);
+            const more = setInterval(() => socket.destroyed ? clearInterval(more) : socket.write(Buffer.alloc(64 * 1024)), 1);
+        };
+        expect(await run()).to.contain('frame of 4294967295 bytes');
+        await new Promise(resolve => setTimeout(resolve, 100));
+        expect(closed).to.equal(true);
+    });
+
+    it('fails postCreateCommand on an unreadable end instead of leaving it waiting', async () => {
+        for (const report of ['{', '{}', '[]', '5', '{"code":"0","signal":null}']) {
+            answer = socket => socket.write(encodeQaapSandboxFrame(QaapSandboxFrame.Exit, report));
+            expect(await run(), report).to.contain('invalid data from the sandbox');
+        }
+    });
+
+    it('still gives the exit code and the end of the output, whatever the frames', async () => {
+        answer = socket => {
+            const parts = Array.from({ length: 20_000 }, (_, index) => encodeQaapSandboxFrame(index % 2 ? QaapSandboxFrame.Stdout : QaapSandboxFrame.Stderr, String(index % 10)));
+            socket.write(Buffer.concat([...parts, encodeQaapSandboxFrame(QaapSandboxFrame.Stdout, 'fin'), encodeQaapSandboxFrame(QaapSandboxFrame.Exit, '{"code":3,"signal":null}')]));
+        };
+        const result = await run();
+        expect(result.startsWith('3 0123456789')).to.equal(true);
+        expect(result).to.have.length('3 '.length + 20_000 + 'fin'.length);
+        answer = socket => socket.write(encodeQaapSandboxFrame(QaapSandboxFrame.Error, '{"message":"no such command"}'));
+        expect(await run()).to.equal('127 no such command');
+    });
+
+    it('ends the exec client with an error on an oversized frame or an unreadable end', async () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-hostile-'));
+        try {
+            for (const data of [huge, encodeQaapSandboxFrame(QaapSandboxFrame.Exit, '{'), encodeQaapSandboxFrame(QaapSandboxFrame.Exit, '{"code":null,"signal":"NOPE"}')]) {
+                answer = socket => socket.write(data);
+                const request = path.join(directory, 'request.json');
+                fs.writeFileSync(request, JSON.stringify({ host: '127.0.0.1', port, token: 't', file: 'x', args: [], cwd: '/', env: {} }));
+                const child = spawn(process.execPath, [path.join(__dirname, 'qaap-task-sandbox-exec-client-main.js'), request], { stdio: ['pipe', 'pipe', 'pipe'] });
+                let stderr = '';
+                child.stderr.on('data', chunk => stderr += chunk);
+                expect(await new Promise(resolve => child.on('close', resolve))).to.equal(255);
+                expect(stderr).to.contain('invalid data from the sandbox');
+            }
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+});
 
 describe('QaapTaskSandboxBroker (control plane)', () => {
     let hostRoot: string;

@@ -8,9 +8,10 @@
 import type { ChildProcess } from 'child_process';
 import { EventEmitter } from 'events';
 import * as net from 'net';
-import * as os from 'os';
 import { PassThrough, Writable } from 'stream';
-import { encodeQaapSandboxFrame, QaapSandboxExecRequest, QaapSandboxFrame } from './qaap-task-sandbox-exec-protocol';
+import {
+    encodeQaapSandboxFrame, parseQaapSandboxErrorReport, parseQaapSandboxExitReport, QAAP_SANDBOX_MAX_FRAME_BYTES, QaapSandboxExecRequest, QaapSandboxFrame,
+} from './qaap-task-sandbox-exec-protocol';
 
 /** `0` makes short commands go through the local exec client process again (doc/qaap-task-sandbox.md). */
 export const QAAP_SANDBOX_DIRECT_EXEC_ENV = 'QAAP_SANDBOX_DIRECT_EXEC';
@@ -27,8 +28,6 @@ const KILL_REPORT_MS = 3_000;
 // Commands in the sandbox run as the exec server's uid, so its answers are not trusted: these limits bound the memory
 // and the event-loop time one command can take from the backend, whatever it sends.
 
-/** The exec server sends what one pipe read returned (64 KB). */
-const MAX_OUTPUT_FRAME_BYTES = 1024 * 1024;
 /** `Exit` and `Error` carry a small JSON object. */
 const MAX_CONTROL_FRAME_BYTES = 8 * 1024;
 /** Frames of one command. The callers stop at 16 MB of output, which takes a few thousand full frames. */
@@ -85,32 +84,6 @@ class DirectExecOutput {
         }
         this.length = 0;
     }
-}
-
-interface ExitReport {
-    readonly code: number | null;
-    readonly signal: NodeJS.Signals | null;
-}
-
-/** The end of a process as Node reports it: an exit code or a signal, never both, never neither. */
-function parseExitReport(text: string): ExitReport {
-    const report = JSON.parse(text) as Partial<Record<keyof ExitReport, unknown>> | null;
-    const { code, signal } = report && typeof report === 'object' ? report : {} as Partial<ExitReport>;
-    if (signal === null && typeof code === 'number' && Number.isInteger(code) && code >= 0 && code <= 255) {
-        return { code, signal };
-    }
-    if (code === null && typeof signal === 'string' && Object.prototype.hasOwnProperty.call(os.constants.signals, signal)) {
-        return { code, signal: signal as NodeJS.Signals };
-    }
-    throw new Error('unknown exit report');
-}
-
-function parseErrorReport(text: string): string {
-    const report = JSON.parse(text) as { message?: unknown } | null;
-    if (!report || typeof report.message !== 'string') {
-        throw new Error('unknown error report');
-    }
-    return report.message;
 }
 
 /**
@@ -326,7 +299,7 @@ export class QaapSandboxDirectExec extends EventEmitter {
             throw new Error(`unexpected frame type ${this.type}`);
         }
         // The server forwards what it read: an empty frame never comes from it.
-        if (this.remaining === 0 || this.remaining > (report ? MAX_CONTROL_FRAME_BYTES : MAX_OUTPUT_FRAME_BYTES)) {
+        if (this.remaining === 0 || this.remaining > (report ? MAX_CONTROL_FRAME_BYTES : QAAP_SANDBOX_MAX_FRAME_BYTES)) {
             throw new Error(`frame of ${this.remaining} bytes`);
         }
         if (++this.frames > MAX_FRAMES) {
@@ -349,9 +322,9 @@ export class QaapSandboxDirectExec extends EventEmitter {
 
     protected receiveReport(text: string): void {
         if (this.type === QaapSandboxFrame.Error) {
-            this.fail(127, parseErrorReport(text));
+            this.fail(127, parseQaapSandboxErrorReport(text));
         } else {
-            const { code, signal } = parseExitReport(text);
+            const { code, signal } = parseQaapSandboxExitReport(text);
             this.finish(code, signal);
         }
     }

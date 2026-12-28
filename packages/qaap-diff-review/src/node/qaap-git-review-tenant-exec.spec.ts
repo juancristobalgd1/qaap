@@ -290,4 +290,22 @@ describe('qaap-git-review-endpoint git execution in a per-tenant backend', funct
         endpoint.setTaskSnapshotForTest(async () => 'fresh-tree', 50);
         expect(await endpoint.snapshotTaskTreeForTest(repo, true)).to.equal('fresh-tree');
     });
+
+    it('lets a stopped command end what it started before it is killed', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new TenantExecGitReviewEndpoint();
+        endpoint.setTenantProcessForTest(tenantProcess);
+        // Stands in for the Docker wrapper, which ends the command inside the container when it is asked to stop.
+        const done = path.join(repo, 'ended-inside');
+        const polite = `trap 'echo yes > "${done}"; exit 143' TERM; while :; do sleep 0.05; done`;
+        const failure = (error: Error): string => error.message;
+        expect(await endpoint.runTenantCommandForTest(repo, 'sh', ['-c', polite], 300).then(() => '', failure)).to.contain('timed out');
+        expect(fs.existsSync(done)).to.equal(true);
+        const started = Date.now();
+        expect(await endpoint.runTenantCommandForTest(repo, 'sh', ['-c', "trap '' TERM; while :; do sleep 0.05; done"], 300).then(() => '', failure)).to.contain('timed out');
+        expect(Date.now() - started).to.be.within(2_000, 4_500);
+    });
 });

@@ -21,7 +21,9 @@ import type { QaapTaskSandboxBrokerSandbox } from './qaap-task-sandbox-broker-pr
 import type { QaapSandboxExecClientRequest } from './qaap-task-sandbox-exec-client-main';
 import { isQaapRunscConfigured } from './qaap-tenant-runtime';
 import { isQaapSandboxDirectExecEnabled, QaapSandboxDirectExec } from './qaap-task-sandbox-direct-exec';
-import { encodeQaapSandboxFrame, parseQaapListeningPorts, QaapSandboxFrame, QaapSandboxFrameDecoder } from './qaap-task-sandbox-exec-protocol';
+import {
+    encodeQaapSandboxFrame, parseQaapListeningPorts, parseQaapSandboxErrorReport, parseQaapSandboxExitReport, QaapSandboxFrame, QaapSandboxFrameDecoder,
+} from './qaap-task-sandbox-exec-protocol';
 import { QAAP_PERSISTENT_HOME_DIRECTORIES, QAAP_PERSISTENT_HOME_FILES, QAAP_TENANT_BACKEND_HOME } from './qaap-tenant-persistent-home';
 import { isQaapBackendOnlyEnvKey } from './qaap-child-process-env';
 
@@ -1177,16 +1179,35 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                 })}\n`);
                 socket.write(encodeQaapSandboxFrame(QaapSandboxFrame.StdinEnd));
             });
+            const settle = (end: () => void): void => {
+                done = true;
+                clearTimeout(timer);
+                // Nothing after the end is read: the sandbox could go on sending for as long as it likes.
+                socket.destroy();
+                end();
+            };
             socket.on('data', chunk => {
-                for (const { type, payload } of decoder.push(chunk)) {
-                    if (type === QaapSandboxFrame.Stdout || type === QaapSandboxFrame.Stderr) {
-                        output = (output + payload.toString('utf8')).slice(-64 * 1024);
-                    } else if (type === QaapSandboxFrame.Exit || type === QaapSandboxFrame.Error) {
-                        done = true;
-                        clearTimeout(timer);
-                        const parsed = JSON.parse(payload.toString('utf8')) as { code?: number | null; message?: string };
-                        resolve({ code: type === QaapSandboxFrame.Exit ? (parsed.code ?? 1) : 127, output: output + (parsed.message ?? '') });
+                if (done) {
+                    return;
+                }
+                try {
+                    // Joined once per read: a sandbox can cut its output into thousands of frames.
+                    const texts: Buffer[] = [];
+                    const tail = (): string => (output + Buffer.concat(texts).toString('utf8')).slice(-64 * 1024);
+                    for (const { type, payload } of decoder.push(chunk)) {
+                        if (type === QaapSandboxFrame.Stdout || type === QaapSandboxFrame.Stderr) {
+                            texts.push(payload);
+                        } else if (type === QaapSandboxFrame.Exit) {
+                            const { code } = parseQaapSandboxExitReport(payload.toString('utf8'));
+                            return settle(() => resolve({ code: code ?? 1, output: tail() }));
+                        } else if (type === QaapSandboxFrame.Error) {
+                            const message = parseQaapSandboxErrorReport(payload.toString('utf8'));
+                            return settle(() => resolve({ code: 127, output: tail() + message }));
+                        }
                     }
+                    output = tail();
+                } catch (error) {
+                    settle(() => reject(new Error(`invalid data from the sandbox: ${(error as Error).message}`)));
                 }
             });
             socket.on('error', error => {

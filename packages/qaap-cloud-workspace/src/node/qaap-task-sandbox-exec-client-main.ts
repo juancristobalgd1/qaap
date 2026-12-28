@@ -18,7 +18,9 @@
 
 import * as fs from 'fs';
 import * as net from 'net';
-import { encodeQaapSandboxFrame, QaapSandboxFrame, QaapSandboxFrameDecoder } from './qaap-task-sandbox-exec-protocol';
+import {
+    encodeQaapSandboxFrame, parseQaapSandboxErrorReport, parseQaapSandboxExitReport, QaapSandboxFrame, QaapSandboxFrameDecoder,
+} from './qaap-task-sandbox-exec-protocol';
 
 export interface QaapSandboxExecClientRequest {
     readonly host: string;
@@ -92,7 +94,22 @@ async function main(): Promise<void> {
     // print a MaxListenersExceededWarning into the stderr of the command.
     process.stdout.on('drain', () => socket.resume());
     socket.on('data', (chunk: Buffer) => {
+        try {
+            receive(chunk);
+        } catch (error) {
+            if (!exited) {
+                exited = true;
+                process.stderr.write(`qaap-sandbox: invalid data from the sandbox: ${(error as Error).message}\n`);
+                finish(255, null);
+            }
+            socket.destroy();
+        }
+    });
+    const receive = (chunk: Buffer): void => {
         for (const { type, payload } of decoder.push(chunk)) {
+            if (exited) {
+                return;
+            }
             if (type === QaapSandboxFrame.Stdout) {
                 if (!process.stdout.write(payload)) {
                     socket.pause();
@@ -100,16 +117,17 @@ async function main(): Promise<void> {
             } else if (type === QaapSandboxFrame.Stderr) {
                 process.stderr.write(payload);
             } else if (type === QaapSandboxFrame.Exit) {
+                const { code, signal } = parseQaapSandboxExitReport(payload.toString('utf8'));
                 exited = true;
-                const { code, signal } = JSON.parse(payload.toString('utf8')) as { code: number | null; signal: NodeJS.Signals | null };
                 finish(code, signal);
             } else if (type === QaapSandboxFrame.Error) {
+                const message = parseQaapSandboxErrorReport(payload.toString('utf8'));
                 exited = true;
-                process.stderr.write(`qaap-sandbox: ${(JSON.parse(payload.toString('utf8')) as { message?: string }).message ?? 'exec failed'}\n`);
+                process.stderr.write(`qaap-sandbox: ${message}\n`);
                 finish(127, null);
             }
         }
-    });
+    };
     socket.on('close', () => {
         if (!exited) {
             process.stderr.write('qaap-sandbox: connection to the sandbox was lost\n');
