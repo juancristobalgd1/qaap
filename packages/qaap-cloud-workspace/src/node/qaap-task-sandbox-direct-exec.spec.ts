@@ -12,10 +12,11 @@ import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import type { PassThrough } from 'stream';
 import type { QaapTaskSandbox } from './qaap-task-sandbox';
 import { QaapTaskSandboxService } from './qaap-task-sandbox';
 import { QAAP_SANDBOX_DIRECT_EXEC_ENV } from './qaap-task-sandbox-direct-exec';
-import { encodeQaapSandboxFrame, QaapSandboxFrame } from './qaap-task-sandbox-exec-protocol';
+import { encodeQaapSandboxFrame, QaapSandboxFrame, QaapSandboxFrameDecoder } from './qaap-task-sandbox-exec-protocol';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
 
 const TOKEN = 'direct-exec-spec-token-direct-exec-spec-token';
@@ -76,7 +77,7 @@ class CountingSpawnService extends QaapTenantSpawnService {
         const stdout: Buffer[] = [];
         let stderr = '';
         child.stdout?.on('data', chunk => stdout.push(chunk));
-        child.stderr?.on('data', chunk => stderr += chunk);
+        child.stderr?.setEncoding('utf8').on('data', chunk => stderr += chunk);
         child.on('error', reject);
         child.on('close', (code, signal) => {
             const bytes = Buffer.concat(stdout);
@@ -200,10 +201,16 @@ class CountingSpawnService extends QaapTenantSpawnService {
         delete process.env[QAAP_SANDBOX_DIRECT_EXEC_ENV];
         expect((await outcome(await run('/bin/sh', ['-c', 'exit 6'], { shortLived: false }))).code).to.equal(6);
         sandbox = { ...sandbox, exec: { host: '127.0.0.1', port: await freePort(), token: TOKEN } };
-        const unreachable = await outcome(await run('/bin/sh', ['-c', 'exit 0']));
+        // The sandbox ends while the backend connects: by then nothing owns the folder any more.
+        let asked = 0;
+        const gone = sandbox;
+        service.sandboxFor = () => asked++ === 0 ? gone : undefined;
+        const marker = path.join(work, 'ran-outside');
+        const unreachable = await outcome(await run('/bin/sh', ['-c', `touch ${marker}`]));
+        expect(fs.existsSync(marker)).to.equal(false);
         expect(unreachable.code).to.equal(126);
         expect(unreachable.stderr).to.contain('cannot reach the sandbox exec server');
-        expect(spawnService.launched).to.have.length(3);
+        expect(spawnService.launched).to.deep.equal(Array(3).fill('qaap-task-sandbox-exec-client-main.js'));
     });
 
     it('refuses a wrong token as the exec client process does', async () => {
@@ -233,19 +240,200 @@ class CountingSpawnService extends QaapTenantSpawnService {
         }
     });
 
-    it('does not collect an oversized frame, nor trip over an answer it cannot read', async () => {
+    const { Stdout, Stderr, Exit } = QaapSandboxFrame;
+    const exitFrame = (report: unknown): Buffer => encodeQaapSandboxFrame(Exit, JSON.stringify(report));
+    const rawHeader = (type: number, length: number): Buffer => {
         const header = Buffer.alloc(5);
-        header.writeUInt8(QaapSandboxFrame.Stdout, 0);
-        header.writeUInt32BE(0xffffffff, 1);
-        for (const answer of [header, encodeQaapSandboxFrame(QaapSandboxFrame.Exit, 'not json'), encodeQaapSandboxFrame(QaapSandboxFrame.Exit, 'null')]) {
-            const fake = await fakeServer(socket => socket.write(answer));
+        header.writeUInt8(type, 0);
+        header.writeUInt32BE(length, 1);
+        return header;
+    };
+    /** Runs a command against a server that gives `answer`. */
+    const answered = async (answer: Buffer): Promise<Outcome> => {
+        const fake = await fakeServer(socket => socket.write(answer));
+        try {
+            return await outcome(await run('git', ['status']));
+        } finally {
+            fake.close();
+        }
+    };
+
+    it('ends the command on a frame the server never sends', async () => {
+        const answers = {
+            'an announced 4 GB': rawHeader(Stdout, 0xffffffff),
+            'an empty output frame': rawHeader(Stdout, 0),
+            'an unknown type': encodeQaapSandboxFrame(42 as QaapSandboxFrame, 'x'),
+            'a frame only clients send': encodeQaapSandboxFrame(QaapSandboxFrame.Signal, '{"signal":"SIGKILL"}'),
+            'an exit report of 9 KB': encodeQaapSandboxFrame(Exit, ' '.repeat(9 * 1024)),
+        };
+        for (const [name, answer] of Object.entries(answers)) {
+            const result = await answered(answer);
+            expect(result.code, name).to.equal(255);
+            expect(result.stderr, name).to.contain('invalid answer from the sandbox');
+        }
+    });
+
+    it('accepts only an exit code or a signal as the end of the command', async () => {
+        const invalid = [
+            null, 0, [], {}, { code: 0 }, { signal: null }, { code: null, signal: null }, { code: 1, signal: 'SIGKILL' }, { code: -1, signal: null },
+            { code: 256, signal: null }, { code: 0.5, signal: null }, { code: '0', signal: null }, { code: null, signal: 'SIGNOPE' }, { code: null, signal: 'toString' }, { code: null, signal: 9 },
+        ];
+        for (const report of invalid) {
+            const result = await answered(exitFrame(report));
+            expect(result, JSON.stringify(report)).to.include({ code: 255, signal: null });
+        }
+        expect(await answered(encodeQaapSandboxFrame(Exit, 'not json'))).to.include({ code: 255 });
+        expect(await answered(encodeQaapSandboxFrame(QaapSandboxFrame.Error, '{"message":7}'))).to.include({ code: 255 });
+        expect(await answered(exitFrame({ code: 255, signal: null }))).to.include({ code: 255, stderr: '' });
+        expect(await answered(exitFrame({ code: null, signal: 'SIGTERM' }))).to.include({ code: null, signal: 'SIGTERM' });
+    });
+
+    it('gathers tiny frames into few chunks and lets the event loop run meanwhile', async () => {
+        const count = 20_000;
+        const answer = Buffer.concat([...Array.from({ length: count }, (_, index) => encodeQaapSandboxFrame(index % 2 ? Stderr : Stdout, 'x')), exitFrame({ code: 0, signal: null })]);
+        const fake = await fakeServer(socket => socket.write(answer));
+        try {
+            const child = await run('git', ['status']);
+            const chunks = { stdout: 0, stderr: 0 };
+            const bytes = { stdout: 0, stderr: 0 };
+            for (const name of ['stdout', 'stderr'] as const) {
+                child[name]!.on('data', (chunk: Buffer) => {
+                    chunks[name]++;
+                    bytes[name] += chunk.length;
+                });
+            }
+            let turns = 0;
+            let counting = true;
+            const tick = (): void => {
+                turns++;
+                if (counting) {
+                    setImmediate(tick);
+                }
+            };
+            setImmediate(tick);
+            await new Promise(resolve => child.on('close', resolve));
+            counting = false;
+            expect(bytes).to.deep.equal({ stdout: count / 2, stderr: count / 2 });
+            expect(chunks.stdout + chunks.stderr).to.be.lessThan(100);
+            expect(turns).to.be.greaterThan(5);
+        } finally {
+            fake.close();
+        }
+    });
+
+    it('ends a command that sends more frames than any real one', async () => {
+        const result = await answered(Buffer.alloc(250_001 * 6, encodeQaapSandboxFrame(Stdout, 'x')));
+        expect(result.code).to.equal(255);
+        expect(result.stderr).to.contain('too many frames');
+    });
+
+    it('reads frames that arrive in pieces of any size', async () => {
+        const answer = Buffer.concat([encodeQaapSandboxFrame(Stdout, 'uno ñ'), encodeQaapSandboxFrame(Stderr, 'dos €'), encodeQaapSandboxFrame(Stdout, ' tres'), exitFrame({ code: 3, signal: null })]);
+        for (const size of [1, 3, 7]) {
+            const fake = await fakeServer(async socket => {
+                for (let offset = 0; offset < answer.length; offset += size) {
+                    socket.write(answer.subarray(offset, offset + size));
+                    await new Promise(resolve => setImmediate(resolve));
+                }
+            });
             try {
                 const result = await outcome(await run('git', ['status']));
-                expect(result.code).to.equal(255);
-                expect(result.stderr).to.contain('invalid answer from the sandbox');
+                expect(result).to.include({ code: 3, stderr: 'dos €', stdout: createHash('sha256').update('uno ñ tres').digest('hex') });
             } finally {
                 fake.close();
             }
+        }
+    });
+
+    it('holds little while the reader is behind, and then gives it everything', async () => {
+        const size = 4 * 1024 * 1024;
+        const frame = encodeQaapSandboxFrame(Stdout, Buffer.alloc(1000, 'x'));
+        const answer = Buffer.concat([...Array.from({ length: Math.ceil(size / 1000) }, () => frame), exitFrame({ code: 0, signal: null })]);
+        const fake = await fakeServer(socket => socket.write(answer));
+        try {
+            const child = await run('git', ['log']);
+            const stdout = child.stdout as PassThrough;
+            const listeners = stdout.listenerCount('drain');
+            await new Promise(resolve => setTimeout(resolve, 200));
+            expect(stdout.readableLength + stdout.writableLength).to.be.lessThan(512 * 1024);
+            expect(stdout.listenerCount('drain')).to.equal(listeners);
+            expect(child.exitCode).to.equal(null);
+            const result = await outcome(child);
+            expect(result).to.include({ code: 0, stdoutBytes: Math.ceil(size / 1000) * 1000 });
+        } finally {
+            fake.close();
+        }
+    });
+
+    it('kill stops a command whose reader is behind, and leaves no process', async () => {
+        const pidFile = path.join(work, 'behind.pid');
+        const child = await run('/bin/sh', ['-c', `echo $$ > ${pidFile}; yes | head -c 3000000; sleep 30`]);
+        await new Promise(resolve => setTimeout(resolve, 200));
+        const before = (child.stdout as PassThrough).readableLength;
+        const closed = new Promise(resolve => child.on('close', (_code, signal) => resolve(signal)));
+        child.kill('SIGKILL');
+        expect(await closed).to.be.oneOf(['SIGKILL', 'SIGTERM']);
+        expect(before).to.be.lessThan(512 * 1024);
+        expect(() => process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 0)).to.throw();
+    });
+
+    it('drops what still comes after a kill, and stops reading when it does not end', async () => {
+        let connection: net.Socket | undefined;
+        const block = encodeQaapSandboxFrame(Stdout, Buffer.alloc(64 * 1024));
+        const fake = await fakeServer(socket => {
+            connection = socket;
+            let blocks = 0;
+            const more = (error?: Error | null): void => {
+                if (!error && socket.writable && blocks++ < 1_600) {
+                    socket.write(block, more);
+                }
+            };
+            more();
+        });
+        try {
+            const child = await run('git', ['log']);
+            const ended = outcome(child);
+            child.kill('SIGTERM');
+            const result = await ended;
+            expect(result).to.include({ code: null, signal: 'SIGTERM', stderr: '' });
+            expect(result.stdoutBytes).to.be.lessThan(1024 * 1024);
+            await new Promise<void>(resolve => connection!.destroyed ? resolve() : connection!.once('close', () => resolve()));
+        } finally {
+            fake.close();
+        }
+    });
+
+    it('sends a large input in frames of at most 64 KB', async () => {
+        const input = Buffer.concat([binary, binary, binary]);
+        const sizes: number[] = [];
+        const received: Buffer[] = [];
+        const fake = net.createServer(socket => {
+            const decoder = new QaapSandboxFrameDecoder();
+            let request = true;
+            socket.on('error', () => undefined);
+            socket.on('data', chunk => {
+                if (request) {
+                    request = false;
+                    chunk = chunk.subarray(chunk.indexOf(10) + 1);
+                }
+                for (const { type, payload } of decoder.push(chunk)) {
+                    if (type === QaapSandboxFrame.Stdin) {
+                        sizes.push(payload.length);
+                        received.push(Buffer.from(payload));
+                    } else if (type === QaapSandboxFrame.StdinEnd) {
+                        socket.write(exitFrame({ code: 0, signal: null }));
+                    }
+                }
+            });
+        });
+        await new Promise<void>(resolve => fake.listen(0, '127.0.0.1', () => resolve()));
+        sandbox = { ...sandbox, exec: { host: '127.0.0.1', port: (fake.address() as net.AddressInfo).port, token: TOKEN } };
+        try {
+            expect((await outcome(await run('git', ['apply'], { stdio: ['pipe', 'pipe', 'pipe'] }), input)).code).to.equal(0);
+            expect(Buffer.concat(received).equals(input)).to.equal(true);
+            expect(Math.max(...sizes)).to.equal(64 * 1024);
+        } finally {
+            fake.close();
         }
     });
 

@@ -180,6 +180,24 @@ describe('qaap-git-review-endpoint git execution in a per-tenant backend', funct
         expect(Date.now() - startedAt).to.be.lessThan(5_000);
     });
 
+    it('keeps a character that is split between two chunks', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new TenantExecGitReviewEndpoint();
+        const split = (stream: string, code: number) => ['-c', `printf 'espa\\303' >&${stream}; sleep 0.1; printf '\\261a' >&${stream}; exit ${code}`];
+        endpoint.setTenantProcessForTest({
+            ...tenantProcess,
+            spawnArgvPreparedAsync: (_file: string, args: readonly string[], options: Parameters<typeof tenantProcess.spawnArgvPreparedAsync>[2]) =>
+                tenantProcess.spawnArgvPreparedAsync('/bin/sh', args.includes('fail') ? split('2', 1) : split('1', 0), options),
+        });
+        const failure = (e: Error): string => e.message;
+        expect(await endpoint.gitForTest(repo, ['status'])).to.equal('espa\u00f1a');
+        expect(await endpoint.gitForTest(repo, ['fail']).then(() => '', failure)).to.equal('espa\u00f1a');
+        expect(await endpoint.runTenantCommandForTest(repo, 'rm', ['fail'], 5_000).then(() => '', failure)).to.contain('espa\u00f1a');
+    });
+
     it('never lets a stuck worktree snapshot hang the read that started it or a read that joined it', async () => {
         const endpoint = new TenantExecGitReviewEndpoint();
         endpoint.setTaskSnapshotForTest(() => new Promise<string>(() => { /* wedged */ }), 50);

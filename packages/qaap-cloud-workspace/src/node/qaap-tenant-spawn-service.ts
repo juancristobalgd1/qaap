@@ -1534,8 +1534,7 @@ export class QaapTenantSpawnService {
         };
         const sandbox = this.taskSandboxFor(cwd);
         if (sandbox) {
-            return this.taskSandbox!.spawnInSandbox(sandbox, file, args, spawnOptions,
-                (launchFile, launchArgs, launchOptions) => this.launchProcess(launchFile, launchArgs, launchOptions));
+            return this.launchInSandbox(sandbox, file, args, spawnOptions);
         }
         if (this.isContainerIsolationEnabled()) {
             const segment = this.resolveTenantSegment(cwd);
@@ -1562,6 +1561,18 @@ export class QaapTenantSpawnService {
         });
     }
 
+    /** Starts the process that runs `file args` in `sandbox`, whether or not it still owns the cwd. */
+    protected launchInSandbox(
+        sandbox: QaapTaskSandbox,
+        file: string,
+        args: readonly string[],
+        options: { cwd: string; env: NodeJS.ProcessEnv; stdio?: QaapSpawnStdio; detached?: boolean },
+    ): ChildProcess {
+        const { cwd, env, stdio = ['pipe', 'pipe', 'pipe'], detached = false } = options;
+        return this.taskSandbox!.spawnInSandbox(sandbox, file, args, { cwd, env, stdio, detached },
+            (launchFile, launchArgs, launchOptions) => this.launchProcess(launchFile, launchArgs, launchOptions));
+    }
+
     /**
      * Async variant that makes Docker create/inspect part of the spawn lifecycle. `shortLived` commands may be answered
      * without a local process (and without a `pid`) when a task sandbox owns `cwd`: see `QaapTenantProcessExecutor`.
@@ -1576,10 +1587,11 @@ export class QaapTenantSpawnService {
         await this.prepareTenantIsolationAsync(cwd);
         const sandbox = options.shortLived ? this.taskSandboxFor(cwd) : undefined;
         if (sandbox) {
-            const command = await this.taskSandbox!.execInSandboxDirectly(sandbox, file, this.withDroppedGitTrust(cwd, file, args), { ...options, cwd });
-            if (command) {
-                return command;
-            }
+            args = this.withDroppedGitTrust(cwd, file, args);
+            const command = await this.taskSandbox!.execInSandboxDirectly(sandbox, file, args, { ...options, cwd });
+            // The sandbox may have ended while connecting. The command stays with the one that was chosen: its client process
+            // then fails to reach it. Asking again which sandbox owns `cwd` could answer none and run it outside.
+            return command ?? this.launchInSandbox(sandbox, file, args, { ...options, cwd });
         }
         return this.spawnArgvPrepared(file, args, { ...options, cwd });
     }

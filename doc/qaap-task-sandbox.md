@@ -427,8 +427,12 @@ Short commands skip that client process. Callers of `spawnArgvPreparedAsync` tha
 panel's git, `rm` and `cp`) get a `QaapSandboxDirectExec`: the backend opens the same connection itself, with the same
 request, token, environment filter and frames, one connection per command. Starting Node was most of the time of such
 a command. If the server cannot be reached within 1 s nothing was sent and the client process is used; a connection
-lost later fails the command (255) and never runs it again. Processes in the sandbox run as the server's uid, so the
-backend does not trust the answers: a frame over 1 MB or one it cannot read ends the command.
+lost later fails the command (255) and never runs it again. The client process then starts for the same sandbox, also
+when that one ended meanwhile: it fails to connect, and the command never runs outside a sandbox. Processes in the
+sandbox run as the server's uid, so the backend does not trust the answers. It reads them as a stream, holding one
+socket read and 64 KB per output; it pauses the connection while the reader is behind and yields to the event loop every
+2048 frames. An unknown or empty frame, one over 1 MB, more than 250,000 frames, or an end that is neither an exit code
+nor a signal ends the command.
 `QAAP_SANDBOX_DIRECT_EXEC=0` on the control plane turns this off.
 
 **Terminals.** `wrapShellForTenant()` routes a terminal whose cwd belongs to a live sandbox into it:

@@ -10,6 +10,7 @@ import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { StringDecoder } from 'string_decoder';
 import {
     QAAP_GIT_PUSH_BRANCH_API_PATH,
     QAAP_GIT_REVIEW_API_PATH,
@@ -1454,6 +1455,8 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         });
         await new Promise<void>((resolve, reject) => {
             let stderr = '';
+            // A character can be split between two chunks.
+            const stderrText = new StringDecoder('utf8');
             let settled = false;
             let timedOut = false;
             let grace: ReturnType<typeof setTimeout> | undefined;
@@ -1470,7 +1473,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 callback();
             };
             child.stderr?.on('data', chunk => {
-                stderr = (stderr + String(chunk)).slice(-2000);
+                stderr = (stderr + stderrText.write(chunk)).slice(-2000);
             });
             child.on('error', error => complete(() => reject(error)));
             child.on('close', code => complete(() => {
@@ -1961,6 +1964,8 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         return new Promise((resolve, reject) => {
             let stdout = '';
             let stderr = '';
+            // A character can be split between two chunks.
+            const text = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
             let settled = false;
             let timeout: ReturnType<typeof setTimeout> | undefined;
             let grace: ReturnType<typeof setTimeout> | undefined;
@@ -1978,11 +1983,11 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 }
                 callback();
             };
-            const collect = (target: 'stdout' | 'stderr', chunk: unknown): void => {
+            const collect = (target: 'stdout' | 'stderr', chunk: Buffer): void => {
                 if (settled) {
                     return;
                 }
-                const value = String(chunk);
+                const value = text[target].write(chunk);
                 if (target === 'stdout') {
                     stdout += value;
                 } else {
@@ -1997,6 +2002,8 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             child.stderr?.on('data', chunk => collect('stderr', chunk));
             child.on('error', error => complete(() => reject(error)));
             child.on('close', code => complete(() => {
+                stdout += text.stdout.end();
+                stderr += text.stderr.end();
                 if (timedOut) {
                     reject(new Error(`Git operation timed out after ${Math.ceil(timeoutMs / 1000)} seconds.`));
                 } else if (code === 0) {

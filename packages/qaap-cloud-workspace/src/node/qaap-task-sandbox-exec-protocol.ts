@@ -75,17 +75,11 @@ export function encodeQaapSandboxFrame(type: QaapSandboxFrame, payload: Buffer |
 export class QaapSandboxFrameDecoder {
     protected buffer: Buffer = Buffer.alloc(0);
 
-    /** @param maxPayload {@link push} throws on a frame that announces more than this. */
-    constructor(protected readonly maxPayload = Infinity) { }
-
     push(chunk: Buffer): Array<{ type: QaapSandboxFrame; payload: Buffer }> {
         this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
         const frames: Array<{ type: QaapSandboxFrame; payload: Buffer }> = [];
         while (this.buffer.length >= 5) {
             const length = this.buffer.readUInt32BE(1);
-            if (length > this.maxPayload) {
-                throw new Error(`frame of ${length} bytes`);
-            }
             if (this.buffer.length < 5 + length) {
                 break;
             }
