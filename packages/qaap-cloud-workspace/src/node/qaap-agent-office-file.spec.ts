@@ -9,7 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { QAAP_AGENT_OFFICE_MAX_BYTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { rejects } from 'assert';
-import { resolveQaapAgentOfficeFile, saveOfficeWorkbook } from './qaap-agent-office-file';
+import { officeRevision, resolveQaapAgentOfficeFile, saveOfficeWorkbook } from './qaap-agent-office-file';
 
 describe('resolveQaapAgentOfficeFile', () => {
     let root: string;
@@ -40,6 +40,20 @@ describe('resolveQaapAgentOfficeFile', () => {
         await rejects(saveOfficeWorkbook(root, 'book.xlsx', bytes, first), { code: 'conflict' });
         expect(fs.readFileSync(path.join(root, 'book.xlsx'))).to.have.lengthOf(41);
         expect(fs.readdirSync(root).filter(name => name.endsWith('.tmp'))).to.deep.equal([]);
+    });
+
+    it('gives a new workbook the permissions of any other new file, and keeps those of an existing one', async function () {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        const bytes = Buffer.alloc(40);
+        bytes.writeUInt32LE(0x04034b50);
+        const mode = (name: string): number => fs.statSync(path.join(root, name)).mode & 0o777;
+        await saveOfficeWorkbook(root, 'book.xlsx', bytes, '*');
+        expect(mode('book.xlsx')).to.equal(mode('plain.txt'));
+        fs.chmodSync(path.join(root, 'book.xlsx'), 0o640);
+        await saveOfficeWorkbook(root, 'book.xlsx', bytes, officeRevision(fs.statSync(path.join(root, 'book.xlsx'))));
+        expect(mode('book.xlsx')).to.equal(0o640);
     });
 
     it('never saves to a symlink, another format or an escaped project path', async function () {
