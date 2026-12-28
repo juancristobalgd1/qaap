@@ -30,7 +30,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **Scope & parallel-agent compute discipline (see `doc/qaap-compute-audit.md`):**
 - Compile only changed packages via single-process `npx tsc -b packages/<name>` (or `npm run qaap:compile:changed`), lint touched files via `npm run qaap:lint:changed`, and test affected packages via `(cd packages/<name> && npm test)` or `npm run qaap:test:changed`.
 - In fresh worktrees, bootstrap dependencies with `npm run qaap:worktree:setup` (Copy-on-Write, ~0 extra disk blocks) instead of `npm ci`, and always export `NX_WORKSPACE_ROOT_PATH="$PWD" NX_DAEMON=false` before invoking `lerna`. Check `df -h` before any full install; prune stale worktree artifacts with `npm run qaap:worktree:prune -- --clean-deps`.
-- Run `npm run build:browser` only when frontend/UI/browser-bundle files actually changed. Leave full monorepo builds and Playwright suites to CI (or `npm run qaap:ci:macos-local` when GitHub cancels `macos-15` legs).
+- Run `npm run build:browser` only when frontend/UI/browser-bundle files actually changed. Leave full monorepo builds and Playwright suites to CI ; run the macOS legs locally from the start with `npm run qaap:ci:macos-local` (they are off in GitHub unless `QAAP_CI_MACOS=on`).
 
 **Branches:** start each task on a new branch from `origin/master`, never on `master`, and never commit `.qaap/`.
 

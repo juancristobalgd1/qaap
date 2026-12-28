@@ -306,14 +306,17 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   the job still finishes SUCCESS.
 - **Rule:** the `Build and Test` matrix is computed inline (`fromJSON(...)` in
   `strategy.matrix.os` and `strategy.matrix.exclude` of `ci-cd.yml`):
-  - Standard PRs and `master` pushes run **4 legs**: `ubuntu-22.04` (`node-22.x`, `node-24.x`),
-    `windows-2022` (`node-24.x`), and `macos-15` (`node-24.x`).
-    - Cost vs prior policy: **+2 legs on standard PRs** (added `windows-2022` and `macos-15` on
-      `node-24.x`, ~20–29 min advisory legs) and **-2 legs on `master` pushes** (`windows-2022`
-      and `macos-15` on `node-22.x` moved to nightly/`ci:full`/manual).
-  - Nightly `schedule` (`15 2 * * *`), `workflow_dispatch`, and PRs labeled **`ci:full`** run all
-    **6 legs** (`ubuntu-22.04`, `windows-2022`, `macos-15` × `22.x`, `24.x`).
-  - `pull_request` includes the `labeled` type so adding `ci:full` starts the full 6-leg matrix.
+  - Standard PRs and `master` pushes run **3 legs**: `ubuntu-22.04` (`node-22.x`, `node-24.x`) and
+    `windows-2022` (`node-24.x`). PRs labeled **`ci:full`** add `windows-2022` (`node-22.x`).
+  - **macOS is switched off on PRs and `master` pushes** (28 Dec 2026): GitHub rarely has a `macos-15`
+    runner and cancels the job. Run those legs on a Mac for every PR, from the start:
+    `npm run qaap:ci:macos-local` (Node 22 and 24, affected packages).
+    To switch them back on, set the repository variable `QAAP_CI_MACOS` to `on`
+    (`gh variable set QAAP_CI_MACOS --body on`); any other value, or deleting it, switches them off.
+    It needs no commit and applies to the next run: `macos-15` on `node-24.x`, plus `node-22.x` with `ci:full`.
+  - Nightly `schedule` (`15 2 * * *`) and `workflow_dispatch` run all **6 legs** whatever the switch
+    says (`ubuntu-22.04`, `windows-2022`, `macos-15` × `22.x`, `24.x`).
+  - `pull_request` includes the `labeled` type so adding `ci:full` starts the larger matrix.
   - Keep the job name `Build and Test (${{ matrix.os }}, node-${{ matrix.node }})` and the step name
     `Test (headless)` (never skipped on `master` or `schedule`).
   - On `schedule`, `Test (headless)` sets `QAAP_RUN_QUARANTINED=1` so quarantined mocha specs

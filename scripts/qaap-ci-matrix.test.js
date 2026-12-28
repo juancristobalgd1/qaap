@@ -26,6 +26,7 @@ function evalMatrixExpression(expr, ctx) {
         .replace(/github\.event\.label\.name/g, JSON.stringify(ctx.labelName ?? ''))
         .replace(/github\.event\.pull_request\.number/g, JSON.stringify(ctx.prNumber ?? ''))
         .replace(/github\.run_id/g, JSON.stringify(ctx.runId ?? '12345'))
+        .replace(/vars\.QAAP_CI_MACOS/g, JSON.stringify(ctx.macosSwitch ?? ''))
         .replace(/github\.workflow/g, JSON.stringify('CI/CD'))
         .replace(/contains\(github\.event\.pull_request\.labels\.\*\.name,\s*'([^']+)'\)/g,
             (_, label) => JSON.stringify((ctx.labels ?? []).includes(label)));
@@ -63,11 +64,16 @@ function evalCancelInProgress(ciCdYaml, ctx) {
 test('ci-cd matrix combinations match approved policy for every event', () => {
     const ciCd = readWorkflow('ci-cd.yml');
 
-    const fourLegs = [
+    const threeLegs = [
         'windows-2022|24.x',
         'ubuntu-22.04|22.x',
         'ubuntu-22.04|24.x',
-        'macos-15|24.x',
+    ];
+    const ciFullLegs = [
+        'windows-2022|22.x',
+        'windows-2022|24.x',
+        'ubuntu-22.04|22.x',
+        'ubuntu-22.04|24.x',
     ];
     const sixLegs = [
         'windows-2022|22.x',
@@ -82,13 +88,13 @@ test('ci-cd matrix combinations match approved policy for every event', () => {
         'ubuntu-22.04|24.x',
     ];
 
-    // Standard PR (opened / synchronize without ci:full) -> 4 legs
+    // Standard PR (opened / synchronize without ci:full) -> 3 legs
     assert.deepEqual(computeMatrix(ciCd, {
         eventName: 'pull_request',
         action: 'opened',
         labels: [],
         redundant: 'false',
-    }), fourLegs);
+    }), threeLegs);
     assert.equal(evalCancelInProgress(ciCd, {
         eventName: 'pull_request',
         action: 'opened',
@@ -99,29 +105,29 @@ test('ci-cd matrix combinations match approved policy for every event', () => {
         action: 'synchronize',
         labels: [],
         redundant: 'false',
-    }), fourLegs);
+    }), threeLegs);
     assert.equal(evalCancelInProgress(ciCd, {
         eventName: 'pull_request',
         action: 'synchronize',
     }), true);
 
-    // master push -> 4 legs, never cancelled
+    // master push -> 3 legs, never cancelled
     assert.deepEqual(computeMatrix(ciCd, {
         eventName: 'push',
         redundant: 'false',
-    }), fourLegs);
+    }), threeLegs);
     assert.equal(evalCancelInProgress(ciCd, {
         eventName: 'push',
     }), false);
 
-    // ci:full PR -> 6 legs, cancel-in-progress
+    // ci:full PR -> 4 legs, no macOS, cancel-in-progress
     assert.deepEqual(computeMatrix(ciCd, {
         eventName: 'pull_request',
         action: 'labeled',
         labelName: 'ci:full',
         labels: ['ci:full'],
         redundant: 'false',
-    }), sixLegs);
+    }), ciFullLegs);
     assert.equal(evalCancelInProgress(ciCd, {
         eventName: 'pull_request',
         action: 'labeled',
@@ -165,6 +171,24 @@ test('ci-cd matrix combinations match approved policy for every event', () => {
         action: 'labeled',
         labelName: 'bug',
     }), false);
+});
+
+test('the QAAP_CI_MACOS variable switches the macOS legs back on', () => {
+    const ciCd = readWorkflow('ci-cd.yml');
+    const macosLegs = ctx => computeMatrix(ciCd, { redundant: 'false', ...ctx }).filter(leg => leg.startsWith('macos-15'));
+
+    for (const event of [
+        { eventName: 'pull_request', action: 'synchronize', labels: [] },
+        { eventName: 'push' },
+    ]) {
+        assert.deepEqual(macosLegs({ ...event, macosSwitch: 'on' }), ['macos-15|24.x']);
+        assert.deepEqual(macosLegs({ ...event, macosSwitch: 'off' }), []);
+        assert.deepEqual(macosLegs(event), []);
+    }
+    assert.deepEqual(macosLegs({ eventName: 'pull_request', action: 'labeled', labels: ['ci:full'], macosSwitch: 'on' }),
+        ['macos-15|22.x', 'macos-15|24.x']);
+    // A redundant run never takes a macOS runner.
+    assert.deepEqual(macosLegs({ eventName: 'pull_request', action: 'opened', labels: ['ci:full'], redundant: 'true', macosSwitch: 'on' }), []);
 });
 
 test('required check names and #748 Test (headless) compatibility are preserved', () => {
