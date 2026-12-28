@@ -328,13 +328,15 @@ function sort(sheet: Sheet, edit: Extract<SpreadsheetDataEdit, { op: 'sort' }>):
             throw new Error('Cannot sort merged cells.');
         }
     });
+    const model = sheet.dataValidations?.model;
     const rows = Array.from({ length: range.bottom - first + 1 }, (_, index) => {
         const row = first + index;
         return {
             row, key: plainValue(sheet.findRow(row)?.findCell(edit.column)),
             cells: Array.from({ length: range.right - range.left + 1 }, (__, column) => {
                 const cell = sheet.getCell(row, range.left + column);
-                return { formula: cell.type === ValueType.Formula ? cell.formula : undefined, value: structuredClone(cell.value) as CellValue, style: structuredClone(cell.style) };
+                return { formula: cell.type === ValueType.Formula ? cell.formula : undefined, value: structuredClone(cell.value) as CellValue, style: structuredClone(cell.style),
+                    note: noteText(cell), rule: model?.[cell.address] };
             }),
         };
     });
@@ -351,6 +353,13 @@ function sort(sheet: Sheet, edit: Extract<SpreadsheetDataEdit, { op: 'sort' }>):
         const cell = sheet.getCell(first + index, range.left + column);
         cell.value = content.formula === undefined ? content.value : { formula: translateFormula(content.formula, first + index - source.row, 0) };
         cell.style = content.style;
+        setNote(cell, content.note);
+        // A rule shared by a larger range covers every row already; only a cell's own rule travels with it.
+        if (model && content.rule) {
+            model[cell.address] = content.rule;
+        } else if (model) {
+            delete model[cell.address];
+        }
     }));
 }
 

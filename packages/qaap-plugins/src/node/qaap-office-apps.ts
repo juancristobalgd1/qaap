@@ -368,6 +368,37 @@ function bookLabels(): Record<string, string> {
     };
 }
 
+/** Why an edit was refused, by the English text of its error. Errors missing here show a general message. */
+export function editProblems(): Record<string, string> {
+    return {
+        'A link starts with https:// or mailto:.': nls.localize('qaap/office/book/problem/link-address', 'A link starts with https:// or mailto:.'),
+        'A list takes options without commas, up to 255 characters in total.': nls.localize('qaap/office/book/problem/list-options', 'A list takes options without commas, up to 255 characters in total.'),
+        'A name starts with a letter, has no spaces and does not look like a cell.': nls.localize('qaap/office/book/problem/range-name', 'A name starts with a letter, has no spaces and does not look like a cell.'),
+        'A workbook needs one visible sheet.': nls.localize('qaap/office/book/problem/last-sheet', 'A workbook needs one visible sheet.'),
+        'Another sheet uses this one in a formula.': nls.localize('qaap/office/book/problem/sheet-in-use', 'Another sheet uses this one in a formula.'),
+        'Cannot fill merged cells.': nls.localize('qaap/office/book/problem/fill-merged', 'Cannot fill merged cells.'),
+        'Cannot move lines that cross merged cells.': nls.localize('qaap/office/book/problem/move-merged', 'Cannot move lines that cross merged cells.'),
+        'Cannot safely move cells in a sheet with tables.': nls.localize('qaap/office/book/problem/move-tables', 'Cannot safely move cells in a sheet with tables.'),
+        'Cannot safely move cells used by whole-row or whole-column formulas.': nls.localize('qaap/office/book/problem/move-whole-lines', 'Cannot safely move cells used by whole-row or whole-column formulas.'),
+        'Cannot sort merged cells.': nls.localize('qaap/office/book/problem/sort-merged', 'Cannot sort merged cells.'),
+        'Edit the top-left cell of the merged range.': nls.localize('qaap/office/book/problem/edit-merged', 'Edit the top-left cell of the merged range.'),
+        'Formula calculation limit exceeded.': nls.localize('qaap/office/book/problem/formula-limit', 'Formula calculation limit exceeded.'),
+        'Formula range too large.': nls.localize('qaap/office/book/problem/formula-range', 'Formula range too large.'),
+        'Select fewer rows or columns.': nls.localize('qaap/office/book/problem/select-fewer', 'Select fewer rows or columns.'),
+        'The table needs a header and between 1 and 2000 groups.': nls.localize('qaap/office/book/problem/summary-groups', 'The table needs a header and between 1 and 2000 groups.'),
+        'These cells are protected. Unprotect the sheet first.': nls.localize('qaap/office/book/problem/protected', 'These cells are protected. Unprotect the sheet first.'),
+        'These cells share a rule with a larger range.': nls.localize('qaap/office/book/problem/shared-rule', 'These cells share a rule with a larger range.'),
+        'These lines cannot move further.': nls.localize('qaap/office/book/problem/move-end', 'These lines cannot move further.'),
+        'This file has too many cells.': nls.localize('qaap/office/book/problem/file-cells', 'This file has too many cells.'),
+        'This sheet is protected with a password.': nls.localize('qaap/office/book/problem/password', 'This sheet is protected with a password.'),
+        'This workbook is read-only.': nls.localize('qaap/office/book/problem/read-only', 'This workbook is read-only.'),
+        'Too many cells to fill.': nls.localize('qaap/office/book/problem/fill-cells', 'Too many cells to fill.'),
+        'Unsupported spreadsheet formula.': nls.localize('qaap/office/book/problem/formula', 'Unsupported spreadsheet formula.'),
+        'A timeline needs a name, a start and a duration column.': nls.localize('qaap/office/book/problem/timeline', 'A timeline needs a name, a start and a duration column.'),
+        'Select a table with at least one column of numbers.': nls.localize('qaap/office/book/problem/chart-numbers', 'Select a table with at least one column of numbers.'),
+    };
+}
+
 /** What each saved version changed, by edit. */
 function changeLabels(): Record<string, string> {
     return {
@@ -425,6 +456,7 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
             data-previous="${html(label.previous)}"
             data-next="${html(label.next)}"
             ${name === 'spreadsheets' ? `data-book="${html(JSON.stringify(bookLabels()))}" data-changes="${html(JSON.stringify(changeLabels()))}"
+            data-problems="${html(JSON.stringify(editProblems()))}"
             data-no-chart="${html(nls.localize('qaap/office/book/no-chart', 'This drawing is kept in the file but not shown here.'))}"
             data-delete-chart="${html(nls.localize('qaap/office/book/delete-chart', 'Delete chart'))}"
             data-filter-by="${html(nls.localize('qaap/office/book/filter-by', 'Filter this column'))}"` : ''}

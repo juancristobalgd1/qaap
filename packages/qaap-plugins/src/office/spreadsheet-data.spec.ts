@@ -6,7 +6,7 @@ import { Workbook, type Worksheet } from 'exceljs';
 import { CHART_KINDS, drawingsOf, sparklinesOf } from './spreadsheet-chart';
 import { chartSeries, choicesOf, filterRange, hasHeader, isProtected, lineGroups, namedRanges, parseCsv, regionAround } from './spreadsheet-data';
 import { openWorkbook, saveWorkbook } from './spreadsheet-package';
-import { scaleOf } from './spreadsheet-structure';
+import { noteText, scaleOf } from './spreadsheet-structure';
 import { applySpreadsheetEdit, editableWorkbook, type SheetEdit } from './spreadsheet-workbook';
 
 describe('spreadsheet data tools', () => {
@@ -30,7 +30,8 @@ describe('spreadsheet data tools', () => {
         const cases: [string, unknown][] = [['=MIN(B2:B4)', 1], ['=MAX(B2:B4)', 5], ['=COUNTA(A1:A4)', 4], ['=MEDIAN(B2:B4)', 3], ['=LARGE(B2:B4,2)', 3], ['=RANK(B4,B2:B4)', 2],
             ['=SUMIFS(B2:B4,A2:A4,"North",B2:B4,">3")', 5], ['=COUNTIFS(A2:A4,"n*")', 2], ['=AVERAGEIFS(B2:B4,A2:A4,"North")', 4], ['=INDEX(B2:B4,MATCH("South",A2:A4,0))', 1],
             ['=XLOOKUP("South",A2:A4,B2:B4)', 1], ['=XLOOKUP("East",A2:A4,B2:B4,"none")', 'none'], ['=LEN(A2)', 5], ['=UPPER(A2)', 'NORTH'], ['=SUBSTITUTE("a-b-c","-","+")', 'a+b+c'],
-            ['=TEXTJOIN(", ",TRUE,A2:A4)', 'North, South, North'], ['=ROUND(STDEV(B2:B4),2)', 2], ['=VALUE("1,200")', 1200], ['=VLOOKUP("South",A2:B4,2,FALSE)', 1], ['=MIN(-2,-5)', -5]];
+            ['=TEXTJOIN(", ",TRUE,A2:A4)', 'North, South, North'], ['=ROUND(STDEV(B2:B4),2)', 2], ['=VALUE("1,200")', 1200], ['=VLOOKUP("South",A2:B4,2,FALSE)', 1], ['=MIN(-2,-5)', -5],
+            ['=SUM(B2:B4,1,"2",TRUE)', 13], ['=SUM(A1:B4)', 9], ['=AVERAGE(B2:B4)', 3]];
         edit({ op: 'write_cells', sheet, cell: 'F1', values: cases.map(([formula]) => [formula]) });
         expect(cases.map((_item, row) => data().getCell(row + 1, 6).result)).to.deep.equal(cases.map(([, value]) => value));
     });
@@ -97,6 +98,22 @@ describe('spreadsheet data tools', () => {
         expect(column(1, 2, 4)).to.deep.equal(['North', 'North', 'South']);
         expect(data().getCell('C4').formula).to.equal('B4*2');
         expect(data().getCell('C4').result).to.equal(2);
+    });
+
+    it('takes notes and lists along when it sorts', () => {
+        edit({ op: 'note', sheet, cell: 'A2', text: 'First' });
+        edit({ op: 'choice', sheet, range: 'D3', kind: 'list', options: ['x'] });
+        edit({ op: 'sort', sheet, range: 'A1:D4', column: 2, descending: false });
+        expect(column(2, 2, 4)).to.deep.equal([1, 3, 5]);
+        expect([2, 3, 4].map(row => noteText(data().getCell(row, 1)))).to.deep.equal(['', '', 'First']);
+        expect([2, 3, 4].map(row => choicesOf(data(), `D${row}`)?.options)).to.deep.equal([['x'], undefined, undefined]);
+    });
+
+    it('spreads an imported error value to the formulas that use it', () => {
+        data().getCell('B3').value = { error: '#N/A' };
+        edit({ op: 'write_cells', sheet, cell: 'F1', values: [['=B3'], ['=SUM(B2:B4)'], ['=MAX(B2:B4)'], ['=IFERROR(B3,0)']] });
+        expect([1, 2, 3].map(row => data().getCell(row, 6).result)).to.deep.equal([{ error: '#N/A' }, { error: '#N/A' }, { error: '#N/A' }]);
+        expect(data().getCell('F4').result).to.equal(0);
     });
 
     it('filters rows, freezes, hides grid lines and names a range', async () => {

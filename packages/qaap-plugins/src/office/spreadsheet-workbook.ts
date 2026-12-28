@@ -120,7 +120,9 @@ function recalculate(book: Workbook, written?: (cell: Cell) => boolean): void {
         }
         if (cell.type !== ValueType.Formula) {
             const raw = cell.value;
-            return raw instanceof Date ? raw.getTime() / 86400000 + 25569 : raw && typeof raw === 'object' ? cell.text : raw;
+            // An error typed or imported as a value spreads to the formulas that use it, as in Excel.
+            return raw instanceof Date ? raw.getTime() / 86400000 + 25569 : raw && typeof raw === 'object'
+                ? 'error' in raw ? new FormulaParser.FormulaError(String(raw.error)) : cell.text : raw;
         }
         if (cache.has(cell)) {
             return cache.get(cell);

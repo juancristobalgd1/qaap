@@ -247,8 +247,10 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
         void host.edit(edit).catch(() => undefined);
     };
     let statusTimer: ReturnType<typeof setTimeout> | undefined;
+    const problems = JSON.parse(labels.problems ?? '{}') as Record<string, string>;
     const report = (message: unknown): void => {
-        status.textContent = (message instanceof Error ? message.message : typeof message === 'string' ? message : '') || labels.saveFailed || '';
+        // Errors carry the English text the agent reads; people get its translation, or a general message for internal ones.
+        status.textContent = (message instanceof Error ? problems[message.message] : typeof message === 'string' ? message : '') || labels.saveFailed || '';
         clearTimeout(statusTimer);
         statusTimer = setTimeout(() => { status.textContent = editable ? '' : labels.viewOnly ?? ''; }, STATUS_MS);
     };

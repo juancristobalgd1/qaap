@@ -41,6 +41,15 @@ function numbers(args: readonly unknown[]): number[] {
     return values.filter((value): value is number => typeof value === 'number');
 }
 
+/** The numbers SUM adds: a range skips its texts, a value written in the call must be a number. Errors stop both. */
+function addends(args: readonly unknown[]): number[] {
+    return args.flatMap(arg => {
+        const { isRangeRef, isCellRef, isArray } = (arg ?? {}) as { isRangeRef?: boolean; isCellRef?: boolean; isArray?: boolean };
+        const value = scalar(arg);
+        return isRangeRef || isCellRef || isArray || value instanceof FormulaParser.FormulaError ? numbers([arg]) : [number(arg)];
+    });
+}
+
 /** A SUMIFS-style condition: `>10`, `<>x`, `a*`, or a plain value. */
 function condition(arg: unknown): (value: unknown) => boolean {
     const wanted = scalar(arg);
@@ -135,6 +144,9 @@ function rank(value: unknown, range: unknown, ascending?: unknown): number {
 export const SPREADSHEET_FUNCTIONS: Record<string, (...args: unknown[]) => unknown> = {
     MIN: (...args) => extreme(numbers(args), Math.min),
     MAX: (...args) => extreme(numbers(args), Math.max),
+    // The engine has these two, but it skips error cells where Excel stops at them.
+    SUM: (...args) => addends(args).reduce((sum, value) => sum + value, 0),
+    AVERAGE: (...args) => mean(addends(args)),
     COUNTA: (...args) => args.flatMap(flat).filter(value => value !== null && value !== undefined).length,
     COUNTBLANK: range => flat(range).filter(value => value === null || value === undefined || value === '').length,
     MEDIAN: (...args) => {

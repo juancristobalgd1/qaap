@@ -1155,7 +1155,7 @@ startOfficeViewer({
             },
             edit: async args => {
                 if (!editable) {
-                    throw new Error('This workbook is read-only. Files with drawings, charts or protection cannot be safely rewritten.');
+                    throw new Error('This workbook is read-only. Files with pivot tables, macros or external links cannot be safely rewritten.');
                 }
                 // A cell the person is typing in stays open: its text is written to its own cell and sheet when they finish.
                 if (!args.request || typeof args.request !== 'object') {
