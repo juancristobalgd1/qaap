@@ -345,6 +345,7 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
                 await refused(bridge.request('c1', { action: 'save-as', bytes, ...data }));
             }
             await refused(bridge.request('c1', { action: 'clipboard' }));
+            await refused(bridge.request('c1', { action: 'clipboard', copiedHere: true }));
             expect(calls).to.deep.equal([]);
             bridge.dispose();
         });

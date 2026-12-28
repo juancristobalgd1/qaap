@@ -745,19 +745,22 @@ startOfficeViewer({
         };
         const sameText = (a: string, b: string): boolean => a.replace(/\r\n?/g, '\n').replace(/\n+$/, '') === b.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
         /** Pastes the cells copied here when `text` is theirs (or unknown), and any other text as typed values. */
-        const pasteText = async (text: string | undefined): Promise<void> => {
-            const own = clipboard && (text === undefined || sameText(text, clipboard.text)) ? clipboard : undefined;
+        const pasteText = async (read: string | ((copiedHere: boolean) => Promise<string | undefined>)): Promise<void> => {
+            // The place and the copied cells are the ones of the moment: reading the clipboard can wait for the person's permission.
+            const [target, on, held] = [selected(), sheet.name, clipboard];
+            const text = typeof read === 'string' ? read : await read(!!held);
+            const own = held && (text === undefined || sameText(text, held.text)) ? held : undefined;
             const source = own ? { ...own, cut: own.cut && own === copied } : text ? readCells(text) : undefined;
             if (!source) {
                 throw new Error('There is nothing to paste.');
             }
-            const target = selected();
-            const area = pasteArea(target, source);
-            await enqueue({ op: 'paste', sheet: sheet.name, target, source });
-            if (source.cut) {
+            await enqueue({ op: 'paste', sheet: on, target, source });
+            if (source.cut && clipboard === held) {
                 clipboard = undefined;
             }
-            selectRange(area);
+            if (sheet.name === on) {
+                selectRange(pasteArea(target, source));
+            }
         };
         const onScrollEnd = (): void => {
             clearTimeout(scrollTimer);

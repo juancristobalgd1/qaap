@@ -122,8 +122,8 @@ export interface EditorHost {
     mark(references: readonly { readonly range: GridRange; readonly color: number }[]): void;
     /** Copies the selection, or marks it to be moved when it is pasted. */
     copy(cut?: boolean): void;
-    /** Pastes a text at the selection; without one, the cells copied in this viewer. */
-    paste(text?: string): Promise<void>;
+    /** Pastes a text at the selection, or what a slower reading gives; when it gives nothing, the cells copied in this viewer. */
+    paste(text: string | ((copiedHere: boolean) => Promise<string | undefined>)): Promise<void>;
     /** Whether the workbook has no project file yet. */
     draft(): boolean;
     /** Saves the workbook to a new project file, where it keeps saving. */
@@ -417,9 +417,9 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
                     save.click();
                 }
             };
+            // The name without its extension, ready to be typed over. Set as it gets the focus, so nothing typed is lost.
+            name.addEventListener('focus', () => name.setSelectionRange(0, name.value.replace(/\.xlsx$/i, '').length), { once: true });
             panel.append(title, name, hint, problem, save);
-            // The name without its extension, ready to be typed over.
-            requestAnimationFrame(() => name.setSelectionRange(0, name.value.replace(/\.xlsx$/i, '').length));
         });
     };
     const saveButton = officeButton(text.save, saveAs);
@@ -1391,7 +1391,7 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
 
         /** The menu cannot read the clipboard from this frame, so the host reads it; without permission, the cells copied here are pasted. */
         const pasteHere = (): void => {
-            void workbookRequest('clipboard').catch(() => undefined).then(value => host.paste(typeof value === 'string' && value ? value : undefined))
+            void host.paste(copiedHere => workbookRequest('clipboard', { copiedHere }).then(value => typeof value === 'string' && value ? value : undefined, () => undefined))
                 .catch(error => { if (!(error instanceof Error) || error.message === 'There is nothing to paste.') { report(text.pasteHint); } });
         };
         formula.onfocus = () => begin(formula, formulaBox);

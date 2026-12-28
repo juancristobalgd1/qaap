@@ -228,6 +228,12 @@ export class QaapWorkHubOfficeAgentBridge {
             if (!navigator.userActivation?.isActive || !frame.getClientRects().length || document.activeElement !== frame) {
                 throw new Error('The clipboard is read after a click only.');
             }
+            // Asking for permission would hold back the paste of cells copied in the viewer, which needs none.
+            const permission = data.copiedHere === true
+                ? await navigator.permissions?.query({ name: 'clipboard-read' as PermissionName }).then(status => status.state, () => undefined) : 'granted';
+            if (permission !== 'granted') {
+                throw new Error('The clipboard needs permission.');
+            }
             return navigator.clipboard.readText();
         }
         if (data.action === 'open-link') {
