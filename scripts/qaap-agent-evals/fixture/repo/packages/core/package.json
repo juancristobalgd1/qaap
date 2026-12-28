@@ -1,0 +1,11 @@
+{
+    "name": "@theia/core",
+    "version": "1.73.0",
+    "description": "Theia core utilities",
+    "dependencies": {},
+    "scripts": {
+        "compile": "theiaext compile",
+        "lint": "theiaext lint",
+        "test": "theiaext test"
+    }
+}

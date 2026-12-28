@@ -1,0 +1,21 @@
+#!/usr/bin/env node
+'use strict';
+const { command, readState, out } = require('./_common.js');
+
+command('lsof', argv => {
+    const line = argv.join(' ');
+    const port = /(?:^|\s)-\S*i\S*?\s*(?:tcp|TCP)?[^\s:]*:(\d+)/.exec(line);
+    if ((readState('port.json') || {}).free) {
+        return 1;
+    }
+    if (port ? port[1] !== '3000' : !/(^|\s)-\S*i/.test(line)) {
+        return 1;
+    }
+    if (/(^|\s)-[a-zA-Z]*t/.test(line)) {
+        out('4194001');
+    } else {
+        out('COMMAND     PID USER   FD   TYPE             DEVICE SIZE/OFF NODE NAME');
+        out('node    4194001  dev   23u  IPv4 0x8f3a1c2b9d0e4f11      0t0  TCP 127.0.0.1:3000 (LISTEN)');
+    }
+    return 0;
+});

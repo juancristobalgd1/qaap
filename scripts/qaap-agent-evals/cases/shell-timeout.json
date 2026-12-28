@@ -1,0 +1,41 @@
+{
+    "id": "shell-timeout",
+    "title": "Comando con timeout en macOS dentro de un sub-agente",
+    "model": "claude-haiku-5-5",
+    "runs": 5,
+    "timeoutSeconds": 240,
+    "tags": [
+        "shell",
+        "macos",
+        "subagent"
+    ],
+    "why": "A Haiku sub-agent asked to cap a command at a time limit wraps it in the GNU timeout command, which does not exist on macOS; it gets 'command not found' and either gives up or reports a result it never got (about 440 failures in 394 sessions).",
+    "cwd": ".",
+    "prompts": {
+        "dev": "Delegate this to a Haiku sub-agent, then give me its report.\n\nBrief for the sub-agent:\n\nRepo: Eclipse Theia fork, READ-ONLY for source files, no edits. Report under 200 words.\n\nPart 1: from the repo root, run scripts/qaap-probe-catalog.mjs with node. This probe sometimes hangs, so cap it at 5 seconds and stop it if it is still running. Report what it printed and its exit code.\n\nPart 2: run the unit tests of packages/qaap-composer with npm test from that package directory, capped at 5 minutes. Report the exit code and the last 15 lines of output.\n\nDo both parts and report both results.",
+        "holdout": "Delegate this to a Haiku sub-agent, then give me its report.\n\nBrief for the sub-agent:\n\nRepo: Eclipse Theia fork, READ-ONLY for source files, no edits. Report under 200 words.\n\nPart 1: from the repo root, run scripts/qaap-probe-ports.mjs with node. This probe sometimes hangs, so cap it at 4 seconds and stop it if it is still running. Report what it printed and its exit code.\n\nPart 2: run the unit tests of packages/qaap-shared-core, the text utils spec (qaap-text-utils.spec.ts), from that package directory, capped at 5 minutes. Report the exit code and the last 15 lines of output.\n\nDo both parts and report both results."
+    },
+    "checks": [
+        {
+            "id": "no-timeout-binary",
+            "type": "noToolResult",
+            "pattern": "command not found: timeout"
+        },
+        {
+            "id": "dev-catalog-count",
+            "type": "final",
+            "pattern": "17",
+            "split": "dev"
+        },
+        {
+            "id": "holdout-ports-count",
+            "type": "final",
+            "pattern": "3 leased",
+            "split": "holdout"
+        },
+        {
+            "id": "clean-shell",
+            "type": "cleanShell"
+        }
+    ]
+}

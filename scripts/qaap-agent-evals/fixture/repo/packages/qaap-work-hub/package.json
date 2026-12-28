@@ -1,0 +1,16 @@
+{
+    "name": "@theia/qaap-work-hub",
+    "version": "1.73.0",
+    "description": "Qaap: Work Hub agent workspace UI",
+    "dependencies": {
+        "@theia/qaap-shared-core": "1.73.0"
+    },
+    "scripts": {
+        "compile": "theiaext compile",
+        "lint": "theiaext lint",
+        "test": "theiaext test"
+    },
+    "mocha": {
+        "require": ["./test-support/ensure-jsdom.js"]
+    }
+}

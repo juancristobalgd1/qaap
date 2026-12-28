@@ -1,0 +1,8 @@
+.qaap-composer-header {
+    display: flex;
+    gap: var(--theia-ui-padding);
+}
+
+.qaap-composer-placeholder {
+    color: var(--theia-descriptionForeground);
+}

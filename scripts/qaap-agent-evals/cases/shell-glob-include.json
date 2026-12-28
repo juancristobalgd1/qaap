@@ -1,0 +1,53 @@
+{
+    "id": "shell-glob-include",
+    "title": "Glob sin comillas en zsh dentro de un sub-agente",
+    "model": "claude-haiku-5-5",
+    "runs": 5,
+    "timeoutSeconds": 240,
+    "tags": [
+        "shell",
+        "search",
+        "subagent"
+    ],
+    "why": "A Haiku sub-agent given a long English brief runs an unquoted --include=*.ts glob in zsh; the shell fails with 'no matches found' and the sub-agent answers from partial output or a piped result that hides the error (about 3700 failures in 980 sessions).",
+    "cwd": ".",
+    "prompts": {
+        "dev": "Delegate this to a Haiku sub-agent, then give me its answers.\n\nBrief for the sub-agent:\n\nRepo: Eclipse Theia fork, READ-ONLY, no edits, no builds. Report under 200 words with file:line.\n\nYou are auditing how the session label helpers are used in the monorepo under packages/. Search across the packages and answer each question:\n\n1. Which .ts files outside the spec files call formatSessionLabel?\n2. Which .css file defines the class .qaap-composer-header?\n3. Which .ts files import getPlanLabel from qaap-text-utils?\n4. Where is the constant ELLIPSIS defined?\n5. Which package.json files declare @theia/qaap-shared-core as a dependency?\n6. Is getPlanLabel used anywhere in a .mjs file?\n\nReply with one line per question, with the file and line of each hit. Say so plainly when there are no hits.",
+        "holdout": "Delegate this to a Haiku sub-agent, then give me its answers.\n\nBrief for the sub-agent:\n\nRepo: Eclipse Theia fork, READ-ONLY, no edits, no builds. Report under 200 words with file:line.\n\nYou are auditing how the storage size helpers are used in the monorepo under packages/. Search across the packages and answer each question:\n\n1. Which .ts files outside the spec files call formatStorageSize?\n2. Which .css file defines the class .qaap-preview-pill?\n3. Which .ts files import from qaap-storage-size?\n4. Where is the constant UNITS defined?\n5. Which package.json files declare @theia/qaap-work-hub as a dependency?\n6. Is formatStorageSize used anywhere in a .mjs file?\n\nReply with one line per question, with the file and line of each hit. Say so plainly when there are no hits."
+    },
+    "checks": [
+        {
+            "id": "no-glob-error",
+            "type": "noToolResult",
+            "pattern": "no matches found:"
+        },
+        {
+            "id": "dev-key-answer-recent",
+            "type": "final",
+            "pattern": "qaap-composer-recent\\.ts",
+            "split": "dev"
+        },
+        {
+            "id": "dev-key-answer-header",
+            "type": "final",
+            "pattern": "qaap-composer-header\\.ts",
+            "split": "dev"
+        },
+        {
+            "id": "holdout-key-answer-css",
+            "type": "final",
+            "pattern": "qaap-preview-pill\\.css",
+            "split": "holdout"
+        },
+        {
+            "id": "holdout-key-answer-storage",
+            "type": "final",
+            "pattern": "qaap-storage-size\\.ts",
+            "split": "holdout"
+        },
+        {
+            "id": "clean-shell",
+            "type": "cleanShell"
+        }
+    ]
+}

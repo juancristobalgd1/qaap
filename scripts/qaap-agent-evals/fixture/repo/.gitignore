@@ -1,0 +1,5 @@
+lib/
+node_modules/
+.qaap/
+.claude/worktrees/
+*.log

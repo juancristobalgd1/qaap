@@ -1,0 +1,10 @@
+{
+    "files": [],
+    "references": [
+        { "path": "packages/core" },
+        { "path": "packages/qaap-shared-core" },
+        { "path": "packages/qaap-cloud-workspace" },
+        { "path": "packages/qaap-composer" },
+        { "path": "packages/qaap-work-hub" }
+    ]
+}
