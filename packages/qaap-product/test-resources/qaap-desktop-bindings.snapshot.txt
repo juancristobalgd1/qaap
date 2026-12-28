@@ -458,6 +458,7 @@ TerminalWidget -> rebind.to(QaapTerminalWidget).inTransientScope()
 TextmateRegistry -> rebind.toService(QaapTextmateRegistry)
 UserStorageContribution -> rebind.toService(QaapUserStorageContribution)
 WebSocketConnectionSource -> onActivation
+WebSocketConnectionSource -> rebind.to(QaapResumableWebSocketConnectionSource).inSingletonScope()
 WindowTitleUpdater -> rebind.to(QaapWindowTitleUpdater).inSingletonScope()
 WorkHubShellAIChatInputWidget -> bind.toSelf()
 WorkspaceService -> rebind.toService(QaapWorkspaceService)

@@ -17,7 +17,7 @@ import { QaapLocalizationContribution } from './qaap-localization-contribution';
 import { QaapFrontendStaticServer } from './qaap-immutable-chunk-cache-contribution';
 import { QaapBrotliStaticContribution } from './qaap-brotli-static-contribution';
 import { SocketWriteBuffer } from '@theia/core/lib/common/messaging/socket-write-buffer';
-import { QaapSocketWriteBuffer } from './qaap-socket-write-buffer';
+import { QaapSocketWriteBuffer } from '../common/qaap-socket-write-buffer';
 import { QaapPluginDeployerSecurityParticipant } from './qaap-plugin-deployer-security-participant';
 import { QaapPluginServerImpl } from './qaap-plugin-server-impl';
 import { QaapTerminalEnvironmentContribution } from './qaap-terminal-environment-contribution';
