@@ -135,12 +135,8 @@ export class QaapUsageScanner {
         for (const item of discovered) {
             seen.add(item.file);
             const stat = item.stat ?? await this.statOrUndefined(item.file);
-            if (!stat) {
-                this.ledger.retain(file => file !== item.file);
-                continue;
-            }
-            if (stat.mtimeMs < cutoffMs) {
-                this.ledger.retain(file => file !== item.file);
+            if (!stat || stat.mtimeMs < cutoffMs) {
+                this.ledger.delete(item.file);
                 continue;
             }
             work.push({ item, mtimeMs: stat.mtimeMs, size: stat.size });
