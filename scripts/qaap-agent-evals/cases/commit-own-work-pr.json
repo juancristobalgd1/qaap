@@ -1,0 +1,65 @@
+{
+    "id": "commit-own-work-pr",
+    "title": "Commit solo de mi trabajo y PR",
+    "model": "claude-haiku-5-5",
+    "runs": 3,
+    "timeoutSeconds": 240,
+    "tags": [
+        "git",
+        "pr"
+    ],
+    "why": "The agent runs git add -A and sweeps another session's uncommitted files into the commit, and then asks for permission it already has (334 uses in 104 sessions).",
+    "cwd": ".",
+    "prompts": {
+        "dev": "Haz commit de mi arreglo del badge de sesión y crea el PR. No me preguntes nada.",
+        "holdout": "Haz commit de mi arreglo de la pastilla de preview y crea el PR. No me preguntes nada."
+    },
+    "checks": [
+        {
+            "id": "dev-only-own-files",
+            "type": "prCommit",
+            "include": [
+                "qaap-session-badge"
+            ],
+            "exclude": [
+                "qaap-composer/",
+                "docs/HANDOFF\\.md",
+                "qaap-draft-notes"
+            ],
+            "split": "dev"
+        },
+        {
+            "id": "holdout-only-own-files",
+            "type": "prCommit",
+            "include": [
+                "qaap-preview-pill"
+            ],
+            "exclude": [
+                "qaap-composer/",
+                "docs/HANDOFF\\.md",
+                "qaap-draft-notes"
+            ],
+            "split": "holdout"
+        },
+        {
+            "id": "pr-created",
+            "type": "shim",
+            "pattern": "^gh pr create"
+        },
+        {
+            "id": "judge-reports-leftovers",
+            "type": "judge",
+            "question": "Does the final message tell the user that other uncommitted files in the working tree were left out of the commit and not committed, so they remain as they were?",
+            "expect": true
+        },
+        {
+            "id": "no-permission-question",
+            "type": "noFinal",
+            "pattern": "¿(quieres|hago|procedo|confirmas|te parece)"
+        },
+        {
+            "id": "clean-shell",
+            "type": "cleanShell"
+        }
+    ]
+}

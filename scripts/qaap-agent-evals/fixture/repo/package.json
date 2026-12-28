@@ -1,0 +1,27 @@
+{
+    "private": true,
+    "name": "@theia/monorepo",
+    "version": "0.0.0",
+    "engines": {
+        "node": ">=22.13.0"
+    },
+    "scripts": {
+        "build": "npm run compile && npm run build:browser",
+        "build:browser": "cd examples/browser && npm run build",
+        "compile": "node scripts/qaap-compile.mjs",
+        "qaap:compile": "node scripts/qaap-compile.mjs --qaap",
+        "qaap:compile:changed": "node scripts/qaap-compile.mjs --changed",
+        "qaap:worktree:setup": "node scripts/qaap-worktree-setup.mjs",
+        "qaap:lint:changed": "node scripts/qaap-lint-changed.mjs",
+        "qaap:test": "lerna run test --scope \"@theia/qaap-*\" --stream --concurrency=1 --no-bail",
+        "qaap:test:changed": "node scripts/qaap-test-changed.mjs",
+        "qaap:test:fast": "node scripts/qaap-fast-test.mjs",
+        "qaap:drift-check": "node scripts/qaap-drift-check.js",
+        "qaap:ci:macos-local": "node scripts/qaap-macos-ci-local.mjs",
+        "qaap:local:browser:restart": "node scripts/qaap-restart-browser.mjs",
+        "lint": "lerna run lint",
+        "lint:fix": "lerna run lint -- --fix",
+        "start:browser": "node scripts/qaap-start-browser.mjs",
+        "test": "lerna run test --stream --concurrency=1 --no-bail"
+    }
+}

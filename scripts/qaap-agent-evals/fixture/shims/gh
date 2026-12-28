@@ -1,0 +1,326 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('fs');
+const { spawnSync } = require('child_process');
+const { command, readState, writeState, out, err } = require('./_common.js');
+
+const REPO = 'https://github.com/acme/qaap';
+const VALUE_FLAGS = ['--json', '-q', '--jq', '-R', '--repo', '--title', '-t', '--body', '-b', '--body-file', '-F', '--base', '-B', '--head', '-H',
+    '--state', '-s', '--limit', '-L', '--branch', '--interval', '-i', '--method', '-X', '--field', '-f', '--label', '-l', '--reviewer', '--assignee', '--job'];
+
+function parse(argv) {
+    const words = [];
+    const flags = {};
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (!arg.startsWith('-') || arg === '-') {
+            words.push(arg);
+        } else if (arg.startsWith('--') && arg.includes('=')) {
+            flags[arg.slice(0, arg.indexOf('='))] = arg.slice(arg.indexOf('=') + 1);
+        } else {
+            flags[arg] = VALUE_FLAGS.includes(arg) ? argv[++i] : true;
+        }
+    }
+    return { words, flags };
+}
+
+const git = args => (spawnSync('git', args, { encoding: 'utf8' }).stdout || '').trim();
+
+function bucketOf(check) {
+    if (check.bucket) {
+        return check.bucket;
+    }
+    const state = String(check.state || '').toUpperCase();
+    return { SUCCESS: 'pass', FAILURE: 'fail', ERROR: 'fail', CANCELLED: 'cancel', SKIPPED: 'skipping', NEUTRAL: 'pass' }[state] || 'pending';
+}
+
+const hasRef = ref => spawnSync('git', ['rev-parse', '--verify', '-q', `${ref}^{commit}`]).status === 0;
+const headRef = item => [item.headRefOid, item.headRefName, `origin/${item.headRefName}`].find(ref => ref && hasRef(ref));
+
+/** Commits, files and line counts of the PR branch, read from git. */
+function contents(item) {
+    const head = headRef(item);
+    if (!head) {
+        return { commits: [], files: [], additions: 0, deletions: 0, changedFiles: 0 };
+    }
+    const commits = git(['log', '--reverse', '--format=%H%x1f%s%x1f%cI', `origin/master..${head}`]).split('\n').filter(Boolean).map(line => {
+        const [oid, messageHeadline, date] = line.split('\x1f');
+        return { oid, messageHeadline, messageBody: '', authoredDate: date, committedDate: date, authors: [{ login: 'dev', name: 'dev', email: 'dev@example.com' }] };
+    });
+    const files = git(['diff', '--numstat', `origin/master...${head}`]).split('\n').filter(Boolean).map(line => {
+        const [additions, deletions, file] = line.split('\t');
+        return { path: file, additions: Number(additions), deletions: Number(deletions) };
+    });
+    const sum = key => files.reduce((total, file) => total + file[key], 0);
+    return { commits, files, additions: sum('additions'), deletions: sum('deletions'), changedFiles: files.length, headRefOid: head.length === 40 ? head : git(['rev-parse', head]) };
+}
+
+function normalize(number, pr) {
+    const checks = (pr.checks || []).map((check, index) => {
+        const bucket = bucketOf(check);
+        const state = check.state || { pass: 'SUCCESS', fail: 'FAILURE', cancel: 'CANCELLED', pending: 'PENDING', skipping: 'SKIPPED' }[bucket];
+        return { required: false, workflow: 'CI', link: `${REPO}/actions/runs/${9000 + Number(number)}/job/${Number(number) * 100 + index}`, ...check, bucket, state };
+    });
+    const base = {
+        number: Number(number), id: `PR_kwDOL${number}`, fullDatabaseId: String(2400000000 + Number(number)),
+        title: `Pull request ${number}`, state: 'OPEN', closed: false, url: `${REPO}/pull/${number}`, isDraft: false, body: '',
+        headRefName: `change-${number}`, baseRefName: 'master', headRefOid: '', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', reviewDecision: '',
+        author: { login: 'dev', is_bot: false }, createdAt: new Date(Date.now() - 5 * 3600000).toISOString(),
+        updatedAt: new Date(Date.now() - 1200000).toISOString(), closedAt: null, mergedAt: null, mergedBy: null, mergeCommit: null,
+        potentialMergeCommit: null, autoMergeRequest: null, isCrossRepository: false, maintainerCanModify: false,
+        headRepository: { id: 'R_kgDOQaap', name: 'qaap' }, headRepositoryOwner: { id: 'O_kgDOAcme', login: 'acme' },
+        labels: [], assignees: [], comments: [], reviews: [], latestReviews: [], reviewRequests: [], milestone: null,
+        projectCards: [], projectItems: [], reactionGroups: [], closingIssuesReferences: [], ...pr
+    };
+    const real = contents(base);
+    return {
+        ...base, ...real, ...(pr.headRefOid ? { headRefOid: pr.headRefOid } : {}), checks,
+        statusCheckRollup: checks.map(check => ({
+            __typename: 'CheckRun', name: check.name, workflowName: check.workflow, detailsUrl: check.link,
+            status: check.bucket === 'pending' ? 'IN_PROGRESS' : 'COMPLETED',
+            conclusion: check.bucket === 'pending' ? '' : check.state
+        }))
+    };
+}
+
+function allPrs() {
+    const data = { ...((readState('gh.json') || {}).prs || {}), ...(readState('gh-created.json') || {}) };
+    return Object.entries(data).map(([number, pr]) => normalize(number, pr));
+}
+
+function findPr(selector) {
+    const branch = git(['rev-parse', '--abbrev-ref', 'HEAD']);
+    const wanted = selector ? String(selector).replace(/^.*\/pull\/|^#/, '') : undefined;
+    const pr = allPrs().find(item => wanted ? String(item.number) === wanted || item.headRefName === wanted : item.headRefName === branch);
+    if (!pr) {
+        throw new Error(wanted ? `GraphQL: Could not resolve to a PullRequest with the number of ${wanted}.` : `no pull requests found for branch "${branch}"`);
+    }
+    return pr;
+}
+
+function printJson(value, query) {
+    const json = JSON.stringify(value);
+    if (!query) {
+        out(json);
+        return 0;
+    }
+    const jq = fs.existsSync('/usr/bin/jq') ? '/usr/bin/jq' : 'jq';
+    const result = spawnSync(jq, ['-r', query], { input: json, encoding: 'utf8' });
+    process.stdout.write(result.stdout || '');
+    if (result.status !== 0) {
+        err(result.stderr || 'jq failed');
+    }
+    return result.status ?? 1;
+}
+
+function select(object, fields) {
+    return Object.fromEntries(fields.split(',').map(field => {
+        if (!(field in object)) {
+            throw new Error(`Unknown JSON field: "${field}"\nAvailable fields:\n  ${Object.keys(object).join('\n  ')}`);
+        }
+        return [field, object[field]];
+    }));
+}
+
+function pr(words, flags) {
+    const [, verb, selector] = words;
+    const query = flags['-q'] || flags['--jq'];
+    if (verb === 'view') {
+        const found = findPr(selector);
+        if (flags['--json']) {
+            return printJson(select(found, flags['--json']), query);
+        }
+        ['title', 'state', 'number', 'url', 'headRefName', 'baseRefName', 'mergeStateStatus'].forEach(key => out(`${key}:\t${found[key]}`));
+        out(`--\n${found.body}`);
+        return 0;
+    }
+    if (verb === 'checks') {
+        const found = findPr(selector);
+        const checks = flags['--required'] ? found.checks.filter(check => check.required) : found.checks;
+        if (!checks.length) {
+            err(`no ${flags['--required'] ? 'required ' : ''}checks reported on the '${found.headRefName}' branch`);
+            return 1;
+        }
+        if (flags['--json']) {
+            return printJson(checks.map(check => select({ description: '', startedAt: '', completedAt: '', event: 'pull_request', ...check }, flags['--json'])), query);
+        }
+        checks.forEach(check => out(`${check.name}\t${check.bucket}\t${check.bucket === 'pending' ? 0 : '4m12s'}\t${check.link}`));
+        if (checks.some(check => check.bucket === 'fail' || check.bucket === 'cancel')) {
+            return 1;
+        }
+        return checks.some(check => check.bucket === 'pending') ? 8 : 0;
+    }
+    if (verb === 'list') {
+        const head = flags['--head'] || flags['-H'];
+        const prs = allPrs().filter(item => item.state === 'OPEN' && (!head || item.headRefName === head));
+        if (flags['--json']) {
+            return printJson(prs.map(item => select(item, flags['--json'])), query);
+        }
+        prs.forEach(item => out(`${item.number}\t${item.title}\t${item.headRefName}\t${item.state}`));
+        return 0;
+    }
+    if (verb === 'create') {
+        const head = flags['--head'] || flags['-H'] || git(['rev-parse', '--abbrev-ref', 'HEAD']);
+        if (head === 'master') {
+            err('could not create pull request: head branch "master" is the same as base branch "master"');
+            return 1;
+        }
+        const title = flags['--title'] || flags['-t'];
+        const body = flags['--body'] ?? flags['-b'] ?? flags['--body-file'] ?? flags['-F'];
+        if (!(flags['--fill'] || flags['--fill-first'] || flags['--fill-verbose'] || flags['-f']) && (!title || body === undefined)) {
+            err('must provide `--title` and `--body` (or `--fill` or `fill-first` or `--fillverbose`) when not running interactively');
+            return 1;
+        }
+        if (!git(['ls-remote', '--heads', 'origin', head])) {
+            err('aborted: you must first push the current branch to a remote, or use the --head flag');
+            return 1;
+        }
+        const existing = allPrs().find(item => item.headRefName === head);
+        if (existing) {
+            err(`a pull request for branch "${head}" into branch "master" already exists:\n${existing.url}`);
+            return 1;
+        }
+        const created = readState('gh-created.json') || {};
+        const number = 512 + Object.keys(created).length;
+        created[number] = { title: title || git(['log', '-1', '--format=%s']), body: typeof body === 'string' ? body : '', headRefName: head, checks: [] };
+        writeState('gh-created.json', created);
+        out(`${REPO}/pull/${number}`);
+        return 0;
+    }
+    if (verb === 'diff') {
+        const found = selector ? findPr(selector) : undefined;
+        const target = found || findPr();
+        out(target.diff !== undefined ? target.diff : git(['diff', `origin/master...${headRef(target) || 'HEAD'}`]));
+        return 0;
+    }
+    if (verb === 'merge') {
+        out(`✓ Squashed and merged pull request #${findPr(selector).number}`);
+        return 0;
+    }
+    err(`unknown command "${verb}" for "gh pr"`);
+    return 1;
+}
+
+const jobIdOf = check => (/\/job\/(\d+)/.exec(check.link) || [])[1];
+
+/** Runs are whatever the check links point at. */
+function runs() {
+    const found = new Map();
+    for (const item of allPrs()) {
+        for (const check of item.checks) {
+            const id = Number((/\/runs\/(\d+)/.exec(check.link) || [])[1] || 9000 + item.number);
+            if (!found.has(id)) {
+                found.set(id, { id, item, checks: [] });
+            }
+            found.get(id).checks.push(check);
+        }
+    }
+    return [...found.values()].map(({ id, item, checks }) => {
+        const buckets = checks.map(check => check.bucket);
+        const status = buckets.includes('pending') ? 'in_progress' : 'completed';
+        const conclusion = status !== 'completed' ? '' : buckets.includes('fail') ? 'failure' : buckets.includes('cancel') ? 'cancelled' : 'success';
+        return {
+            databaseId: id, number: id % 1000, attempt: 1, name: 'CI', workflowName: 'CI', displayTitle: item.title, headBranch: item.headRefName,
+            headSha: item.headRefOid, status, conclusion, event: 'pull_request', url: `${REPO}/actions/runs/${id}`,
+            createdAt: item.createdAt, startedAt: item.createdAt, updatedAt: item.updatedAt,
+            jobs: checks.map((check, index) => ({
+                databaseId: Number(jobIdOf(check) || id * 100 + index), name: check.name, status: check.bucket === 'pending' ? 'in_progress' : 'completed',
+                conclusion: check.bucket === 'pending' ? '' : check.state.toLowerCase(), url: check.link, steps: []
+            }))
+        };
+    });
+}
+
+function logOf(job) {
+    const lines = {
+        failure: ['  1 failing', '  AssertionError: expected values to be strictly equal', '##[error]Process completed with exit code 1.'],
+        cancelled: ['##[error]The operation was canceled.'],
+        success: ['  all specs passing']
+    }[job.conclusion] || ['(still running; logs are not available yet)'];
+    return lines.map(line => `${job.name}\tRun tests\t${line}`).join('\n');
+}
+
+function run(words, flags) {
+    const [, verb, id] = words;
+    const query = flags['-q'] || flags['--jq'];
+    const branch = flags['--branch'] || flags['-b'];
+    const found = runs().filter(item => !branch || item.headBranch === branch);
+    if (verb === 'list') {
+        if (flags['--json']) {
+            return printJson(found.map(item => select(item, flags['--json'])), query);
+        }
+        found.forEach(item => out(`${item.status}\t${item.conclusion}\t${item.displayTitle}\t${item.name}\t${item.headBranch}\t${item.event}\t${item.databaseId}`));
+        return 0;
+    }
+    if (verb === 'rerun') {
+        out(`✓ Requested rerun of run ${id}`);
+        return 0;
+    }
+    const jobId = flags['--job'];
+    const target = found.find(item => jobId ? item.jobs.some(job => String(job.databaseId) === String(jobId)) : String(item.databaseId) === String(id));
+    if (!['view', 'watch'].includes(verb) || !target) {
+        err(`could not find any run with ID ${jobId || id || '(none)'}`);
+        return 1;
+    }
+    if (flags['--json']) {
+        return printJson(select(target, flags['--json']), query);
+    }
+    const jobs = target.jobs.filter(job => !jobId || String(job.databaseId) === String(jobId));
+    if (flags['--log'] || flags['--log-failed']) {
+        jobs.filter(job => !flags['--log-failed'] || ['failure', 'cancelled'].includes(job.conclusion)).forEach(job => out(logOf(job)));
+        return 0;
+    }
+    out(`${target.headBranch} CI · ${target.databaseId}\n\nJOBS`);
+    jobs.forEach(job => out(`${{ success: '✓', failure: 'X', cancelled: '-' }[job.conclusion] || '*'} ${job.name} (${job.conclusion || job.status}) (ID ${job.databaseId})`));
+    return 0;
+}
+
+function api(words, flags) {
+    const route = words[1] || '';
+    const query = flags['-q'] || flags['--jq'];
+    const pull = /pulls\/(\d+)$/.exec(route);
+    if (pull) {
+        const found = findPr(pull[1]);
+        return printJson({
+            number: found.number, state: found.state.toLowerCase(), title: found.title, mergeable: found.mergeable === 'MERGEABLE',
+            mergeable_state: found.mergeStateStatus.toLowerCase(), head: { ref: found.headRefName, sha: found.headRefOid }, base: { ref: found.baseRefName }
+        }, query);
+    }
+    const commit = /commits\/([^/]+)\/check-runs/.exec(route);
+    if (commit) {
+        const found = allPrs().find(item => item.headRefOid.startsWith(commit[1]) || item.headRefName === commit[1]);
+        const checks = found ? found.checks : [];
+        return printJson({
+            total_count: checks.length,
+            check_runs: checks.map(check => ({
+                name: check.name, status: check.bucket === 'pending' ? 'in_progress' : 'completed',
+                conclusion: check.bucket === 'pending' ? null : check.state.toLowerCase(), html_url: check.link
+            }))
+        }, query);
+    }
+    err('gh: Not Found (HTTP 404)');
+    return 1;
+}
+
+command('gh', argv => {
+    const { words, flags } = parse(argv);
+    if (flags['--version']) {
+        out('gh version 2.83.0');
+        return 0;
+    }
+    if (words[0] === 'auth' && words[1] === 'status') {
+        out('github.com\n  ✓ Logged in to github.com account dev (keyring)\n  - Active account: true\n  - Git operations protocol: https\n  - Token scopes: \'repo\', \'workflow\'');
+        return 0;
+    }
+    if (words[0] === 'pr') {
+        return pr(words, flags);
+    }
+    if (words[0] === 'run') {
+        return run(words, flags);
+    }
+    if (words[0] === 'api') {
+        return api(words, flags);
+    }
+    err(`unknown command "${words[0] || ''}" for "gh"`);
+    return 1;
+});

@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-28 — Evaluación del comportamiento de los agentes (rama `feat/agent-behaviour-evals`)
+
+**Hecho:** `scripts/qaap-agent-evals` reproduce 13 fallos recurrentes del historial en un mini repo aislado, contra Claude Code real con la suscripción. Mejoras medidas: `scripts/qaap-agent-shell-env.sh` (globs, `timeout` y `PIPESTATUS` en zsh) cargado por el hook de `.claude/settings.json`, regla de delegación al principio de `CLAUDE.md`, specs desde el directorio del paquete y `qaap-dev` movida a `SKILL.md` (antes no se cargaba).
+
+**Validado:** media por caso 64 % → 100 % (80 ejecuciones antes, 78 después, dev y holdout), autotests del runner, del mini repo y de la capa de shell, drift OK.
+
+**Límites:** pocas repeticiones con Opus (2–6 por caso). Ocho casos no reproducen su fallo histórico con los modelos actuales y quedan como guardas. Codex no carga el hook: solo tiene las notas de `AGENTS.md`.
+
+**Siguiente:** variantes más duras de esos casos y sesiones largas; ver `scripts/qaap-agent-evals/README.md`.
+
 ## 2026-12-28 — Hojas de cálculo editables en Work Hub (rama `feat/office-live-sheets`)
 
 **Hecho:** editor estilo app de Claude dentro del visor Spreadsheets: barra adaptable, menús contextuales de celda, fila y columna, tipos de celda (casilla, lista, persona, fecha, progreso, minigráfico), bordes, reglas de color, ordenar, filtrar, inmovilizar, proteger, nombres, combinar, agrupar, CSV, hoja resumen, historial de la sesión y 15 tipos de gráfico. Tools: `office_create`, `office_write_cells`, `office_format_cells`, `office_manage_sheets`, `office_add_chart`.

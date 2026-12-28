@@ -37,6 +37,7 @@ dev-packages/electron/compile_commands.json
 /scripts/native-dependencies-*
 allure-results
 .claude/*
+!.claude/settings.json
 !.claude/skills/
 !.claude/skills/**
 !.claude/agents/

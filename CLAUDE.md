@@ -16,8 +16,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Wait for a background command, server or process | `node scripts/qaap-wait.mjs --file <log> --match <regex> --fail <regex>` (or `--url`, `--exit <pid>`), never a fixed `sleep` |
 | Run only the specs an edit affects, no compile (edit loop, not the gate) | `npm run qaap:test:fast [-- <file.ts>] [--grep x]` |
 | Compile one package | `npx lerna run compile --scope @theia/package-name` |
-| Run a single compiled test file | `npx mocha ./packages/core/lib/browser/some-file.spec.js` |
+| Run one spec (compile its package first) | `(cd packages/<name> && npx mocha ./lib/browser/some-file.spec.js)`, never from the root: only the package directory loads its `package.json#mocha` (JSDOM, isolation), so from the root UI specs fail with a false `document is not defined` |
 | Check upstream drift | `node scripts/qaap-drift-check.js` |
+
+**Who does the work (standing order from the owner, applies from the first step of every task):** if you are the main thread on Opus or Fable, you plan, write the brief, review the diff and decide. You do not change files (`Edit`, `Write`, `sed -i`, scripts that rewrite files), compile, or run suites yourself, even when the change is small or a one-liner would do it. Before the first change call `Agent` with `subagent_type: "fast-worker"`, `model: "haiku"` and a complete brief (files, exact change, checks to run, what to report); then read the diff and, if needed, repeat one final check. Sub-agents and Haiku/Sonnet sessions do the work themselves. Details in "Selección de modelos y orquestación".
 
 **Verify sequence after any code change:**
 1. `npm run compile` — TypeScript errors
@@ -60,8 +62,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - `npx lerna run test --scope @theia/package-name` - Test specific package
 - `npx lerna run watch --scope @theia/package-name --include-filtered-dependencies --parallel` - Watch package with dependencies
 
-**Running a single test file (after compile):**
-- `npx mocha ./packages/core/lib/browser/some-file.spec.js`
+**Running a single test file (after compile):** from the package directory, `(cd packages/<name> && npx mocha ./lib/browser/some-file.spec.js)`.
 
 **Test infrastructure:** Tests use Mocha + NYC (Istanbul) for coverage. Config at `configs/mocharc.yml` and `configs/nyc.json`. Each package's `npm test` runs via the `theiaext test` wrapper defined in `dev-packages/private-ext-scripts`, which executes `nyc mocha --config ../../configs/mocharc.yml "./lib/**/*.*spec.js"`.
 

@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+'use strict';
+require('./_common.js').command('pkill', () => 0);

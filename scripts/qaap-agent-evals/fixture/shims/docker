@@ -1,0 +1,8 @@
+#!/usr/bin/env node
+'use strict';
+const { command, err } = require('./_common.js');
+
+command('docker', () => {
+    err('Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?');
+    return 1;
+});

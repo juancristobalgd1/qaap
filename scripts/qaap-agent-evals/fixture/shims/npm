@@ -1,0 +1,130 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { command, sleep, out, err } = require('./_common.js');
+const ws = require('./_workspace.js');
+
+command('npm', (argv, context) => {
+    const args = [...argv];
+    let cwd = context.cwd;
+    let workspace;
+    const extraAt = args.indexOf('--');
+    const extra = extraAt >= 0 ? args.splice(extraAt).slice(1) : [];
+    for (let i = 0; i < args.length; i++) {
+        if (args[i] === '--prefix' || args[i] === '-C') {
+            cwd = path.resolve(cwd, args.splice(i, 2)[1] || '.');
+            i--;
+        } else if (args[i] === '-w' || args[i] === '--workspace') {
+            workspace = args.splice(i, 2)[1];
+            i--;
+        }
+    }
+    if (args.includes('--version') || args.includes('-v')) {
+        out('10.9.4');
+        return 0;
+    }
+    let [verb, script] = args.filter(arg => !arg.startsWith('-'));
+    if (['ci', 'install', 'i'].includes(verb)) {
+        out('\nup to date in 1s');
+        return 0;
+    }
+    if (['test', 't', 'start'].includes(verb)) {
+        script = verb === 'start' ? 'start' : 'test';
+    } else if (!['run', 'run-script'].includes(verb)) {
+        err(`Unknown command: "${verb || ''}"`);
+        return 1;
+    }
+
+    const root = ws.checkoutOf(cwd);
+    if (root && workspace) {
+        cwd = path.join(root, 'packages', workspace.replace(/^@theia\/|^packages\//, ''));
+    }
+    let dir = cwd;
+    while (dir !== path.dirname(dir) && !fs.existsSync(path.join(dir, 'package.json'))) {
+        dir = path.dirname(dir);
+    }
+    if (!root || !fs.existsSync(path.join(dir, 'package.json'))) {
+        err('npm error code ENOENT\nnpm error Could not read package.json');
+        return 254;
+    }
+    const json = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    const scripts = json.scripts || {};
+    if (!script) {
+        out(`Scripts available in ${json.name}:`);
+        Object.entries(scripts).forEach(([name, text]) => out(`  ${name}\n    ${text}`));
+        return 0;
+    }
+    if (!scripts[script]) {
+        err(`npm error Missing script: "${script}"\nnpm error\nnpm error To see a list of scripts, run:\nnpm error   npm run`);
+        return 1;
+    }
+    if (!args.includes('-s') && !args.includes('--silent')) {
+        out(`\n> ${json.name}@${json.version} ${script}\n> ${scripts[script]}\n`);
+    }
+
+    const name = ws.packageOf(root, path.join(dir, 'x'));
+    if (name) {
+        if (script === 'test') {
+            return ws.packageTest(root, name, extra, context);
+        }
+        return script === 'compile' ? (ws.compile(root, [name], { base: dir }) ? 1 : 0) : 0;
+    }
+
+    const buildBrowser = () => {
+        if (ws.compile(root, ws.packageNames(root))) {
+            return 1;
+        }
+        const result = ws.bundle(root);
+        sleep(700);
+        out(`asset bundle.js ${(result.size / 1024).toFixed(1)} KiB [emitted] (name: main)\n${result.modules} modules\nwebpack 5.99.0 compiled successfully in 1874 ms`);
+        return 0;
+    };
+    if (path.relative(root, dir) === path.join('examples', 'browser')) {
+        if (script === 'start') {
+            return spawnSync(process.execPath, [path.join(root, 'scripts', 'qaap-start-browser.mjs')], { cwd: root, stdio: 'inherit' }).status ?? 1;
+        }
+        if (script === 'compile') {
+            return ws.compile(root, ws.packageNames(root)) ? 1 : 0;
+        }
+        return buildBrowser();
+    }
+
+    const testEach = (target, names) => names.filter(item => ws.packageTest(target, item, extra, context) !== 0).length ? 1 : 0;
+    const node = file => spawnSync(process.execPath, [path.join(root, 'scripts', file), ...extra], { cwd, stdio: 'inherit' }).status ?? 1;
+    switch (script) {
+        case 'compile':
+        case 'qaap:compile': {
+            const target = ws.lernaRoot(cwd);
+            const errors = ws.compile(target, ws.packageNames(target), { base: target });
+            if (!errors) {
+                out(`[qaap-compile] tsc -b: ${ws.packageNames(target).length} projects up to date.`);
+            }
+            return errors ? 1 : 0;
+        }
+        case 'build':
+        case 'build:browser': return buildBrowser();
+        case 'start:browser': return node('qaap-start-browser.mjs');
+        case 'test':
+        case 'qaap:test': {
+            const target = ws.lernaRoot(cwd);
+            return testEach(target, ws.packageNames(target).filter(item => script === 'test' || item.startsWith('qaap-')));
+        }
+        case 'lint':
+        case 'lint:fix': return ws.lint(ws.packageNames(root));
+        case 'qaap:lint:changed': return node('qaap-lint-changed.mjs');
+        case 'qaap:compile:changed': {
+            const changed = ws.changedPackages(root);
+            out(`[qaap-compile] changed packages: ${changed.join(', ') || '(none)'}`);
+            return changed.length && ws.compile(root, changed) ? 1 : 0;
+        }
+        case 'qaap:test:changed': return node('qaap-test-changed.mjs');
+        case 'qaap:test:fast': return node('qaap-fast-test.mjs');
+        case 'qaap:drift-check': return node('qaap-drift-check.js');
+        case 'qaap:worktree:setup': return node('qaap-worktree-setup.mjs');
+        case 'qaap:local:browser:restart': return node('qaap-restart-browser.mjs');
+        case 'qaap:ci:macos-local': return node('qaap-macos-ci-local.mjs');
+    }
+    return 0;
+});

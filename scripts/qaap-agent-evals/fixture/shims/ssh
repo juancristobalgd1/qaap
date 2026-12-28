@@ -1,0 +1,9 @@
+#!/usr/bin/env node
+'use strict';
+const { command, err } = require('./_common.js');
+
+command('ssh', argv => {
+    const host = (argv.find(arg => arg.includes('@')) || argv.find(arg => !arg.startsWith('-')) || 'host').replace(/^.*@|:.*$/g, '');
+    err(`ssh: connect to host ${host} port 22: Connection refused`);
+    return 1;
+});
