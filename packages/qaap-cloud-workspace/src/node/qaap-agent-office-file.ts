@@ -91,7 +91,9 @@ export async function saveOfficeWorkbook(root: string, value: unknown, data: Buf
         throw new QaapAgentOfficeError('forbidden', 'Use an existing project directory without symlinks.');
     }
     const temporary = path.join(directory, `.qaap-${randomUUID()}.tmp`);
-    const handle = await fs.promises.open(temporary, 'wx', 0o600);
+    // Default mode, not a private one: a new workbook keeps the mode of this file, and the agent, which can run as
+    // another user, must be able to read it. Where the folder has a default ACL, 0600 would cancel that access.
+    const handle = await fs.promises.open(temporary, 'wx');
     try {
         try {
             await handle.writeFile(data);
