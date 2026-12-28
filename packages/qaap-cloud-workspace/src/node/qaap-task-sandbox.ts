@@ -109,6 +109,14 @@ const TTY_FORWARDER = 'cli="$1"; name="$2"; killcmd="$3"; shift 3; tflag=""; [ -
     + 'trap \'"$cli" exec "$name" /bin/sh -c "$killcmd" >/dev/null 2>&1; kill -TERM "$pid" 2>/dev/null; exit 143\' TERM INT HUP; '
     + 'wait "$pid"';
 
+// The exec server shares its sandbox with the project's code: its answers are bounded in size and time.
+/** `ports` and `ping` answer one short JSON line. */
+const EXEC_QUERY_MAX_BYTES = 64 * 1024;
+const EXEC_QUERY_TIMEOUT_MS = 5_000;
+/** The one line before a preview connection becomes a raw pipe. */
+const BRIDGE_HEADER_MAX_BYTES = 8 * 1024;
+const BRIDGE_HEADER_TIMEOUT_MS = 10_000;
+
 /** Pipes stdin/stdout to a loopback port inside the container (preview tunnel), IPv4 then IPv6. */
 const BRIDGE_JS = `const net=require('net');const port=Number(process.argv[process.argv.length-1]);
 const go=(hosts)=>{const s=net.connect(port,hosts[0]);let ok=false;
@@ -722,12 +730,22 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
             let header = '';
             socket.pause();
             upstream.on('connect', () => upstream.write(`${JSON.stringify({ token: sandbox.exec!.token, op: 'connect', port: containerPort })}\n`));
+            const closeBoth = (): void => {
+                clearTimeout(headerTimer);
+                socket.destroy();
+                upstream.destroy();
+            };
+            const headerTimer = setTimeout(closeBoth, BRIDGE_HEADER_TIMEOUT_MS);
             const onHeader = (chunk: Buffer): void => {
                 header += chunk.toString('latin1');
                 const newline = header.indexOf('\n');
                 if (newline < 0) {
+                    if (header.length > BRIDGE_HEADER_MAX_BYTES) {
+                        closeBoth();
+                    }
                     return;
                 }
+                clearTimeout(headerTimer);
                 upstream.off('data', onHeader);
                 if (!header.slice(0, newline).includes('"ok":true')) {
                     socket.destroy();
@@ -743,14 +761,10 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                 socket.pipe(upstream);
             };
             upstream.on('data', onHeader);
-            const closeBoth = (): void => {
-                socket.destroy();
-                upstream.destroy();
-            };
             upstream.on('error', closeBoth);
             upstream.on('close', closeBoth);
             socket.on('error', closeBoth);
-            socket.on('close', () => open ? upstream.end() : upstream.destroy());
+            socket.on('close', () => open ? upstream.end() : closeBoth());
             return;
         }
         const bridge = spawn(this.dockerCli(), ['exec', '-i', sandbox.name, `${EXEC_DIR}/bridge`, String(containerPort)], {
@@ -1195,7 +1209,9 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                     const texts: Buffer[] = [];
                     const tail = (): string => (output + Buffer.concat(texts).toString('utf8')).slice(-64 * 1024);
                     for (const { type, payload } of decoder.push(chunk)) {
-                        if (type === QaapSandboxFrame.Stdout || type === QaapSandboxFrame.Stderr) {
+                        if (payload.length === 0) {
+                            throw new Error('empty frame');
+                        } else if (type === QaapSandboxFrame.Stdout || type === QaapSandboxFrame.Stderr) {
                             texts.push(payload);
                         } else if (type === QaapSandboxFrame.Exit) {
                             const { code } = parseQaapSandboxExitReport(payload.toString('utf8'));
@@ -1203,6 +1219,8 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                         } else if (type === QaapSandboxFrame.Error) {
                             const message = parseQaapSandboxErrorReport(payload.toString('utf8'));
                             return settle(() => resolve({ code: 127, output: tail() + message }));
+                        } else {
+                            throw new Error(`frame of type ${type}`);
                         }
                     }
                     output = tail();
@@ -1230,11 +1248,20 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         return new Promise((resolve, reject) => {
             const socket = net.connect(sandbox.exec!.port, sandbox.exec!.host);
             let text = '';
-            socket.setTimeout(5_000, () => socket.destroy(new Error(`exec server ${op} timed out`)));
+            // Of the whole answer, not of a pause in it.
+            const timer = setTimeout(() => socket.destroy(new Error(`exec server ${op} timed out`)), EXEC_QUERY_TIMEOUT_MS);
             socket.on('connect', () => socket.write(`${JSON.stringify({ token: sandbox.exec!.token, op })}\n`));
-            socket.on('data', chunk => text += chunk.toString('utf8'));
+            socket.on('data', chunk => {
+                if (text.length + chunk.length > EXEC_QUERY_MAX_BYTES) {
+                    text = '';
+                    socket.destroy(new Error(`exec server ${op} answer is too long`));
+                } else {
+                    text += chunk.toString('utf8');
+                }
+            });
             socket.on('error', reject);
             socket.on('close', () => {
+                clearTimeout(timer);
                 try {
                     resolve(JSON.parse(text.trim() || '{}'));
                 } catch (error) {

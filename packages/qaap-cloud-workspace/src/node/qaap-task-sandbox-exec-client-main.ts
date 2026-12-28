@@ -18,6 +18,7 @@
 
 import * as fs from 'fs';
 import * as net from 'net';
+import * as os from 'os';
 import {
     encodeQaapSandboxFrame, parseQaapSandboxErrorReport, parseQaapSandboxExitReport, QaapSandboxFrame, QaapSandboxFrameDecoder,
 } from './qaap-task-sandbox-exec-protocol';
@@ -164,7 +165,8 @@ async function main(): Promise<void> {
                     process.removeAllListeners(forwarded);
                 }
                 process.kill(process.pid, signal);
-                setTimeout(() => process.exit(128 + 15), 200).unref();
+                // Node itself ignores some of them (SIGPIPE).
+                setTimeout(() => process.exit(128 + os.constants.signals[signal]), 200);
                 return;
             }
             process.exit(code ?? 0);

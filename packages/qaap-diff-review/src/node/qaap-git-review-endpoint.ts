@@ -1956,11 +1956,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 signal?.removeEventListener('abort', onTimeout);
                 clearTimeout(timeout);
                 clearTimeout(grace);
-                if (force) {
-                    clearTimeout(force);
-                    // The command ended when asked; what it started may have ignored it, with no pipe left to tell.
-                    signalProcessGroup(child, 'SIGKILL');
-                }
+                clearTimeout(force);
                 const failure = stopping ?? error;
                 if (failure) {
                     reject(failure);
@@ -1985,11 +1981,18 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                     signalProcessGroup(child, 'SIGKILL');
                     return;
                 }
-                signalProcessGroup(child, 'SIGTERM');
-                force = setTimeout(() => {
-                    force = undefined;
+                // Once the command itself has ended, what it started gets no more time: it may ignore the request for ever.
+                const end = (): void => {
+                    clearTimeout(force);
                     signalProcessGroup(child, 'SIGKILL');
-                }, GIT_TERMINATE_GRACE_MS);
+                };
+                if (typeof child.exitCode === 'number' || typeof child.signalCode === 'string') {
+                    end();
+                    return;
+                }
+                child.once('exit', end);
+                signalProcessGroup(child, 'SIGTERM');
+                force = setTimeout(end, GIT_TERMINATE_GRACE_MS);
             };
             const onTimeout = (): void => stop(new Error(
                 `${helper ?? 'Git operation'} timed out after ${Math.ceil(timeoutMs / 1000)} seconds.`));

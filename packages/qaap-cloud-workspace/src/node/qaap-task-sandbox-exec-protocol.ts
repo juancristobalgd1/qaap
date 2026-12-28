@@ -80,6 +80,11 @@ export interface QaapSandboxExitReport {
     readonly signal: NodeJS.Signals | null;
 }
 
+/** Signals that do not end a process: no process ends by them, and taking one for an end would stop or ignore it here. */
+const SIGNALS_THAT_END_NOTHING: ReadonlySet<string> = new Set([
+    'SIGCHLD', 'SIGCONT', 'SIGINFO', 'SIGSTOP', 'SIGTSTP', 'SIGTTIN', 'SIGTTOU', 'SIGURG', 'SIGWINCH',
+]);
+
 /** The end of a process as Node reports it: an exit code or a signal, never both, never neither. */
 export function parseQaapSandboxExitReport(text: string): QaapSandboxExitReport {
     const report = JSON.parse(text) as Partial<Record<keyof QaapSandboxExitReport, unknown>> | null;
@@ -87,7 +92,8 @@ export function parseQaapSandboxExitReport(text: string): QaapSandboxExitReport 
     if (signal === null && typeof code === 'number' && Number.isInteger(code) && code >= 0 && code <= 255) {
         return { code, signal };
     }
-    if (code === null && typeof signal === 'string' && Object.prototype.hasOwnProperty.call(os.constants.signals, signal)) {
+    if (code === null && typeof signal === 'string' && Object.prototype.hasOwnProperty.call(os.constants.signals, signal)
+        && !SIGNALS_THAT_END_NOTHING.has(signal)) {
         return { code, signal: signal as NodeJS.Signals };
     }
     throw new Error('unknown exit report');

@@ -401,9 +401,36 @@ class FakeDocker {
 describe('a sandbox that answers with hostile data', function (): void {
     this.timeout(20_000);
 
+    it('cannot open the debugger of the exec server with a signal', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        const child = spawn(process.execPath, [path.join(__dirname, 'qaap-task-sandbox-exec-server.js')], {
+            env: { PATH: process.env.PATH, HOME: os.tmpdir(), QAAP_SANDBOX_EXEC_PORT: '0' }, stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        let stderr = '';
+        child.stderr.on('data', chunk => stderr += chunk);
+        try {
+            child.stdin.end('token-token-token-token-token-token-token\n');
+            await new Promise<void>(resolve => child.stdout.once('data', () => resolve()));
+            child.kill('SIGUSR1');
+            await new Promise(resolve => setTimeout(resolve, 700));
+            expect(stderr).to.not.contain('Debugger');
+            expect(child.exitCode).to.equal(null); // eslint-disable-line no-null/no-null
+        } finally {
+            child.kill('SIGKILL');
+        }
+    });
+
     class TestSandboxService extends QaapTaskSandboxService {
         run(sandbox: QaapTaskSandbox, timeoutMs: number): Promise<{ code: number; output: string }> {
             return this.runRemote(sandbox, 'x', [], '/', timeoutMs);
+        }
+        ports(sandbox: QaapTaskSandbox): Promise<unknown> {
+            return this.execServerQuery(sandbox, 'ports');
+        }
+        connect(sandbox: QaapTaskSandbox, socket: net.Socket): void {
+            this.bridge(sandbox, 5173, socket);
         }
         protected override sandboxExecEnv(): Record<string, string> { return {}; }
     }
@@ -428,8 +455,13 @@ describe('a sandbox that answers with hostile data', function (): void {
         server.close();
     });
 
+    const sandbox = (): QaapTaskSandbox => ({ name: 'spec', root: '/', remoteEnv: {}, exec: { host: '127.0.0.1', port, token: 't' } }) as unknown as QaapTaskSandbox;
+    /** Sends for as long as the other side listens. */
+    const flood = (socket: net.Socket): void => {
+        const more = setInterval(() => socket.destroyed ? clearInterval(more) : socket.write(Buffer.alloc(64 * 1024, 'x')), 1);
+    };
     const run = (timeoutMs = 10_000): Promise<string> => new TestSandboxService()
-        .run({ name: 'spec', root: '/', remoteEnv: {}, exec: { host: '127.0.0.1', port, token: 't' } } as unknown as QaapTaskSandbox, timeoutMs)
+        .run(sandbox(), timeoutMs)
         .then(({ code, output }) => `${code} ${output}`, (error: Error) => error.message);
     const huge = Buffer.from([QaapSandboxFrame.Stdout, 0xff, 0xff, 0xff, 0xff]);
 
@@ -452,6 +484,44 @@ describe('a sandbox that answers with hostile data', function (): void {
         }
     });
 
+    it('fails postCreateCommand on empty and unknown frames', async () => {
+        for (const data of [encodeQaapSandboxFrame(QaapSandboxFrame.Stdout), encodeQaapSandboxFrame(42 as QaapSandboxFrame, 'x')]) {
+            answer = socket => socket.write(data);
+            expect(await run()).to.contain('invalid data from the sandbox');
+        }
+    });
+
+    it('gives up on an endless answer to a port query, and reads a normal one', async () => {
+        answer = flood;
+        const started = Date.now();
+        expect(await new TestSandboxService().ports(sandbox()).then(() => 'answered', (error: Error) => error.message)).to.contain('too long');
+        expect(Date.now() - started).to.be.below(2_000);
+        answer = socket => socket.end('{"ok":true,"ports":[5173]}\n');
+        expect(await new TestSandboxService().ports(sandbox())).to.deep.equal({ ok: true, ports: [5173] });
+    });
+
+    it('closes a preview connection whose first line never ends, and pipes a normal one', async () => {
+        const preview = async (): Promise<string> => {
+            const local = net.createServer(socket => new TestSandboxService().connect(sandbox(), socket));
+            await new Promise<void>(resolve => local.listen(0, '127.0.0.1', () => resolve()));
+            try {
+                return await new Promise<string>(resolve => {
+                    let text = '';
+                    net.connect((local.address() as net.AddressInfo).port, '127.0.0.1')
+                        .on('data', chunk => text += chunk)
+                        .on('error', () => undefined)
+                        .on('close', () => resolve(text));
+                });
+            } finally {
+                local.close();
+            }
+        };
+        answer = flood;
+        expect(await preview()).to.equal('');
+        answer = socket => socket.end('{"ok":true}\npage');
+        expect(await preview()).to.equal('page');
+    });
+
     it('still gives the exit code and the end of the output, whatever the frames', async () => {
         answer = socket => {
             const parts = Array.from({ length: 20_000 }, (_, index) => encodeQaapSandboxFrame(index % 2 ? QaapSandboxFrame.Stdout : QaapSandboxFrame.Stderr, String(index % 10)));
@@ -467,7 +537,8 @@ describe('a sandbox that answers with hostile data', function (): void {
     it('ends the exec client with an error on an oversized frame or an unreadable end', async () => {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-hostile-'));
         try {
-            for (const data of [huge, encodeQaapSandboxFrame(QaapSandboxFrame.Exit, '{'), encodeQaapSandboxFrame(QaapSandboxFrame.Exit, '{"code":null,"signal":"NOPE"}')]) {
+            for (const data of [huge, encodeQaapSandboxFrame(QaapSandboxFrame.Exit, '{'), encodeQaapSandboxFrame(QaapSandboxFrame.Exit, '{"code":null,"signal":"NOPE"}'),
+                encodeQaapSandboxFrame(QaapSandboxFrame.Exit, '{"code":null,"signal":"SIGSTOP"}')]) {
                 answer = socket => socket.write(data);
                 const request = path.join(directory, 'request.json');
                 fs.writeFileSync(request, JSON.stringify({ host: '127.0.0.1', port, token: 't', file: 'x', args: [], cwd: '/', env: {} }));
