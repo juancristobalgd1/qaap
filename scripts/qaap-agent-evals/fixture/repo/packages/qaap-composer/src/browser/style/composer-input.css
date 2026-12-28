@@ -1,0 +1,4 @@
+.theia-composer-input textarea {
+    min-height: 0;
+    resize: none;
+}

@@ -5,7 +5,13 @@
 
 import type { QaapAgentTask, QaapCreateAgentTaskQaiqModel } from './qaap-agent-task';
 import type { QaapAgentModelFallbackReason } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { agentSupportsModelPicker, isFreeAgentModel, orderFreeModelsByTrust } from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
+import {
+    agentSupportsModelPicker,
+    curatedOpenRouterFallbackRank,
+    isExcludedOpenRouterModelSlug,
+    isFreeAgentModel,
+    orderFreeModelsByTrust,
+} from '@theia/qaap-shared-core/lib/common/qaap-agent-model-selection';
 import {
     agentUsesNativeModelCatalog,
     agentUsesSettingsModelCatalog,
@@ -97,7 +103,9 @@ export { isFreeAgentModel };
 
 /**
  * Ordered model candidates for one agent — current pick first, then fallbacks. Native catalogs prefer
- * the models the owner's CLI reports (`discoveredModels`, when there are any) over the curated list.
+ * the models the owner's CLI reports (`discoveredModels`, when there are any) over the curated list,
+ * ordering verified multi-provider OpenRouter free models ahead of raw alphabetical `:free` slugs so
+ * the capped fallback ladder does not spend all attempts on one alphabetical band or upstream pool.
  */
 export function buildAgentModelFallbackChain(
     agentId: string,
@@ -114,7 +122,7 @@ export function buildAgentModelFallbackChain(
         }
     } else if (agentUsesNativeModelCatalog(normalized)) {
         candidates = discoveredModels?.length
-            ? [...discoveredModels]
+            ? [...discoveredModels].sort((a, b) => curatedOpenRouterFallbackRank(a.modelId) - curatedOpenRouterFallbackRank(b.modelId))
             : listStaticNativeAgentModels(normalized).map(optionToAgentModel);
     }
     const chain: QaapCreateAgentTaskQaiqModel[] = [];
@@ -135,8 +143,8 @@ export function buildAgentModelFallbackChain(
     }
     // The trusted free model (OpenCode `big-pickle`) is tried before the rest, which keep their catalog order.
     for (const model of orderFreeModelsByTrust(candidates)) {
-        // Confirmed tool-less models can never carry an agent turn — skip them as fallbacks.
-        if (qaiqModelSupportsToolCalls(model.modelId) === false || !isFreeAgentModel(model)) {
+        // Confirmed tool-less or excluded models can never carry an agent turn — skip them as fallbacks.
+        if (qaiqModelSupportsToolCalls(model.modelId) === false || isExcludedOpenRouterModelSlug(model.modelId) || !isFreeAgentModel(model)) {
             continue;
         }
         push(model);

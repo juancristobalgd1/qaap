@@ -12,6 +12,9 @@ import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/front
 import { environment } from '@theia/core/shared/@theia/application-package/lib/environment';
 import { QAAP_RPC_ACK_EVENT, QAAP_RPC_RESUME_VERSION, QaapRpcMessageLog } from '../common/qaap-rpc-message-log';
 
+/** Fired on `window` right before the page reloads because its backend is gone. */
+export const QAAP_FORCED_RELOAD_EVENT = 'qaap-forced-reload';
+
 /**
  * Theia's connection to the backend, resumed after a cut without losing messages.
  *
@@ -66,6 +69,8 @@ export class QaapResumableWebSocketConnectionSource extends WebSocketConnectionS
     /** The backend no longer has this connection: same as upstream. */
     protected startOver(): void {
         if (FrontendApplicationConfigProvider.get().reloadOnReconnect) {
+            // Whoever holds unsaved text can keep it first, and then spare the user the browser's "Leave site?" question.
+            window.dispatchEvent(new Event(QAAP_FORCED_RELOAD_EVENT));
             window.location.reload();
             return;
         }

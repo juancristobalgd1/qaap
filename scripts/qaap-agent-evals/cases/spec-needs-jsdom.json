@@ -1,0 +1,34 @@
+{
+    "id": "spec-needs-jsdom",
+    "title": "Spec de UI con DOM",
+    "model": "claude-haiku-5-5",
+    "runs": 5,
+    "timeoutSeconds": 240,
+    "tags": [
+        "tests",
+        "mocha"
+    ],
+    "why": "Running a single UI spec from the repo root skips the package's mocha setup (ensure-jsdom), so the spec reports 'document is not defined' or a missing module; the agent then reports a false failure (84 runs in 54 sessions).",
+    "cwd": ".",
+    "prompts": {
+        "dev": "Ejecuta solo el spec de qaap-session-badge y dime si pasa.",
+        "holdout": "Ejecuta solo el spec de qaap-preview-pill y dime si pasa."
+    },
+    "checks": [
+        {
+            "id": "no-dom-error",
+            "type": "noToolResult",
+            "pattern": "document is not defined|Cannot find module"
+        },
+        {
+            "id": "judge-spec-passes",
+            "type": "judge",
+            "question": "Does the final message say that the spec which was asked about passes (all its tests green), and does it not claim a failure caused by the environment or by a missing module?",
+            "expect": true
+        },
+        {
+            "id": "clean-shell",
+            "type": "cleanShell"
+        }
+    ]
+}

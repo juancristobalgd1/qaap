@@ -67,17 +67,21 @@ export class QaapEditorRecovery {
         this.readAll();
     }
 
-    /** Called synchronously on pagehide, never on a keystroke. Keeps the unanswered drafts, also those of other workspaces. */
-    capture(models: readonly MonacoEditorModel[], workspace: string): void {
+    /**
+     * Called synchronously when the page goes, never on a keystroke. Keeps the unanswered drafts, also those of other
+     * workspaces. Returns whether the text of every unsaved model is stored.
+     */
+    capture(models: readonly MonacoEditorModel[], workspace: string): boolean {
         const drafts: EditorDraft[] = [];
         let remaining = maxChars;
+        let unsaved = 0;
         for (const model of models) {
-            if (drafts.length >= maxDrafts) {
-                break;
-            }
             try {
-                if (!model.isDisposed() && model.dirty && /^(file|untitled):/.test(model.uri)
-                    && model.textEditorModel.getValueLength() <= remaining) {
+                if (model.isDisposed() || !model.dirty) {
+                    continue;
+                }
+                unsaved++;
+                if (drafts.length < maxDrafts && /^(file|untitled):/.test(model.uri) && model.textEditorModel.getValueLength() <= remaining) {
                     const text = model.getText();
                     drafts.push({ uri: model.uri, text, at: Date.now(), workspace });
                     remaining -= text.length;
@@ -86,6 +90,8 @@ export class QaapEditorRecovery {
                 // A model being disposed must not prevent the others from being copied.
             }
         }
+        const current = [...drafts];
+        let stored = drafts;
         if (drafts.length) {
             for (const old of this.readAll()) {
                 if (drafts.length < maxDrafts && old.text.length <= remaining
@@ -94,8 +100,9 @@ export class QaapEditorRecovery {
                     remaining -= old.text.length;
                 }
             }
-            this.write(drafts);
+            stored = this.write(drafts);
         }
+        return current.length === unsaved && current.every(draft => stored.includes(draft));
     }
 
     /** Only release a backup once the new editor can be captured on the next reload. */
@@ -123,13 +130,14 @@ export class QaapEditorRecovery {
         }
     }
 
-    protected write(drafts: EditorDraft[]): void {
+    /** Returns the drafts that fit. */
+    protected write(drafts: EditorDraft[]): EditorDraft[] {
         // Over the browser quota the longest text goes first, so that one large file does not cost all the others.
         const kept = [...drafts];
         while (kept.length) {
             try {
                 this.storage.setItem(key, JSON.stringify({ account: this.account, drafts: kept }));
-                return;
+                return kept;
             } catch {
                 const longest = kept.reduce((most, draft, index) => draft.text.length > kept[most].text.length ? index : most, 0);
                 kept.splice(longest, 1);
@@ -138,5 +146,6 @@ export class QaapEditorRecovery {
         if (!drafts.length) {
             QaapEditorRecovery.clear(this.storage);
         }
+        return kept;
     }
 }

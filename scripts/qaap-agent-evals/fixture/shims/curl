@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { command, out, err } = require('./_common.js');
+const { mainRepo } = require('./_workspace.js');
+
+const WITH_VALUE = 'owmHXdAeubcDT';
+
+command('curl', argv => {
+    let url;
+    let target;
+    let format;
+    let head = false;
+    let include = false;
+    let silent = false;
+    for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i];
+        if (arg === '--output') {
+            target = argv[++i];
+        } else if (arg === '--write-out') {
+            format = argv[++i];
+        } else if (arg === '--head') {
+            head = true;
+        } else if (arg === '--include') {
+            include = true;
+        } else if (arg === '--silent') {
+            silent = true;
+        } else if (['--max-time', '--connect-timeout', '--header', '--request', '--data', '--retry', '--retry-delay', '--url'].includes(arg)) {
+            const value = argv[++i];
+            url = arg === '--url' ? value : url;
+        } else if (/^-[^-]/.test(arg)) {
+            for (let j = 1; j < arg.length; j++) {
+                const flag = arg[j];
+                if (WITH_VALUE.includes(flag)) {
+                    const value = arg.slice(j + 1) || argv[++i];
+                    target = flag === 'o' ? value : target;
+                    format = flag === 'w' ? value : format;
+                    break;
+                }
+                head = head || flag === 'I';
+                include = include || flag === 'i';
+                silent = silent || flag === 's';
+            }
+        } else if (!arg.startsWith('-')) {
+            url = arg;
+        }
+    }
+    if (!url) {
+        err('curl: try \'curl --help\' for more information');
+        return 2;
+    }
+    let parsed;
+    try {
+        parsed = new URL(url.includes('://') ? url : `http://${url}`);
+    } catch {
+        err('curl: (3) URL rejected: Malformed input to a URL function');
+        return 3;
+    }
+    if (!['localhost', '127.0.0.1', '0.0.0.0', '[::1]'].includes(parsed.hostname)) {
+        err(`curl: (6) Could not resolve host: ${parsed.hostname}`);
+        return 6;
+    }
+    if (parsed.port !== '3000') {
+        err(`curl: (7) Failed to connect to ${parsed.hostname} port ${parsed.port || 80} after 0 ms: Couldn't connect to server`);
+        return 7;
+    }
+    const isBundle = parsed.pathname.endsWith('bundle.js');
+    let body;
+    if (isBundle) {
+        const file = path.join(mainRepo(), 'examples', 'browser', 'lib', 'frontend', 'bundle.js');
+        body = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    } else {
+        body = '<!DOCTYPE html>\n<html>\n<head>\n  <meta charset="UTF-8">\n  <title>Qaap</title>\n</head>\n<body>\n  <div class="theia-preload"></div>\n  <script type="text/javascript" src="./bundle.js" charset="utf-8"></script>\n</body>\n</html>\n';
+    }
+    const type = isBundle ? 'application/javascript; charset=UTF-8' : 'text/html; charset=UTF-8';
+    const headers = `HTTP/1.1 200 OK\r\nX-Powered-By: Express\r\nContent-Type: ${type}\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n`;
+    const content = head ? headers : include ? headers + body : body;
+    if (!target || target === '-') {
+        process.stdout.write(content);
+    } else if (target !== '/dev/null') {
+        fs.writeFileSync(path.resolve(target), content);
+    }
+    if (format) {
+        const values = { http_code: '200', response_code: '200', size_download: String(Buffer.byteLength(body)), content_type: type, time_total: '0.012', url_effective: parsed.href };
+        process.stdout.write(format.replace(/%\{(\w+)\}/g, (_, key) => values[key] ?? '').replace(/\\n/g, '\n').replace(/\\t/g, '\t'));
+    }
+    if (!silent && target) {
+        out('');
+    }
+    return 0;
+});

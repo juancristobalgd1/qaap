@@ -52,17 +52,19 @@ npx lerna run test --scope @theia/package-name
 npx lerna run watch --scope @theia/package-name --include-filtered-dependencies --parallel
 ```
 
-Run a single test file only after compilation, and point Mocha at compiled output:
-
-```sh
-npx mocha ./packages/core/lib/browser/some-file.spec.js
-```
-
-For packages that declare `"mocha": { "require": [...] }` in their own `package.json` (for example `@theia/qaap-cloud-workspace` isolation hooks or the Qaap UI packages' JSDOM setup), invoke Mocha from that package's directory so Mocha loads its `package.json#mocha` and resolves relative requires:
+Run a single test file only after compiling its package, and always from the package's directory. Mocha loads `package.json#mocha` (JSDOM setup for the UI packages, isolation hooks for `@theia/qaap-cloud-workspace`) only from there; from the root those specs fail with a false `document is not defined`:
 
 ```sh
 (cd packages/qaap-work-hub && npx mocha ./lib/browser/some-file.spec.js)
 ```
+
+## Shell pitfalls (macOS, zsh)
+
+Claude Code loads `scripts/qaap-agent-shell-env.sh`, which fixes these. Other agents must avoid them:
+
+- Quote globs: `grep -rn x --include='*.ts' packages`. Unquoted, zsh aborts with `no matches found`, and a later pipe hides it.
+- `timeout` does not exist on macOS. Use your tool's own time limit, or run `. scripts/qaap-agent-shell-env.sh` first.
+- `${PIPESTATUS[0]}` is empty in zsh (it is `${pipestatus[1]}`). Do not judge a test run piped into `tail` or `grep` by a blank exit code: read the pass/fail summary, or write the output to a file and check `$?`.
 
 ## Verification expectations
 

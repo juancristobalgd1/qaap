@@ -125,17 +125,25 @@ export async function refreshTranscriptPreviewProjectExtracted(ctx: MobileProjec
             const latestProject = previousPreviewUrl && !loadedProject.previewUrl
                 ? { ...loadedProject, previewUrl: previousPreviewUrl }
                 : loadedProject;
+            const isWorktree = !!resolveThreadPreviewWorktree(summary ?? openProjectThreadSummary(ctx, latestProject));
             if (latestProject.previewUrl) {
                 if (await ctx.previewUrlMatchesProject(latestProject.previewUrl, latestProject)) {
+                    if (isWorktree) {
+                        ctx.setProbeReadyPreviewUrl(ctx.previewScopeId(summary), latestProject.previewUrl);
+                    }
                     return latestProject;
                 }
             }
             const previewUrl = await ctx.host.projectsService.resolveProjectPreviewUrl(latestProject, summary?.cwd);
             if (previewUrl && await ctx.previewUrlMatchesProject(previewUrl, latestProject)) {
+                if (isWorktree) {
+                    ctx.setProbeReadyPreviewUrl(ctx.previewScopeId(summary), previewUrl);
+                    return latestProject;
+                }
                 return { ...latestProject, previewUrl };
             }
             const discoveredPreviewUrl = await ctx.discoverProjectDevPreviewUrl(latestProject);
-            return discoveredPreviewUrl ? { ...latestProject, previewUrl: discoveredPreviewUrl } : latestProject;
+            return discoveredPreviewUrl && !isWorktree ? { ...latestProject, previewUrl: discoveredPreviewUrl } : latestProject;
         } catch {
             const previewUrl = await ctx.host.projectsService.resolveProjectPreviewUrl(project, summary?.cwd).catch(() => undefined);
             if (previewUrl && await ctx.previewUrlMatchesProject(previewUrl, project).catch(() => false)) {
@@ -298,8 +306,13 @@ export async function discoverProjectDevPreviewUrlExtracted(ctx: MobileProjectsT
         if (signal?.aborted) {
             return undefined;
         }
+        const isWorktree = !!openThreadWorktreeUriExtracted(ctx, project);
         if (currentClaimUrl && await ctx.previewUrlMatchesProject(currentClaimUrl, project)) {
-            void ctx.host.projectsService.recordProjectPreviewUrl(project, currentClaimUrl);
+            if (isWorktree) {
+                ctx.setProbeReadyPreviewUrl(ctx.previewScopeId(), currentClaimUrl);
+            } else {
+                void ctx.host.projectsService.recordProjectPreviewUrl(project, currentClaimUrl);
+            }
             return currentClaimUrl;
         }
         if (!isLocalQaapPreviewOrigin(resolveDevPreviewPublicOrigin())) {
@@ -330,7 +343,11 @@ export async function discoverProjectDevPreviewUrlExtracted(ctx: MobileProjectsT
             scan.abort();
         }
         if (previewUrl) {
-            void ctx.host.projectsService.recordProjectPreviewUrl(project, previewUrl);
+            if (isWorktree) {
+                ctx.setProbeReadyPreviewUrl(ctx.previewScopeId(), previewUrl);
+            } else {
+                void ctx.host.projectsService.recordProjectPreviewUrl(project, previewUrl);
+            }
         }
         return previewUrl;
 }
@@ -355,8 +372,15 @@ export function beginTranscriptDevPreviewRequestExtracted(ctx: MobileProjectsTra
 export function resolveTranscriptPreviewUrlExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry,
         conv: QaapAgentConversationDTO | undefined,): string | undefined {
         const conversationScopeId = ctx.previewScopeId(conv ? { id: conv.id } : undefined);
-        // A preview URL another Qaap backend issued (shared ~/.qaap) is never restored here.
-        const ownStoredUrl = dropQaapPreviewUrlFromAnotherBackend(project.previewUrl, window.location.origin);
+        const isWorktree = !!resolveThreadPreviewWorktree(conv ?? openProjectThreadSummary(ctx, project));
+        // An isolated worktree thread (e.g. a moved-to-cloud handoff worktree) must never inherit
+        // `project.previewUrl`, which is stored per project and points at the main repository's
+        // preview. Only use URLs verified for this worktree conversation or a bootstrap rooted in it,
+        // and never restore a URL another Qaap backend issued (shared ~/.qaap).
+        const rawStoredUrl = isWorktree
+            ? ctx.probeReadyPreviewUrl(conversationScopeId)
+            : project.previewUrl;
+        const ownStoredUrl = dropQaapPreviewUrlFromAnotherBackend(rawStoredUrl, window.location.origin);
         const storedUrl = ownStoredUrl ? normalizePreviewUrlForSameOrigin(ownStoredUrl) : undefined;
         const bootstrapUrl = ctx.bootstrapRunningPreviewUrl(project);
         // On the hosted multi-project runtime, an identity-scoped URL is authoritative. Agent

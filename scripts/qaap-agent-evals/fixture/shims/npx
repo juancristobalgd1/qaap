@@ -1,0 +1,16 @@
+#!/usr/bin/env node
+'use strict';
+const { command, out, err } = require('./_common.js');
+const runTool = require('./_tools.js');
+
+command('npx', (argv, context) => {
+    const args = [...argv];
+    while (args.length && args[0].startsWith('-')) {
+        const flag = args.shift();
+        if (flag === '--version' || flag === '-v') {
+            out('10.9.4');
+            return 0;
+        }
+    }
+    return runTool(args, context);
+});

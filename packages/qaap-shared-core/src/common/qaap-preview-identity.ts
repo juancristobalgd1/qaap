@@ -221,12 +221,17 @@ export function claimedPreviewCoordinatesMatchProject(options: {
     if (!probeProjectId) {
         return false;
     }
+    // An isolated worktree thread (e.g. a moved-to-cloud handoff worktree or parallel worktree)
+    // runs different code from the main repository clone, so only a preview registered under that
+    // exact worktree root belongs to it — never the main repository's shared preview.
+    if (options.threadRootUri?.trim()) {
+        return qaapPreviewProjectIdMatches(probeProjectId, options.threadRootUri);
+    }
     return qaapPreviewProjectIdMatches(
         probeProjectId,
         options.projectId,
         options.projectUri,
         options.cwdUri,
-        options.threadRootUri,
     ) || qaapPreviewFileUriMatchesProjectName(probeProjectId, options.projectName);
 }
 

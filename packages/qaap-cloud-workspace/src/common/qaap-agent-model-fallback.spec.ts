@@ -129,6 +129,25 @@ describe('qaap-agent-model-fallback', () => {
             .to.equal('qwen/b:free');
     });
 
+    it('prioritizes curated multi-provider OpenRouter free models ahead of raw alphabetical Pi discoveries', () => {
+        const failed = { provider: 'openai' as const, vendor: 'openrouter', modelId: 'openrouter/cohere/north-mini-code:free' };
+        const discovered = [
+            'openrouter/cohere/north-mini-code:free',
+            'openrouter/dots-studio/dots-3-note-preview:free',
+            'openrouter/google/gemma-4-26b-a4b-it:free',
+            'openrouter/google/gemma-4-31b-it:free',
+            'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
+            'openrouter/poolside/laguna-s-2.1:free',
+        ].map(modelId => ({ provider: 'openai' as const, vendor: 'openrouter', modelId }));
+        const chain = buildAgentModelFallbackChain('pi', failed, discovered);
+        expect(chain.map(agentModelKey)).to.deep.equal([
+            'openrouter/cohere/north-mini-code:free',
+            'openrouter/nvidia/nemotron-3-ultra-550b-a55b:free',
+            'openrouter/google/gemma-4-31b-it:free',
+            'openrouter/poolside/laguna-s-2.1:free',
+        ]);
+    });
+
     it('never falls back from a paid model, and never picks a paid fallback target', () => {
         const paid = { provider: 'openai' as const, vendor: 'openrouter', modelId: '~anthropic/claude-fable-latest' };
         const discovered = [

@@ -1,0 +1,15 @@
+{
+    "hooks": {
+        "SessionStart": [
+            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "f=\"$CLAUDE_PROJECT_DIR/scripts/qaap-agent-shell-env.sh\"; if [ -n \"$CLAUDE_ENV_FILE\" ] && [ -f \"$f\" ]; then printf 'if [ -f \"%s\" ]; then . \"%s\"; fi\\n' \"$f\" \"$f\" >> \"$CLAUDE_ENV_FILE\"; fi; exit 0",
+                        "timeout": 10
+                    }
+                ]
+            }
+        ]
+    }
+}

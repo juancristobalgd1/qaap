@@ -1,0 +1,6 @@
+.qaap-preview-pill {
+    display: inline-flex;
+    border-radius: 999px;
+    padding: 0 6px;
+    font-size: var(--theia-ui-font-size0);
+}

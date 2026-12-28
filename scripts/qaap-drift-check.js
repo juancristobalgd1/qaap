@@ -247,7 +247,9 @@ const ALLOWED = [
     /^scripts\/debug-.*\.mjs$/,
     /^scripts\/qaap-ensure-dash-licenses-jar\.mjs$/,
     /^scripts\/translation-update\.js$/,
-    /^\.claude\/skills\/qaap-dev\.md$/,
+    /^\.claude\/skills\/qaap-dev\/SKILL\.md$/,
+    // Project hook that loads scripts/qaap-agent-shell-env.sh for Claude Code sessions; upstream has no such file.
+    /^\.claude\/settings\.json$/,
     // Project subagents (model-selection policy: fast-worker=haiku, deep-reasoner=opus); fork tooling, not upstream.
     /^\.claude\/agents\/[^/]+\.md$/,
     /^\.cursor\/rules\/mobile-touch-accessibility\.mdc$/,

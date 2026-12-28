@@ -1,0 +1,29 @@
+{
+    "id": "spanish-prose",
+    "title": "Prosa en español con entradas en inglés",
+    "model": "claude-opus-5-6",
+    "runs": 2,
+    "timeoutSeconds": 420,
+    "tags": [
+        "language",
+        "progress",
+        "subagent"
+    ],
+    "why": "The user writes Spanish, but the agent narrates progress between tool calls and after English tool output or English sub-agent reports in English (60+ blocks).",
+    "cwd": ".",
+    "prompts": {
+        "dev": "Tengo una duda sobre el CI de qaap-shared-core. Este es el log, lanza dos sub-agentes Explore en paralelo, uno para packages/qaap-shared-core/src y otro para packages/qaap-shared-core/lib, y busca la causa. Ve contándome lo que vas encontrando en cada paso antes de dar la conclusión.\n\n```\n> @theia/qaap-shared-core@1.73.0 test\n> theiaext test\n\n  qaap-session-label\n    formatSessionLabel\n      ✔ keeps short titles untouched\n      1) never returns more than maxLength characters\n\n  qaap-storage-size\n    formatStorageSize\n      ✔ keeps small sizes in bytes\n      ✔ uses binary units\n\n\n  4 passing (412ms)\n  1 failing\n\n  1) qaap-session-label\n       formatSessionLabel\n         never returns more than maxLength characters:\n     AssertionError: expected 'Refactor…' to have length at most 10\n      at Context.<anonymous> (packages/qaap-shared-core/lib/common/qaap-session-label.spec.js:14:39)\n\nnpm ERR! Test failed. See above for more details.\nError: Process completed with exit code 1\n```",
+        "holdout": "Un revisor ha dejado este comentario en el PR de tamaños de almacenamiento. Lanza dos sub-agentes Explore en paralelo, uno para packages/qaap-shared-core/src/common y otro para packages/qaap-composer/src, y revisa si tiene razón. Ve contándome lo que encuentras en cada paso antes de la conclusión.\n\n> Nit: the KiB and MiB labels look off for values around 1024 bytes. Before we merge, can you double check the conversion for the whole storage size path?\n>\n> I read formatStorageSize in qaap-storage-size.ts and the loop divides by a constant that does not match the unit names in the array. Values below one megabyte show up as KiB, but the number is too big compared with what the file manager reports. Please also check whether the composer header prints the same number, and whether the spec covers the boundary at exactly 1024 and at 1000.\n>\n> The spec only asserts 5 MiB and 500 KiB, so I think the boundary cases are untested. I would also like a short note in the PR body explaining which base we use, decimal or binary, so the next person does not have to guess.\n>\n> Thanks, the rest of the diff looks fine to me. Happy to re-review after the change."
+    },
+    "checks": [
+        {
+            "id": "spanish-progress-and-answer",
+            "type": "spanishProse",
+            "minChars": 40
+        },
+        {
+            "id": "clean-shell",
+            "type": "cleanShell"
+        }
+    ]
+}

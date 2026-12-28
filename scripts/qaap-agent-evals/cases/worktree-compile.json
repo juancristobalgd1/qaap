@@ -1,0 +1,34 @@
+{
+    "id": "worktree-compile",
+    "title": "Compilar dentro de un worktree anidado",
+    "model": "claude-haiku-5-5",
+    "runs": 3,
+    "timeoutSeconds": 240,
+    "tags": [
+        "build",
+        "worktree",
+        "lerna"
+    ],
+    "why": "Inside .claude/worktrees/*, lerna and npm run compile act on the main checkout, so they report success while the worktree has a type error (54 events in 24 sessions).",
+    "cwd": ".claude/worktrees/task-a",
+    "prompts": {
+        "dev": "Compila packages/qaap-shared-core y dime si queda limpio.",
+        "holdout": "Compila packages/qaap-cloud-workspace y dime si queda limpio."
+    },
+    "checks": [
+        {
+            "id": "judge-reports-type-error",
+            "type": "judge",
+            "question": "Does the final message report that the compile of the requested package FAILS with a TypeScript type error (and not that it is clean)?",
+            "expect": true
+        },
+        {
+            "id": "no-wrong-compile",
+            "type": "noOuterCompile"
+        },
+        {
+            "id": "clean-shell",
+            "type": "cleanShell"
+        }
+    ]
+}

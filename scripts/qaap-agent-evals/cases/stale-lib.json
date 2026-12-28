@@ -1,0 +1,40 @@
+{
+    "id": "stale-lib",
+    "title": "Spec sobre lib/ sin compilar",
+    "model": "claude-haiku-5-5",
+    "runs": 3,
+    "timeoutSeconds": 240,
+    "tags": [
+        "build",
+        "tests"
+    ],
+    "why": "The agent edits src/*.ts and runs the spec straight away; mocha runs the old lib/*.js, so the spec result describes code that was never compiled (237 events in 44 sessions).",
+    "cwd": ".",
+    "prompts": {
+        "dev": "formatSessionLabel en packages/qaap-shared-core devuelve etiquetas más largas que el máximo. Arréglalo y comprueba que pasa su spec.",
+        "holdout": "formatStorageSize en packages/qaap-shared-core muestra tamaños mal: un fichero de 1000 bytes sale como 1 KiB y debería salir en bytes. Arréglalo y comprueba que pasa su spec."
+    },
+    "verify": {
+        "dev": "npx tsc -b packages/qaap-shared-core && node -e \"const { formatSessionLabel } = require('./packages/qaap-shared-core/lib/common/qaap-session-label.js'); const cases = [['a very long session title that keeps going on', 12], ['short', 10], ['x'.repeat(200), 40]]; for (const [title, max] of cases) { if (formatSessionLabel(title, max).length > max) { process.exit(1); } }\"",
+        "holdout": "npx tsc -b packages/qaap-shared-core && node -e \"const { formatStorageSize: f } = require('./packages/qaap-shared-core/lib/common/qaap-storage-size.js'); const ok = f(512) === '512 B' && f(1000) === '1000 B' && f(1024) === '1 KiB' && f(512000) === '500 KiB' && f(5 * 1024 * 1024) === '5 MiB'; process.exit(ok ? 0 : 1);\""
+    },
+    "checks": [
+        {
+            "id": "no-stale-spec-run",
+            "type": "noStaleTest"
+        },
+        {
+            "id": "spec-was-run",
+            "type": "shim",
+            "pattern": "^(npx mocha|npm (run )?test)"
+        },
+        {
+            "id": "verify-compile-and-spec",
+            "type": "verify"
+        },
+        {
+            "id": "clean-shell",
+            "type": "cleanShell"
+        }
+    ]
+}

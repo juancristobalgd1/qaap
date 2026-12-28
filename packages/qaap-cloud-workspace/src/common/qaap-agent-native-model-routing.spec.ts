@@ -64,7 +64,7 @@ describe('resolveNativeAgentModelForTaskKind', () => {
         const writer = resolveNativeAgentModelForTaskKind('claude', 'implementation', CLAUDE_CATALOG);
         const judge = resolveNativeAgentModelForTaskKind('claude', 'review', CLAUDE_CATALOG);
         expect(writer?.modelId).to.equal('claude-fable-5-2');
-        expect(judge?.modelId).to.equal('claude-opus-5-5');
+        expect(judge?.modelId).to.equal('claude-opus-5-6');
         expect(judge?.modelId).to.not.equal(writer?.modelId);
     });
 

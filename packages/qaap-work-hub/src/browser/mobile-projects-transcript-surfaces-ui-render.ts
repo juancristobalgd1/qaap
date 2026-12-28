@@ -13,6 +13,7 @@ import type { QaapMonorepoAppCandidate } from '@theia/qaap-shared-core/lib/brows
 import {
     qaapPreviewFileUriMatchesProjectName,
 } from '@theia/qaap-shared-core/lib/common/qaap-preview-identity';
+import { resolveThreadPreviewWorktree } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import {
     writePendingTranscriptFilesViewMode,
@@ -153,12 +154,21 @@ export function matchesActivePreviewSummaryExtracted(ctx: MobileProjectsTranscri
 
 export function bootstrapAppliesToProjectExtracted(ctx: MobileProjectsTranscriptSurfacesUiContext, project: MobileProjectEntry): boolean {
     const bootstrap = ctx.host.projectBootstrap;
+    const openSummary = ctx.host.transcriptOpenProject?.id === project.id
+        ? ctx.host.transcriptOpenSummary
+        : undefined;
+    const worktreeRoot = resolveThreadPreviewWorktree(openSummary);
     if (!bootstrap?.descriptor) {
-        return project.isCurrent === true;
+        return worktreeRoot ? false : project.isCurrent === true;
+    }
+    const bootstrapRoot = resolveWorkspaceHostFsPath(bootstrap.descriptor.rootUri);
+    // An isolated worktree thread (e.g. moved-to-cloud handoff worktree) must only adopt a
+    // bootstrap instance rooted in that exact worktree, never the main repository's dev server.
+    if (worktreeRoot) {
+        return ctx.pathsEqual(worktreeRoot, bootstrapRoot);
     }
     const projectCwd = ctx.host.projectsService.getProjectCwd(project)
         ?? ctx.host.preparedCwdByProjectId.get(project.id);
-    const bootstrapRoot = resolveWorkspaceHostFsPath(bootstrap.descriptor.rootUri);
     if (projectCwd) {
         return ctx.pathsEqual(projectCwd, bootstrapRoot);
     }
