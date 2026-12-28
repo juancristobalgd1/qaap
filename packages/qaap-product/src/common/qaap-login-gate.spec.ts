@@ -827,6 +827,22 @@ describe('Qaap login gate', () => {
             expect(run.document.getElementById('qaap-login-host')).to.not.equal(null);
         });
 
+        it('forgets unsaved editor text when the session ended, not when the server fails the check', async () => {
+            const key = 'qaap.editorRecovery.v1';
+            const keptAfter = async (session: { ok: boolean; body?: object }, url = 'http://localhost:3000/'): Promise<boolean> => {
+                const run = start(pathname => pathname === SESSION ? session
+                    : pathname === CONFIG ? { ok: true, body: { skipAuth: false, githubOAuth: true } } : undefined, url, {
+                    localStorage: { 'theia:/:qaap.auth.signedIn': 'true', 'theia:/:qaap.auth.provider': '"github"' },
+                    beforeRun: window => window.sessionStorage.setItem(key, 'text'),
+                });
+                await run.waitFor(() => run.document.getElementById('qaap-login-host') !== null, 'sign-in screen');
+                return run.window.sessionStorage.getItem(key) === 'text';
+            };
+            expect(await keptAfter({ ok: false }), 'server restarting').to.equal(true);
+            expect(await keptAfter({ ok: true, body: { signedIn: false } }), 'session ended').to.equal(false);
+            expect(await keptAfter({ ok: false }, 'http://localhost:3000/?qaapLogout=1'), 'sign-out').to.equal(false);
+        });
+
         it('stays on the sign-in screen after sign-out on a skip-auth dev server', async () => {
             const run = start(pathname => pathname === CONFIG
                 ? { ok: true, body: { skipAuth: true, githubOAuth: false } }

@@ -279,6 +279,10 @@ async function requestQaapAuthSession(): Promise<QaapAuthSessionResponse> {
         qaapAuthenticatedFetchInit(),
         QAAP_AUTH_REQUEST_TIMEOUT_MS,
     );
+    if (response.status >= 500) {
+        // The server failed, it did not say the session ended: a sign-out would drop the user's local state.
+        throw new Error(`The session could not be read (${response.status})`);
+    }
     if (!response.ok) {
         return { signedIn: false };
     }
@@ -1373,7 +1377,7 @@ export async function completeQaapGithubOAuthReturn(): Promise<boolean> {
         return false;
     }
     invalidateQaapAuthConfigCache();
-    const ok = await syncQaapAuthSessionFromServer();
+    const ok = await syncQaapAuthSessionFromServer().catch(() => false);
     consumeQaapOAuthReturnFromUrl();
     if (ok) {
         revealQaapWorkbenchAfterAuth();
