@@ -321,6 +321,17 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
             bridge.dispose();
         });
 
+        it('reads connected files from the project of the workbook, not of the conversation open now', async () => {
+            const { bridge, calls } = make(200, { revision: '"r1"', paths: [] });
+            await bridge.request('c1', { action: 'list-tables', token: 1 });
+            await bridge.request('c1', { action: 'save-as', token: 1, path: 'sales.xlsx', bytes });
+            await bridge.request('c2', { action: 'read-table', token: 1, path: 'data/sales.csv' });
+            expect(calls.map(call => /conversationId=(\w+)/.exec(call.url)?.[1])).to.deep.equal(['c1', 'c1', 'c1']);
+            await refused(bridge.request('c2', { action: 'read-table', token: 9, path: 'data/sales.csv' }));
+            expect(calls).to.have.lengthOf(3);
+            bridge.dispose();
+        });
+
         it('says why it cannot save: a taken name or no conversation', async () => {
             const { bridge } = make(409, { error: 'exists' });
             expect((await refused(bridge.request('c1', { action: 'save-as', token: 1, path: 'sales.xlsx', bytes }))).reason).to.equal('exists');

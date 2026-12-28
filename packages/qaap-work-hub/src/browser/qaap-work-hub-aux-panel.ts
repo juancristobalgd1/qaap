@@ -703,7 +703,7 @@ export class QaapWorkHubAuxPanel {
 
     protected closeTab(tab: QaapWorkHubAuxPanelTab): void {
         if (tab.kind === 'plugin' && tab.key && this.pluginView.hasUnsaved(tab.key)) {
-            void this.confirmDiscard(tab).then(discard => {
+            void this.confirmDiscard().then(discard => {
                 if (discard) {
                     this.closeTabNow(tab);
                 }
@@ -713,10 +713,10 @@ export class QaapWorkHubAuxPanel {
         this.closeTabNow(tab);
     }
 
-    protected async confirmDiscard(tab: QaapWorkHubAuxPanelTab): Promise<boolean> {
+    protected async confirmDiscard(): Promise<boolean> {
         return await new ConfirmDialog({
             title: nls.localize('qaap/workHubAuxPanel/discardTitle', 'Close without saving?'),
-            msg: nls.localize('qaap/workHubAuxPanel/discardMessage', '“{0}” is not saved in any file. Its changes will be lost.', this.workbookNames.get(tab.key!) ?? ''),
+            msg: nls.localize('qaap/workHubAuxPanel/discardMessage', 'This tab has a document that is not saved in any file. Its changes will be lost.'),
             ok: nls.localize('qaap/workHubAuxPanel/discard', 'Close without saving'),
         }).open() === true;
     }

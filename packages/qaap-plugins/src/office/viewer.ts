@@ -43,8 +43,8 @@ const FLOATING_REVEAL_EDGE = 80;
 export interface OfficeDraft {
     /** Names this document to the host when it is saved. */
     readonly token: number;
-    /** Made here, so it is lost unless it is saved. */
-    readonly blank: boolean;
+    /** It was left with changes that are in no file, and is opened again. */
+    readonly unsaved: boolean;
     /** The document has changes that are only in this viewer, or no longer has. */
     changed(unsaved: boolean): void;
     /** It is now the project file with this name. */
@@ -240,8 +240,8 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
     let floatingTimer: ReturnType<typeof setTimeout> | undefined;
     const handles = new WeakMap<File, number>();
     const workspacePaths = new WeakMap<File, string>();
-    /** New documents that were never saved. */
-    const blanks = new WeakSet<File>();
+    /** Documents left with changes that are in no file: Files holds their only copy. */
+    const keptUnsaved = new WeakSet<File>();
     let fitMode: OfficeFit = 'width';
 
     const setNavigation = (visible: boolean): void => {
@@ -254,6 +254,11 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
                 workspacePaths.set(file, path);
             }
         }, () => undefined);
+    };
+    /** Tells the host whether closing would lose something: in the open document, or in one left in Files. */
+    const reportUnsaved = (open: boolean): void => {
+        const unsaved = open || recentFiles.some(item => item !== currentFile && keptUnsaved.has(item));
+        window.parent.postMessage({ type: QAAP_OFFICE_UNSAVED, unsaved }, '*');
     };
     const showRecent = (): void => {
         recent.replaceChildren(...recentFiles.map(item => {
@@ -314,8 +319,8 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             const entries = input.accept !== '.pdf' ? checkOfficeArchive(data) : [];
             const token = documentToken + 1;
             const draft: OfficeDraft = {
-                token, blank: blanks.has(file),
-                changed: unsaved => window.parent.postMessage({ type: QAAP_OFFICE_UNSAVED, unsaved }, '*'),
+                token, unsaved: keptUnsaved.has(file),
+                changed: reportUnsaved,
                 saved: (name, bytes) => {
                     const written = new File([bytes], name, { type: file.type });
                     recentFiles = recentFiles.map(item => item === currentFile ? written : item);
@@ -332,7 +337,7 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             const left = view?.unsaved?.();
             if (left && currentFile) {
                 const kept = new File([left], currentFile.name, { type: currentFile.type });
-                blanks.add(kept);
+                keptUnsaved.add(kept);
                 recentFiles = recentFiles.map(item => item === currentFile ? kept : item);
             }
             view?.dispose();
@@ -355,16 +360,19 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
 
             const openedHandle = handles.get(file);
             const otherFiles = recentFiles.filter(item => {
+                if (item === file) {
+                    return false;
+                }
                 if (openedHandle !== undefined && handles.get(item) === openedHandle) {
                     return false;
                 }
-                return item.name !== file.name || item.lastModified !== file.lastModified || item.size !== file.size;
+                return keptUnsaved.has(item) || item.name !== file.name || item.lastModified !== file.lastModified || item.size !== file.size;
             });
-            recentFiles = [file, ...otherFiles].slice(0, MAX_RECENT_FILES);
             let recentBytes = 0;
-            recentFiles = recentFiles.filter(item => (recentBytes += item.size) <= MAX_FILE_BYTES * 2);
+            recentFiles = [file, ...otherFiles].filter((item, index) => keptUnsaved.has(item)
+                || index < MAX_RECENT_FILES && (recentBytes += item.size) <= MAX_FILE_BYTES * 2);
             showRecent();
-            draft.changed(source === 'user' && draft.blank);
+            reportUnsaved(source === 'user' && draft.unsaved);
             resetOfficeAgentFind();
             // Before the agent's result (same window, same order), so the host knows the new document first.
             const notice: QaapOfficeDocumentNotice = { type: QAAP_OFFICE_DOCUMENT, name: file.name, source, token: ++documentToken };
@@ -441,7 +449,6 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
                     name = `${base} ${index}${input.accept}`;
                 }
                 const file = new File([bytes], name);
-                blanks.add(file);
                 return open(file);
             }).catch(() => { error.textContent = error.dataset.open ?? ''; });
         };

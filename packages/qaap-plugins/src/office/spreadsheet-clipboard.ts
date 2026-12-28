@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Theia contributors and Qaap product fork.
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
-import { type Cell, type CellValue, type DataValidation, type Style, ValueType, type Workbook, type Worksheet } from 'exceljs';
+import { type Cell, type CellFormulaValue, type CellValue, type DataValidation, type Style, ValueType, type Workbook, type Worksheet } from 'exceljs';
 import { type GridRange, rangeAddress, SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS } from './spreadsheet-grid';
 import { isProtected, type Sheet, validationOf } from './spreadsheet-data';
 import { eachFormula, mergesOf, noteText, relocateFormula, setNote, translateFormula } from './spreadsheet-structure';
@@ -11,6 +11,8 @@ import { typedValue } from './spreadsheet-typing';
 interface CopiedCell {
     readonly value: CellValue;
     readonly formula?: string;
+    /** What the formula gave: Excel's own result, when it uses a function this engine lacks. */
+    readonly result?: CellFormulaValue['result'];
     /** Missing for text from another program, which keeps the look of the cells it lands on. */
     readonly style?: Partial<Style>;
     readonly numberFormat?: string;
@@ -51,7 +53,7 @@ export function takeCells(sheet: Worksheet, range: GridRange, text: string, cut:
         const note = noteText(cell);
         return {
             value: cell.type === ValueType.Merge || cell.type === ValueType.Formula ? null : structuredClone(cell.value), style: structuredClone(cell.style),
-            ...(cell.type === ValueType.Formula ? { formula: cell.formula } : {}), ...(note ? { note } : {}), ...(rule ? { rule: structuredClone(rule) } : {}),
+            ...(cell.type === ValueType.Formula ? { formula: cell.formula, result: structuredClone(cell.result) } : {}), ...(note ? { note } : {}), ...(rule ? { rule: structuredClone(rule) } : {}),
         };
     }));
     const merges = mergesOf(sheet as Sheet).filter(box => box.top >= range.top && box.bottom <= range.bottom && box.left >= range.left && box.right <= range.right)
@@ -162,9 +164,14 @@ export function pasteCells(book: Workbook, edit: SpreadsheetPasteEdit): void {
                 continue;
             }
             if (only !== 'format') {
-                cell.value = copied.formula === undefined ? structuredClone(copied.value)
-                    : { formula: from ? relocateFormula(copied.formula, from.name, from.name, source.range, down, across, sheet.name, sheet.name)
-                        : source.sheet ? translateFormula(copied.formula, row - source.range.top - r, column - source.range.left - c) : copied.formula };
+                if (copied.formula === undefined) {
+                    cell.value = structuredClone(copied.value);
+                } else {
+                    const formula = from ? relocateFormula(copied.formula, from.name, from.name, source.range, down, across, sheet.name, sheet.name)
+                        : source.sheet ? translateFormula(copied.formula, row - source.range.top - r, column - source.range.left - c) : copied.formula;
+                    // The old result only holds while the formula reads the same cells: moved, or copied without relative references.
+                    cell.value = { formula, ...(from || formula === copied.formula ? { result: structuredClone(copied.result) } : {}) };
+                }
             }
             if (only !== 'values') {
                 if (copied.style) {

@@ -283,7 +283,7 @@ startOfficeViewer({
         const editable = (workspaceToken !== undefined || !!draft) && editableWorkbook(opened.entries);
         /** The project file this workbook saves to by itself. A draft has none until the person saves it with a name. */
         let savesTo = workspaceToken;
-        let unsaved = !!draft?.blank;
+        let unsaved = !!draft?.unsaved;
         let saved = file;
         let sheets = workbook.worksheets.filter(sheet => sheet.state === 'visible');
         if (!sheets.length) {
@@ -839,8 +839,8 @@ startOfficeViewer({
                 const bytes = saved;
                 await workbookRequest('save-as', { token, path, bytes });
                 savesTo = token;
-                setUnsaved(false);
                 draft?.saved(path.split('/').pop()!, bytes);
+                setUnsaved(false);
                 editor.refresh();
             });
             pending = result.catch(() => undefined);
@@ -957,6 +957,7 @@ startOfficeViewer({
                 const target = cells.get(keyOf(selectedCell().row, selectedCell().column)) ?? selectionBox;
                 actions.ask(target, selectionLabel(sheet.name, range), rangeText(contentRange(range, false), valueAt, MAX_CONTEXT_CELLS), question);
             },
+            projectRequest: (action, fields) => workbookRequest(action, { ...fields, token: savesTo ?? draft?.token }),
             openLink: url => { void workbookRequest('open-link', { url }).catch(() => undefined); },
             path: async () => String(await workbookRequest('path', { token: savesTo })),
             toggleAsk: () => {

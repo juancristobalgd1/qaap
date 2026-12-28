@@ -108,6 +108,8 @@ export interface EditorHost {
     /** Sends a question about the selection to the conversation. */
     ask(question: string): void;
     openLink(url: string): void;
+    /** Asks the host about the project this workbook belongs to, whatever conversation is open now. */
+    projectRequest(action: string, fields?: Record<string, unknown>): Promise<unknown>;
     path(): Promise<string>;
     select(cell: GridCell): void;
     element(): HTMLElement | undefined;
@@ -1120,14 +1122,14 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
         /** Loads a CSV file of the project into a sheet that can take its changes later. */
         const connect = async (file: string, sheet = sheetNameFor(file)): Promise<void> => {
             try {
-                const content = await workbookRequest('read-table', { path: file });
+                const content = await host.projectRequest('read-table', { path: file });
                 await host.edit({ op: 'import', sheet, values: parseCsv(String(content)), source: file }).catch(() => undefined);
             } catch {
                 report(text.connectFailed);
             }
         };
         const connectSheet = (): void => {
-            void workbookRequest('list-tables').then(found => {
+            void host.projectRequest('list-tables').then(found => {
                 const tables = Array.isArray(found) ? found.map(String) : [];
                 if (!tables.length) {
                     report(text.noTables);

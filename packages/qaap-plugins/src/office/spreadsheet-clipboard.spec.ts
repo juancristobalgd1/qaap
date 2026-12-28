@@ -61,6 +61,21 @@ describe('spreadsheet clipboard', () => {
         expect(sheet.getCell('C3').formula).to.equal("B3*'Other'!$A$5");
     });
 
+    it('keeps the result Excel gave to a formula this engine lacks, while it reads the same cells', () => {
+        sheet.getCell('D2').value = { formula: 'ODDPRICE(B2,B3)', result: 42 };
+        sheet.getCell('D3').value = { formula: 'ODDPRICE($B$2,$B$3)', result: 43 };
+        sheet.getCell('E2').value = { formula: 'D2+1', result: 43 };
+        copy('D3', 'G3');
+        expect(sheet.getCell('G3').result).to.equal(43);
+        copy('D2', 'G5');
+        expect(sheet.getCell('G5').formula).to.equal('ODDPRICE(E5,E6)');
+        expect(sheet.getCell('G5').result).to.equal(undefined);
+        copy('D2', 'H8', true);
+        expect(sheet.getCell('H8').result).to.equal(42);
+        expect(sheet.getCell('E2').formula).to.equal('H8+1');
+        expect(sheet.getCell('E2').result).to.equal(43);
+    });
+
     it('keeps merged blocks and refuses to break one', () => {
         sheet.mergeCells('A5:B5');
         copy('A5:B5', 'D8');

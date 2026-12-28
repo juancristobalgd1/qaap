@@ -257,6 +257,14 @@ export class QaapWorkHubOfficeAgentBridge {
             }
             return doc.path;
         }
+        if (data.action === 'list-tables' || data.action === 'read-table') {
+            // A saved workbook reads the files of its own project, not of the conversation open now: both may have a file with that name.
+            const doc = this.documents.get(frame);
+            if (!doc || doc.token !== data.token) {
+                throw new Error('The active workbook changed.');
+            }
+            return this.projectTables(doc.conversationId ?? conversationId, data);
+        }
         if (!conversationId) {
             throw new WorkbookRefusal('no-conversation');
         }
@@ -273,17 +281,6 @@ export class QaapWorkHubOfficeAgentBridge {
             }
             return true;
         }
-        if (data.action === 'list-tables') {
-            const response = await this.fetchImpl(`${this.fileUrl(conversationId, '')}&list=csv`, { credentials: 'same-origin' });
-            return response.ok ? (await response.json()).paths : [];
-        }
-        if (data.action === 'read-table') {
-            const response = await this.fetchImpl(`${this.fileUrl(conversationId, '')}&table=${encodeURIComponent(String(data.path))}`, { credentials: 'same-origin' });
-            if (!response.ok) {
-                throw new Error('The project file could not be read.');
-            }
-            return response.text();
-        }
         if (data.action === 'list') {
             const response = await this.fetchImpl(`${this.fileUrl(conversationId, '')}&list=xlsx`, { credentials: 'same-origin' });
             if (response.ok) {
@@ -295,6 +292,18 @@ export class QaapWorkHubOfficeAgentBridge {
             throw new Error('Invalid workbook request.');
         }
         return this.showWorkbook(conversationId, file.value.path);
+    }
+
+    protected async projectTables(scope: string | undefined, data: Record<string, unknown>): Promise<unknown> {
+        if (!scope) {
+            throw new WorkbookRefusal('no-conversation');
+        }
+        const query = data.action === 'list-tables' ? 'list=csv' : `table=${encodeURIComponent(String(data.path))}`;
+        const response = await this.fetchImpl(`${this.fileUrl(scope, '')}&${query}`, { credentials: 'same-origin' });
+        if (!response.ok) {
+            throw new Error('The project files could not be read.');
+        }
+        return data.action === 'list-tables' ? (await response.json()).paths : response.text();
     }
 
     protected async showWorkbook(conversationId: string, path: string, sheet?: string, cell?: string): Promise<void> {
