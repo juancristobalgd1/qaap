@@ -310,7 +310,8 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
     `windows-2022` (`node-24.x`). PRs labeled **`ci:full`** add `windows-2022` (`node-22.x`).
   - **macOS is switched off on PRs and `master` pushes** (28 Dec 2026): GitHub rarely has a `macos-15`
     runner and cancels the job. Run those legs on a Mac for every PR, from the start:
-    `npm run qaap:ci:macos-local` (Node 22 and 24, affected packages).
+    `npm run qaap:ci:macos-local` (Node 22 and 24, affected packages). **They must pass there, on the
+    commit to merge, before the PR is merged**; write the result in the PR.
     To switch them back on, set the repository variable `QAAP_CI_MACOS` to `on`
     (`gh variable set QAAP_CI_MACOS --body on`); any other value, or deleting it, switches them off.
     It needs no commit and applies to the next run: `macos-15` on `node-24.x`, plus `node-22.x` with `ci:full`.
