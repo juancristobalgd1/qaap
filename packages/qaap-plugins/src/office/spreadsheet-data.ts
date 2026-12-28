@@ -6,6 +6,7 @@ import type { SpreadsheetValue } from '@theia/qaap-shared-core/lib/common/qaap-s
 import { addChart, changeDrawing, CHART_COLORS, type ChartKind, type ChartSeries, type DrawingAnchor, mapDrawingReferences, setSparkline } from './spreadsheet-chart';
 import { cellAddress, type GridRange, parseRange, rangeAddress, SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS } from './spreadsheet-grid';
 import { clearNote, eachFormula, highlightRules, mergesOf, moveFormula, noteText, setNote, translateFormula } from './spreadsheet-structure';
+import { typedValue } from './spreadsheet-typing';
 
 export type BorderSide = 'all' | 'inner' | 'horizontal' | 'vertical' | 'outer' | 'left' | 'top' | 'right' | 'bottom' | 'none';
 export type SummaryMeasure = 'sum' | 'count' | 'average';
@@ -32,7 +33,8 @@ export type SpreadsheetDataEdit =
     | { op: 'protect'; sheet: string; on: boolean; range?: string }
     | { op: 'name'; sheet: string; range: string; name: string; remove?: boolean }
     | { op: 'state'; sheet: string; visible: boolean }
-    | { op: 'import'; sheet: string; values: readonly (readonly SpreadsheetValue[])[] }
+    /** Adds a sheet with these rows, or replaces the rows of a connected sheet. `source` connects it to a file of the project. */
+    | { op: 'import'; sheet: string; values: readonly (readonly SpreadsheetValue[])[]; source?: string }
     | { op: 'summary'; sheet: string; range: string; group: number; value: number; measure: SummaryMeasure; newName: string; total: string }
     | { op: 'chart'; sheet: string; range: string; kind: ChartKind; title?: string; anchor: DrawingAnchor }
     | { op: 'drawing'; sheet: string; index: number; anchor?: DrawingAnchor };
@@ -44,6 +46,8 @@ export type Sheet = Worksheet & {
 };
 
 const MAX_CELLS = 50000;
+/** The note of cell A1 says which file a sheet is connected to, so it is kept in the workbook and seen in Excel too. */
+const CONNECTED = 'Connected to project file: ';
 export const CHECKBOX_LIST = '"TRUE,FALSE"';
 
 function area(text: string | undefined): GridRange {
@@ -450,14 +454,54 @@ export function chartSeries(sheet: Worksheet, range: GridRange, kind: ChartKind)
     }));
 }
 
+function importRows(book: Workbook, edit: Extract<SpreadsheetDataEdit, { op: 'import' }>): void {
+    const known = book.getWorksheet(edit.sheet);
+    const connection = known && connectedSource(known);
+    if (known && (!edit.source || connection?.file !== edit.source)) {
+        throw new Error('A sheet with this name already exists.');
+    }
+    const width = Math.max(1, ...edit.values.slice(0, SPREADSHEET_MAX_ROWS).map(row => row.length));
+    if (edit.values.reduce((count, row) => count + row.length, 0) > MAX_CELLS * 4 || edit.values.length > SPREADSHEET_MAX_ROWS || width > SPREADSHEET_MAX_COLUMNS) {
+        throw new Error('This file has too many cells.');
+    }
+    if (known && isProtected(known)) {
+        throw new Error('These cells are protected. Unprotect the sheet first.');
+    }
+    const range: GridRange = { top: 1, left: 1, bottom: Math.max(1, edit.values.length), right: width };
+    const target = known ?? book.addWorksheet(edit.sheet);
+    if (connection) {
+        // Refreshing replaces the data of the file only: what the person wrote beside or under it stays.
+        const old = connection.range;
+        const visit = (run: (cell: Cell, row: number, column: number) => void): void => target.eachRow(row => row.eachCell((cell, column) => run(cell, row.number, column)));
+        visit((_cell, row, column) => {
+            if (row <= range.bottom && column <= range.right && (row > old.bottom || column > old.right)) {
+                throw new Error('The new data would cover other cells of this sheet.');
+            }
+        });
+        visit((cell, row, column) => {
+            if (row <= old.bottom && column <= old.right && cell.type !== ValueType.Merge) {
+                cell.value = null;
+            }
+        });
+    }
+    edit.values.forEach((row, r) => row.forEach((item, c) => {
+        const { value, numberFormat } = typeof item === 'string' ? typedValue(item) : { value: item, numberFormat: undefined };
+        if (value !== null) {
+            const cell = target.getCell(r + 1, c + 1);
+            cell.value = value;
+            if (numberFormat && (!cell.numFmt || cell.numFmt === 'General')) {
+                cell.numFmt = numberFormat;
+            }
+        }
+    }));
+    if (edit.source) {
+        setNote(target.getCell('A1'), `${CONNECTED}${edit.source} (${rangeAddress(range)})`);
+    }
+}
+
 export function applyDataEdit(book: Workbook, edit: SpreadsheetDataEdit): void {
     if (edit.op === 'import') {
-        const target = book.addWorksheet(edit.sheet);
-        if (edit.values.reduce((count, row) => count + row.length, 0) > MAX_CELLS * 4) {
-            throw new Error('This file has too many cells.');
-        }
-        target.addRows(edit.values as CellValue[][]);
-        return;
+        return importRows(book, edit);
     }
     const sheet = book.getWorksheet(edit.sheet) as Sheet | undefined;
     if (!sheet || (sheet.state !== 'visible' && edit.op !== 'state')) {
@@ -599,6 +643,14 @@ export function applyDataEdit(book: Workbook, edit: SpreadsheetDataEdit): void {
         case 'chart': return addChart(sheet, edit.kind, edit.title, chartSeries(sheet, area(edit.range), edit.kind), edit.anchor);
         case 'drawing': return changeDrawing(sheet, edit.index, edit.anchor);
     }
+}
+
+/** The project file a sheet takes its data from, and the cells that hold it. */
+export function connectedSource(sheet: Worksheet): { readonly file: string; readonly range: GridRange } | undefined {
+    const note = noteText(sheet.findRow(1)?.findCell(1));
+    const match = note.startsWith(CONNECTED) ? /^(.+) \(([A-Z]+\d+(?::[A-Z]+\d+)?)\)$/.exec(note.slice(CONNECTED.length).trim()) : undefined;
+    const range = match && parseRange(match[2]);
+    return match && range ? { file: match[1], range } : undefined;
 }
 
 export function filterRange(sheet: Worksheet): GridRange | undefined {

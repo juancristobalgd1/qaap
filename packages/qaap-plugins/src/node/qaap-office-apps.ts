@@ -132,7 +132,27 @@ function bookLabels(): Record<string, string> {
         goTo: nls.localize('qaap/office/book/menu/goTo', 'Go to'),
         firstCell: nls.localize('qaap/office/book/menu/firstCell', 'First cell'),
         lastCell: nls.localize('qaap/office/book/menu/lastCell', 'Last cell with data'),
-        typeHere: nls.localize('qaap/office/book/menu/typeHere', 'Type a value, or = for a formula'),
+        typeHere: nls.localize('qaap/office/book/menu/typeHere', 'Type a value, = for a formula, or @ to ask the agent'),
+        newDocument: nls.localize('qaap/office/book/menu/newDocument', 'New document'),
+        saveAs: nls.localize('qaap/office/book/menu/saveAs', 'Save as…'),
+        saveDocument: nls.localize('qaap/office/book/menu/saveDocument', 'Save document'),
+        fileName: nls.localize('qaap/office/book/menu/fileName', 'File name'),
+        savePlace: nls.localize('qaap/office/book/menu/savePlace', 'Saved in this project.'),
+        saved: nls.localize('qaap/office/book/menu/saved', 'Saved.'),
+        savedAlready: nls.localize('qaap/office/book/menu/savedAlready', 'Changes are saved as you make them.'),
+        nameTaken: nls.localize('qaap/office/book/menu/nameTaken', 'The project already has a file with this name.'),
+        saveNeedsConversation: nls.localize('qaap/office/book/menu/saveNeedsConversation', 'Choose a project first. You can also download a copy.'),
+        connectedSheet: nls.localize('qaap/office/book/menu/connectedSheet', 'Add connected sheet'),
+        connectHint: nls.localize('qaap/office/book/menu/connectHint', 'Use “Refresh data” in the sheet’s menu to take the file’s changes.'),
+        connect: nls.localize('qaap/office/book/menu/connect', 'Connect'),
+        projectFile: nls.localize('qaap/office/book/menu/projectFile', 'Project file'),
+        noTables: nls.localize('qaap/office/book/menu/noTables', 'This project has no CSV files.'),
+        connectFailed: nls.localize('qaap/office/book/menu/connectFailed', 'The project file could not be read.'),
+        refreshData: nls.localize('qaap/office/book/menu/refreshData', 'Refresh data'),
+        settings: nls.localize('qaap/office/book/menu/settings', 'Spreadsheet settings'),
+        separators: nls.localize('qaap/office/book/menu/separators', 'Number separators'),
+        languageNumbers: nls.localize('qaap/office/book/menu/languageNumbers', 'Automatic, by language'),
+        askFormatPrefix: nls.localize('qaap/office/book/menu/askFormatPrefix', 'In the open spreadsheet, change the format of the selected cells:'),
         note: nls.localize('qaap/office/book/menu/note', 'Note'),
         notePlaceholder: nls.localize('qaap/office/book/menu/notePlaceholder', 'Write a note for this cell'),
         save: nls.localize('qaap/office/book/menu/save', 'Save'),
@@ -273,7 +293,7 @@ function bookLabels(): Record<string, string> {
         progressBar: nls.localize('qaap/office/book/menu/progressBar', 'Progress bar'),
         removeType: nls.localize('qaap/office/book/menu/removeType', 'Remove cell type'),
         customFormat: nls.localize('qaap/office/book/menu/customFormat', 'Custom format'),
-        searchFormat: nls.localize('qaap/office/book/menu/searchFormat', 'Search a type or format'),
+        searchFormat: nls.localize('qaap/office/book/menu/searchFormat', 'Search a type or format, or describe one'),
         dateTime: nls.localize('qaap/office/book/menu/dateTime', 'Date and time'),
         link: nls.localize('qaap/office/book/menu/link', 'Link'),
         linkText: nls.localize('qaap/office/book/menu/linkText', 'Text to show'),
@@ -375,6 +395,11 @@ export function editProblems(): Record<string, string> {
         'A list takes options without commas, up to 255 characters in total.': nls.localize('qaap/office/book/problem/list-options', 'A list takes options without commas, up to 255 characters in total.'),
         'A name starts with a letter, has no spaces and does not look like a cell.': nls.localize('qaap/office/book/problem/range-name', 'A name starts with a letter, has no spaces and does not look like a cell.'),
         'A workbook needs one visible sheet.': nls.localize('qaap/office/book/problem/last-sheet', 'A workbook needs one visible sheet.'),
+        'A sheet with this name already exists.': nls.localize('qaap/office/book/problem/sheet-exists', 'A sheet with this name already exists.'),
+        'Cannot paste over part of a merged block.': nls.localize('qaap/office/book/problem/paste-merged', 'Cannot paste over part of a merged block.'),
+        'Select fewer cells to copy.': nls.localize('qaap/office/book/problem/copy-cells', 'Select fewer cells to copy.'),
+        'The copied cells do not fit here.': nls.localize('qaap/office/book/problem/paste-fit', 'The copied cells do not fit here.'),
+        'The new data would cover other cells of this sheet.': nls.localize('qaap/office/book/problem/refresh-cover', 'The new data would cover other cells of this sheet.'),
         'Another sheet uses this one in a formula.': nls.localize('qaap/office/book/problem/sheet-in-use', 'Another sheet uses this one in a formula.'),
         'Cannot fill merged cells.': nls.localize('qaap/office/book/problem/fill-merged', 'Cannot fill merged cells.'),
         'Cannot move lines that cross merged cells.': nls.localize('qaap/office/book/problem/move-merged', 'Cannot move lines that cross merged cells.'),
@@ -408,6 +433,8 @@ function changeLabels(): Record<string, string> {
         'border': nls.localize('qaap/office/book/change/border', 'Changed borders'),
         'shift': nls.localize('qaap/office/book/change/shift', 'Inserted or deleted cells'),
         'erase': nls.localize('qaap/office/book/change/erase', 'Cleared cells'),
+        'paste': nls.localize('qaap/office/book/change/paste', 'Pasted cells'),
+        'import': nls.localize('qaap/office/book/change/import', 'Loaded data'),
         'fill': nls.localize('qaap/office/book/change/fill', 'Filled cells'),
         'chart': nls.localize('qaap/office/book/change/chart', 'Added a chart'),
         'drawing': nls.localize('qaap/office/book/change/drawing', 'Changed a chart'),
@@ -463,7 +490,7 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
             data-cell="${html(nls.localize('qaap/office/book/cell', 'Cell address'))}"
             data-formula="${html(nls.localize('qaap/office/book/formula', 'Formula or value'))}"
             data-save-failed="${html(nls.localize('qaap/office/book/save-failed', 'Save failed. Check the edit or reopen the file.'))}"
-            data-book-failed="${html(nls.localize('qaap/office/book/book-failed', 'Could not open or create this workbook. Choose a unique name in an existing project folder.'))}"
+            data-book-failed="${html(nls.localize('qaap/office/book/book-failed', 'Could not open or save this workbook. Use a name in an existing project folder.'))}"
             data-drawings="${html(nls.localize('qaap/office/book/drawings', 'Charts and drawings hidden'))}"
             data-view-only="${html(nls.localize('qaap/office/book/view-only', 'Read only'))}"
             data-bold="${html(nls.localize('qaap/office/book/bold', 'Bold'))}"
@@ -528,15 +555,14 @@ export function renderOfficeApp(name: QaapOfficeAppName): string | undefined {
     data-open="${html(nls.localize('qaap/office/openFailed', 'This file could not be opened. Check that it is readable and unprotected.'))}"></div>
 <section id="office-drop">
     <h1>${html(titles[name])}</h1>
-    ${name === 'spreadsheets' ? `<div id="office-new-book">
-        <input id="office-book-name" required maxlength="200" value="${html(nls.localize('qaap/office/bookName', 'Workbook.xlsx'))}"
-            aria-label="${html(nls.localize('qaap/office/bookPath', 'Workbook path in project'))}">
-        <button type="button" id="office-create-book">${html(nls.localize('qaap/office/createBook', 'Create workbook'))}</button>
+    ${name === 'spreadsheets' ? '' : `<p>${html(nls.localize('qaap/office/openAlongside', 'Read a local file alongside your conversation.'))}</p>`}
+    <div id="office-start">
+        ${name === 'spreadsheets' ? `<button type="button" id="office-create-book" data-name="${html(nls.localize('qaap/office/untitled', 'Untitled'))}">${html(nls.localize('qaap/office/newDocument', 'New document'))}</button>` : ''}
+        <button id="office-pick" type="button">${folder}${html(label.openFile)}</button>
     </div>
-    <select id="office-books" hidden aria-label="${html(nls.localize('qaap/office/projectBooks', 'Project workbooks'))}">
+    ${name === 'spreadsheets' ? `<select id="office-books" hidden aria-label="${html(nls.localize('qaap/office/projectBooks', 'Project workbooks'))}">
         <option value="">${html(nls.localize('qaap/office/openBook', 'Open from project…'))}</option>
-    </select>` : `<p>${html(nls.localize('qaap/office/openAlongside', 'Read a local file alongside your conversation.'))}</p>`}
-    <button id="office-pick" type="button">${folder}${html(label.openFile)}</button>
+    </select>` : ''}
     <small>${html(nls.localize('qaap/office/chooseOrDrop', 'Choose or drop a {0} file', extension))}</small>
 </section>
 <div id="office-layout" hidden>

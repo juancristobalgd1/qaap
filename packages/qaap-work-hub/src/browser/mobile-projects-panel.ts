@@ -588,6 +588,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             return undefined;
         },
         getActiveTab: project => this.executionSurfaceTabsUi.executionSurfaceTabForProject(project),
+        getProjectFolder: () => this.resolveSelectedProjectCwd(),
         openOfficeApp: app => openMarketplacePluginApp({
             desktopPanel: () => this.executionSurfaceTabsUi.claimWorkHubAuxPanel(),
             openMobileSheet: tab => this.executionSurfaceTabsUi.openMobileAuxSheet(tab),

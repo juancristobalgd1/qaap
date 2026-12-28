@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
 import {
-    QAAP_OFFICE_AGENT_READY, QAAP_OFFICE_AGENT_RESULT, QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_DOCUMENT, QAAP_OFFICE_PICK, QAAP_OFFICE_PICK_AVAILABLE, QAAP_OFFICE_PICK_RESULT,
+    QAAP_OFFICE_AGENT_READY, QAAP_OFFICE_AGENT_RESULT, QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_DOCUMENT, QAAP_OFFICE_PICK, QAAP_OFFICE_PICK_AVAILABLE, QAAP_OFFICE_PICK_RESULT, QAAP_OFFICE_UNSAVED,
     type QaapOfficePickRequest, type QaapOfficePickResult, isQaapOfficeAgentCommand, type QaapOfficeAgentCommand,
     type QaapOfficeDocumentNotice, type QaapOfficeDocumentSource,
 } from '../common/qaap-office-apps';
@@ -18,6 +18,10 @@ export type OfficeMatch = (signal: AbortSignal) => void | Promise<void>;
 export interface OfficeDocument {
     dispose(): void;
     reload?(): Promise<void>;
+    /** The bytes of a document with changes that are not in any file. */
+    unsaved?(): ArrayBuffer | undefined;
+    /** The project file this document saves to. */
+    workspacePath?(): Promise<string | undefined>;
     edit?(args: Readonly<Record<string, unknown>>): Promise<void>;
     /** What the agent operations need from this format: location, pages/slides/sheets, reads and moves. */
     readonly agent?: OfficeAgentAdapter;
@@ -35,9 +39,23 @@ export interface OfficeDocument {
 const FLOATING_HIDE_DELAY = 1500;
 const FLOATING_REVEAL_EDGE = 80;
 
+/** A document that is not a project file yet: a new one, or one opened from this computer. */
+export interface OfficeDraft {
+    /** Names this document to the host when it is saved. */
+    readonly token: number;
+    /** Made here, so it is lost unless it is saved. */
+    readonly blank: boolean;
+    /** The document has changes that are only in this viewer, or no longer has. */
+    changed(unsaved: boolean): void;
+    /** It is now the project file with this name. */
+    saved(name: string, data: ArrayBuffer): void;
+}
+
 export interface OfficeViewer {
     blank?(sheet: string): Promise<ArrayBuffer>;
-    open(file: ArrayBuffer, viewport: HTMLElement, controls: HTMLElement, workspaceToken?: number, entries?: readonly string[]): Promise<OfficeDocument>;
+    /** Opens a project file again, by its path. */
+    openPath?(path: string): Promise<void>;
+    open(file: ArrayBuffer, viewport: HTMLElement, controls: HTMLElement, workspaceToken?: number, entries?: readonly string[], draft?: OfficeDraft): Promise<OfficeDocument>;
 }
 
 function element<T extends HTMLElement>(id: string): T {
@@ -221,11 +239,43 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
     let nativePicker = false;
     let floatingTimer: ReturnType<typeof setTimeout> | undefined;
     const handles = new WeakMap<File, number>();
+    const workspacePaths = new WeakMap<File, string>();
+    /** New documents that were never saved. */
+    const blanks = new WeakSet<File>();
     let fitMode: OfficeFit = 'width';
 
     const setNavigation = (visible: boolean): void => {
         navigation.hidden = !visible;
         navigationToggle.setAttribute('aria-expanded', String(visible));
+    };
+    const rememberPath = (file: File): void => {
+        void view?.workspacePath?.().then(path => {
+            if (path) {
+                workspacePaths.set(file, path);
+            }
+        }, () => undefined);
+    };
+    const showRecent = (): void => {
+        recent.replaceChildren(...recentFiles.map(item => {
+            const button = officeButton(item.name, () => {
+                files.open = false;
+                const path = workspacePaths.get(item);
+                if (item === currentFile) {
+                    return;
+                }
+                // A project file is read again from the project, so it keeps saving there.
+                if (path && viewer.openPath) {
+                    viewer.openPath(path).catch(() => open(item));
+                } else {
+                    void open(item);
+                }
+            });
+            button.title = item.name;
+            if (item === currentFile) {
+                button.setAttribute('aria-current', 'true');
+            }
+            return button;
+        }));
     };
     /** Opens `file` in the viewer; resolves true when it is now the open document. */
     // Counts every document the viewer shows; the host drops any notice older than the one it holds.
@@ -262,8 +312,29 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         try {
             const data = await file.arrayBuffer();
             const entries = input.accept !== '.pdf' ? checkOfficeArchive(data) : [];
-            const newView = await viewer.open(data, candidate, candidateControls, source === 'agent' ? documentToken + 1 : undefined, entries);
+            const token = documentToken + 1;
+            const draft: OfficeDraft = {
+                token, blank: blanks.has(file),
+                changed: unsaved => window.parent.postMessage({ type: QAAP_OFFICE_UNSAVED, unsaved }, '*'),
+                saved: (name, bytes) => {
+                    const written = new File([bytes], name, { type: file.type });
+                    recentFiles = recentFiles.map(item => item === currentFile ? written : item);
+                    currentFile = written;
+                    filename.textContent = filename.title = name;
+                    rememberPath(written);
+                    showRecent();
+                    window.parent.postMessage({ type: QAAP_OFFICE_DOCUMENT, name, source, token } satisfies QaapOfficeDocumentNotice, '*');
+                },
+            };
+            const newView = await viewer.open(data, candidate, candidateControls, source === 'agent' ? token : undefined, entries, source === 'user' ? draft : undefined);
             setSearchView(newView);
+            // A document with changes that are in no file stays in Files, so opening another one never loses them.
+            const left = view?.unsaved?.();
+            if (left && currentFile) {
+                const kept = new File([left], currentFile.name, { type: currentFile.type });
+                blanks.add(kept);
+                recentFiles = recentFiles.map(item => item === currentFile ? kept : item);
+            }
             view?.dispose();
             view = newView;
             content.replaceChildren(candidate);
@@ -292,23 +363,16 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             recentFiles = [file, ...otherFiles].slice(0, MAX_RECENT_FILES);
             let recentBytes = 0;
             recentFiles = recentFiles.filter(item => (recentBytes += item.size) <= MAX_FILE_BYTES * 2);
-            recent.replaceChildren(...recentFiles.map(item => {
-                const button = officeButton(item.name, () => {
-                    files.open = false;
-                    if (item !== file) {
-                        void open(item);
-                    }
-                });
-                button.title = item.name;
-                if (item === file) {
-                    button.setAttribute('aria-current', 'true');
-                }
-                return button;
-            }));
+            showRecent();
+            draft.changed(source === 'user' && draft.blank);
             resetOfficeAgentFind();
             // Before the agent's result (same window, same order), so the host knows the new document first.
             const notice: QaapOfficeDocumentNotice = { type: QAAP_OFFICE_DOCUMENT, name: file.name, source, token: ++documentToken };
             window.parent.postMessage(notice, '*');
+            // After the notice: the host answers for the document it knows.
+            if (source === 'agent') {
+                rememberPath(file);
+            }
             return true;
         } catch {
             candidate.remove();
@@ -365,6 +429,23 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
         const request: QaapOfficePickRequest = { type: QAAP_OFFICE_PICK, requestId, handle };
         window.parent.postMessage(request, '*');
     };
+    const create = document.querySelector<HTMLButtonElement>('#office-create-book');
+    if (create) {
+        create.onclick = () => {
+            files.open = menu.open = false;
+            void viewer.blank?.('Sheet1').then(bytes => {
+                const names = new Set(recentFiles.map(item => item.name));
+                const base = create.dataset.name ?? 'Untitled';
+                let name = `${base}${input.accept}`;
+                for (let index = 2; names.has(name); index++) {
+                    name = `${base} ${index}${input.accept}`;
+                }
+                const file = new File([bytes], name);
+                blanks.add(file);
+                return open(file);
+            }).catch(() => { error.textContent = error.dataset.open ?? ''; });
+        };
+    }
     for (const id of ['office-pick', 'office-replace', 'office-reload']) {
         element(id).addEventListener('click', () => openPicker(id === 'office-reload'));
     }

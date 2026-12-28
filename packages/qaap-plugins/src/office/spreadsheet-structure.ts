@@ -34,7 +34,8 @@ const WHOLE_LINES = /(?<![\w.$])(?:\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?\d+:\$?\d+)(?!
 
 interface Corner { row: number; column: number; fixedRow: boolean; fixedColumn: boolean }
 
-function rewrite(formula: string, change: (sheet: string | undefined, first: Corner, last: Corner | undefined) => [Corner, Corner | undefined] | undefined): string {
+/** `change` returns the new corners, and a sheet name when the reference must name another one ('' for none). */
+function rewrite(formula: string, change: (sheet: string | undefined, first: Corner, last: Corner | undefined) => [Corner, Corner | undefined, string?] | undefined): string {
     return formula.replace(REFERENCE, (text, prefix, c1, col1, r1, row1, c2, col2, r2, row2) => {
         const first = col1 && parseCellAddress(`${col1}${row1}`);
         const last = col2 && parseCellAddress(`${col2}${row2}`);
@@ -45,7 +46,8 @@ function rewrite(formula: string, change: (sheet: string | undefined, first: Cor
         const sheet = name?.startsWith("'") ? name.slice(1, -1).replace(/''/g, "'") : name;
         const result = change(sheet, { ...first, fixedColumn: !!c1, fixedRow: !!r1 }, last ? { ...last, fixedColumn: !!c2, fixedRow: !!r2 } : undefined);
         const print = (corner: Corner): string => `${corner.fixedColumn ? '$' : ''}${columnLabel(corner.column)}${corner.fixedRow ? '$' : ''}${corner.row}`;
-        return result ? `${prefix ?? ''}${print(result[0])}${result[1] ? `:${print(result[1])}` : ''}` : '#REF!';
+        const place = result?.[2] === undefined ? prefix ?? '' : result[2] && `'${result[2].replace(/'/g, "''")}'!`;
+        return result ? `${place}${print(result[0])}${result[1] ? `:${print(result[1])}` : ''}` : '#REF!';
     });
 }
 
@@ -83,6 +85,21 @@ export function translateFormula(formula: string, rows: number, columns: number)
     return rewrite(formula, (_sheet, first, last) => {
         const moved: [Corner, Corner | undefined] = [move(first), last && move(last)];
         return inside(moved[0]) && inside(moved[1]) ? moved : undefined;
+    });
+}
+
+/**
+ * Follows a block of cells moved by cutting and pasting: references inside it move with it, the rest stay. `owner` is the
+ * sheet the formula reads its plain references from, `home` the sheet it is written on afterwards.
+ */
+export function relocateFormula(formula: string, owner: string, from: string, block: GridRange, rows: number, columns: number, to: string, home = owner): string {
+    const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+    return rewrite(formula, (sheet, first, last) => {
+        const end = last ?? first;
+        const inside = same(sheet ?? owner, from) && first.row >= block.top && end.row <= block.bottom && first.column >= block.left && end.column <= block.right;
+        const target = inside ? to : sheet ?? owner;
+        const move = (corner: Corner): Corner => inside ? { ...corner, row: corner.row + rows, column: corner.column + columns } : corner;
+        return [move(first), last && move(last), same(target, sheet ?? home) ? undefined : same(target, home) ? '' : target];
     });
 }
 

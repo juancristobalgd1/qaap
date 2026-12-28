@@ -10,6 +10,7 @@ import {
     QAAP_OFFICE_AGENT_READY,
     type QaapOfficeAgentResult,
     type QaapOfficeDocumentNotice,
+    type QaapWorkbookRefusal,
     isQaapOfficeAgentResult,
     isQaapOfficeDocumentNotice,
 } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
@@ -49,6 +50,8 @@ export type QaapWorkHubOfficeOutcome = Omit<QaapAgentPreviewLiveResultPayload, '
 export interface QaapWorkHubOfficeAgentHost {
     /** Opens or focuses the viewer tab of `app`; resolves true when the tab was opened. */
     conversation?(): string | undefined;
+    /** The project folder chosen for a chat that has not started. */
+    projectFolder?(): string | undefined;
     openApp(app: QaapOfficeAppId): Promise<boolean>;
 }
 
@@ -64,6 +67,19 @@ interface QaapWorkHubOfficeDocument {
     readonly conversationId?: string;
     revision?: string;
 }
+
+/** A workbook request the person can do something about: the viewer shows why. */
+class WorkbookRefusal extends Error {
+    constructor(readonly reason: QaapWorkbookRefusal) {
+        super(reason);
+    }
+}
+
+/** Stands for a project without a conversation where a conversation id goes. */
+const FOLDER_SCOPE = 'folder:';
+
+const NUMBER_STYLE_KEY = 'qaap.office.numberStyle';
+const NUMBER_STYLES: readonly unknown[] = ['auto', 'point', 'comma', 'space'];
 
 const NOT_HANDLED: QaapWorkHubOfficeOutcome = { handled: false };
 const VIEWER_TIMEOUT_MESSAGE = 'The Office viewer did not answer in time.';
@@ -143,11 +159,10 @@ export class QaapWorkHubOfficeAgentBridge {
             }
         } else if (data?.type === QAAP_WORKBOOK_REQUEST && event.ports[0]) {
             const frame = this.frameOf(event.source);
-            const conversationId = this.host.conversation?.();
-            if (frame && this.appOf(frame) === 'spreadsheets' && conversationId) {
+            if (frame && this.appOf(frame) === 'spreadsheets') {
                 const port = event.ports[0];
-                void this.workbookRequest(frame, conversationId, event.data).then(result => port.postMessage({ ok: true, result }))
-                    .catch(() => port.postMessage({ ok: false })).finally(() => port.close());
+                void this.workbookRequest(frame, this.scope(), event.data).then(result => port.postMessage({ ok: true, result }))
+                    .catch(error => port.postMessage({ ok: false, ...(error instanceof WorkbookRefusal ? { reason: error.reason } : {}) })).finally(() => port.close());
             }
         } else if (isQaapOfficeDocumentNotice(event.data)) {
             const frame = this.frameOf(event.source);
@@ -163,19 +178,27 @@ export class QaapWorkHubOfficeAgentBridge {
         }
         const link = event.target.closest('[data-transcript-markdown-links] a[href]');
         const target = link && parseQaapWorkbookLink(link.getAttribute('href') ?? '', link.textContent ?? '');
-        const conversationId = target && this.host.conversation?.();
+        const conversationId = target && this.scope();
         if (!target || !conversationId) {
             return;
         }
         event.preventDefault();
         event.stopPropagation();
-        void this.showWorkbook(conversationId, target.path, false, target.sheet, target.cell).catch(() => {
+        void this.showWorkbook(conversationId, target.path, target.sheet, target.cell).catch(() => {
             link?.setAttribute('title', nls.localize('qaap/office/linkFailed', 'Could not open this workbook in the current project.'));
         });
     };
 
+    /** Where workbooks are read and saved now: the open conversation, or the project of the chat being started. */
+    protected scope(): string | undefined {
+        const folder = this.host.projectFolder?.();
+        return this.host.conversation?.() ?? (folder && FOLDER_SCOPE + folder);
+    }
+
     protected fileUrl(conversationId: string, path: string): string {
-        return `${QAAP_AGENT_OFFICE_FILE_PATH}?conversationId=${encodeURIComponent(conversationId)}&path=${encodeURIComponent(path)}`;
+        const scope = conversationId.startsWith(FOLDER_SCOPE) ? `cwd=${encodeURIComponent(conversationId.slice(FOLDER_SCOPE.length))}`
+            : `conversationId=${encodeURIComponent(conversationId)}`;
+        return `${QAAP_AGENT_OFFICE_FILE_PATH}?${scope}&path=${encodeURIComponent(path)}`;
     }
 
     protected async save(conversationId: string, path: string, revision: string, bytes: ArrayBuffer): Promise<string> {
@@ -184,35 +207,28 @@ export class QaapWorkHubOfficeAgentBridge {
             headers: { 'Content-Type': 'application/octet-stream', [revision === '*' ? 'If-None-Match' : 'If-Match']: revision },
         });
         const saved = await response.json() as { revision?: string; error?: string };
+        if (response.status === 409 && revision === '*') {
+            throw new WorkbookRefusal('exists');
+        }
         if (!response.ok || !saved.revision) {
             throw new Error(saved.error ?? 'Workbook save failed.');
         }
         return saved.revision;
     }
 
-    protected async workbookRequest(frame: HTMLIFrameElement, conversationId: string, data: Record<string, unknown>): Promise<unknown> {
-        if (data.action === 'reload') {
-            const doc = this.documents.get(frame);
-            if (!doc?.path || doc.conversationId !== conversationId || doc.token !== data.token) {
-                throw new Error('The active workbook changed.');
+    protected async workbookRequest(frame: HTMLIFrameElement, conversationId: string | undefined, data: Record<string, unknown>): Promise<unknown> {
+        if (data.action === 'number-style') {
+            if (NUMBER_STYLES.includes(data.value)) {
+                window.localStorage.setItem(NUMBER_STYLE_KEY, String(data.value));
             }
-            return this.showWorkbook(conversationId, doc.path, false);
+            return window.localStorage.getItem(NUMBER_STYLE_KEY) ?? 'auto';
         }
-        if (data.action === 'save') {
-            // The sandbox can never choose a save path, revision, or conversation.
-            const doc = this.documents.get(frame);
-            if (!doc?.path || doc.conversationId !== conversationId || doc.token !== data.token || !doc.revision || !(data.bytes instanceof ArrayBuffer)) {
-                throw new Error('The active workbook changed.');
+        if (data.action === 'clipboard') {
+            // Only right after the person clicks or types in the visible viewer, never on the document's own initiative.
+            if (!navigator.userActivation?.isActive || !frame.getClientRects().length || document.activeElement !== frame) {
+                throw new Error('The clipboard is read after a click only.');
             }
-            doc.revision = await this.save(conversationId, doc.path, doc.revision, data.bytes);
-            return true;
-        }
-        if (data.action === 'path') {
-            const doc = this.documents.get(frame);
-            if (!doc?.path || doc.conversationId !== conversationId || doc.token !== data.token) {
-                throw new Error('The active workbook changed.');
-            }
-            return doc.path;
+            return navigator.clipboard.readText();
         }
         if (data.action === 'open-link') {
             // The frame cannot open windows. Only web and mail addresses leave it, and never with access back to this page.
@@ -222,6 +238,52 @@ export class QaapWorkHubOfficeAgentBridge {
             window.open(data.url, '_blank', 'noopener,noreferrer');
             return true;
         }
+        if (data.action === 'reload' || data.action === 'save' || data.action === 'path') {
+            // The sandbox can never choose a path, a revision or a project: an open workbook keeps the ones it was opened with,
+            // also after the person moves to another conversation.
+            const doc = this.documents.get(frame);
+            if (!doc?.path || !doc.conversationId || doc.token !== data.token) {
+                throw new Error('The active workbook changed.');
+            }
+            if (data.action === 'reload') {
+                return this.showWorkbook(doc.conversationId, doc.path);
+            }
+            if (data.action === 'save') {
+                if (!doc.revision || !(data.bytes instanceof ArrayBuffer)) {
+                    throw new Error('The active workbook changed.');
+                }
+                doc.revision = await this.save(doc.conversationId, doc.path, doc.revision, data.bytes);
+                return true;
+            }
+            return doc.path;
+        }
+        if (!conversationId) {
+            throw new WorkbookRefusal('no-conversation');
+        }
+        if (data.action === 'save-as') {
+            // The person names the file; it can only be a new workbook of the open conversation's project.
+            const doc = this.documents.get(frame);
+            const file = parseQaapOfficeWorkspacePath(data.path);
+            if (!doc || doc.token !== data.token || !file.ok || file.value.app !== 'spreadsheets' || !(data.bytes instanceof ArrayBuffer)) {
+                throw new Error('Invalid workbook request.');
+            }
+            const revision = await this.save(conversationId, file.value.path, '*', data.bytes);
+            if (this.documents.get(frame) === doc) {
+                this.documents.set(frame, { token: doc.token, name: file.value.path.split('/').pop()!, openedBy: 'user', path: file.value.path, conversationId, revision });
+            }
+            return true;
+        }
+        if (data.action === 'list-tables') {
+            const response = await this.fetchImpl(`${this.fileUrl(conversationId, '')}&list=csv`, { credentials: 'same-origin' });
+            return response.ok ? (await response.json()).paths : [];
+        }
+        if (data.action === 'read-table') {
+            const response = await this.fetchImpl(`${this.fileUrl(conversationId, '')}&table=${encodeURIComponent(String(data.path))}`, { credentials: 'same-origin' });
+            if (!response.ok) {
+                throw new Error('The project file could not be read.');
+            }
+            return response.text();
+        }
         if (data.action === 'list') {
             const response = await this.fetchImpl(`${this.fileUrl(conversationId, '')}&list=xlsx`, { credentials: 'same-origin' });
             if (response.ok) {
@@ -229,18 +291,16 @@ export class QaapWorkHubOfficeAgentBridge {
             }
         }
         const file = parseQaapOfficeWorkspacePath(data.path);
-        if (!file.ok || file.value.app !== 'spreadsheets' || (data.action !== 'create' && data.action !== 'open')) {
+        if (!file.ok || file.value.app !== 'spreadsheets' || data.action !== 'open') {
             throw new Error('Invalid workbook request.');
         }
-        return this.showWorkbook(conversationId, file.value.path, data.action === 'create');
+        return this.showWorkbook(conversationId, file.value.path);
     }
 
-    protected async showWorkbook(conversationId: string, path: string, create: boolean, sheet?: string, cell?: string): Promise<void> {
+    protected async showWorkbook(conversationId: string, path: string, sheet?: string, cell?: string): Promise<void> {
         const signal = new AbortController().signal;
         const event = { kind: 'office-command', requestId: 'local', conversationId, timestamp: Date.now() } as const;
-        const outcome = await this.run(create
-            ? { ...event, operation: 'create', request: { path, sheet: 'Sheet1' } }
-            : { ...event, operation: 'open', request: { path, app: 'spreadsheets' } }, signal);
+        const outcome = await this.run({ ...event, operation: 'open', request: { path, app: 'spreadsheets' } }, signal);
         if (!outcome?.handled || !outcome.ok) {
             throw new Error('Workbook could not be opened.');
         }

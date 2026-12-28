@@ -31,10 +31,10 @@ import {
     isSpreadsheetMutation,
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { QAAP_AGENT_DELEGATION_TOKEN_HEADER } from '../common/qaap-agent-delegation-protocol';
-import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
+import { type QaapGithubAuthContext, QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentPreviewLiveBroker, type QaapAgentPreviewLiveCommandOutcome } from './qaap-agent-preview-live-broker';
-import { officeRevision, resolveQaapAgentOfficeFile, saveOfficeWorkbook } from './qaap-agent-office-file';
+import { listProjectFiles, officeRevision, QAAP_PROJECT_TABLE, readProjectTable, resolveQaapAgentOfficeFile, saveOfficeWorkbook } from './qaap-agent-office-file';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 import { canonicalQaapTenantLogin } from './qaap-tenant-runtime-store';
 
@@ -182,21 +182,11 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
             if (ctx.kind === 'unauthorized') {
                 throw new QaapAgentOfficeError('unauthorized', 'Not signed in.');
             }
-            const conversationId = typeof req.query.conversationId === 'string' ? req.query.conversationId.trim() : '';
-            if (!conversationId || conversationId.length > MAX_CONVERSATION_ID_LENGTH) {
-                throw new QaapAgentOfficeError('invalid-request', 'conversationId is required.');
-            }
-            const conversation = this.store.get(conversationId);
-            if (!conversation) {
-                throw new QaapAgentOfficeError('not-found', 'No such conversation.');
-            }
-            if (ctx.kind !== 'skip' && !this.auth.ownsWorkspacePath(ctx, conversation.cwd)) {
-                throw new QaapAgentOfficeError('forbidden', 'This workspace path is not yours.');
-            }
+            const cwd = this.projectFolder(req, ctx);
             const rawPath = typeof req.query.path === 'string' ? req.query.path : undefined;
             if (req.method === 'PUT') {
                 const revision = req.header('If-None-Match') === '*' ? '*' : req.header('If-Match');
-                void saveOfficeWorkbook(conversation.cwd, rawPath, req.body, revision).then(saved => {
+                void saveOfficeWorkbook(cwd, rawPath, req.body, revision).then(saved => {
                     res.json({ revision: saved });
                 }).catch(error => {
                     if (error instanceof QaapAgentOfficeError) {
@@ -207,15 +197,18 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
                 });
                 return;
             }
-            if (req.query.list === 'xlsx') {
-                const paths = fs.readdirSync(conversation.cwd, { withFileTypes: true })
-                    .filter(entry => entry.isFile() && /\.xlsx$/i.test(entry.name) && !entry.name.startsWith('~$'))
-                    .slice(0, 200).map(entry => entry.name).sort();
+            if (req.query.list === 'xlsx' || req.query.list === 'csv') {
                 res.setHeader('Cache-Control', 'no-store');
-                res.json({ paths });
+                res.json({ paths: listProjectFiles(cwd, req.query.list === 'csv' ? QAAP_PROJECT_TABLE : /\.xlsx$/i) });
                 return;
             }
-            const file = resolveQaapAgentOfficeFile(conversation.cwd, rawPath);
+            if (typeof req.query.table === 'string') {
+                res.setHeader('Cache-Control', 'no-store');
+                res.setHeader('X-Content-Type-Options', 'nosniff');
+                res.type('text/plain').send(readProjectTable(cwd, req.query.table));
+                return;
+            }
+            const file = resolveQaapAgentOfficeFile(cwd, rawPath);
             if (!file.ok) {
                 throw new QaapAgentOfficeError(
                     file.refusal === 'too-large' ? 'too-large' : file.refusal === 'not-found' ? 'not-found'
@@ -249,6 +242,31 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
             }
             this.internal(res, error);
         }
+    }
+
+    /** The project a file request is about: the one of a conversation, or the folder chosen for a chat that has not started. */
+    protected projectFolder(req: Request, ctx: QaapGithubAuthContext): string {
+        const text = (value: unknown): string => typeof value === 'string' ? value.trim() : '';
+        const conversationId = text(req.query.conversationId);
+        const folder = text(req.query.cwd);
+        if (!conversationId && folder) {
+            const resolved = this.auth.resolveOwnedRepositoryCwd(ctx, folder);
+            if (resolved.kind !== 'ok') {
+                throw new QaapAgentOfficeError('forbidden', 'This workspace path is not yours.');
+            }
+            return resolved.cwd;
+        }
+        if (!conversationId || conversationId.length > MAX_CONVERSATION_ID_LENGTH) {
+            throw new QaapAgentOfficeError('invalid-request', 'conversationId is required.');
+        }
+        const conversation = this.store.get(conversationId);
+        if (!conversation) {
+            throw new QaapAgentOfficeError('not-found', 'No such conversation.');
+        }
+        if (ctx.kind !== 'skip' && !this.auth.ownsWorkspacePath(ctx, conversation.cwd)) {
+            throw new QaapAgentOfficeError('forbidden', 'This workspace path is not yours.');
+        }
+        return conversation.cwd;
     }
 
     /** The caller of a shim request, from its token's task. Throws {@link QaapAgentOfficeError} when refused. */

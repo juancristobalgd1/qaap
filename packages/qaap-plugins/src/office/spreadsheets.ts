@@ -9,7 +9,9 @@ import { drawSparkline } from './spreadsheet-chart-view';
 import { choicesOf, filterRange, lineGroups, plainValue, regionAround } from './spreadsheet-data';
 import { createDrawingLayer, drawingAnchor, readNumbers, type ReferenceReader } from './spreadsheet-drawings';
 import { highlightOf, noteText, scaleOf } from './spreadsheet-structure';
-import { type EditorHost, installSpreadsheetEditor, installWorkbookPicker, workbookRequest } from './spreadsheet-editor';
+import { pasteArea, readCells, type SheetClipboard, takeCells } from './spreadsheet-clipboard';
+import { localNumber } from './spreadsheet-typing';
+import { type EditorHost, installSpreadsheetEditor, installWorkbookPicker, loadNumberStyle, workbookRequest } from './spreadsheet-editor';
 import { type Border, type Cell, type Row, ValueType, Workbook, type Worksheet } from 'exceljs';
 import {
     cellAddress, extentFor, GridAxis, GridCell, GridIndexRange, GridMerges, GridRange, GRID_COLUMN_HEADER_HEIGHT,
@@ -226,6 +228,13 @@ function valueText(cell: Cell): string {
     return typeof value === 'string' && cell.numFmt && /@/.test(cell.numFmt) && cell.numFmt !== '@' ? formattedNumber(value, cell.numFmt) : cell.text;
 }
 
+/** A cell's text as people see it: numbers with the separators in use. The agent reads `valueText`. */
+function shownText(cell: Cell): string {
+    const text = valueText(cell);
+    const value = cell.type === ValueType.Formula ? cell.result : cell.value;
+    return typeof value === 'number' ? localNumber(text) : text;
+}
+
 const keyOf = (row: number, column: number): string => `${row}:${column}`;
 
 /** The 1-based indexes of one axis: the frozen ones first, then the window, without repeats. */
@@ -245,6 +254,9 @@ function hasValue(sheet: Worksheet, cell: GridCell): boolean {
     return !!value && value.type !== ValueType.Null && value.type !== ValueType.Merge;
 }
 
+/** Cells copied in any workbook opened in this viewer. */
+let clipboard: SheetClipboard | undefined;
+
 interface SavedVersion { readonly bytes: ArrayBuffer; readonly time: number; readonly change: string }
 
 /** The sheet to show after an edit. */
@@ -258,15 +270,20 @@ function targetSheet(edit: SheetEdit, current: string): string {
 }
 
 startOfficeViewer({
+    openPath: async path => { await workbookRequest('open', { path }); },
     async blank(sheet): Promise<ArrayBuffer> {
         const book = new Workbook();
         applySpreadsheetEdit(book, { op: 'create', sheet });
         return saveWorkbook(book);
     },
-    async open(file, viewport, controls, workspaceToken): Promise<OfficeDocument> {
+    async open(file, viewport, controls, workspaceToken, _entries, draft): Promise<OfficeDocument> {
+        await loadNumberStyle();
         const opened = await openWorkbook(file);
         const workbook = opened.book;
-        const editable = workspaceToken !== undefined && editableWorkbook(opened.entries);
+        const editable = (workspaceToken !== undefined || !!draft) && editableWorkbook(opened.entries);
+        /** The project file this workbook saves to by itself. A draft has none until the person saves it with a name. */
+        let savesTo = workspaceToken;
+        let unsaved = !!draft?.blank;
         let saved = file;
         let sheets = workbook.worksheets.filter(sheet => sheet.state === 'visible');
         if (!sheets.length) {
@@ -293,7 +310,7 @@ startOfficeViewer({
             sheet: name => sheets.find(item => item.name.toLowerCase() === name.toLowerCase()) ?? sheets[0].workbook.getWorksheet(name),
             text: (owner, row, column) => {
                 const cell = owner.findRow(row)?.findCell(column);
-                return cell && cell.type !== ValueType.Null && cell.type !== ValueType.Merge ? valueText(cell) : '';
+                return cell && cell.type !== ValueType.Null && cell.type !== ValueType.Merge ? shownText(cell) : '';
             },
         };
         const drawings = createDrawingLayer(body, { left: GRID_ROW_HEADER_WIDTH, top: GRID_COLUMN_HEADER_HEIGHT }, reader, {
@@ -317,8 +334,12 @@ startOfficeViewer({
         const fillBox = document.createElement('div');
         fillBox.className = 'office-grid-fill';
         fillBox.hidden = true;
+        /** Dashed outline of the copied cells, until they change or Escape. */
+        const copiedBox = document.createElement('div');
+        copiedBox.className = 'office-grid-copied';
+        copiedBox.hidden = true;
         const referenceBoxes = document.createElement('div');
-        body.append(selectionBox, fillHandle, fillBox, referenceBoxes);
+        body.append(selectionBox, fillHandle, fillBox, copiedBox, referenceBoxes);
         scroller.append(body);
         viewport.append(scroller);
         const actions = createOfficeSelection(viewport, scroller, { variant: 'grid' });
@@ -341,6 +362,8 @@ startOfficeViewer({
         let dismissed = false;
         let asking = false;
         let pointing: GridCell | undefined;
+        let pointed: GridCell | undefined;
+        const closing = new AbortController();
         let filling: { from: GridRange; to: GridRange } | undefined;
         let dragging = false;
         let highlighted: HTMLElement | undefined;
@@ -382,7 +405,7 @@ startOfficeViewer({
         };
         const valueAt = (cell: GridCell): string => {
             const value = sheet.findRow(cell.row)?.findCell(cell.column);
-            return value && value.type !== ValueType.Merge ? valueText(value) : '';
+            return value && value.type !== ValueType.Merge ? shownText(value) : '';
         };
 
         const updateSpacer = (): void => {
@@ -478,7 +501,7 @@ startOfficeViewer({
                 const text = document.createElement('span');
                 const choice = choicesOf(sheet, element.dataset.address!);
                 if (value && value.type !== ValueType.Merge) {
-                    text.textContent = valueText(value);
+                    text.textContent = shownText(value);
                     element.title = value.formula ? `=${value.formula}` : text.textContent;
                     styleCell(element, value);
                     const scale = scaleOf(sheet, value);
@@ -597,6 +620,11 @@ startOfficeViewer({
             for (const element of cells.values()) {
                 setGridFlag(element, 'aria-selected', inSelection(Number(element.dataset.row), Number(element.dataset.column)));
             }
+            if (copied && copied.sheet === sheet.name) {
+                outline(copiedBox, copied.range);
+            } else {
+                copiedBox.hidden = true;
+            }
             if (range) {
                 outline(selectionBox, range);
                 const several = range.top !== range.bottom || range.left !== range.right;
@@ -694,10 +722,42 @@ startOfficeViewer({
             const element = target instanceof Element ? target.closest<HTMLElement>('.office-grid-cell') : null;
             return element ? { row: Number(element.dataset.row), column: Number(element.dataset.column) } : undefined;
         };
-        const copySelection = (): void => {
-            if (anchor && active) {
-                void copyText(rangeText(contentRange(rangeBetween(anchor, active), false), valueAt, Number.MAX_SAFE_INTEGER));
+        let copied: SheetClipboard | undefined;
+        /** Copies the cells with their formulas and look for this viewer, and their text for other programs. Cutting moves them when they are pasted. */
+        const copySelection = (cut = false): void => {
+            if (!anchor || !active) {
+                return;
             }
+            const range = contentRange(rangeBetween(anchor, active), false);
+            const text = rangeText(range, valueAt, Number.MAX_SAFE_INTEGER);
+            try {
+                copied = clipboard = takeCells(sheet, range, text, cut && editable);
+            } catch (error) {
+                editor.report(error);
+                return;
+            }
+            void copyText(text).then(() => scroller.focus({ preventScroll: true }));
+            renderWindow();
+        };
+        const forgetCopied = (): void => {
+            copied = undefined;
+            copiedBox.hidden = true;
+        };
+        const sameText = (a: string, b: string): boolean => a.replace(/\r\n?/g, '\n').replace(/\n+$/, '') === b.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+        /** Pastes the cells copied here when `text` is theirs (or unknown), and any other text as typed values. */
+        const pasteText = async (text: string | undefined): Promise<void> => {
+            const own = clipboard && (text === undefined || sameText(text, clipboard.text)) ? clipboard : undefined;
+            const source = own ? { ...own, cut: own.cut && own === copied } : text ? readCells(text) : undefined;
+            if (!source) {
+                throw new Error('There is nothing to paste.');
+            }
+            const target = selected();
+            const area = pasteArea(target, source);
+            await enqueue({ op: 'paste', sheet: sheet.name, target, source });
+            if (source.cut) {
+                clipboard = undefined;
+            }
+            selectRange(area);
         };
         const onScrollEnd = (): void => {
             clearTimeout(scrollTimer);
@@ -712,6 +772,8 @@ startOfficeViewer({
             dragging = false;
             pointing = undefined;
             headerDrag = undefined;
+            clearInterval(autoScroll);
+            autoScroll = undefined;
             const size = sizing;
             sizing = undefined;
             resizeLine.hidden = true;
@@ -766,6 +828,24 @@ startOfficeViewer({
             editor.refresh();
         };
 
+        const setUnsaved = (value: boolean): void => {
+            unsaved = value;
+            draft?.changed(value);
+        };
+        const savePath = async (path: string): Promise<void> => {
+            // After the edits in progress. The Save panel shows its own errors, so they are not reported again here.
+            const result = pending.then(async () => {
+                const token = savesTo ?? draft?.token;
+                const bytes = saved;
+                await workbookRequest('save-as', { token, path, bytes });
+                savesTo = token;
+                setUnsaved(false);
+                draft?.saved(path.split('/').pop()!, bytes);
+                editor.refresh();
+            });
+            pending = result.catch(() => undefined);
+            await result;
+        };
         let pending: Promise<void> = Promise.resolve();
         let disposed = false;
         const undone: SavedVersion[] = [];
@@ -776,7 +856,11 @@ startOfficeViewer({
             if (disposed) {
                 throw new Error('The active workbook changed.');
             }
-            await workbookRequest('save', { token: workspaceToken, bytes });
+            if (savesTo !== undefined) {
+                await workbookRequest('save', { token: savesTo, bytes });
+            } else {
+                setUnsaved(true);
+            }
             history.push({ bytes: saved, ...version });
             version = change;
             history.splice(0, history.length - MAX_UNDO);
@@ -814,6 +898,9 @@ startOfficeViewer({
             const { book: candidate } = await openWorkbook(saved);
             applySpreadsheetEdit(candidate, edit);
             const bytes = await saveWorkbook(candidate);
+            if (edit.op !== 'format_cells') {
+                forgetCopied();
+            }
             await publish(candidate, bytes, targetSheet(edit, sheet.name), done, { time: Date.now(), change: edit.op });
             undone.length = 0;
         };
@@ -828,8 +915,9 @@ startOfficeViewer({
         const editorHost: EditorHost = {
             sheet: () => sheet, active: selectedCell, range: () => contentRange(selected()), selection: selected,
             select: cell => select(cell, false, true), selectRange: range => selectRange(range), show: name => showNamed(name), book: () => sheet.workbook,
-            region: () => regionAround(sheet, contentRange(selected(), false)), text: valueText, element: () => cells.get(keyOf(selectedCell().row, selectedCell().column)),
-            edit: enqueue, undo: redo => queue(() => travel(redo)).catch(() => undefined), copy: () => copySelection(),
+            region: () => regionAround(sheet, contentRange(selected(), false)), text: shownText, element: () => cells.get(keyOf(selectedCell().row, selectedCell().column)),
+            edit: enqueue, undo: redo => queue(() => travel(redo)).catch(() => undefined), copy: cut => copySelection(cut), paste: pasteText,
+            draft: () => savesTo === undefined && editable, saveAs: savePath, repaint: () => showSheet(true),
             place: range => {
                 const left = Math.max(0, layout.columns.offset(range.left));
                 return drawingAnchor({ left, top: layout.rows.offset(range.bottom + 2), width: Math.min(460, Math.max(300, scroller.clientWidth - 90)), height: 260 }, layout.rows, layout.columns);
@@ -849,7 +937,7 @@ startOfficeViewer({
                         const cell = sheet.findRow(row)?.findCell(index);
                         if (cell && !cell.isMerged && !cell.alignment?.wrapText && (sheet.findRow(row)!.actualCellCount > 1 || typeof plainValue(cell) === 'number')) {
                             pen.font = `${cell.font?.bold ? '700 ' : ''}${(cell.font?.size ?? 11) * FONT_PIXELS_PER_POINT}px system-ui, sans-serif`;
-                            widest = Math.max(widest, pen.measureText(valueText(cell)).width + CELL_PADDING_X + 6);
+                            widest = Math.max(widest, pen.measureText(shownText(cell)).width + CELL_PADDING_X + 6);
                         }
                     }
                     void enqueue({ op: 'size', sheet: sheet.name, axis, first: index, last: index, pixels: Math.min(600, widest) }).catch(() => undefined);
@@ -870,7 +958,7 @@ startOfficeViewer({
                 actions.ask(target, selectionLabel(sheet.name, range), rangeText(contentRange(range, false), valueAt, MAX_CONTEXT_CELLS), question);
             },
             openLink: url => { void workbookRequest('open-link', { url }).catch(() => undefined); },
-            path: async () => String(await workbookRequest('path', { token: workspaceToken })),
+            path: async () => String(await workbookRequest('path', { token: savesTo })),
             toggleAsk: () => {
                 asking = !asking;
                 dismissed = !asking;
@@ -955,6 +1043,23 @@ startOfficeViewer({
             }
         });
         scroller.addEventListener('dblclick', event => {
+            if (event.target === fillHandle && editable) {
+                // Down to the end of the data beside it, as in Excel.
+                const from = selected();
+                let bottom = from.bottom;
+                for (const column of [from.left - 1, from.right + 1]) {
+                    let row = from.bottom;
+                    while (column > 0 && row < SPREADSHEET_MAX_ROWS && hasValue(sheet, { row: row + 1, column })) {
+                        row++;
+                    }
+                    bottom = Math.max(bottom, row);
+                }
+                if (bottom > from.bottom) {
+                    const to = { ...from, bottom };
+                    void enqueue({ op: 'fill', sheet: sheet.name, from, to }).then(() => selectRange(to), () => undefined);
+                }
+                return;
+            }
             const header = headerAt(event);
             if (header?.edge !== undefined) {
                 editorHost.fit(header.axis, header.edge, header.edge);
@@ -1021,7 +1126,7 @@ startOfficeViewer({
             }
             if (event.target === fillHandle && editable) {
                 event.preventDefault();
-                const from = rangeBetween(anchor ?? selectedCell(), selectedCell());
+                const from = selected();
                 filling = { from, to: from };
                 return;
             }
@@ -1048,7 +1153,7 @@ startOfficeViewer({
             if (cell && editor.point(rangeBetween(cell, cell), true)) {
                 // Keeps the focus in the formula being typed.
                 event.preventDefault();
-                pointing = cell;
+                pointing = pointed = cell;
                 return;
             }
             if (!cell) {
@@ -1059,6 +1164,40 @@ startOfficeViewer({
             scroller.focus({ preventScroll: true });
             select(cell, event.shiftKey);
         });
+        /** A drag held past an edge keeps scrolling and selecting. */
+        let autoScroll: ReturnType<typeof setInterval> | undefined;
+        window.addEventListener('pointermove', event => {
+            clearInterval(autoScroll);
+            autoScroll = undefined;
+            if (!dragging && !filling && !pointing) {
+                return;
+            }
+            const box = scroller.getBoundingClientRect();
+            const past = (position: number, from: number, to: number): number => position < from ? -1 : position > to ? 1 : 0;
+            const down = past(event.clientY, box.top + GRID_COLUMN_HEADER_HEIGHT, box.top + scroller.clientHeight - 4);
+            const across = past(event.clientX, box.left + GRID_ROW_HEADER_WIDTH, box.left + scroller.clientWidth - 4);
+            if (!down && !across) {
+                return;
+            }
+            autoScroll = setInterval(() => {
+                const current = filling ? { row: down < 0 ? filling.to.top : filling.to.bottom, column: across < 0 ? filling.to.left : filling.to.right } : pointed ?? active;
+                const next = current && step(current, down, across);
+                if (!next) {
+                    return;
+                }
+                if (filling) {
+                    filling.to = fillTarget(filling.from, next);
+                    outline(fillBox, filling.to);
+                    reveal(next);
+                } else if (pointing) {
+                    pointed = next;
+                    editor.point(rangeBetween(pointing, next), false);
+                    reveal(next);
+                } else {
+                    select(next, true, true);
+                }
+            }, 60);
+        }, { signal: closing.signal });
         scroller.addEventListener('pointermove', event => {
             if (sizing) {
                 sizing.next = Math.max(sizing.axis === 'row' ? 12 : 24, sizing.size + (sizing.axis === 'row' ? event.clientY : event.clientX) - sizing.from);
@@ -1088,6 +1227,7 @@ startOfficeViewer({
             const cell = dragging || pointing ? cellAt(event.target) : undefined;
             if (pointing) {
                 if (cell) {
+                    pointed = cell;
                     editor.point(rangeBetween(pointing, cell), false);
                 }
                 return;
@@ -1112,9 +1252,19 @@ startOfficeViewer({
                 drawings.deselect();
                 dismissed = true;
                 actions.hide();
+                forgetCopied();
+            } else if (event.key === 'Tab') {
+                const next = step(anchor ?? current, 0, event.shiftKey ? -1 : 1);
+                if (next) {
+                    event.preventDefault();
+                    select(next, false, true);
+                }
             } else if ((event.key === 'c' || event.key === 'C') && modifier) {
                 event.preventDefault();
                 copySelection();
+            } else if (modifier && event.key.toLowerCase() === 's') {
+                event.preventDefault();
+                editor.save();
             } else if (event.key === 'Enter' || event.key === ' ') {
                 event.preventDefault();
                 select(current, event.shiftKey, true);
@@ -1149,10 +1299,14 @@ startOfficeViewer({
         };
         const sheetNamed = (name: string): Worksheet | undefined => sheets.find(candidate => candidate.name.toLowerCase() === name.toLowerCase());
         return {
-            reload: workspaceToken === undefined ? undefined : async () => {
-                await pending;
-                await workbookRequest('reload', { token: workspaceToken });
+            get reload(): OfficeDocument['reload'] {
+                return savesTo === undefined ? undefined : async () => {
+                    await pending;
+                    await workbookRequest('reload', { token: savesTo });
+                };
             },
+            unsaved: () => unsaved ? saved : undefined,
+            workspacePath: async () => savesTo === undefined ? undefined : String(await workbookRequest('path', { token: savesTo })),
             edit: async args => {
                 if (!editable) {
                     throw new Error('This workbook is read-only. Files with pivot tables, macros or external links cannot be safely rewritten.');
@@ -1258,7 +1412,7 @@ startOfficeViewer({
                         row.eachCell(cell => {
                             const { col: column } = cell.fullAddress;
                             if (cell.type !== ValueType.Merge && !candidate.columns?.[column - 1]?.hidden
-                                && results.length < MAX_FIND_RESULTS && valueText(cell).toLowerCase().includes(query)) {
+                                && results.length < MAX_FIND_RESULTS && `${shownText(cell)}\n${valueText(cell)}`.toLowerCase().includes(query)) {
                                 results.push(() => {
                                     if (sheet !== candidate) {
                                         chooser.selectedIndex = sheetIndex;
@@ -1288,6 +1442,8 @@ startOfficeViewer({
             },
             dispose: () => {
                 disposed = true;
+                closing.abort();
+                clearInterval(autoScroll);
                 cancelAnimationFrame(frame);
                 clearTimeout(scrollTimer);
                 resize.disconnect();

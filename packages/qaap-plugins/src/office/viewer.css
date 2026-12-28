@@ -290,8 +290,11 @@ summary:hover {
     color: var(--office-muted);
 }
 
+#office-start button {
+    padding: 8px 16px;
+}
+
 #office-pick {
-    margin-top: 6px;
     border-color: color-mix(in srgb, var(--office-accent) 45%, transparent);
     padding: 8px 16px;
     font-weight: 650;
@@ -1022,27 +1025,18 @@ summary:hover {
     color: var(--office-accent);
 }
 
-#office-new-book {
+#office-start {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
     justify-content: center;
-    gap: 5px;
+    gap: 8px;
 }
 
-#office-new-book input {
-    color: var(--office-text);
-    background: var(--office-bg);
-    border: 1px solid var(--office-line);
-    border-radius: 5px;
-    padding: 5px 8px;
-    min-width: 0;
-}
-
-#office-new-book button {
+#office-create-book {
     background: var(--office-accent);
     color: var(--office-bg);
-    height: 32px;
+    border-color: transparent;
+    font-weight: 600;
 }
 
 #office-books {
@@ -1954,4 +1948,39 @@ summary:hover {
 .office-grid-row-header[data-group="folded"]::before,
 .office-grid-column-header[data-group="folded"]::before {
     content: "+";
+}
+
+/* Save is only there while the workbook has no file. */
+.office-formula .office-sheet-save {
+    flex: none;
+    width: auto;
+    height: 28px;
+    margin-inline: 4px 6px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--office-accent);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.office-formula .office-sheet-save[hidden] {
+    display: none;
+}
+
+.office-sheet-panel p[role="alert"] {
+    margin: 0;
+    color: color-mix(in srgb, #cc3b3b 80%, var(--office-text));
+}
+
+.office-sheet-panel p[role="alert"]:empty {
+    display: none;
+}
+
+.office-grid-copied {
+    position: absolute;
+    z-index: 3;
+    border: 2px dashed var(--office-accent);
+    pointer-events: none;
 }
