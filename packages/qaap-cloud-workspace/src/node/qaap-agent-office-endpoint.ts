@@ -216,6 +216,11 @@ export class QaapAgentOfficeEndpoint implements BackendApplicationContribution {
                     file.message,
                 );
             }
+            if (req.query.revision === '1') {
+                res.setHeader('Cache-Control', 'no-store');
+                res.json({ revision: officeRevision(fs.statSync(file.absolutePath)) });
+                return;
+            }
             res.status(200);
             res.setHeader('Content-Type', QAAP_AGENT_OFFICE_MIME_TYPES[file.app]);
             res.setHeader('Content-Length', String(file.size));

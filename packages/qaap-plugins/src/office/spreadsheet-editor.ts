@@ -140,6 +140,7 @@ interface SpreadsheetEditor {
     point(range: GridRange, start: boolean): boolean;
     dispose(): void;
     readonly status: HTMLElement;
+    readonly texts: Readonly<Record<string, string>>;
     /** Shows a message, or why an edit failed, for a moment. */
     report(message: unknown): void;
     /** The selection or the sheet changed: shows the tools that apply to it. */
@@ -1647,7 +1648,7 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
                 report(text.savedAlready);
             }
         },
-        sync, renderTabs, status, point, report, refresh: () => refresh(), contextMenu: (x, y) => contextMenu(x, y), filterMenu: (button, column) => filterMenu(button, column),
+        texts: text, sync, renderTabs, status, point, report, refresh: () => refresh(), contextMenu: (x, y) => contextMenu(x, y), filterMenu: (button, column) => filterMenu(button, column),
         toggleCheck: setCheck, choiceMenu: button => menus.toggle(button, choiceEntries),
         dispose: () => {
             stop();

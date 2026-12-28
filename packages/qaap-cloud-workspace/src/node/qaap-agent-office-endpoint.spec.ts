@@ -297,6 +297,19 @@ describe('QaapAgentOfficeEndpoint', () => {
         expect(result.body).to.equal('PDFDATA');
     });
 
+    it('tells the revision of a file without sending it, and a change gives another one', async () => {
+        const { endpoint } = setup();
+        endpoint.ownedRoot = root;
+        const ask = async (): Promise<string> => (await endpoint.file({ conversationId: 'conv-1', path: 'reports/review.pdf', revision: '1' })).json!.revision as string;
+        const first = await ask();
+        expect(first).to.match(/^".+"$/);
+        expect(await ask()).to.equal(first);
+        fs.writeFileSync(path.join(root, 'reports', 'review.pdf'), 'OTHER DATA');
+        expect(await ask()).to.not.equal(first);
+        endpoint.ownedRoot = `${root}-not-mine`;
+        expect((await endpoint.file({ conversationId: 'conv-1', path: 'reports/review.pdf', revision: '1' })).status).to.equal(403);
+    });
+
     it('reads the project of a chat that has not started, for its owner only', async () => {
         const { endpoint } = setup();
         endpoint.ownedRoot = root;

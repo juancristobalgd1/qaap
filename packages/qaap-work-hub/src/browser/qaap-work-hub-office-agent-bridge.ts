@@ -66,6 +66,8 @@ interface QaapWorkHubOfficeDocument {
     readonly path?: string;
     readonly conversationId?: string;
     revision?: string;
+    /** A newer revision sent to the viewer, which has not shown it yet. It replaces `revision` once it does. */
+    offered?: string;
 }
 
 /** A workbook request the person can do something about: the viewer shows why. */
@@ -207,8 +209,8 @@ export class QaapWorkHubOfficeAgentBridge {
             headers: { 'Content-Type': 'application/octet-stream', [revision === '*' ? 'If-None-Match' : 'If-Match']: revision },
         });
         const saved = await response.json() as { revision?: string; error?: string };
-        if (response.status === 409 && revision === '*') {
-            throw new WorkbookRefusal('exists');
+        if (response.status === 409) {
+            throw new WorkbookRefusal(revision === '*' ? 'exists' : 'changed');
         }
         if (!response.ok || !saved.revision) {
             throw new Error(saved.error ?? 'Workbook save failed.');
@@ -244,7 +246,7 @@ export class QaapWorkHubOfficeAgentBridge {
             window.open(data.url, '_blank', 'noopener,noreferrer');
             return true;
         }
-        if (data.action === 'reload' || data.action === 'save' || data.action === 'path') {
+        if (data.action === 'reload' || data.action === 'save' || data.action === 'path' || data.action === 'latest' || data.action === 'accept') {
             // The sandbox can never choose a path, a revision or a project: an open workbook keeps the ones it was opened with,
             // also after the person moves to another conversation.
             const doc = this.documents.get(frame);
@@ -259,6 +261,15 @@ export class QaapWorkHubOfficeAgentBridge {
                     throw new Error('The active workbook changed.');
                 }
                 doc.revision = await this.save(doc.conversationId, doc.path, doc.revision, data.bytes);
+                return true;
+            }
+            if (data.action === 'latest') {
+                return this.latest(frame, doc, doc.conversationId, doc.path);
+            }
+            if (data.action === 'accept') {
+                // Only a file the viewer could show counts as seen: a save over any other would lose what it holds.
+                doc.revision = doc.offered ?? doc.revision;
+                doc.offered = undefined;
                 return true;
             }
             return doc.path;
@@ -298,6 +309,25 @@ export class QaapWorkHubOfficeAgentBridge {
             throw new Error('Invalid workbook request.');
         }
         return this.showWorkbook(conversationId, file.value.path);
+    }
+
+    /** The bytes of an open workbook that something else changed, such as a script of the agent. Nothing when it is the same. */
+    protected async latest(frame: HTMLIFrameElement, doc: QaapWorkHubOfficeDocument, scope: string, path: string): Promise<ArrayBuffer | undefined> {
+        if (document.visibilityState === 'hidden' || !frame.getClientRects().length) {
+            return undefined;
+        }
+        const answer = await this.fetchImpl(`${this.fileUrl(scope, path)}&revision=1`, { credentials: 'same-origin' });
+        const revision = answer.ok ? (await answer.json() as { revision?: string }).revision : undefined;
+        // A file that could not be shown is not sent again until it changes: it may be half written.
+        if (!revision || revision === doc.revision || revision === doc.offered) {
+            return undefined;
+        }
+        const fetched = await this.fetchFile(scope, path, 'spreadsheets', new AbortController().signal);
+        if (!fetched.ok || !fetched.revision) {
+            return undefined;
+        }
+        doc.offered = fetched.revision;
+        return fetched.file.arrayBuffer();
     }
 
     protected async projectTables(scope: string | undefined, data: Record<string, unknown>): Promise<unknown> {

@@ -332,6 +332,32 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
             bridge.dispose();
         });
 
+        it('sends a workbook changed by something else once, and saves over it only after it was shown', async () => {
+            const calls: { url: string; init?: RequestInit }[] = [];
+            let revision = '"r1"';
+            const bridge = new TestBridge(true, (async (url: string, init?: RequestInit) => {
+                calls.push({ url, init });
+                return { ok: true, status: 200, json: async () => ({ revision }), blob: async () => new Blob(['book']), headers: { get: () => revision } };
+            }) as unknown as typeof fetch);
+            const frame = document.createElement('iframe');
+            frame.dataset.qaapOfficeApp = 'spreadsheets';
+            frame.getClientRects = () => [{}] as unknown as DOMRectList;
+            bridge.frame = frame;
+            bridge.userOpens('Untitled.xlsx', 1);
+            await bridge.request('c1', { action: 'save-as', token: 1, path: 'sales.xlsx', bytes });
+            expect(await bridge.request('c1', { action: 'latest', token: 1 })).to.equal(undefined);
+            revision = '"r2"';
+            expect(await bridge.request('c1', { action: 'latest', token: 1 })).to.not.equal(undefined);
+            expect(await bridge.request('c1', { action: 'latest', token: 1 }), 'the same change again').to.equal(undefined);
+            const saveWith = async (): Promise<string> => {
+                await bridge.request('c1', { action: 'save', token: 1, bytes });
+                return (calls[calls.length - 1].init?.headers as Record<string, string>)['If-Match'];
+            };
+            await bridge.request('c1', { action: 'accept', token: 1 });
+            expect(await saveWith()).to.equal('"r2"');
+            bridge.dispose();
+        });
+
         it('says why it cannot save: a taken name or no conversation', async () => {
             const { bridge } = make(409, { error: 'exists' });
             expect((await refused(bridge.request('c1', { action: 'save-as', token: 1, path: 'sales.xlsx', bytes }))).reason).to.equal('exists');

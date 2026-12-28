@@ -78,7 +78,7 @@ export const QAAP_OFFICE_AGENT_READY = 'qaap.office.agent.ready.v1';
 
 export const QAAP_WORKBOOK_REQUEST = 'qaap.office.workbook.v1';
 /** Why the host could not do what the workbook viewer asked. Anything else has no reason. */
-export type QaapWorkbookRefusal = 'no-conversation' | 'exists';
+export type QaapWorkbookRefusal = 'no-conversation' | 'exists' | 'changed';
 
 /** Viewer -> host: whether the open document has changes that are in no file, so closing its tab asks first. */
 export const QAAP_OFFICE_UNSAVED = 'qaap.office.unsaved.v1';

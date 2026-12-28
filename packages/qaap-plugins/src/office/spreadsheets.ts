@@ -11,7 +11,7 @@ import { createDrawingLayer, drawingAnchor, readNumbers, type ReferenceReader } 
 import { highlightOf, noteText, scaleOf } from './spreadsheet-structure';
 import { pasteArea, readCells, type SheetClipboard, takeCells } from './spreadsheet-clipboard';
 import { localNumber } from './spreadsheet-typing';
-import { type EditorHost, installSpreadsheetEditor, installWorkbookPicker, loadNumberStyle, workbookRequest } from './spreadsheet-editor';
+import { type EditorHost, installSpreadsheetEditor, installWorkbookPicker, loadNumberStyle, workbookRequest, WorkbookRequestError } from './spreadsheet-editor';
 import { type Border, type Cell, type Row, ValueType, Workbook, type Worksheet } from 'exceljs';
 import {
     cellAddress, extentFor, GridAxis, GridCell, GridIndexRange, GridMerges, GridRange, GRID_COLUMN_HEADER_HEIGHT,
@@ -40,6 +40,8 @@ const GROW_THRESHOLD_ROWS = 40;
 const GROW_THRESHOLD_COLUMNS = 8;
 const SCROLL_END_MS = 150;
 const MAX_UNDO = 20;
+/** How often an open project file is checked for changes made outside this viewer. */
+const CHANGE_CHECK_MS = 3000;
 const MAX_FITTED_ROW = 180;
 const pixelsPerPoint = 96 / 72;
 /** The default 11 pt font is drawn at 13 px, the size of the viewer's own text. */
@@ -871,12 +873,42 @@ startOfficeViewer({
             if (disposed) {
                 return;
             }
+            showBook(candidate, target);
+            editor.status.textContent = '';
+        };
+        const showBook = (candidate: Workbook, target: string): void => {
             const previous = sheet.name;
             sheets = candidate.worksheets.filter(item => item.state === 'visible');
             chooser.replaceChildren(...sheets.map(item => new Option(item.name, String(item.id))));
             chooser.selectedIndex = Math.max(0, sheets.findIndex(item => item.name === target));
-            showSheet(target === previous);
-            editor.status.textContent = '';
+            showSheet(sheets[chooser.selectedIndex].name === previous);
+        };
+        /** Takes the file as it is now when something else changed it. The previous version stays in the history, so it can be undone. */
+        const catchUp = async (): Promise<void> => {
+            const bytes = savesTo === undefined || disposed ? undefined : await workbookRequest('latest', { token: savesTo });
+            if (!(bytes instanceof ArrayBuffer) || disposed) {
+                return;
+            }
+            const [now, before] = [new Uint8Array(bytes), new Uint8Array(saved)];
+            if (now.length !== before.length || now.some((value, index) => value !== before[index])) {
+                const next = await openWorkbook(bytes);
+                if (!next.book.worksheets.some(item => item.state === 'visible')) {
+                    return;
+                }
+                if (editable !== editableWorkbook(next.entries)) {
+                    await workbookRequest('reload', { token: savesTo });
+                    return;
+                }
+                done.push({ bytes: saved, ...version });
+                done.splice(0, done.length - MAX_UNDO);
+                undone.length = 0;
+                version = { time: Date.now(), change: 'outside' };
+                saved = bytes;
+                forgetCopied();
+                showBook(next.book, sheet.name);
+                editor.report(editor.texts.refreshed);
+            }
+            await workbookRequest('accept', { token: savesTo });
         };
         const travel = async (redo: boolean): Promise<void> => {
             const [from, to] = redo ? [undone, done] : [done, undone];
@@ -912,7 +944,26 @@ startOfficeViewer({
             pending = result.catch(error => { editor.report(error); });
             return result;
         };
-        const enqueue = (edit: SheetEdit): Promise<void> => queue(() => commit(edit));
+        const enqueue = (edit: SheetEdit): Promise<void> => queue(() => commit(edit).catch(async error => {
+            if (!(error instanceof WorkbookRequestError) || error.reason !== 'changed') {
+                throw error;
+            }
+            // Something else changed the file: take that version and make the edit on it.
+            await catchUp();
+            await commit(edit);
+        }));
+        let checking = false;
+        const checkTimer = setInterval(() => {
+            // Not over a menu, a form, a cell being typed in or a drag.
+            if (checking || savesTo === undefined || dragging || filling || sizing || headerDrag || document.querySelector('.office-sheet-menu, .office-cell-entry')
+                || document.activeElement instanceof HTMLInputElement) {
+                return;
+            }
+            checking = true;
+            const check = pending.then(catchUp);
+            pending = check.catch(() => undefined);
+            void pending.finally(() => { checking = false; });
+        }, CHANGE_CHECK_MS);
         const selectedCell = (): GridCell => anchor ?? { row: 1, column: 1 };
         const selected = (): GridRange => rangeBetween(selectedCell(), active ?? selectedCell());
         const editorHost: EditorHost = {
@@ -1447,6 +1498,7 @@ startOfficeViewer({
             dispose: () => {
                 disposed = true;
                 closing.abort();
+                clearInterval(checkTimer);
                 clearInterval(autoScroll);
                 cancelAnimationFrame(frame);
                 clearTimeout(scrollTimer);
