@@ -308,4 +308,28 @@ describe('qaap-git-review-endpoint git execution in a per-tenant backend', funct
         expect(await endpoint.runTenantCommandForTest(repo, 'sh', ['-c', "trap '' TERM; while :; do sleep 0.05; done"], 300).then(() => '', failure)).to.contain('timed out');
         expect(Date.now() - started).to.be.within(2_000, 4_500);
     });
+
+    it('leaves nothing of a stopped command running, even what ignores the request and holds no pipe', async function (): Promise<void> {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        process.env.QAAP_TENANT_BACKEND_MODE = '1';
+        const endpoint = new TenantExecGitReviewEndpoint();
+        endpoint.setTenantProcessForTest(tenantProcess);
+        const pidFile = path.join(repo, 'pid');
+        const stubborn = `sh -c 'trap "" TERM; echo $$ > "${pidFile}"; while :; do sleep 0.05; done' </dev/null >/dev/null 2>&1 & trap 'exit 143' TERM; while :; do sleep 0.05; done`;
+        await endpoint.runTenantCommandForTest(repo, 'sh', ['-c', stubborn], 500).then(() => undefined, () => undefined);
+        const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+        const alive = (): boolean => {
+            try {
+                return process.kill(pid, 0);
+            } catch {
+                return false;
+            }
+        };
+        for (let attempt = 0; attempt < 40 && alive(); attempt++) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        expect(alive()).to.equal(false);
+    });
 });
