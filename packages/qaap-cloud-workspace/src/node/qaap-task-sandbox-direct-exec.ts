@@ -225,7 +225,7 @@ export class QaapSandboxDirectExec extends EventEmitter {
 
     /** One frame at a time, so a large input neither piles up here nor delays a signal. */
     protected sendInput(chunk: Buffer, offset: number, done: () => void): void {
-        if (offset >= chunk.length || this.killed) {
+        if (offset >= chunk.length || this.killed || this.exited || !this.socket.writable) {
             done();
             return;
         }
