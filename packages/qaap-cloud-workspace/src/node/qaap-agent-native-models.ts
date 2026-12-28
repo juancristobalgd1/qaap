@@ -360,20 +360,68 @@ function usesCuratedAntigravityCatalog(agentId: string, antigravityBin: QaapAnti
     return agentId === ANTIGRAVITY_AGENT_ID && antigravityCatalogBin(antigravityBin) === 'gemini';
 }
 
+/** Native agents that support live CLI model discovery (others use their curated static catalog). */
+const LIVE_DISCOVERY_AGENT_IDS: ReadonlySet<string> = new Set([
+    'opencode',
+    'pi',
+    'codex',
+    'grok',
+    'antigravity',
+    'gemini',
+    'claude',
+    'cursor',
+]);
+
+/**
+ * Harnesses whose base model catalog is shared across owners (OpenCode's `opencode models` queries the
+ * public OpenCode gateway; the picker and fallback chain read the same cache entry regardless of owner).
+ */
+const SHARED_CATALOG_AGENT_IDS: ReadonlySet<string> = new Set(['opencode']);
+
 /**
  * Cache key of one harness catalog. `harnessKey` is the harness id as the picker names it: the base id
  * (`codex`) or a harness instance (`codex#2`). An instance has its own key, so its catalog (discovered with
  * its own binary and folder, see the runner's spawner) never answers for the base, or the other way round.
+ * When `ownerLogin` is present, caches are also scoped per owner (except shared gateway catalogs such as
+ * base `opencode`) so each tenant's own CLI prefix and sign-in stay isolated.
  */
 function nativeModelCacheKey(harnessKey: string, ownerLogin: string | undefined, antigravityBin?: QaapAntigravityCliBin): string {
     const agentId = resolveQaapHarnessBaseId(harnessKey);
+    const owner = ownerLogin?.trim().toLowerCase() ?? '';
     if (agentId === ANTIGRAVITY_AGENT_ID) {
-        return `${harnessKey}:${antigravityCatalogBin(antigravityBin)}`;
+        const base = `${harnessKey}:${antigravityCatalogBin(antigravityBin)}`;
+        return owner ? `${base}:${owner}` : base;
     }
-    if (!ACCOUNT_SCOPED_DISCOVERY_AGENT_IDS.has(agentId)) {
+    if (SHARED_CATALOG_AGENT_IDS.has(agentId) && harnessKey === agentId) {
         return harnessKey;
     }
-    return `${harnessKey}:${ownerLogin?.trim().toLowerCase() ?? ''}`;
+    if (ACCOUNT_SCOPED_DISCOVERY_AGENT_IDS.has(agentId) || owner) {
+        return `${harnessKey}:${owner}`;
+    }
+    return harnessKey;
+}
+
+/** True when the catalog currently served for this harness/owner came from a live probe (or has no live probe). */
+export function isNativeAgentModelsLive(
+    agentId: string | undefined,
+    ownerLogin?: string,
+    antigravityBin?: QaapAntigravityCliBin,
+): boolean {
+    const harnessKey = agentId?.trim().toLowerCase();
+    if (!harnessKey) {
+        return false;
+    }
+    const normalized = resolveQaapHarnessBaseId(harnessKey);
+    if (NATIVE_MODEL_CATALOG_EXCLUDED_AGENT_IDS.has(normalized)) {
+        return false;
+    }
+    if (!agentUsesNativeModelCatalog(normalized)
+        || usesCuratedAntigravityCatalog(normalized, antigravityBin)
+        || !LIVE_DISCOVERY_AGENT_IDS.has(normalized)) {
+        return true;
+    }
+    const key = nativeModelCacheKey(harnessKey, ownerLogin, antigravityBin);
+    return cachedNativeModelEntry(key)?.live === true;
 }
 
 /**
@@ -399,20 +447,24 @@ export function listNativeAgentModels(
     if (usesCuratedAntigravityCatalog(normalized, antigravityBin)) {
         return listStaticNativeAgentModels(normalized, antigravityBin);
     }
+    const hasOwner = !!ownerLogin?.trim();
     const key = nativeModelCacheKey(harnessKey, ownerLogin, antigravityBin);
     const entry = cachedNativeModelEntry(key);
     if (entry) {
-        // Serve what we have at once; a stale entry is refreshed in the background.
-        if (isNativeModelEntryStale(entry)) {
+        // Serve what we have at once; only refresh without a spawner in ownerless local mode.
+        // Tenant-owned caches must run through the tenant spawner so they see per-tenant CLI
+        // installs and sign-ins instead of poisoning the cache with the base image's binary.
+        if (isNativeModelEntryStale(entry) && !hasOwner && !ACCOUNT_SCOPED_DISCOVERY_AGENT_IDS.has(normalized)) {
             void prepareNativeAgentModels(harnessKey, { ownerLogin, antigravityBin });
         }
         return entry.models;
     }
-    // Only the picker endpoint knows how to run an account-scoped CLI in the owner's HOME.
-    if (ACCOUNT_SCOPED_DISCOVERY_AGENT_IDS.has(normalized)) {
+    // Only callers with the owner's spawner (picker endpoint, post-login / post-update warm) can
+    // run discovery inside the owner's CLI prefix and HOME.
+    if (hasOwner || ACCOUNT_SCOPED_DISCOVERY_AGENT_IDS.has(normalized)) {
         return listStaticNativeAgentModels(normalized, antigravityBin);
     }
-    // Cold cache: answer with the curated catalog now and let the CLI discovery replace it.
+    // Cold cache (local / ownerless): answer with the curated catalog now and let the CLI discovery replace it.
     void prepareNativeAgentModels(harnessKey, { ownerLogin, antigravityBin });
     return listStaticNativeAgentModels(normalized, antigravityBin);
 }
@@ -537,11 +589,20 @@ export function clearNativeAgentModelCache(): void {
  * to the curated list. Was: `fresh=1` invalidated it outright and lost NVIDIA's 22 models on staging (24 Nov 2026).
  */
 export function expireNativeAgentModels(agentId: string, ownerLogin?: string, antigravityBin?: QaapAntigravityCliBin): void {
-    const key = nativeModelCacheKey(agentId.trim().toLowerCase(), ownerLogin, antigravityBin);
-    discoveries.delete(key);
-    const entry = cachedNativeModelEntry(key);
-    if (entry) {
-        cache.set(key, { ...entry, refreshAt: 0 });
+    const harnessKey = agentId.trim().toLowerCase();
+    const owner = ownerLogin?.trim().toLowerCase();
+    const keys = owner !== undefined
+        ? [nativeModelCacheKey(harnessKey, ownerLogin, antigravityBin)]
+        : [...new Set([
+            nativeModelCacheKey(harnessKey, undefined, antigravityBin),
+            ...[...cache.keys(), ...discoveries.keys()].filter(key => key === harnessKey || key.startsWith(`${harnessKey}:`)),
+        ])];
+    for (const key of keys) {
+        discoveries.delete(key);
+        const entry = cachedNativeModelEntry(key);
+        if (entry) {
+            cache.set(key, { ...entry, refreshAt: 0 });
+        }
     }
 }
 
@@ -553,20 +614,36 @@ export function invalidateNativeAgentModels(agentId: string, ownerLogin?: string
     // A harness instance (`codex#2`) has its own catalog key: only its entries go, never the base's.
     const harnessKey = agentId.trim().toLowerCase();
     const normalized = resolveQaapHarnessBaseId(harnessKey);
-    // Without an owner (or, for Antigravity, without a resolved bin) every catalog of that harness goes.
-    const wildcard = (ACCOUNT_SCOPED_DISCOVERY_AGENT_IDS.has(normalized) && ownerLogin === undefined)
-        || (normalized === ANTIGRAVITY_AGENT_ID && antigravityBin === undefined);
-    const keys = wildcard
-        ? [...new Set([...cache.keys(), ...discoveries.keys()])].filter(key => key.startsWith(`${harnessKey}:`))
-        : [nativeModelCacheKey(harnessKey, ownerLogin, antigravityBin)];
+    const owner = ownerLogin?.trim().toLowerCase();
+    const allKeys = [...new Set([...cache.keys(), ...discoveries.keys()])];
+    const wildcard = owner === undefined;
+    let keys: string[];
+    if (normalized === ANTIGRAVITY_AGENT_ID) {
+        const prefix = antigravityBin === undefined
+            ? `${harnessKey}:`
+            : `${harnessKey}:${antigravityCatalogBin(antigravityBin)}`;
+        keys = allKeys.filter(key => {
+            if (antigravityBin === undefined) {
+                return key.startsWith(prefix) && (!owner || key.endsWith(`:${owner}`));
+            }
+            if (owner) {
+                return key === `${prefix}:${owner}`;
+            }
+            return key === prefix || key.startsWith(`${prefix}:`);
+        });
+    } else if (owner !== undefined) {
+        keys = [nativeModelCacheKey(harnessKey, ownerLogin, antigravityBin)];
+    } else {
+        keys = allKeys.filter(key => key === harnessKey || key.startsWith(`${harnessKey}:`));
+    }
     for (const key of keys) {
         cache.delete(key);
         discoveries.delete(key);
     }
-    // The persisted copy of the same keys goes too, so a sign-out cannot resurrect the old list after a restart.
+    // The persisted copy of the same keys goes too, so a sign-out or CLI update cannot resurrect the old list after a restart.
     const persistedKeys = new Set(keys);
     forgetPersistedNativeModelCatalogs(key => persistedKeys.has(key)
-        || (wildcard && key.startsWith(`${harnessKey}:`)));
+        || (wildcard && (key === harnessKey || key.startsWith(`${harnessKey}:`))));
 }
 
 /**
@@ -641,14 +718,16 @@ async function discoverNativeAgentModels(agentId: string, ownerSpawner?: NativeM
             // No npm version check or telemetry on the way: they are network round trips (0.5-4 s on a tenant).
             return discoverFromCommand('pi', ['--list-models'], agentId, spawner, PI_QUIET_ENV);
         case 'codex': {
-            // The CLI's own cache of the account's models (same JSON as `codex debug models`), read as the
-            // agent identity; with a spawner the live listing runs in the owner's HOME when the cache is empty.
-            const cached = await discoverCodexAccountModels();
-            // Only a caller's (owner) spawner runs the live listing; the owner-less refresh reads the cache alone.
-            if (cached.length > 0 || !ownerSpawner) {
-                return cached;
+            // When a caller's (owner) spawner is available, ask the live CLI first so a freshly updated
+            // Codex binary reports its new models immediately instead of serving a stale on-disk
+            // `models_cache.json`. Fall back to the cache file if the CLI command fails or is empty.
+            if (ownerSpawner) {
+                const live = await discoverFromCommand('codex', ['debug', 'models'], agentId, ownerSpawner);
+                if (live.length > 0) {
+                    return live;
+                }
             }
-            return discoverFromCommand('codex', ['debug', 'models'], agentId, spawner);
+            return discoverCodexAccountModels();
         }
         case 'grok':
             return discoverFromCommand('grok', ['models'], agentId, spawner);
@@ -821,9 +900,9 @@ function askClaudeCliForModels(spawner: NativeModelDiscoverySpawner | undefined,
     });
 }
 
-/** The first executable named `bin` on the backend PATH, resolved through symlinks; `undefined` when absent. */
-function findExecutableOnPath(bin: string): string | undefined {
-    for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+/** The first executable named `bin` on `pathEnv`, resolved through symlinks; `undefined` when absent. */
+function findExecutableOnPath(bin: string, pathEnv: string | undefined = process.env.PATH): string | undefined {
+    for (const dir of (pathEnv ?? '').split(path.delimiter)) {
         if (!dir) {
             continue;
         }
@@ -840,15 +919,33 @@ function findExecutableOnPath(bin: string): string | undefined {
 
 /**
  * Fallback when the CLI does not answer `initialize`: scans its bundle with `grep -aoE` (run through the
- * same spawner, so a tenant reads the binary as the agent) and keeps the newest id of each family.
+ * same spawner, so a tenant resolves and reads its own updated CLI binary) and keeps the newest id of each
+ * family.
  */
 function listClaudeBundleModels(spawner: NativeModelDiscoverySpawner | undefined, timeoutMs: number): Promise<QaapQaiqModelOption[]> {
-    const binary = findExecutableOnPath(CLAUDE_BIN);
-    if (!binary) {
+    const claudeSpawn = spawner ? spawner(CLAUDE_BIN, []) : undefined;
+    if (spawner && !claudeSpawn) {
         return Promise.resolve([]);
     }
-    const args = ['-aoE', CLAUDE_BUNDLE_MODEL_ID_PATTERN, binary];
-    const command = spawner ? spawner('grep', args) : { file: 'grep', args };
+    const usesCustomTenantPath = !!claudeSpawn?.env?.PATH && claudeSpawn.env.PATH !== process.env.PATH;
+    let command: NativeModelDiscoverySpawn | undefined;
+    if (spawner && (usesCustomTenantPath || claudeSpawn?.file === 'docker')) {
+        // Resolve `claude` inside the tenant's own PATH/container so an updated tenant binary wins
+        // over the base image binary even when the root backend cannot stat tenant-owned directories.
+        command = spawner('sh', [
+            '-c',
+            'bin="$(command -v claude 2>/dev/null)" && [ -n "$bin" ] && grep -aoE "$1" "$bin"',
+            '_',
+            CLAUDE_BUNDLE_MODEL_ID_PATTERN,
+        ]);
+    } else {
+        const binary = findExecutableOnPath(CLAUDE_BIN, claudeSpawn?.env?.PATH ?? process.env.PATH);
+        if (!binary) {
+            return Promise.resolve([]);
+        }
+        const args = ['-aoE', CLAUDE_BUNDLE_MODEL_ID_PATTERN, binary];
+        command = spawner ? spawner('grep', args) : { file: 'grep', args };
+    }
     if (!command) {
         return Promise.resolve([]);
     }

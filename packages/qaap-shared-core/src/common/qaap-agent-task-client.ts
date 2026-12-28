@@ -854,19 +854,20 @@ export async function fetchAgentModelsForAgent(
     }
     return dedupeInFlight(agentModelsInFlight, fresh ? `${agentId}#fresh` : agentId, async () => {
         const generation = agentModelsGeneration;
-        const models = await requestAgentModelsForAgent(agentId, fresh);
-        // Empty catalogs are not cached: a CLI that is still signing in must be asked again on the next call.
-        if (generation === agentModelsGeneration && models.length > 0) {
+        const { models, live } = await requestAgentModelsForAgent(agentId, fresh);
+        // Empty catalogs and static fallbacks returned while a cold CLI probe is still running
+        // (`live === false`) are not cached: the next call should pick up the live CLI models right away.
+        if (generation === agentModelsGeneration && models.length > 0 && live) {
             agentModelsCache.set(agentId, { at: Date.now(), models });
         }
         return models;
     });
 }
 
-async function requestAgentModelsForAgent(agentId: string, fresh = false): Promise<QaapQaiqModelOption[]> {
+async function requestAgentModelsForAgent(agentId: string, fresh = false): Promise<{ readonly models: QaapQaiqModelOption[]; readonly live: boolean }> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), fresh ? AGENT_MODELS_FRESH_REQUEST_TIMEOUT_MS : AGENT_MODELS_REQUEST_TIMEOUT_MS);
-    let body: { models?: QaapQaiqModelOption[] };
+    let body: { models?: QaapQaiqModelOption[]; live?: boolean };
     try {
         const response = await fetch(
             `${QAAP_AGENT_TASK_API_PATH}/agent-models?agent=${encodeURIComponent(agentId)}${fresh ? '&fresh=1' : ''}`,
@@ -875,20 +876,21 @@ async function requestAgentModelsForAgent(agentId: string, fresh = false): Promi
         if (!response.ok) {
             throw new Error(response.statusText);
         }
-        body = await response.json() as { models?: QaapQaiqModelOption[] };
+        body = await response.json() as { models?: QaapQaiqModelOption[]; live?: boolean };
     } finally {
         clearTimeout(timer);
     }
     const models = body.models ?? [];
+    const live = body.live !== false;
     // Do not let a CLI diagnostic become a selectable model if an older backend or a
     // proxy still returns OpenCode stderr as line-oriented catalog data.
     if (agentId.trim().toLowerCase() === 'opencode') {
-        return normalizeOpenCodeModelOptions(models);
+        return { models: normalizeOpenCodeModelOptions(models), live };
     }
     if (agentId.trim().toLowerCase() === 'codex' && models.length === 0) {
-        return [...CODEX_FALLBACK_MODELS];
+        return { models: [...CODEX_FALLBACK_MODELS], live: false };
     }
-    return models;
+    return { models, live };
 }
 
 function parseAgentTaskListBody(body: {

@@ -36,6 +36,8 @@ import {
     antigravityBinFor,
     expireNativeAgentModels,
     hasNativeAgentModelsEntry,
+    invalidateNativeAgentModels,
+    isNativeAgentModelsLive,
     listNativeAgentModels,
     onDidChangeNativeAgentModels,
     prepareNativeAgentModels,
@@ -80,7 +82,7 @@ const SSE_HEARTBEAT_MS = 25_000;
 const WS_PING_MS = 25_000;
 const WS_PATH = `${QAAP_AGENT_TASK_API_PATH}/ws`;
 /** How long the picker's model request waits for a cold native CLI model discovery. */
-const QAAP_NATIVE_MODEL_DISCOVERY_BUDGET_MS = 1_200;
+const QAAP_NATIVE_MODEL_DISCOVERY_BUDGET_MS = 2_500;
 /**
  * `fresh=1` (right after a sign-in or a provider was connected): wait for the CLI's own listing instead of
  * answering with the previous catalog. `pi --list-models` takes 1-2 s on an idle tenant, so the regular
@@ -618,9 +620,10 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
         const runnerModels = isInstance ? [] : this.runner.listModelsForAgent(agent, login);
         const nativeModels = listNativeAgentModels(catalogAgent, login, antigravityBin);
         const models = runnerModels.length > 0 ? runnerModels : annotateModelsForAgent(this.runner, agent, login, nativeModels);
+        const live = isNativeAgentModelsLive(catalogAgent, login, antigravityBin);
         res.setHeader('Server-Timing', `billing;dur=${billingMs}, discovery;dur=${discoveryMs}, total;dur=${Date.now() - startedAt}`);
         res.setHeader('Cache-Control', 'no-store');
-        res.json({ agent: requestedAgent, models });
+        res.json({ agent: requestedAgent, models, live });
     }
 
     protected async withinBudget(work: Promise<unknown>, budgetMs: number): Promise<void> {
@@ -878,6 +881,15 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
             const result = await this.cliUpdates.installUpdate(agentId, installTarget, { userKey: ownerLogin?.toLowerCase() });
             if (result.ok) {
                 this.runner.refreshAgentCatalog(ownerLogin);
+                invalidateNativeAgentModels(agentId, ownerLogin);
+                if (typeof this.runner.nativeModelDiscoverySpawner === 'function') {
+                    const antigravityBin = antigravityBinFor(this.runner, agentId);
+                    void prepareNativeAgentModels(agentId, {
+                        ownerLogin,
+                        spawner: this.runner.nativeModelDiscoverySpawner(ownerLogin),
+                        antigravityBin,
+                    });
+                }
             }
             res.status(this.cliInstallStatusCode(result)).json(result);
         } catch (error) {

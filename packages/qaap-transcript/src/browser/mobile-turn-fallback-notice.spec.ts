@@ -137,4 +137,19 @@ describe('composer adopts the fallback model for that conversation only', () => 
         adoptTurnFallbackModelExtracted(ctx as never, conversationId, fallbackMessage('u3'));
         expect(applied).to.have.length(0);
     });
+
+    it('follows a second fallback hop on the same turn instead of staying stuck on a failed intermediate model', () => {
+        const secondHop: QaapCreateAgentTaskQaiqModel = { provider: 'openai', vendor: 'openrouter', modelId: 'google/gemma-4-31b-it:free' };
+        // Hop 1: dead pick -> intermediate model `used`
+        adoptTurnFallbackModelExtracted(ctx as never, conversationId, fallbackMessage('u-multi'));
+        expect(composerModel).to.deep.equal(used);
+        // Hop 2: intermediate model failed with `turn-failed` -> `secondHop`
+        adoptTurnFallbackModelExtracted(ctx as never, conversationId, {
+            ...fallbackMessage('u-multi'),
+            turnAgentModel: secondHop,
+            fallbackReason: 'turn-failed',
+        });
+        expect(composerModel).to.deep.equal(secondHop);
+        expect(applied).to.have.length(2);
+    });
 });

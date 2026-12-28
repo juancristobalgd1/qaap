@@ -507,4 +507,26 @@ describe('qaap-agent-task-client request caches', () => {
         await fetchAgentModelsForAgent('cursor');
         expect(requestUrls).to.have.length(3);
     });
+
+    it('does not cache a static fallback response marked live: false', async () => {
+        let callCount = 0;
+        respond = () => {
+            callCount++;
+            return new Response(
+                JSON.stringify({
+                    models: [{ provider: 'anthropic', vendor: 'claude', modelId: callCount === 1 ? 'claude-opus-5-5' : 'opus', label: callCount === 1 ? 'Opus 5.5' : 'Opus 5.6' }],
+                    live: callCount > 1,
+                }),
+                { status: 200, headers: { 'Content-Type': 'application/json' } },
+            );
+        };
+        const first = await fetchAgentModelsForAgent('claude');
+        expect(first[0].modelId).to.equal('claude-opus-5-5');
+        const second = await fetchAgentModelsForAgent('claude');
+        expect(second[0].modelId).to.equal('opus');
+        // Once live: true arrived, the third call reuses the cache.
+        const third = await fetchAgentModelsForAgent('claude');
+        expect(third[0].modelId).to.equal('opus');
+        expect(requestUrls).to.have.length(2);
+    });
 });

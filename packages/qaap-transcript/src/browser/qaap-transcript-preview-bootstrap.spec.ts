@@ -196,6 +196,67 @@ describe('qaap-transcript-preview-bootstrap', () => {
         }
     });
 
+    it('never queries the main hub projectId when looking up a moved-to-cloud handoff worktree preview', async () => {
+        const worktree = '/tmp/qaap-worktrees/alice/handoff-dominiq';
+        const worktreeUri = 'file:///tmp/qaap-worktrees/alice/handoff-dominiq';
+        const originalFetch = globalThis.fetch;
+        const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+        const calls: string[] = [];
+        const refreshCalls: Array<{ root: string; projectId: string }> = [];
+        Object.defineProperty(globalThis, 'window', {
+            configurable: true,
+            value: { location: { origin: 'https://qaap.example' } },
+        });
+        globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+            calls.push(String(input));
+            return {
+                ok: true,
+                json: async () => ({
+                    ready: true,
+                    previewUrl: 'https://qaap.example/qaap-preview/preview-handoff/',
+                    previewId: 'preview-handoff',
+                    projectId: worktreeUri,
+                    conversationId: 'handoff-conv',
+                }),
+            } as Response;
+        }) as typeof fetch;
+        const bootstrap = {
+            descriptor: { rootUri: { toString: () => worktreeUri } },
+            refreshFromProjectRoot: async (root: string, projectId: string): Promise<void> => {
+                refreshCalls.push({ root, projectId });
+            },
+            bindPreviewConversation: (conversationId: string): string => conversationId,
+            adoptSupersedingPreviewClaim: (): boolean => true,
+        } as unknown as QaapProjectBootstrapService;
+
+        try {
+            const result = await ensureTranscriptDevPreview(bootstrap, {
+                projectId: 'github:juancristobalgd1/DOMINIQ',
+                conversation: {
+                    id: 'handoff-conv',
+                    cwd: worktree,
+                    parallelBaseCwd: '/workspace/repos/users/alice/juancristobalgd1/DOMINIQ',
+                    worktreeBranch: 'qaap/handoff/handoff-conv',
+                    messages: [],
+                } as unknown as QaapAgentConversationDTO,
+                skipConversationPortProbe: true,
+            });
+
+            expect(result).to.equal('https://qaap.example/qaap-preview/preview-handoff/');
+            expect(refreshCalls).to.deep.equal([{ root: worktree, projectId: worktree }]);
+            const request = new URL(calls[0]);
+            expect(request.searchParams.getAll('projectId')).to.deep.equal([worktree, worktreeUri]);
+            expect(request.searchParams.getAll('projectId')).to.not.include('github:juancristobalgd1/DOMINIQ');
+        } finally {
+            globalThis.fetch = originalFetch;
+            if (originalWindow) {
+                Object.defineProperty(globalThis, 'window', originalWindow);
+            } else {
+                Reflect.deleteProperty(globalThis, 'window');
+            }
+        }
+    });
+
     it('deduplicates concurrent bootstrap requests for the same service', async () => {
         let releaseRefresh!: () => void;
         const refreshGate = new Promise<void>(resolve => { releaseRefresh = resolve; });

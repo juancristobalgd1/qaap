@@ -231,21 +231,32 @@ export function ensureVisibilityResumeListenerExtracted(ctx: MobileProjectsTrans
         });
 }
 
-/** The fallback-model turn each live host last adopted: adopting is once per turn, never a tug-of-war with a manual pick. */
-const adoptedTurnFallbackByHost = new WeakMap<object, string>();
+/** The fallback-model turn and model each live host last adopted: follows multi-hop fallbacks without overriding a manual pick. */
+const adoptedTurnFallbackByHost = new WeakMap<object, { readonly messageId: string; readonly modelKey: string }>();
+
+function composerModelIdentityKey(model: { readonly vendor?: string; readonly modelId?: string } | undefined): string {
+    return `${model?.vendor ?? ''}::${model?.modelId ?? ''}`;
+}
 
 /**
  * When the server re-ran a user turn on a fallback model, the composer follows it for THIS conversation:
  * the composer's model becomes the model that actually runs, so the next follow-up is sent with it.
- * Adopted once per turn (keyed by the re-sealed user message id); a later manual pick is never overridden.
+ * If a dead pick chains through a second fallback hop on the same turn, the composer follows that hop too
+ * (unless the user manually switched the composer away from the previously adopted model).
  */
 export function adoptTurnFallbackModelExtracted(ctx: MobileProjectsTranscriptLiveUiContext, conversationId: string, message: QaapAgentMessageDTO): void {
         const host = ctx.host;
         const fallbackModel = message.turnAgentModel;
-        // Only a dead pick moves the composer. A turn that merely failed transiently keeps the pick:
-        // the notice still says it was re-run, but the user's model choice is left alone.
-        if (message.role !== 'user' || !message.fallbackFromModel || !fallbackModel
-            || message.fallbackReason !== 'model-unavailable') {
+        if (message.role !== 'user' || !message.fallbackFromModel || !fallbackModel) {
+            return;
+        }
+        const previous = adoptedTurnFallbackByHost.get(host);
+        const continuingSameTurn = previous?.messageId === message.id;
+        // Only a dead pick moves the composer initially. A turn that merely failed transiently keeps the pick:
+        // the notice still says it was re-run, but the user's model choice is left alone. Once we already
+        // moved the composer away from a dead pick on this turn, follow later hops so it is never stranded
+        // on a failed intermediate fallback model.
+        if (!continuingSameTurn && message.fallbackReason !== 'model-unavailable') {
             return;
         }
         const conv = host.transcriptLastConv;
@@ -258,13 +269,15 @@ export function adoptTurnFallbackModelExtracted(ctx: MobileProjectsTranscriptLiv
             return;
         }
         const current = host.transcriptComposerAgentModel;
-        if (current?.vendor === fallbackModel.vendor && current.modelId === fallbackModel.modelId) {
+        const currentKey = composerModelIdentityKey(current);
+        const nextKey = composerModelIdentityKey(fallbackModel);
+        if (currentKey === nextKey) {
             return;
         }
-        if (adoptedTurnFallbackByHost.get(host) === message.id) {
+        if (continuingSameTurn && currentKey !== previous.modelKey) {
             return;
         }
-        adoptedTurnFallbackByHost.set(host, message.id);
+        adoptedTurnFallbackByHost.set(host, { messageId: message.id, modelKey: nextKey });
         host.applyTranscriptComposerPrefsFromConversation({
             ...conv,
             agentModel: fallbackModel,

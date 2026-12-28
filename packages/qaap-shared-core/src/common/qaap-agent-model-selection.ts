@@ -4,7 +4,25 @@
 // *****************************************************************************
 
 import { queueQaapUserComposerPreferences } from './qaap-user-composer-preferences';
-import { isExcludedOpenRouterModelSlug, OPENROUTER_DEFAULT_FREE_MODELS } from '@theia/qaap-ai-openrouter/lib/common/openrouter-models';
+import { isExcludedOpenRouterModelSlug, normalizeOpenRouterModelSlug, OPENROUTER_DEFAULT_FREE_MODELS } from '@theia/qaap-ai-openrouter/lib/common/openrouter-models';
+
+export { isExcludedOpenRouterModelSlug };
+
+/**
+ * Fallback priority for curated multi-provider OpenRouter `:free` models (0 = highest priority,
+ * `Number.MAX_SAFE_INTEGER` when not in the curated list). Handles `openrouter/` and `~` prefixes.
+ */
+export function curatedOpenRouterFallbackRank(modelId: string | undefined): number {
+    if (!modelId) {
+        return Number.MAX_SAFE_INTEGER;
+    }
+    const slug = normalizeOpenRouterModelSlug(modelId);
+    if (!slug) {
+        return Number.MAX_SAFE_INTEGER;
+    }
+    const index = OPENROUTER_DEFAULT_FREE_MODELS.findIndex(entry => entry.toLowerCase() === slug);
+    return index >= 0 ? index : Number.MAX_SAFE_INTEGER;
+}
 import { qaapUserScopedStorageKey } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { NATIVE_MODEL_CATALOG_EXCLUDED_AGENT_IDS, NATIVE_MODEL_PICKER_AGENT_IDS } from './qaap-builtin-agents';
 import {
@@ -397,8 +415,19 @@ export function pickDefaultAgentModel(
         vendor: model.vendor,
         modelId: model.modelId,
     }));
-    return usableFree.find(model => model.modelId === OPENROUTER_DEFAULT_FREE_MODELS[0])
-        ?? orderFreeModelsByTrust(usableFree)[0];
+    // Match curated OpenRouter free defaults in priority order regardless of Pi's `openrouter/`
+    // prefix or `~` alias, so Pi does not fall back to the first alphabetical `:free` slug;
+    // otherwise keep the trusted free model ordering (`big-pickle` before other OpenCode free models).
+    for (const preferred of OPENROUTER_DEFAULT_FREE_MODELS) {
+        const preferredKey = preferred.toLowerCase();
+        const match = usableFree.find(
+            model => normalizeOpenRouterModelSlug(model.modelId).replace(/^~/, '').toLowerCase() === preferredKey,
+        );
+        if (match) {
+            return match;
+        }
+    }
+    return orderFreeModelsByTrust(usableFree)[0];
 }
 
 /**
@@ -448,13 +477,11 @@ export function ensureStoredAgentModel(
     const existing = readStoredAgentModelRecord(cwd, agentId);
     const picked = pickDefaultAgentModel(models);
     if (existing && (models.length === 0 || models.some(model => isSameAgentModel(existing.model, model)))) {
-        // A paid default the user never chose (seeded before free-first defaults) yields to a free model.
-        const yieldsToFree = !existing.userChosen && !isFreeAgentModel(existing.model) && isFreeAgentModel(picked);
-        // Likewise a free default seeded before the trusted model was preferred (whichever the CLI listed first,
-        // e.g. one that now fails server-side) yields to the trusted free model, but a user's own pick never does.
-        const yieldsToTrusted = !existing.userChosen && !!picked
-            && openCodeFreeModelTrustRank(picked.modelId) < openCodeFreeModelTrustRank(existing.model.modelId);
-        if (!yieldsToFree && !yieldsToTrusted) {
+        // An auto-seeded default the user never chose yields when a preferred/trusted free default
+        // replaces it (e.g. a paid seed before free-first, an untrusted OpenCode free seed, or Pi's
+        // old alphabetical `:free` seed). A user's own explicit pick never yields.
+        const yieldsToDefault = !existing.userChosen && !!picked && !isSameAgentModel(existing.model, picked);
+        if (!yieldsToDefault) {
             return existing.model;
         }
     }
