@@ -14,6 +14,7 @@ import { ConfirmSaveDialog } from '@theia/core/lib/browser/dialogs';
 import type { MonacoEditorModel } from '@theia/monaco/lib/browser/monaco-editor-model';
 import { clearQaapAuthSession, placeholderQaapAuthUser, writeQaapAuthSession, QAAP_EDITOR_RECOVERY_STORAGE_KEY } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { invalidateQaapAuthSessionCache } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { QAAP_FORCED_RELOAD_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-resumable-ws-connection-source';
 import { QaapEditorRecoveryContribution } from './qaap-editor-recovery-contribution';
 import { EditorDraft, QaapEditorRecovery } from './qaap-editor-recovery';
 
@@ -44,10 +45,14 @@ class TestContribution extends QaapEditorRecoveryContribution {
     readonly offers: string[] = [];
     readonly created: Array<{ text: string; extension: string }> = [];
     realOffer = false;
+    /** Whether the browser was told not to ask "Leave site?". */
+    silent = false;
+    readonly widgets: object[] = [];
     constructor(workspace: TestWorkspace, ...models: MonacoEditorModel[]) {
         super();
         Object.assign(this, {
             workspace, models: { models, get: () => undefined }, messages: { error: async () => undefined },
+            shell: { widgets: this.widgets }, windowService: { setSafeToShutDown: () => this.silent = true },
             untitled: {
                 createUntitledResource: async (text: string, extension: string) => {
                     this.created.push({ text, extension });
@@ -113,8 +118,9 @@ describe('IDE draft recovery in the page', () => {
         invalidateQaapAuthSessionCache();
         globalThis.fetch = async () => new Response(JSON.stringify(body), { status });
     };
-    const seed = (account = 'github:alice', workspace = PROJECT): void =>
+    const seed = (account = 'github:alice', workspace = PROJECT): void => {
         new QaapEditorRecovery(window.sessionStorage, account).capture([model(PROJECT + '/a.ts', 'precious')], workspace);
+    };
     const stored = (): string | null => window.sessionStorage.getItem(QAAP_EDITOR_RECOVERY_STORAGE_KEY);
     const leavePage = (): void => { window.dispatchEvent(new window.Event('pagehide')); };
     const start = async (workspace: TestWorkspace, ...models: MonacoEditorModel[]): Promise<TestContribution> => {
@@ -267,6 +273,46 @@ describe('IDE draft recovery in the page', () => {
         gate.remove();
         await new Promise(resolve => setTimeout(resolve, 1100));
         expect(offers).to.deep.equal(['precious']);
+    });
+
+    describe('when the page has to reload because its backend is gone', () => {
+        const reload = (): void => { window.dispatchEvent(new window.Event(QAAP_FORCED_RELOAD_EVENT)); };
+        const typed = model(PROJECT + '/b.ts', 'typed');
+
+        it('spares the question once all the unsaved text has a copy', async () => {
+            await start(new TestWorkspace(PROJECT), typed);
+            contribution!.widgets.push({ saveable: typed }, {});
+            reload();
+            expect(stored()).to.contain('typed');
+            expect(contribution!.silent).to.equal(true);
+        });
+
+        it('leaves the question when something unsaved has no copy', async () => {
+            const spreadsheet = { dirty: true, onDirtyChanged: () => undefined };
+            const settings = model('user-storage:/user/settings.json', '{}');
+            const huge = model(PROJECT + '/big.ts', 'a'.repeat(1024 * 1024 + 1));
+            for (const [models, widgets] of [[[typed], [{ saveable: spreadsheet }]], [[typed, settings], []], [[typed, huge], []]] as const) {
+                await start(new TestWorkspace(PROJECT), ...models);
+                contribution!.widgets.push(...widgets);
+                reload();
+                expect(stored()).to.contain('typed');
+                expect(contribution!.silent).to.equal(false);
+                contribution!.onStop();
+            }
+        });
+
+        it('leaves the question when the text cannot be stored', async () => {
+            await start(new TestWorkspace(PROJECT), typed);
+            const prototype = Object.getPrototypeOf(window.sessionStorage);
+            const original = prototype.setItem;
+            prototype.setItem = () => { throw new Error('full'); };
+            try {
+                reload();
+            } finally {
+                prototype.setItem = original;
+            }
+            expect(contribution!.silent).to.equal(false);
+        });
     });
 
     it('works in local mode, where the browser stores a placeholder user', async () => {

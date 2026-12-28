@@ -7,6 +7,9 @@ import { inject, injectable } from '@theia/core/shared/inversify';
 import { environment } from '@theia/core/shared/@theia/application-package/lib/environment';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { ConfirmSaveDialog } from '@theia/core/lib/browser/dialogs';
+import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
+import { Saveable } from '@theia/core/lib/browser/saveable';
+import { WindowService } from '@theia/core/lib/browser/window/window-service';
 import { open, OpenerService } from '@theia/core/lib/browser/opener-service';
 import { CommandRegistry } from '@theia/core/lib/common/command';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
@@ -18,6 +21,7 @@ import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-mo
 import { fetchQaapAuthSession, invalidateQaapAuthSessionCache } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
 import { readQaapAuthUser } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
+import { QAAP_FORCED_RELOAD_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-resumable-ws-connection-source';
 import { QAAP_MOBILE_OPEN_DESKTOP_IDE_COMMAND } from '@theia/qaap-work-hub/lib/browser/qaap-workbench-account-menu';
 import { EditorDraft, QaapEditorRecovery } from './qaap-editor-recovery';
 
@@ -37,6 +41,8 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
     @inject(WorkspaceService) protected readonly workspace: WorkspaceService;
     @inject(UntitledResourceResolver) protected readonly untitled: UntitledResourceResolver;
     @inject(OpenerService) protected readonly opener: OpenerService;
+    @inject(ApplicationShell) protected readonly shell: ApplicationShell;
+    @inject(WindowService) protected readonly windowService: WindowService;
     @inject(CommandRegistry) protected readonly commands: CommandRegistry;
     @inject(MessageService) protected readonly messages: MessageService;
 
@@ -65,6 +71,8 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
             this.toDispose.push(Disposable.create(() => window.removeEventListener(type, this.checkAccount)));
         }
         window.addEventListener('pagehide', this.capture);
+        window.addEventListener(QAAP_FORCED_RELOAD_EVENT, this.captureBeforeForcedReload);
+        this.toDispose.push(Disposable.create(() => window.removeEventListener(QAAP_FORCED_RELOAD_EVENT, this.captureBeforeForcedReload)));
         this.toDispose.push(Disposable.create(() => window.removeEventListener('pagehide', this.capture)));
 
         const account = await this.requestAccount();
@@ -167,11 +175,33 @@ export class QaapEditorRecoveryContribution implements FrontendApplicationContri
     }
 
     protected readonly capture = (event: PageTransitionEvent): void => {
-        const stored = this.storedUser();
-        if (!event.persisted && this.account && (!stored || stored === this.account)) {
-            new QaapEditorRecovery(window.sessionStorage, this.account).capture(this.models.models, this.currentWorkspace());
+        if (!event.persisted) {
+            this.captureNow();
         }
     };
+
+    /** The backend is gone and the page reloads: nothing can be saved, so the browser only asks when some text has no copy. */
+    protected readonly captureBeforeForcedReload = (): void => {
+        if (this.captureNow() && this.isOnlyTextUnsaved()) {
+            this.windowService.setSafeToShutDown();
+        }
+    };
+
+    /** Returns whether the text of every unsaved model is stored. */
+    protected captureNow(): boolean {
+        const stored = this.storedUser();
+        return !!this.account && (!stored || stored === this.account)
+            && new QaapEditorRecovery(window.sessionStorage, this.account).capture(this.models.models, this.currentWorkspace());
+    }
+
+    /** Other editors (spreadsheets, notebooks, custom editors) keep their changes elsewhere: those have no copy here. */
+    protected isOnlyTextUnsaved(): boolean {
+        const models = new Set<unknown>(this.models.models);
+        return this.shell.widgets.every(widget => {
+            const saveable = Saveable.getDirty(widget);
+            return !saveable || models.has(saveable);
+        });
+    }
 
     protected async offerDrafts(): Promise<void> {
         const recovery = this.recovery;
