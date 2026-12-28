@@ -43,6 +43,13 @@ function toConversationHead(conversation: QaapAgentConversation): QaapAgentConve
     return head;
 }
 
+/** The task each user message of a conversation ran, oldest first; `undefined` for a message that ran none. */
+export type QaapUserMessageTaskIds = ReadonlyArray<string | undefined>;
+
+function toUserMessageTaskIds(conversation: QaapAgentConversation): QaapUserMessageTaskIds {
+    return conversation.messages.filter(message => message.role === 'user').map(message => message.taskId);
+}
+
 /**
  * Tracked `Map` of live conversations for row-per-conversation SQLite persistence.
  *
@@ -69,6 +76,8 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
     protected readonly summariesById = new Map<string, QaapAgentConversationSummary>();
     protected readonly ownerById = new Map<string, string | undefined>();
     protected readonly headsById = new Map<string, QaapAgentConversationHead>();
+    /** Task ids of the cold rows, kept for as long as their head is. */
+    protected readonly coldTaskIds = new WeakMap<QaapAgentConversationHead, QaapUserMessageTaskIds>();
     protected coldStorage: QaapConversationColdStorageOptions | undefined;
     protected maxHotEntries = QAAP_CONVERSATION_HOT_CACHE_DEFAULT_MAX;
 
@@ -194,6 +203,21 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
             const head = super.get(id) ?? this.headsById.get(id);
             if (head !== undefined) {
                 yield head;
+            }
+        }
+    }
+
+    /**
+     * The task ids of every conversation's user messages, in the order of {@link entries}, without hydrating cold rows
+     * from disk: a cold row cannot change, so what it held when it was evicted is what it holds.
+     */
+    *userMessageTaskIds(): IterableIterator<readonly [id: string, taskIds: QaapUserMessageTaskIds]> {
+        for (const id of this.coldIds.size === 0 ? [...super.keys()] : [...this.allIds]) {
+            const hot = super.get(id);
+            const head = this.headsById.get(id);
+            const taskIds = hot ? toUserMessageTaskIds(hot) : head && this.coldTaskIds.get(head);
+            if (taskIds) {
+                yield [id, taskIds];
             }
         }
     }
@@ -408,7 +432,9 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
     /** Records a row as cold and keeps its head, the only metadata {@link heads} can yield without loading it. */
     protected markCold(id: string, conversation: QaapAgentConversation): void {
         this.coldIds.add(id);
-        this.headsById.set(id, toConversationHead(conversation));
+        const head = toConversationHead(conversation);
+        this.headsById.set(id, head);
+        this.coldTaskIds.set(head, toUserMessageTaskIds(conversation));
     }
 
     protected hydrateIfCold(id: string): QaapAgentConversation | undefined {
@@ -449,4 +475,13 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
  */
 export function conversationHeads(conversations: Map<string, QaapAgentConversation>): Iterable<QaapAgentConversationHead> {
     return conversations instanceof QaapTrackedConversationMap ? conversations.heads() : conversations.values();
+}
+
+/** {@link QaapTrackedConversationMap.userMessageTaskIds} of any conversation map; a plain `Map` (specs and fakes) reads its values. */
+export function conversationUserMessageTaskIds(
+    conversations: Map<string, QaapAgentConversation>,
+): Iterable<readonly [id: string, taskIds: QaapUserMessageTaskIds]> {
+    return conversations instanceof QaapTrackedConversationMap
+        ? conversations.userMessageTaskIds()
+        : [...conversations].map(([id, conversation]) => [id, toUserMessageTaskIds(conversation)] as const);
 }

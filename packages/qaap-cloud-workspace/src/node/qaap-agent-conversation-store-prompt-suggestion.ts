@@ -6,6 +6,7 @@
 import { toConversationSummary, type QaapAgentConversation } from '../common/qaap-agent-conversation';
 import type { QaapAgentTaskPromptSuggestionEvent } from '../common/qaap-agent-task';
 import type { QaapAgentConversationStoreContext } from './qaap-agent-conversation-store-context';
+import { conversationUserMessageTaskIds } from './qaap-tracked-conversation-map';
 
 type PromptSuggestionStoreContext = Pick<QaapAgentConversationStoreContext, 'conversations' | 'fire' | 'persist'>;
 
@@ -17,8 +18,10 @@ type PromptSuggestionStoreContext = Pick<QaapAgentConversationStoreContext, 'con
  * Returns the conversation it was stored on.
  */
 export function recordConversationPromptSuggestion(ctx: PromptSuggestionStoreContext, event: QaapAgentTaskPromptSuggestionEvent): QaapAgentConversation | undefined {
-    for (const [conversationId, conv] of ctx.conversations) {
-        if (latestUserMessageTaskId(conv) !== event.taskId) {
+    // This runs after every turn: only the conversation it belongs to is read, never the stored transcripts of the rest.
+    for (const [conversationId, taskIds] of conversationUserMessageTaskIds(ctx.conversations)) {
+        const conv = taskIds[taskIds.length - 1] === event.taskId ? ctx.conversations.get(conversationId) : undefined;
+        if (!conv) {
             continue;
         }
         if (conv.delegation) {
@@ -34,16 +37,6 @@ export function recordConversationPromptSuggestion(ctx: PromptSuggestionStoreCon
         ctx.fire({ type: 'updated', conversation: toConversationSummary(next) });
         void ctx.persist();
         return next;
-    }
-    return undefined;
-}
-
-function latestUserMessageTaskId(conv: QaapAgentConversation): string | undefined {
-    for (let index = conv.messages.length - 1; index >= 0; index--) {
-        const message = conv.messages[index];
-        if (message.role === 'user') {
-            return message.taskId;
-        }
     }
     return undefined;
 }
