@@ -109,7 +109,7 @@ type WsServerMessage =
     | { readonly type: 'heartbeat' }
     | { readonly type: 'models-changed'; readonly agentId: string }
     | { readonly type: 'created' | 'completed' | 'cancelled' | 'deleted' | 'reordered' | 'updated'; readonly task: TaskEventPayload }
-    | { readonly type: 'output'; readonly task: TaskEventPayload; readonly chunk: string };
+    | { readonly type: 'output'; readonly task: Pick<TaskEventPayload, 'id'> & Partial<TaskEventPayload>; readonly chunk: string };
 
 /** Snapshot of what's running in one project. */
 export interface MobileProjectActiveTaskInfo {
@@ -407,7 +407,7 @@ export class MobileProjectsActiveTasks {
     }
 
     /** @internal Exported path for tests — append a live `output` chunk. */
-    applyOutput(task: TaskEventPayload, chunk: string): void {
+    applyOutput(task: Pick<TaskEventPayload, 'id'> & Partial<TaskEventPayload>, chunk: string): void {
         const taskId = task.id?.trim();
         if (!taskId || !chunk) {
             return;
