@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
+import { isQaapTenantBackendMode } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-mode';
 
 /** Prefix of the placeholder the backend returns instead of a stored API key (`qaap-sealed-secret:<preferenceId>`). */
 export const QAAP_SECRET_PLACEHOLDER_PREFIX = 'qaap-sealed-secret:';
