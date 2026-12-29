@@ -94,6 +94,9 @@ export class QaapCodexStreamAccumulator {
             return this.segments;
         }
         this.buffer += chunk;
+        if (!chunk.includes('\n')) {
+            return this.segments;
+        }
         const lines = this.buffer.split('\n');
         this.buffer = lines.pop() ?? '';
         for (const line of lines) {

@@ -127,6 +127,9 @@ export class QaapQaiqStreamAccumulator {
             return;
         }
         this.buffer += chunk;
+        if (!chunk.includes('\n')) {
+            return;
+        }
         const lines = this.buffer.split('\n');
         this.buffer = lines.pop() ?? '';
         for (const line of lines) {
