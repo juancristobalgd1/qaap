@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isAgentsHubIdleConversationSummary } from '@theia/qaap-shared-core/lib/common/qaap-agents-hub-landing';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { nls } from '@theia/core/lib/common/nls';
 import {
@@ -58,6 +59,8 @@ export interface QaapWorkHubPreviewLiveHost {
     isVisible(): boolean;
     /** Active project + conversation currently shown in the Work Hub transcript. */
     getActiveTarget(): QaapWorkHubPreviewLiveTarget | undefined;
+    /** Folder of the project the screen names, also before its chat starts. */
+    getProjectFolder?(): string | undefined;
     /** Active execution tab for `project` (e.g. `'preview'`, `'messages'`). */
     getActiveTab(project: MobileProjectEntry): string;
     /** Opens the right-side Browser panel (or updates the visible Browser tab) and mounts `url`. */
@@ -124,7 +127,12 @@ export class QaapWorkHubPreviewLiveClient implements Disposable {
         protected readonly deps: QaapWorkHubPreviewLiveClientDeps = {},
     ) {
         this.office = new QaapWorkHubOfficeAgentBridge({
-            conversation: () => this.host.isVisible() ? this.host.getActiveTarget()?.summary.id : undefined,
+            conversation: () => {
+                const summary = this.host.isVisible() ? this.host.getActiveTarget()?.summary : undefined;
+                // A chat that has not started has a stand-in the server does not know.
+                return summary && !isAgentsHubIdleConversationSummary(summary) ? summary.id : undefined;
+            },
+            projectFolder: () => this.host.isVisible() ? this.host.getProjectFolder?.() : undefined,
             openApp: app => this.host.openOfficeApp?.(app) ?? Promise.resolve(false),
         }, deps.fetchImpl);
     }

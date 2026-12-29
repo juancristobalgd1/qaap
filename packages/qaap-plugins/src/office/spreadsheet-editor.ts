@@ -3,16 +3,37 @@
 
 import type { Cell, Workbook, Worksheet } from 'exceljs';
 import { qaapWorkbookLink } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
-import type { SpreadsheetFormat, SpreadsheetValue } from '@theia/qaap-shared-core/lib/common/qaap-spreadsheet-edit';
-import { QAAP_WORKBOOK_REQUEST } from '../common/qaap-office-apps';
+import type { SpreadsheetFormat } from '@theia/qaap-shared-core/lib/common/qaap-spreadsheet-edit';
+import { QAAP_WORKBOOK_REQUEST, type QaapWorkbookRefusal } from '../common/qaap-office-apps';
 import { copyText } from './office-selection';
 import { type ChartKind, type DrawingAnchor } from './spreadsheet-chart';
-import { type BorderSide, chartSeries, choicesOf, filterRange, hasHeader, hasPassword, isProtected, namedRanges, parseCsv, plainValue, type SummaryMeasure } from './spreadsheet-data';
+import { type BorderSide, chartSeries, choicesOf, connectedSource, filterRange, hasHeader, hasPassword, isProtected, namedRanges, parseCsv, plainValue, type SummaryMeasure } from './spreadsheet-data';
 import { cellAddress, columnLabel, type GridCell, type GridRange, parseCellAddress, parseRange, rangeAddress, SPREADSHEET_MAX_COLUMNS, SPREADSHEET_MAX_ROWS } from './spreadsheet-grid';
 import { createSheetMenus, sheetIcon, type SheetIcon, type SheetMenuEntry, type SheetMenuField } from './spreadsheet-menu';
 import { formulaReferences, type HighlightCondition, highlightRules, noteText, type SheetAxis } from './spreadsheet-structure';
+import { localNumber, NUMBER_STYLES, type NumberStyle, numberStyle, plainInput, setNumberStyle, typedValue } from './spreadsheet-typing';
 import type { SheetEdit } from './spreadsheet-workbook';
 import { officeButton, officeLabels } from './viewer';
+
+/** The host refused a request; `reason` says why when the person can do something about it. */
+export class WorkbookRequestError extends Error {
+    constructor(readonly reason?: QaapWorkbookRefusal) {
+        super('The workbook could not be saved or opened. Check the path and reopen if changed.');
+    }
+}
+
+let styleLoaded: Promise<void> | undefined;
+/** The person's choice of number separators, kept by the host. A slow host never holds the workbook back. */
+export function loadNumberStyle(): Promise<void> {
+    return styleLoaded ??= Promise.race([
+        workbookRequest('number-style').then(value => {
+            if (NUMBER_STYLES.includes(value as NumberStyle)) {
+                setNumberStyle(value as NumberStyle);
+            }
+        }, () => undefined),
+        new Promise<void>(resolve => { setTimeout(resolve, 500); }),
+    ]);
+}
 
 export function workbookRequest(action: string, fields: Record<string, unknown> = {}): Promise<unknown> {
     return new Promise((resolve, reject) => {
@@ -27,43 +48,24 @@ export function workbookRequest(action: string, fields: Record<string, unknown> 
             if (event.data?.ok) {
                 resolve(event.data.result);
             } else {
-                reject(new Error('The workbook could not be saved or opened. Check the path and reopen if changed.'));
+                reject(new WorkbookRequestError(event.data?.reason));
             }
         };
         window.parent.postMessage({ type: QAAP_WORKBOOK_REQUEST, action, ...fields }, '*', [port2]);
     });
 }
 
+/** The workbooks of the project, on the start screen. */
 export function installWorkbookPicker(): void {
-    const create = document.querySelector<HTMLButtonElement>('#office-create-book');
-    const name = document.querySelector<HTMLInputElement>('#office-book-name');
     const list = document.querySelector<HTMLSelectElement>('#office-books');
-    if (!create || !name || !list) {
+    if (!list) {
         return;
     }
     const error = document.getElementById('office-error')!;
-    const open = async (action: string, path: string): Promise<void> => {
-        error.textContent = '';
-        try {
-            await workbookRequest(action, { path });
-        } catch {
-            error.textContent = officeLabels().bookFailed ?? '';
-        }
-    };
-    name.onkeydown = event => {
-        if (event.key === 'Enter') {
-            create.click();
-        }
-    };
-    create.onclick = () => {
-        const path = name.value.trim();
-        if (path) {
-            void open('create', /\.xlsx$/i.test(path) ? path : `${path}.xlsx`);
-        }
-    };
     list.onchange = () => {
         if (list.value) {
-            void open('open', list.value);
+            error.textContent = '';
+            void workbookRequest('open', { path: list.value }).catch(() => { error.textContent = officeLabels().bookFailed ?? ''; });
             list.selectedIndex = 0;
         }
     };
@@ -106,6 +108,8 @@ export interface EditorHost {
     /** Sends a question about the selection to the conversation. */
     ask(question: string): void;
     openLink(url: string): void;
+    /** Asks the host about the project this workbook belongs to, whatever conversation is open now. */
+    projectRequest(action: string, fields?: Record<string, unknown>): Promise<unknown>;
     path(): Promise<string>;
     select(cell: GridCell): void;
     element(): HTMLElement | undefined;
@@ -116,21 +120,17 @@ export interface EditorHost {
     hideMenu(): void;
     /** Outlines the cells a formula being typed uses; `color` is an index into the reference colors. */
     mark(references: readonly { readonly range: GridRange; readonly color: number }[]): void;
-    copy(): void;
+    /** Copies the selection, or marks it to be moved when it is pasted. */
+    copy(cut?: boolean): void;
+    /** Pastes a text at the selection, or what a slower reading gives; when it gives nothing, the cells copied in this viewer. */
+    paste(text: string | ((copiedHere: boolean) => Promise<string | undefined>)): Promise<void>;
+    /** Whether the workbook has no project file yet. */
+    draft(): boolean;
+    /** Saves the workbook to a new project file, where it keeps saving. */
+    saveAs(path: string): Promise<void>;
+    /** Draws the sheet again after a change of settings. */
+    repaint(): void;
     download(): void;
-}
-
-function inputValue(text: string): SpreadsheetValue {
-    if (!text) {
-        return null;
-    }
-    if (/^-?(?:0|[1-9]\d*)(?:\.\d+)?%?$/.test(text)) {
-        return text.endsWith('%') ? Number(text.slice(0, -1)) / 100 : Number(text);
-    }
-    if (DATE.test(text)) {
-        return Date.parse(`${text}T00:00:00Z`) / 86400000 + 25569;
-    }
-    return /^(true|false)$/i.test(text) ? text.toLowerCase() === 'true' : text;
 }
 
 interface SpreadsheetEditor {
@@ -148,6 +148,7 @@ interface SpreadsheetEditor {
     filterMenu(button: HTMLElement, column: number): void;
     choiceMenu(button: HTMLElement): void;
     toggleCheck(): void;
+    save(): void;
 }
 
 const REFERENCE_COLORS = 6;
@@ -191,13 +192,15 @@ function formulaField(input: HTMLInputElement): { readonly element: HTMLElement;
 
 const SWATCHES = ['#ffffff', '#d9d9d9', '#7f7f7f', '#262626', '#f8cbad', '#ffe699', '#c6e0b4', '#bdd7ee', '#d9c7f0', '#c00000', '#ed7d31', '#d99a2b', '#548235',
     '#2f6fde', '#7030a0', '#1f3864'];
-const DATE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 const STATUS_MS = 6000;
 
 /** The text to edit a cell with: its formula, or its value without the format. */
 function editText(cell: Cell | undefined): string {
     if (cell?.formula) {
         return `=${cell.formula}`;
+    }
+    if (typeof cell?.value === 'number') {
+        return localNumber(String(cell.value));
     }
     return cell?.value instanceof Date ? cell.value.toISOString().replace(/T00:00:00\.000Z$/, '').replace('T', ' ').replace(/(?::00)?\.000Z$/, '') : cell?.text ?? '';
 }
@@ -259,14 +262,16 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
     let contextMenu: (x: number, y: number) => void = () => undefined;
     let filterMenu: (button: HTMLElement, column: number) => void = () => undefined;
     let addEntries: () => SheetMenuEntry[] = () => [];
-    /** Writes what the person typed. A date or a percentage also sets its format, as Excel does. */
+    let refreshData = (): void => undefined;
+    /** Writes what the person typed. Dates, percentages and money also set their format, as in Excel. */
     const enter = (sheet: string, cell: string, value: string): void => {
         const position = parseCellAddress(cell)!;
         const pattern = host.book().getWorksheet(sheet)?.findRow(position.row)?.findCell(position.column)?.numFmt;
-        submit({ op: 'write_cells', sheet, cell, values: [[inputValue(value)]] });
-        const wanted = DATE.test(value) ? 'yyyy-mm-dd' : /^-?\d+%$/.test(value) ? '0%' : /^-?\d+\.\d+%$/.test(value) ? '0.00%' : undefined;
-        if (wanted && (!pattern || pattern === 'General')) {
-            submit({ op: 'format_cells', sheet, range: cell, format: { numberFormat: wanted } });
+        const { value: typed, numberFormat } = typedValue(value);
+        // A cell with the text format keeps what is typed, as in Excel.
+        submit({ op: 'write_cells', sheet, cell, values: [[pattern === '@' && value && !value.startsWith('=') ? value : typed]] });
+        if (numberFormat && (!pattern || pattern === 'General')) {
+            submit({ op: 'format_cells', sheet, range: cell, format: { numberFormat } });
         }
     };
     const sheetName = (): string => host.sheet().name;
@@ -281,7 +286,8 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
             label: button.textContent ?? '', checked: button.getAttribute('aria-current') === 'true', run: () => button.click(),
         })),
         'divider',
-        { label: text.openFile, run: () => outer('office-replace') },
+        { label: text.newDocument, icon: 'file', run: () => outer('office-create-book') },
+        { label: text.openFile, icon: 'folder', run: () => outer('office-replace') },
     ]);
     const address = document.createElement('input');
     address.className = 'office-sheet-address';
@@ -355,9 +361,10 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
         return found.length ? found : [{ label: text.noNotes, disabled: true }];
     });
     const share = menuButton(iconButton('export', text.fileActions), () => [
+        ...(editable ? [{ label: text.saveAs, shortcut: host.draft() ? keys('⌘S') : undefined, run: () => saveAs() }] : []),
         { label: text.download, run: host.download },
         { label: text.find, shortcut: keys('⌘F'), run: () => outer('office-menu-find') },
-        { label: text.reload, run: () => outer('office-reload') },
+        ...(host.draft() ? [] : [{ label: text.reload, run: () => outer('office-reload') }]),
     ]);
     const shareLabel = document.createElement('span');
     shareLabel.textContent = text.export;
@@ -368,7 +375,59 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
     lockMark.title = text.protectedSheet;
     lockMark.hidden = true;
     lockMark.append(sheetIcon('lock', 14));
-    bar.append(files, address, places, fx, formulaBox.element, lockMark, divider(), note, notes, share);
+    /** Asks for the name of the project file. The panel stays open when the project refuses it. */
+    const saveAs = (): void => {
+        const anchor = saveButton.hidden ? share : saveButton;
+        menus.close();
+        menus.togglePanel(anchor, panel => {
+            const title = document.createElement('strong');
+            title.textContent = host.draft() ? text.saveDocument : text.saveAs;
+            const name = document.createElement('input');
+            name.value = document.getElementById('office-filename')?.textContent ?? '';
+            name.maxLength = 200;
+            name.spellcheck = false;
+            name.setAttribute('aria-label', text.fileName);
+            const hint = document.createElement('small');
+            hint.textContent = text.savePlace;
+            const problem = document.createElement('p');
+            problem.setAttribute('role', 'alert');
+            const save = officeButton(text.save, () => {
+                const wanted = name.value.trim().replace(/^\/+/, '');
+                if (!wanted.replace(/\.xlsx$/i, '')) {
+                    name.focus();
+                    return;
+                }
+                save.disabled = true;
+                problem.textContent = '';
+                host.saveAs(/\.xlsx$/i.test(wanted) ? wanted : `${wanted}.xlsx`).then(() => {
+                    menus.close();
+                    focusGrid();
+                    report(text.saved);
+                }, error => {
+                    const reason = error instanceof WorkbookRequestError ? error.reason : undefined;
+                    problem.textContent = reason === 'exists' ? text.nameTaken : reason === 'no-conversation' ? text.saveNeedsConversation : labels.bookFailed ?? '';
+                    save.disabled = false;
+                    name.focus();
+                });
+            });
+            save.className = 'office-sheet-primary';
+            name.onkeydown = event => {
+                if (event.key === 'Enter' && !save.disabled) {
+                    event.preventDefault();
+                    save.click();
+                }
+            };
+            // The name without its extension, ready to be typed over. Set as it gets the focus, so nothing typed is lost.
+            name.addEventListener('focus', () => name.setSelectionRange(0, name.value.replace(/\.xlsx$/i, '').length), { once: true });
+            panel.append(title, name, hint, problem, save);
+        });
+    };
+    const saveButton = officeButton(text.save, saveAs);
+    saveButton.className = 'office-sheet-save';
+    saveButton.title = `${text.saveDocument} (${keys('⌘S')})`;
+    const showSave = (): void => { saveButton.hidden = !host.draft(); };
+    showSave();
+    bar.append(files, address, places, fx, formulaBox.element, lockMark, divider(), note, notes, share, saveButton);
 
     const footer = document.createElement('div');
     footer.className = 'office-sheet-footer';
@@ -378,7 +437,7 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
 
     const sheetNames = (): string[] => Array.from(chooser.options, option => option.text);
     const freeName = (base: string): string => {
-        const taken = sheetNames().map(item => item.toLowerCase());
+        const taken = host.book().worksheets.map(item => item.name.toLowerCase());
         for (let index = 2; ; index++) {
             const suffix = ` (${index})`;
             const candidate = `${base.slice(0, 31 - suffix.length)}${suffix}`;
@@ -388,7 +447,7 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
         }
     };
     const addSheet = (): void => {
-        const taken = sheetNames().map(item => item.toLowerCase());
+        const taken = host.book().worksheets.map(item => item.name.toLowerCase());
         let index = 1;
         while (taken.includes(`sheet${index}`)) {
             index++;
@@ -446,7 +505,12 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
                 more.title = text.sheetActions;
                 more.setAttribute('aria-label', text.sheetActions);
                 more.append(sheetIcon('chevron', 12));
+                tab.oncontextmenu = event => {
+                    event.preventDefault();
+                    more.click();
+                };
                 menuButton(more, () => [
+                    ...(connectedSource(host.sheet()) ? [{ label: text.refreshData, run: () => refreshData() }, 'divider' as const] : []),
                     { label: text.rename, run: () => rename(tab) },
                     { label: text.duplicate, run: duplicateSheet },
                     { label: text.copyLink, shortcut: keys('⌥⌘L'), run: () => copyLink('A1') },
@@ -458,6 +522,12 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
                     { label: text.deleteSheet, danger: true, disabled: chooser.options.length < 2, run: () => submit({ op: 'sheet', action: 'delete', sheet: sheetName() }) },
                 ]);
                 tab.append(more);
+            } else if (editable) {
+                tab.oncontextmenu = event => {
+                    event.preventDefault();
+                    showTab(index);
+                    tabs.querySelector<HTMLElement>('[aria-pressed="true"] + button')?.click();
+                };
             }
             return tab;
         }));
@@ -557,12 +627,20 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
         paint();
         field.onkeydown = event => {
             event.stopPropagation();
-            if (event.key === 'Enter' || event.key === 'Escape' || event.key === 'Tab') {
+            // Typing over a cell ends with an arrow too; when its text is being edited, arrows move the caret.
+            const arrow = initial !== undefined && !pointed && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey && !field.value.startsWith('=')
+                ? { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[event.key] : undefined;
+            if (arrow) {
+                event.preventDefault();
+                next = { row: Math.max(1, position.row + arrow[0]), column: Math.max(1, position.column + arrow[1]) };
+                focusGrid();
+            } else if (event.key === 'Enter' || event.key === 'Escape' || event.key === 'Tab') {
                 event.preventDefault();
                 if (event.key === 'Escape') {
                     field.value = original;
                 } else {
-                    next = event.key === 'Enter' ? { row: position.row + 1, column: position.column } : { row: position.row, column: position.column + 1 };
+                    const by = event.shiftKey ? -1 : 1;
+                    next = event.key === 'Enter' ? { row: Math.max(1, position.row + by), column: position.column } : { row: position.row, column: Math.max(1, position.column + by) };
                 }
                 focusGrid();
             }
@@ -572,7 +650,11 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
             typing = pointed = undefined;
             field.oninput = null;
             host.mark([]);
-            if (field.value !== original) {
+            const question = field === formula && /^@\s*(\S.*)$/s.exec(field.value)?.[1];
+            if (question && next) {
+                host.ask(question);
+                next = undefined;
+            } else if (field.value !== original && !question) {
                 enter(sheet, cell, field.value);
             }
             if (field !== formula) {
@@ -626,7 +708,7 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
         const position = host.active();
         const current = cellOf(position)?.text ?? '';
         const options = choicesOf(host.sheet(), cellAddress(position))?.options ?? [];
-        const write = (value: string): void => submit({ op: 'write_cells', sheet: sheetName(), cell: cellAddress(position), values: [[inputValue(value)]] });
+        const write = (value: string): void => submit({ op: 'write_cells', sheet: sheetName(), cell: cellAddress(position), values: [[plainInput(value)]] });
         return [
             ...options.slice(0, 200).map(option => ({ label: option, checked: option === current, run: () => write(option) })),
             ...(current ? ['divider' as const, { label: text.clear, run: () => write('') }] : []),
@@ -682,12 +764,6 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
             }
             panel.append(heading(title), ...fields, primary(action, finish));
         });
-    };
-    const copyCells = (cut = false): void => {
-        host.copy();
-        if (cut) {
-            clear('values');
-        }
     };
     const clear = (what: 'values' | 'format' | 'notes' | 'all'): void => submit({ op: 'erase', sheet: sheetName(), range: rangeName(), what });
     const toggle = (key: 'bold' | 'italic' | 'underline' | 'strikethrough'): void => {
@@ -922,10 +998,22 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
                 format({ numberFormat: pattern.value.trim() });
             });
         };
+        const showSettings = (): void => {
+            const styles: Record<NumberStyle, string> = { auto: text.languageNumbers, point: '1,234.50', comma: '1.234,50', space: '1 234,50' };
+            const field = chooserOf(text.separators, NUMBER_STYLES.map(value => [styles[value], value]), numberStyle());
+            const label = document.createElement('label');
+            label.append(text.separators, field);
+            form(numbers, text.settings, [label], text.apply, () => {
+                setNumberStyle(field.value as NumberStyle);
+                host.repaint();
+                sync();
+                void workbookRequest('number-style', { value: field.value }).catch(() => undefined);
+            });
+        };
         const numberEntries = (): SheetMenuEntry[] => {
             const current = cellOf()?.numFmt ?? 'General';
             const choice = (label: string, pattern: string, detail?: string, icon?: SheetIcon): SheetMenuEntry => ({ label, detail, icon, checked: current === pattern, run: () => format({ numberFormat: pattern }) });
-            const plain = (label: string, pattern: string): SheetMenuEntry => choice(label, pattern);
+            const plain = (label: string, pattern: string): SheetMenuEntry => choice(localNumber(label), pattern);
             const checks = choicesOf(host.sheet(), cellAddress(host.active()));
             return [
                 { label: text.checkbox, icon: 'checkbox', checked: checks?.checkbox || undefined, run: setChecks },
@@ -935,7 +1023,7 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
                 { label: text.progressBar, icon: 'progress', run: () => submit({ op: 'scale', sheet: sheetName(), range: rangeName(), kind: 'bars', colors: ['#4a86e8'], progress: true }) },
                 ...(checks ? [{ label: text.removeType, icon: 'eraser' as const, run: () => submit({ op: 'choice', sheet: sheetName(), range: rangeName(), kind: 'none' }) }] : []),
                 'divider',
-                choice(text.automatic, 'General', '1234.5', 'numbers'),
+                choice(text.automatic, 'General', localNumber('1234.5'), 'numbers'),
                 choice(text.plainText, '@', '007', 'plain'),
                 'divider',
                 { label: text.number, icon: 'numbers', items: [plain('1,235', '#,##0'), plain('1,234.50', '#,##0.00'), plain('1234.50', '0.00'), plain('(1,234.50)', '#,##0.00;(#,##0.00)'), plain('1.23E+03', '0.00E+00')] },
@@ -944,15 +1032,19 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
                 { label: text.dateTime, icon: 'date', items: [plain('2026-12-28', 'yyyy-mm-dd'), plain('28/12/2026', 'dd/mm/yyyy'), plain('12/28/2026', 'mm/dd/yyyy'), plain('28 Dec 2026', 'd mmm yyyy'), plain('2026-12-28 14:30', 'yyyy-mm-dd hh:mm'), plain('14:30', 'hh:mm')] },
                 'divider',
                 { label: text.customFormat, icon: 'settings', run: customFormat },
+                'divider',
+                { label: text.settings, run: showSettings },
             ];
         };
         const numberField: SheetMenuField = {
             placeholder: text.searchFormat, filter: true,
             submit: value => {
-                if (!/[0#@]|[ymdhs]{2}/i.test(value)) {
-                    return false;
+                // A pattern is applied; anything else describes a format, so the agent makes it.
+                if (/^[^a-z]*$/i.test(value) && /[0#@]/.test(value) || /^[\s:/.,-]*(?:(?:y{2,4}|m{1,4}|d{1,4}|h{1,2}|s{1,2})[\s:/.,-]*)+$/i.test(value)) {
+                    format({ numberFormat: value });
+                } else {
+                    host.ask(`${text.askFormatPrefix} ${value}`);
                 }
-                format({ numberFormat: value });
             },
         };
 
@@ -1017,15 +1109,47 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
                     return;
                 }
                 void file.text().then(content => {
-                    const values = parseCsv(content).map(row => row.map(inputValue));
-                    const name = file.name.replace(/\.[^.]+$/, '').replace(/[:\\/?*[\]]/g, ' ').trim().slice(0, 31).replace(/^'+|'+$/g, '') || 'CSV';
-                    return host.edit({ op: 'import', sheet: sheetNames().some(item => item.toLowerCase() === name.toLowerCase()) ? freeName(name) : name, values });
+                    const values = parseCsv(content);
+                    return host.edit({ op: 'import', sheet: sheetNameFor(file.name), values });
                 }).catch(report);
             };
             picker.click();
         };
+        const sheetNameFor = (file: string): string => {
+            const name = file.split('/').pop()!.replace(/\.[^.]+$/, '').replace(/[:\\/?*[\]]/g, ' ').trim().slice(0, 31).replace(/^'+|'+$/g, '') || 'CSV';
+            return host.book().getWorksheet(name) ? freeName(name) : name;
+        };
+        /** Loads a CSV file of the project into a sheet that can take its changes later. */
+        const connect = async (file: string, sheet = sheetNameFor(file)): Promise<void> => {
+            try {
+                const content = await host.projectRequest('read-table', { path: file });
+                await host.edit({ op: 'import', sheet, values: parseCsv(String(content)), source: file }).catch(() => undefined);
+            } catch {
+                report(text.connectFailed);
+            }
+        };
+        const connectSheet = (): void => {
+            void host.projectRequest('list-tables').then(found => {
+                const tables = Array.isArray(found) ? found.map(String) : [];
+                if (!tables.length) {
+                    report(text.noTables);
+                    return;
+                }
+                const choice = chooserOf(text.projectFile, tables.map(path => [path, path]));
+                const hint = document.createElement('small');
+                hint.textContent = text.connectHint;
+                form(add, text.connectedSheet, [choice, hint], text.connect, () => { void connect(choice.value); });
+            }, error => report(error instanceof WorkbookRequestError && error.reason === 'no-conversation' ? text.saveNeedsConversation : text.connectFailed));
+        };
+        refreshData = () => {
+            const source = connectedSource(host.sheet());
+            if (source) {
+                void connect(source.file, sheetName());
+            }
+        };
         addEntries = () => [
             { label: text.importCsv, icon: 'import', run: importCsv },
+            { label: text.connectedSheet, icon: 'database', run: connectSheet },
             { label: text.summarySheet, icon: 'settings', run: summarize },
             { label: text.blankSheet, icon: 'file', shortcut: keys('⇧F11'), run: addSheet },
         ];
@@ -1119,9 +1243,9 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
                 { label: text.comment, icon: 'comment', shortcut: keys('⌥⌘M'), run: () => note.click() },
                 { label: text.askAgent, icon: 'ask', run: askSelection },
                 'divider',
-                { label: text.cut, icon: 'cut', shortcut: keys('⌘X'), run: () => copyCells(true) },
-                { label: text.copy, icon: 'copy', shortcut: keys('⌘C'), run: () => copyCells() },
-                { label: text.paste, icon: 'paste', shortcut: keys('⌘V'), run: () => { void Promise.resolve().then(() => navigator.clipboard.readText()).then(paste, () => report(text.pasteHint)); } },
+                { label: text.cut, icon: 'cut', shortcut: keys('⌘X'), run: () => host.copy(true) },
+                { label: text.copy, icon: 'copy', shortcut: keys('⌘C'), run: () => host.copy() },
+                { label: text.paste, icon: 'paste', shortcut: keys('⌘V'), run: pasteHere },
                 'divider',
                 { label: text.insertLines, icon: 'add', items: [...rowEntries(), ...columnEntries()] },
                 { label: link ? text.editLink : text.addLink, icon: 'link', shortcut: keys('⌘K'), run: editLink },
@@ -1265,13 +1389,10 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
             }));
         });
 
-        const paste = (pasted: string): void => {
-            const rows = pasted.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map(row => row.split('\t').map(inputValue));
-            const { top, left } = host.selection();
-            if (!pasted) {
-                return;
-            }
-            submit({ op: 'write_cells', sheet: sheetName(), cell: cellAddress({ row: top, column: left }), values: rows });
+        /** The menu cannot read the clipboard from this frame, so the host reads it; without permission, the cells copied here are pasted. */
+        const pasteHere = (): void => {
+            void host.paste(copiedHere => workbookRequest('clipboard', { copiedHere }).then(value => typeof value === 'string' && value ? value : undefined, () => undefined))
+                .catch(error => { if (!(error instanceof Error) || error.message === 'There is nothing to paste.') { report(text.pasteHint); } });
         };
         formula.onfocus = () => begin(formula, formulaBox);
         scroller.addEventListener('dblclick', event => {
@@ -1285,7 +1406,7 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
             'shift+x': () => toggle('strikethrough'), 'shift+l': () => format({ alignment: 'left' }),
             'shift+e': () => format({ alignment: 'center' }), 'shift+r': () => format({ alignment: 'right' }),
             z: () => { void host.undo(false); }, 'shift+z': () => { void host.undo(true); }, y: () => { void host.undo(true); },
-            x: () => copyCells(true), 'alt+KeyM': () => note.click(), 'alt+KeyL': () => copyLink('A1'),
+            x: () => host.copy(true), 'alt+KeyM': () => note.click(), 'alt+KeyL': () => copyLink('A1'),
             'alt+Equal': () => shift(isColumn() && !isRow() ? 'column' : 'row', 'before'), 'alt+Minus': () => shift(isColumn() && !isRow() ? 'column' : 'row', 'delete'),
             'alt+Digit9': () => hide('row', true), 'alt+Digit0': () => hide('column', true),
         };
@@ -1337,7 +1458,7 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
             const pasted = event.clipboardData?.getData('text/plain');
             if (pasted) {
                 event.preventDefault();
-                paste(pasted);
+                void host.paste(pasted).catch(() => undefined);
             }
         });
 
@@ -1503,6 +1624,11 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
     }
     const ask = iconButton('ask', labels.question);
     ask.classList.add('office-sheet-ask');
+    const showTools = refresh;
+    refresh = () => {
+        showTools();
+        showSave();
+    };
     ask.setAttribute('aria-pressed', 'false');
     ask.onclick = () => {
         menus.close();
@@ -1514,6 +1640,13 @@ export function installSpreadsheetEditor(viewport: HTMLElement, scroller: HTMLEl
     tools.append(ask);
     viewport.append(tools);
     return {
+        save: () => {
+            if (host.draft()) {
+                saveAs();
+            } else if (editable) {
+                report(text.savedAlready);
+            }
+        },
         sync, renderTabs, status, point, report, refresh: () => refresh(), contextMenu: (x, y) => contextMenu(x, y), filterMenu: (button, column) => filterMenu(button, column),
         toggleCheck: setCheck, choiceMenu: button => menus.toggle(button, choiceEntries),
         dispose: () => {

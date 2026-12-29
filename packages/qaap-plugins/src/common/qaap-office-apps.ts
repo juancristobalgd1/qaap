@@ -77,6 +77,16 @@ export const QAAP_OFFICE_AGENT_RESULT = 'qaap.office.agent.result.v1';
 export const QAAP_OFFICE_AGENT_READY = 'qaap.office.agent.ready.v1';
 
 export const QAAP_WORKBOOK_REQUEST = 'qaap.office.workbook.v1';
+/** Why the host could not do what the workbook viewer asked. Anything else has no reason. */
+export type QaapWorkbookRefusal = 'no-conversation' | 'exists';
+
+/** Viewer -> host: whether the open document has changes that are in no file, so closing its tab asks first. */
+export const QAAP_OFFICE_UNSAVED = 'qaap.office.unsaved.v1';
+
+export function isQaapOfficeUnsavedNotice(data: unknown): data is { readonly type: typeof QAAP_OFFICE_UNSAVED; readonly unsaved: boolean } {
+    return !!data && typeof data === 'object' && (data as { type?: unknown }).type === QAAP_OFFICE_UNSAVED && typeof (data as { unsaved?: unknown }).unsaved === 'boolean';
+}
+
 export type QaapOfficeAgentOp = 'blank' | 'edit' | 'load' | 'state' | 'read' | 'goto' | 'find' | 'aura';
 
 const QAAP_OFFICE_AGENT_OPS: ReadonlySet<string> = new Set<QaapOfficeAgentOp>(['blank', 'edit', 'load', 'state', 'read', 'goto', 'find', 'aura']);

@@ -9,7 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { QAAP_AGENT_OFFICE_MAX_BYTES } from '@theia/qaap-shared-core/lib/common/qaap-agent-office-protocol';
 import { rejects } from 'assert';
-import { officeRevision, resolveQaapAgentOfficeFile, saveOfficeWorkbook } from './qaap-agent-office-file';
+import { listProjectFiles, officeRevision, QAAP_PROJECT_TABLE, readProjectTable, resolveQaapAgentOfficeFile, saveOfficeWorkbook } from './qaap-agent-office-file';
 
 describe('resolveQaapAgentOfficeFile', () => {
     let root: string;
@@ -54,6 +54,24 @@ describe('resolveQaapAgentOfficeFile', () => {
         fs.chmodSync(path.join(root, 'book.xlsx'), 0o640);
         await saveOfficeWorkbook(root, 'book.xlsx', bytes, officeRevision(fs.statSync(path.join(root, 'book.xlsx'))));
         expect(mode('book.xlsx')).to.equal(0o640);
+    });
+
+    it('lists and reads the data files of the project only', function () {
+        if (process.platform === 'win32') {
+            this.skip();
+        }
+        fs.mkdirSync(path.join(root, 'data', 'deep'), { recursive: true });
+        fs.mkdirSync(path.join(root, 'node_modules'));
+        for (const file of ['top.csv', 'data/sales.tsv', 'data/deep/no.csv', 'node_modules/no.csv', '.no.csv']) {
+            fs.writeFileSync(path.join(root, file), 'a,b\n');
+        }
+        fs.writeFileSync(path.join(outside, 'secret.csv'), 'SECRET');
+        fs.symlinkSync(path.join(outside, 'secret.csv'), path.join(root, 'link.csv'));
+        expect(listProjectFiles(root, QAAP_PROJECT_TABLE)).to.deep.equal(['data/sales.tsv', 'top.csv']);
+        expect(readProjectTable(root, 'data/sales.tsv')).to.equal('a,b\n');
+        for (const file of ['link.csv', '../x.csv', 'plain.txt', 'missing.csv', '']) {
+            expect(() => readProjectTable(root, file), file).to.throw();
+        }
     });
 
     it('never saves to a symlink, another format or an escaped project path', async function () {

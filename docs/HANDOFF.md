@@ -1,5 +1,13 @@
 # Handoff
 
+## 2026-12-28 — Hojas: interacciones y documento nuevo (rama `feat/spreadsheet-interactions`, PR #998)
+
+- Pantalla inicial: «New document» abre una hoja sin título; el nombre se pide al guardar (botón Save o ⌘S). Sin guardar no se escribe nada y cerrar la pestaña pregunta. Un .xlsx abierto desde el ordenador también se edita y se guarda en el proyecto.
+- Copiar/cortar/pegar conserva fórmulas, formato, notas y tipos de celda; cortar mueve al pegar. Rellenar usa toda la selección; doble clic rellena hacia abajo; arrastrar fuera del borde sigue desplazando.
+- Números según el idioma (ajuste en 123 → Spreadsheet settings), hoja conectada a un CSV del proyecto con «Refresh data», `@` en la barra de fórmulas pregunta al agente, describir un formato lo pide al agente.
+- La ruta de archivos de office acepta `cwd` (comprobado contra el dueño) para chats que aún no han empezado.
+- Validado: specs de qaap-plugins, qaap-work-hub y office/delegación de cloud-workspace; 19 recorridos en Chromium; las 351 opciones de los menús; flujo completo en la app local con y sin conversación. Falta: staging, Windows y Microsoft Excel con estos cambios.
+
 ## 2026-12-28 — Evaluación del comportamiento de los agentes (rama `feat/agent-behaviour-evals`)
 
 **Hecho:** `scripts/qaap-agent-evals` reproduce 13 fallos recurrentes del historial en un mini repo aislado, contra Claude Code real con la suscripción. Mejoras medidas: `scripts/qaap-agent-shell-env.sh` (globs, `timeout` y `PIPESTATUS` en zsh) cargado por el hook de `.claude/settings.json`, regla de delegación al principio de `CLAUDE.md`, specs desde el directorio del paquete y `qaap-dev` movida a `SKILL.md` (antes no se cargaba).

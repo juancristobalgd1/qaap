@@ -51,6 +51,11 @@ class TestBridge extends QaapWorkHubOfficeAgentBridge {
         return this.answer;
     }
 
+    /** A request of the workbook viewer, as its message brings it. */
+    request(conversationId: string | undefined, data: Record<string, unknown>): Promise<unknown> {
+        return this.workbookRequest(this.frame!, conversationId, data);
+    }
+
     /** The user switches documents in the viewer (picker, drop or Recent). */
     userOpens(name: string, token: number): void {
         if (this.frame) {
@@ -280,5 +285,69 @@ describe('QaapWorkHubOfficeAgentBridge', () => {
         const outcome = await bridge.run(command({ operation: 'state' }), new AbortController().signal);
 
         expect((outcome as QaapWorkHubOfficeOutcome & { result: Record<string, unknown> }).result).to.deep.include({ file: 'b.pdf', openedBy: 'user' });
+    });
+
+    describe('workbook requests of the person', () => {
+        const bytes = new ArrayBuffer(40);
+        const refused = async (work: Promise<unknown>): Promise<{ reason?: string }> => work.then(() => { throw new Error('Expected a refusal.'); }, error => error);
+        const make = (status: number, body: unknown): { bridge: TestBridge; calls: { url: string; init?: RequestInit }[] } => {
+            const calls: { url: string; init?: RequestInit }[] = [];
+            const bridge = new TestBridge(true, (async (url: string, init?: RequestInit) => {
+                calls.push({ url, init });
+                return { ok: status < 400, status, json: async () => body, text: async () => String(body) };
+            }) as unknown as typeof fetch);
+            bridge.frame = document.createElement('iframe');
+            bridge.frame.dataset.qaapOfficeApp = 'spreadsheets';
+            bridge.userOpens('Untitled.xlsx', 1);
+            return { bridge, calls };
+        };
+
+        it('saves an untitled workbook as a new project file and keeps saving there', async () => {
+            const { bridge, calls } = make(200, { revision: '"r1"' });
+            await bridge.request('c1', { action: 'save-as', token: 1, path: 'sales.xlsx', bytes });
+            expect(calls[0].url).to.contain('path=sales.xlsx');
+            expect((calls[0].init?.headers as Record<string, string>)['If-None-Match']).to.equal('*');
+            expect(await bridge.request('c1', { action: 'path', token: 1 })).to.equal('sales.xlsx');
+            await bridge.request('c1', { action: 'save', token: 1, bytes });
+            expect((calls[1].init?.headers as Record<string, string>)['If-Match']).to.equal('"r1"');
+            bridge.dispose();
+        });
+
+        it('saves to the project of a chat that has not started, and keeps saving there after it starts', async () => {
+            const { bridge, calls } = make(200, { revision: '"r1"' });
+            await bridge.request('folder:/repos/a b', { action: 'save-as', token: 1, path: 'sales.xlsx', bytes });
+            await bridge.request('c1', { action: 'save', token: 1, bytes });
+            expect(calls.map(call => call.url.includes('?cwd=%2Frepos%2Fa%20b&'))).to.deep.equal([true, true]);
+            bridge.dispose();
+        });
+
+        it('reads connected files from the project of the workbook, not of the conversation open now', async () => {
+            const { bridge, calls } = make(200, { revision: '"r1"', paths: [] });
+            await bridge.request('c1', { action: 'list-tables', token: 1 });
+            await bridge.request('c1', { action: 'save-as', token: 1, path: 'sales.xlsx', bytes });
+            await bridge.request('c2', { action: 'read-table', token: 1, path: 'data/sales.csv' });
+            expect(calls.map(call => /conversationId=(\w+)/.exec(call.url)?.[1])).to.deep.equal(['c1', 'c1', 'c1']);
+            await refused(bridge.request('c2', { action: 'read-table', token: 9, path: 'data/sales.csv' }));
+            expect(calls).to.have.lengthOf(3);
+            bridge.dispose();
+        });
+
+        it('says why it cannot save: a taken name or no conversation', async () => {
+            const { bridge } = make(409, { error: 'exists' });
+            expect((await refused(bridge.request('c1', { action: 'save-as', token: 1, path: 'sales.xlsx', bytes }))).reason).to.equal('exists');
+            expect((await refused(bridge.request(undefined, { action: 'save-as', token: 1, path: 'sales.xlsx', bytes }))).reason).to.equal('no-conversation');
+            bridge.dispose();
+        });
+
+        it('refuses to save outside the project, over another document, or to read the clipboard without a click', async () => {
+            const { bridge, calls } = make(200, { revision: '"r1"' });
+            for (const data of [{ token: 1, path: '../sales.xlsx' }, { token: 1, path: 'sales.csv' }, { token: 2, path: 'sales.xlsx' }]) {
+                await refused(bridge.request('c1', { action: 'save-as', bytes, ...data }));
+            }
+            await refused(bridge.request('c1', { action: 'clipboard' }));
+            await refused(bridge.request('c1', { action: 'clipboard', copiedHere: true }));
+            expect(calls).to.deep.equal([]);
+            bridge.dispose();
+        });
     });
 });

@@ -8,6 +8,7 @@ import { type GridRange, parseCellAddress, parseRange, SPREADSHEET_MAX_COLUMNS, 
 import { SPREADSHEET_FUNCTIONS } from './spreadsheet-functions';
 import { drawingsOf, mapDrawingReferences } from './spreadsheet-chart';
 import { applyDataEdit, isProtected, namedRanges, type SpreadsheetDataEdit } from './spreadsheet-data';
+import { pasteCells, type SpreadsheetPasteEdit } from './spreadsheet-clipboard';
 import { applyUserEdit, renameReference, restoreTextRules, type SpreadsheetUserEdit } from './spreadsheet-structure';
 
 export function spreadsheetDetail(cell: Cell): SpreadsheetDetail {
@@ -228,7 +229,7 @@ function fitColumn(sheet: Worksheet, column: number, top: number, bottom: number
     }
 }
 
-export type SheetEdit = SpreadsheetEdit | SpreadsheetUserEdit | SpreadsheetDataEdit;
+export type SheetEdit = SpreadsheetEdit | SpreadsheetUserEdit | SpreadsheetDataEdit | SpreadsheetPasteEdit;
 
 const DATA_EDITS: ReadonlySet<string> = new Set<SpreadsheetDataEdit['op']>(['size', 'border', 'erase', 'choice', 'scale', 'unrule', 'sparkline', 'link', 'sort', 'filter', 'filter-rows',
     'freeze', 'gridlines', 'protect', 'name', 'state', 'import', 'summary', 'chart', 'drawing', 'move', 'hide', 'group', 'merge']);
@@ -258,6 +259,14 @@ export function applySpreadsheetEdit(book: Workbook, edit: SheetEdit): void {
         if (edit.op === 'sort' || edit.op === 'summary' || edit.op === 'erase' || edit.op === 'choice' || edit.op === 'import' || edit.op === 'name' || edit.op === 'move' || edit.op === 'merge') {
             recalculate(book);
         }
+        return;
+    }
+    if (edit.op === 'paste') {
+        pasteCells(book, edit);
+        // Formulas from another program must be ones this engine knows; copied ones keep working or keep failing as they did.
+        const { top, left } = edit.target;
+        const external = !edit.source.sheet;
+        recalculate(book, cell => external && cell.worksheet.name === edit.sheet && Number(cell.row) >= top && Number(cell.col) >= left && !cell.result);
         return;
     }
     if (edit.op === 'shift' || edit.op === 'fill' || edit.op === 'note' || edit.op === 'highlight' || edit.op === 'sheet') {

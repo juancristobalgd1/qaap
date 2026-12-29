@@ -53,6 +53,7 @@ class TestEndpoint extends QaapAgentOfficeEndpoint {
         self.auth = {
             authenticate: () => ({ kind: this.authKind, userLogin: 'alice' }),
             ownsWorkspacePath: (_ctx: unknown, cwd: string) => cwd.startsWith(this.ownedRoot),
+            resolveOwnedRepositoryCwd: (_ctx: unknown, cwd: string) => cwd.startsWith(this.ownedRoot) ? { kind: 'ok', cwd } : { kind: 'denied' },
         };
         self.liveBroker = {
             dispatchOfficeCommand: async (owner: string, command: Record<string, unknown>, timeoutMs?: number) => {
@@ -294,6 +295,17 @@ describe('QaapAgentOfficeEndpoint', () => {
         expect(result.headers['x-content-type-options']).to.equal('nosniff');
         expect(result.headers['content-length']).to.equal('7');
         expect(result.body).to.equal('PDFDATA');
+    });
+
+    it('reads the project of a chat that has not started, for its owner only', async () => {
+        const { endpoint } = setup();
+        endpoint.ownedRoot = root;
+        expect((await endpoint.file({ cwd: root, path: 'reports/review.pdf' })).status).to.equal(200);
+        expect((await endpoint.file({ cwd: outside, path: 'secret.pdf' })).status).to.equal(403);
+        // A conversation always decides the folder.
+        expect((await endpoint.file({ conversationId: 'nope', cwd: root, path: 'reports/review.pdf' })).status).to.equal(404);
+        endpoint.authKind = 'unauthorized';
+        expect((await endpoint.file({ cwd: root, path: 'reports/review.pdf' })).status).to.equal(401);
     });
 
     it('refuses the file route to anonymous users, other owners, unknown conversations, escapes and symlinks out', async function () {

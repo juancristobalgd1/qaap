@@ -72,6 +72,61 @@ export function resolveQaapAgentOfficeFile(
     return { ok: true, absolutePath: realFile, size: stat.size, app };
 }
 
+/** Data files a sheet can be connected to. */
+export const QAAP_PROJECT_TABLE = /\.(?:csv|tsv)$/i;
+const MAX_TABLE_BYTES = 10 * 1024 * 1024;
+const MAX_LISTED = 200;
+
+/** Files of the project folder and the folders in it, by name. Hidden folders and dependencies are left out. */
+export function listProjectFiles(root: string, name: RegExp): string[] {
+    const found: string[] = [];
+    const visit = (folder: string): void => {
+        let entries: fs.Dirent[];
+        try {
+            entries = fs.readdirSync(path.join(root, folder), { withFileTypes: true });
+        } catch {
+            return;
+        }
+        for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+            if (found.length >= MAX_LISTED) {
+                return;
+            }
+            const relative = folder ? `${folder}/${entry.name}` : entry.name;
+            if (entry.isFile() && name.test(entry.name) && !entry.name.startsWith('~$') && !entry.name.startsWith('.')) {
+                found.push(relative);
+            } else if (entry.isDirectory() && !folder && !entry.name.startsWith('.') && entry.name !== 'node_modules') {
+                visit(relative);
+            }
+        }
+    };
+    visit('');
+    return found.sort();
+}
+
+/** The text of a data file whose real location is inside the project. */
+export function readProjectTable(root: string, relativePath: string): string {
+    let real: string;
+    let base: string;
+    try {
+        base = fs.realpathSync(root);
+        real = fs.realpathSync(path.join(base, relativePath));
+    } catch {
+        throw new QaapAgentOfficeError('not-found', 'No such file in this project.');
+    }
+    const inside = path.relative(base, real);
+    if (!inside || inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside) || !QAAP_PROJECT_TABLE.test(real)) {
+        throw new QaapAgentOfficeError('forbidden', 'Expected a CSV file of this project.');
+    }
+    const stat = fs.statSync(real);
+    if (!stat.isFile()) {
+        throw new QaapAgentOfficeError('not-found', 'No such file in this project.');
+    }
+    if (stat.size > MAX_TABLE_BYTES) {
+        throw new QaapAgentOfficeError('too-large', 'This file is larger than 10 MB.');
+    }
+    return fs.readFileSync(real, 'utf8');
+}
+
 /** Revision of the opened inode. Atomic replacement always invalidates an outstanding revision. */
 export function officeRevision(stat: fs.Stats): string {
     return `"${stat.dev}-${stat.ino}-${stat.size}-${stat.mtimeMs}-${stat.ctimeMs}"`;

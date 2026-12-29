@@ -7,7 +7,7 @@ import { Disposable } from '@theia/core/lib/common/disposable';
 import { Event } from '@theia/core/lib/common/event';
 import { nls } from '@theia/core/lib/common/nls';
 import {
-    isQaapOfficeAppName, isQaapOfficeContextRequest, isQaapOfficeDocumentNotice, isQaapOfficePickRequest, QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_CONTEXT_RESULT,
+    isQaapOfficeAppName, isQaapOfficeContextRequest, isQaapOfficeDocumentNotice, isQaapOfficePickRequest, isQaapOfficeUnsavedNotice, QAAP_OFFICE_APPEARANCE, QAAP_OFFICE_CONTEXT_RESULT,
     QAAP_OFFICE_FORMATS, QAAP_OFFICE_MARKETPLACE, QAAP_OFFICE_PICK_AVAILABLE, QAAP_OFFICE_PICK_RESULT, QAAP_OFFICE_VIEWER_ID,
     type QaapOfficeContextRequest, type QaapOfficePickRequest, type QaapOfficePickResult,
 } from '@theia/qaap-plugins/lib/common/qaap-office-apps';
@@ -60,6 +60,13 @@ export async function listQaapWorkHubPluginApps(plugins: QaapWorkHubAuxPluginsHo
  */
 export class QaapWorkHubAuxPluginView implements Disposable {
     readonly element = document.createElement('section');
+    /** Tabs whose document has changes that are in no file. */
+    protected readonly unsaved = new Set<string>();
+    protected readonly onBeforeUnload = (event: BeforeUnloadEvent): void => {
+        if (this.unsaved.size) {
+            event.preventDefault();
+        }
+    };
     protected readonly frames = new Map<string, { readonly sha: string; readonly content: HTMLElement; bridge?: Disposable }>();
 
     constructor(
@@ -71,6 +78,12 @@ export class QaapWorkHubAuxPluginView implements Disposable {
         this.element.className = 'qaap-work-hub-aux-plugin';
         this.element.setAttribute('aria-label', nls.localize('qaap/workHubAuxPanel/pluginApp', 'Plugin app'));
         this.element.hidden = true;
+        window.addEventListener('beforeunload', this.onBeforeUnload);
+    }
+
+    /** Whether closing this tab would lose a document that was never saved. */
+    hasUnsaved(key: string): boolean {
+        return this.unsaved.has(key);
     }
 
     reconcile(openApps: ReadonlyMap<string, QaapWorkHubPluginApp>): void {
@@ -79,6 +92,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
                 frame.bridge?.dispose();
                 frame.content.remove();
                 this.frames.delete(key);
+                this.unsaved.delete(key);
                 this.showWorkbookName?.(key, undefined);
             }
         }
@@ -124,7 +138,13 @@ export class QaapWorkHubAuxPluginView implements Disposable {
                 && app.id === QAAP_OFFICE_VIEWER_ID && isQaapOfficeAppName(name)) {
                 frame.dataset.qaapOfficeApp = name;
                 state.bridge = this.connectOfficeFrame(frame, content, QAAP_OFFICE_FORMATS[name],
-                    name === 'spreadsheets' ? file => this.showWorkbookName?.(app.key, file.replace(/\.xlsx$/i, '')) : undefined);
+                    name === 'spreadsheets' ? file => this.showWorkbookName?.(app.key, file.replace(/\.xlsx$/i, '')) : undefined, unsaved => {
+                        if (unsaved) {
+                            this.unsaved.add(app.key);
+                        } else {
+                            this.unsaved.delete(app.key);
+                        }
+                    });
             }
         } catch {
             if (this.frames.get(app.key)?.content !== content) {
@@ -140,7 +160,8 @@ export class QaapWorkHubAuxPluginView implements Disposable {
         }
     }
 
-    protected connectOfficeFrame(frame: HTMLIFrameElement, content: HTMLElement, extension: string, showName?: (file: string) => void): Disposable {
+    protected connectOfficeFrame(frame: HTMLIFrameElement, content: HTMLElement, extension: string, showName?: (file: string) => void,
+        setUnsaved?: (unsaved: boolean) => void): Disposable {
         const handles = new Map<number, FileSystemFileHandle>();
         const topWindow = window as Window & {
             showOpenFilePicker?(options: { types: { accept: Record<string, string[]> }[] }): Promise<FileSystemFileHandle[]>;
@@ -196,6 +217,10 @@ export class QaapWorkHubAuxPluginView implements Disposable {
                 showName(event.data.name);
                 return;
             }
+            if (isQaapOfficeUnsavedNotice(event.data)) {
+                setUnsaved?.(event.data.unsaved);
+                return;
+            }
             const visible = !content.hidden && !this.element.hidden && this.element.getClientRects().length > 0;
             if (isQaapOfficePickRequest(event.data)) {
                 const request = event.data;
@@ -235,6 +260,7 @@ export class QaapWorkHubAuxPluginView implements Disposable {
     }
 
     dispose(): void {
+        window.removeEventListener('beforeunload', this.onBeforeUnload);
         this.reconcile(new Map());
     }
 }

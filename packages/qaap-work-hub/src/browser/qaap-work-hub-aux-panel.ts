@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { Emitter } from '@theia/core/lib/common/event';
 import { nls } from '@theia/core/lib/common/nls';
@@ -701,6 +702,26 @@ export class QaapWorkHubAuxPanel {
     }
 
     protected closeTab(tab: QaapWorkHubAuxPanelTab): void {
+        if (tab.kind === 'plugin' && tab.key && this.pluginView.hasUnsaved(tab.key)) {
+            void this.confirmDiscard().then(discard => {
+                if (discard) {
+                    this.closeTabNow(tab);
+                }
+            });
+            return;
+        }
+        this.closeTabNow(tab);
+    }
+
+    protected async confirmDiscard(): Promise<boolean> {
+        return await new ConfirmDialog({
+            title: nls.localize('qaap/workHubAuxPanel/discardTitle', 'Close without saving?'),
+            msg: nls.localize('qaap/workHubAuxPanel/discardMessage', 'This tab has a document that is not saved in any file. Its changes will be lost.'),
+            ok: nls.localize('qaap/workHubAuxPanel/discard', 'Close without saving'),
+        }).open() === true;
+    }
+
+    protected closeTabNow(tab: QaapWorkHubAuxPanelTab): void {
         const wasActive = this.model.activeTab?.id === tab.id;
         // Closing the side chat never empties the panel: the launcher takes its place, so the "+" and the
         // launcher stay reachable after Bring back. Other tabs keep the panel's last-tab behaviour (hide).
