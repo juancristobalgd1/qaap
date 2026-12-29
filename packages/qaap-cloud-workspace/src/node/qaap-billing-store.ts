@@ -48,6 +48,13 @@ export class QaapBillingStore {
     /** Warm sync peek for concurrency / catalog gates (keyed by normalized login). */
     protected entitlementsCache = new Map<string, QaapBillingEntitlements>();
     protected static readonly ENTITLEMENTS_CACHE_MAX = 512;
+    /** Short TTL cache for normalized accounts so hot proxy checks avoid the global write lock and SQLite on every request. */
+    protected static readonly ACCOUNT_CACHE_TTL_MS = 5_000;
+    protected static readonly ACCOUNT_CACHE_MAX = 512;
+    protected accountCache: Map<string, { readonly account: QaapBillingAccount; readonly cachedAt: number }> | undefined;
+    protected pendingWrites = 0;
+    protected cachedOperatorsEnv: string | undefined;
+    protected cachedOperatorsSet: Set<string> | undefined;
 
     static normalizeLogin(login: string): string {
         return login.trim().toLowerCase();
@@ -119,16 +126,78 @@ export class QaapBillingStore {
         return entitlements;
     }
 
+    protected cloneAccount(account: QaapBillingAccount): QaapBillingAccount {
+        return account.subscriptionsToEnd
+            ? { ...account, subscriptionsToEnd: [...account.subscriptionsToEnd] }
+            : { ...account };
+    }
+
+    protected rememberAccount(normalizedKey: string, account: QaapBillingAccount, nowMs = Date.now()): void {
+        if (!this.accountCache) {
+            this.accountCache = new Map();
+        }
+        const copy = this.cloneAccount(account);
+        this.accountCache.delete(normalizedKey);
+        this.accountCache.set(normalizedKey, { account: copy, cachedAt: nowMs });
+        while (this.accountCache.size > QaapBillingStore.ACCOUNT_CACHE_MAX) {
+            const oldest = this.accountCache.keys().next().value;
+            if (oldest === undefined) {
+                break;
+            }
+            this.accountCache.delete(oldest);
+        }
+        this.rememberEntitlements(normalizedKey, copy);
+    }
+
+    protected peekFreshAccount(normalizedKey: string, nowMs = Date.now()): QaapBillingAccount | undefined {
+        if ((this.pendingWrites ?? 0) > 0) {
+            return undefined;
+        }
+        const entry = this.accountCache?.get(normalizedKey);
+        if (!entry) {
+            return undefined;
+        }
+        if (nowMs - entry.cachedAt >= QaapBillingStore.ACCOUNT_CACHE_TTL_MS) {
+            this.accountCache?.delete(normalizedKey);
+            return undefined;
+        }
+        return this.cloneAccount(entry.account);
+    }
+
+    protected isOperatorLogin(normalizedKey: string): boolean {
+        const raw = process.env.QAAP_OPERATOR_LOGINS ?? '';
+        if (this.cachedOperatorsEnv !== raw || !this.cachedOperatorsSet) {
+            const set = new Set<string>();
+            for (const entry of raw.split(',')) {
+                const normalized = QaapBillingStore.normalizeLogin(entry);
+                if (normalized) {
+                    set.add(normalized);
+                }
+            }
+            this.cachedOperatorsEnv = raw;
+            this.cachedOperatorsSet = set;
+        }
+        return this.cachedOperatorsSet.has(normalizedKey);
+    }
+
     async getOrCreateAccount(login: string, now: Date = new Date()): Promise<QaapBillingAccount> {
         const key = QaapBillingStore.normalizeLogin(login);
+        const fast = this.peekFreshAccount(key);
+        if (fast) {
+            return fast;
+        }
         return this.withLock(async () => {
+            const cached = this.peekFreshAccount(key);
+            if (cached) {
+                return cached;
+            }
             const existing = this.readAccount(key);
             const next = this.normalizeAccount(existing ?? this.createDefaultAccount(key, now));
             if (!existing || JSON.stringify(existing) !== JSON.stringify(next)) {
                 this.writeAccount(key, next);
             }
-            this.rememberEntitlements(key, next);
-            return next;
+            this.rememberAccount(key, next);
+            return this.cloneAccount(next);
         });
     }
 
@@ -147,7 +216,7 @@ export class QaapBillingStore {
         now: Date = new Date(),
     ): Promise<QaapBillingAccount> {
         const key = QaapBillingStore.normalizeLogin(login);
-        return this.withLock(async () => {
+        return this.withWriteLock(async () => {
             const current = this.normalizeAccount(this.readAccount(key) ?? this.createDefaultAccount(key, now));
             const next: QaapBillingAccount = {
                 ...this.withPlan(current, key, planId, now),
@@ -157,8 +226,8 @@ export class QaapBillingStore {
                     : (subscription?.subscriptionId ?? current.subscriptionId),
             };
             this.writeAccount(key, next);
-            this.rememberEntitlements(key, next);
-            return next;
+            this.rememberAccount(key, next);
+            return this.cloneAccount(next);
         });
     }
 
@@ -175,7 +244,7 @@ export class QaapBillingStore {
         now: Date = new Date(),
     ): Promise<{ readonly applied: boolean; readonly account: QaapBillingAccount }> {
         const key = QaapBillingStore.normalizeLogin(login);
-        return this.withLock(async () => {
+        return this.withWriteLock(async () => {
             const current = this.normalizeAccount(this.readAccount(key) ?? this.createDefaultAccount(key, now));
             const stale = (current.subscriptionEventAt ?? 0) > update.eventCreated;
             const otherSubscription = !!current.subscriptionId && !!update.subscriptionId
@@ -183,7 +252,8 @@ export class QaapBillingStore {
             const replaces = update.status === 'active' && (update.subscriptionStartedAt ?? 0) > (current.subscriptionStartedAt ?? 0);
             // Late updates of a replaced subscription never bring its plan or id back.
             if (stale || (otherSubscription && !replaces)) {
-                return { applied: false, account: current };
+                this.rememberAccount(key, current);
+                return { applied: false, account: this.cloneAccount(current) };
             }
             let planId: QaapBillingPlanId = current.planId;
             if (update.status === 'active') {
@@ -207,8 +277,8 @@ export class QaapBillingStore {
                 subscriptionEventAt: Math.max(current.subscriptionEventAt ?? 0, update.eventCreated),
             };
             this.writeAccount(key, next);
-            this.rememberEntitlements(key, next);
-            return { applied: true, account: next };
+            this.rememberAccount(key, next);
+            return { applied: true, account: this.cloneAccount(next) };
         });
     }
 
@@ -246,12 +316,12 @@ export class QaapBillingStore {
      * owner out. An unreadable account is let in: a broken store must not stop paying users.
      */
     async hasCloudAccess(login: string, now = Date.now()): Promise<boolean> {
-        const operators = (process.env.QAAP_OPERATOR_LOGINS ?? '').split(',').map(entry => QaapBillingStore.normalizeLogin(entry));
-        if (operators.includes(QaapBillingStore.normalizeLogin(login))) {
+        const key = QaapBillingStore.normalizeLogin(login);
+        if (this.isOperatorLogin(key)) {
             return true;
         }
         try {
-            return hasQaapCloudAccess(await this.getOrCreateAccount(login), now);
+            return hasQaapCloudAccess(await this.getOrCreateAccount(key), now);
         } catch (error) {
             console.warn('[qaap-billing] could not check the cloud plan:', error instanceof Error ? error.message : String(error));
             return true;
@@ -267,11 +337,13 @@ export class QaapBillingStore {
     /** Remembers (or forgets) that a replaced subscription still has to be ended. */
     async setSubscriptionToEnd(login: string, subscriptionId: string, pending: boolean): Promise<void> {
         const key = QaapBillingStore.normalizeLogin(login);
-        await this.withLock(async () => {
+        await this.withWriteLock(async () => {
             const current = this.readAccount(key);
             if (current) {
                 const others = (current.subscriptionsToEnd ?? []).filter(id => id !== subscriptionId);
-                this.writeAccount(key, this.normalizeAccount({ ...current, subscriptionsToEnd: pending ? [...others, subscriptionId] : others }));
+                const next = this.normalizeAccount({ ...current, subscriptionsToEnd: pending ? [...others, subscriptionId] : others });
+                this.writeAccount(key, next);
+                this.rememberAccount(key, next);
             }
         });
     }
@@ -283,12 +355,14 @@ export class QaapBillingStore {
     /** Records a handled webhook event id; ids older than the retention window are pruned. */
     async markBillingEventProcessed(eventId: string, now: Date = new Date()): Promise<void> {
         const store = this.getBillingEventStore();
-        store.set(eventId, now.getTime());
+        const cutoff = now.getTime() - BILLING_EVENT_RETENTION_MS;
+        const doomed: string[] = [];
         for (const [id, processedAt] of store.list<number>()) {
-            if (now.getTime() - processedAt > BILLING_EVENT_RETENTION_MS) {
-                store.delete(id);
+            if (id !== eventId && processedAt < cutoff) {
+                doomed.push(id);
             }
         }
+        store.applyBatch([[eventId, now.getTime()]], doomed);
     }
 
     protected withPlan(current: QaapBillingAccount, login: string, planId: QaapBillingPlanId, now: Date): QaapBillingAccount {
@@ -347,6 +421,15 @@ export class QaapBillingStore {
         return run;
     }
 
+    protected async withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+        this.pendingWrites = (this.pendingWrites ?? 0) + 1;
+        try {
+            return await this.withLock(fn);
+        } finally {
+            this.pendingWrites = Math.max(0, (this.pendingWrites ?? 1) - 1);
+        }
+    }
+
     protected ensureReadyStore(): QaapSqliteStore {
         const store = this.getSqliteStore();
         if (!this.legacyMigrated) {
@@ -384,6 +467,7 @@ export class QaapBillingStore {
     }
 
     protected writeAccount(normalizedKey: string, account: QaapBillingAccount): void {
+        this.accountCache?.delete(normalizedKey);
         this.ensureReadyStore().set(normalizedKey, account);
     }
 
