@@ -87,7 +87,9 @@ describe('QaapRemoteSshEndpoint', () => {
     const create = async (body: Record<string, unknown> = {}, session = 'alice'): Promise<Response> =>
         request('POST', '', { session, body: { label: 'Build box', host: 'build.example.com', username: 'deploy', ...body } });
 
-    beforeEach(async () => {
+    beforeEach(async function (): Promise<void> {
+        // Opens a SQLite registry and an HTTP server for every test: slower than the 2 s default on Windows runners.
+        this.timeout(10_000);
         for (const name of ENV_NAMES) {
             savedEnv[name] = process.env[name];
             delete process.env[name];

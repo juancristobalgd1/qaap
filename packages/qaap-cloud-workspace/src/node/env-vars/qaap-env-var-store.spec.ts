@@ -177,7 +177,9 @@ describe('QaapEnvVarStore', () => {
             expect(await codeOf(upsert('MY_VAR', 'x'.repeat(QAAP_ENV_VARS_VALUE_MAX_BYTES)))).to.equal('no-error');
         });
 
-        it('allows 100 variables per scope and refuses the 101st, but still lets one be replaced', async () => {
+        it('allows 100 variables per scope and refuses the 101st, but still lets one be replaced', async function (): Promise<void> {
+            // 101 committed SQLite writes, each one fsync-bound: slower than the 2 s default on Windows runners.
+            this.timeout(10_000);
             const store = sealedStore();
             for (let index = 0; index < QAAP_ENV_VARS_MAX_PER_SCOPE; index++) {
                 await store.upsert('alice', { scope: 'all', name: `VAR_${index}`, value: String(index) });
