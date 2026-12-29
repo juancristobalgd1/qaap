@@ -280,5 +280,58 @@ describe('QaapBillingStore', () => {
             await store.markBillingEventProcessed('evt_1');
             expect(await store.hasProcessedBillingEvent('evt_1')).to.equal(true);
         });
+
+        it('serves repeated reads from the short TTL cache without hitting SQLite and refreshes after expiry or writes', async () => {
+            const store = makeStore(filePath);
+            await store.setPlan('alice', 'pro');
+            const internal = store as unknown as {
+                readAccount(key: string): unknown;
+                accountCache?: Map<string, { account: { planId: string; subscriptionsToEnd?: string[] }; cachedAt: number }>;
+            };
+            let sqliteReads = 0;
+            const originalReadAccount = internal.readAccount.bind(store);
+            internal.readAccount = (key: string) => {
+                sqliteReads++;
+                return originalReadAccount(key);
+            };
+
+            const results = await Promise.all(Array.from({ length: 20 }, () => store.hasCloudAccess('Alice')));
+            expect(results).to.deep.equal(Array(20).fill(true));
+            expect(await store.planToSign('alice')).to.equal('pro');
+            expect(sqliteReads).to.equal(0);
+
+            // Caller mutations never poison the cached entry.
+            const returned = await store.getOrCreateAccount('alice');
+            (returned as { planId: string }).planId = 'free';
+            expect((await store.getOrCreateAccount('alice')).planId).to.equal('pro');
+
+            // Local plan changes update the cache immediately.
+            await store.setPlan('alice', 'free');
+            expect(await store.hasCloudAccess('alice')).to.equal(false);
+
+            // After TTL expiry, an external write from another process is picked up.
+            const peer = makeStore(filePath);
+            await peer.setPlan('alice', 'starter');
+            const cached = internal.accountCache?.get('alice');
+            expect(cached).to.not.equal(undefined);
+            internal.accountCache?.set('alice', { account: cached!.account, cachedAt: 0 });
+            expect(await store.hasCloudAccess('alice')).to.equal(true);
+            expect(sqliteReads).to.be.greaterThan(0);
+        });
+
+        it('prunes expired billing event ids in one batch while retaining recent ones', async () => {
+            const store = makeStore(filePath);
+            const t0 = Date.parse('2026-10-01T00:00:00Z');
+            const day = 24 * 60 * 60 * 1000;
+            for (let i = 0; i < 10; i++) {
+                await store.markBillingEventProcessed(`old_${i}`, new Date(t0));
+            }
+            await store.markBillingEventProcessed('recent_1', new Date(t0 + 25 * day));
+            await store.markBillingEventProcessed('newest', new Date(t0 + 31 * day));
+            expect(await store.hasProcessedBillingEvent('old_0')).to.equal(false);
+            expect(await store.hasProcessedBillingEvent('old_9')).to.equal(false);
+            expect(await store.hasProcessedBillingEvent('recent_1')).to.equal(true);
+            expect(await store.hasProcessedBillingEvent('newest')).to.equal(true);
+        });
     });
 });
