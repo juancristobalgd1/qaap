@@ -83,3 +83,55 @@ describe('QaapProjectSessionStore removed repositories and path-keyed sessions',
         expect(store.listForUser(login).map(session => session.repoKey)).to.deep.equal(['github:juancristobalgd1/other']);
     });
 });
+
+describe('QaapProjectSessionStore incremental SQLite persistence', () => {
+
+    it('flushes only dirty and deleted keys via applyBatch without replacing the full namespace', () => {
+        const applied: Array<{ upserts: string[]; deletes: string[] }> = [];
+        let replaceCalls = 0;
+        class SpyProjectSessionStore extends QaapProjectSessionStore {
+            protected override schedulePersist(): void {
+                /* flushed explicitly in test */
+            }
+            protected override getSqliteStore(): never {
+                return {
+                    replace: () => {
+                        replaceCalls++;
+                    },
+                    applyBatch: (upserts: ReadonlyArray<readonly [string, unknown]>, deletes: readonly string[]) => {
+                        applied.push({
+                            upserts: upserts.map(([k]) => k),
+                            deletes: [...deletes],
+                        });
+                    },
+                } as never;
+            }
+            flushNow(): void {
+                this.persistNow();
+            }
+        }
+        const store = new SpyProjectSessionStore();
+        store.upsertForUser('alice', { repoKey: 'github:acme/one', branch: 'main' });
+        store.upsertForUser('alice', { repoKey: 'github:acme/two', branch: 'main' });
+        store.upsertForUser('bob', { repoKey: 'github:acme/three', branch: 'main' });
+        store.flushNow();
+
+        // Single update flushes only that one key.
+        store.upsertForUser('alice', { repoKey: 'github:acme/one', branch: 'feat' });
+        store.flushNow();
+
+        // Single delete flushes only that one deletion.
+        store.deleteForUser('alice', 'github:acme/two');
+        store.flushNow();
+
+        // No-op flush does nothing.
+        store.flushNow();
+
+        expect(replaceCalls).to.equal(0);
+        expect(applied).to.deep.equal([
+            { upserts: ['alice\0github:acme/one', 'alice\0github:acme/two', 'bob\0github:acme/three'], deletes: [] },
+            { upserts: ['alice\0github:acme/one'], deletes: [] },
+            { upserts: [], deletes: ['alice\0github:acme/two'] },
+        ]);
+    });
+});
