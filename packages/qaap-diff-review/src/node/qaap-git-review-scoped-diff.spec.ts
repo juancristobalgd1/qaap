@@ -446,6 +446,19 @@ for (const mode of MODES) {
             expect(await endpoint.diffForTest(root, 'other.ts', base, undefined)).to.contain('+other edited');
         });
 
+        it('falls back to the snapshot for an assume-unchanged entry edited on disk, and still matches it', async () => {
+            const root = repo();
+            write(root, 'kept.ts', 'kept\n');
+            write(root, 'other.ts', 'other\n');
+            commitAll(root);
+            const base = await baselineOf(root);
+            git(root, ['update-index', '--assume-unchanged', 'kept.ts']);
+            write(root, 'kept.ts', 'kept, edited on disk while assume-unchanged\n');
+            write(root, 'other.ts', 'other edited\n');
+            const fallbacks = await compareWithSnapshot(endpoint, root, base, ['kept.ts']);
+            expect(fallbacks).to.be.greaterThan(0);
+        });
+
         it('matches the snapshot in an unborn repository whose baseline is a commit made outside its branch', async () => {
             const root = repo();
             write(root, 'a.ts', 'a\n');

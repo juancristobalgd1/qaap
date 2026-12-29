@@ -1197,16 +1197,15 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         let entries: readonly QaapScopedIndexEntry[];
         let untracked: readonly string[];
         try {
-            const [listed, others] = await Promise.all([
-                this.git(root, ['--literal-pathspecs', 'ls-files', '-s', '-t', '-z', '--', ...pathspec]),
-                this.git(root, ['--literal-pathspecs', 'ls-files', '-o', '--exclude-standard', '-z', '--', ...pathspec]),
-            ]);
-            const parsed = this.parseScopedIndexEntries(listed);
-            if (!parsed) {
+            // One listing for both: the index entries (with `-v`, assume-unchanged is tagged `h` and skip-worktree `S`) and
+            // the untracked files that `git add` would take.
+            const listed = this.parseScopedIndexListing(
+                await this.git(root, ['--literal-pathspecs', 'ls-files', '-s', '-v', '-o', '--exclude-standard', '-z', '--', ...pathspec]),
+            );
+            if (!listed) {
                 return undefined;
             }
-            entries = parsed;
-            untracked = others.split('\0').filter(Boolean);
+            ({ entries, untracked } = listed);
         } catch {
             return undefined;
         }
@@ -1248,13 +1247,19 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     }
 
     /**
-     * Index entries of `ls-files -s -t -z` for a scoped index, or `undefined` when one of them cannot be copied exactly
-     * (not a plain tracked entry: a conflict, a skip-worktree or assume-unchanged bit, or a gitlink).
+     * Index entries and untracked paths of `ls-files -s -v -o -z`, or `undefined` when an entry cannot be copied exactly:
+     * anything but a plain `H` entry (a conflict, a skip-worktree `S`, an assume-unchanged `h`), or a gitlink. `-v` is
+     * what makes assume-unchanged visible: `-t` tags those entries `H` too.
      */
-    protected parseScopedIndexEntries(listing: string): QaapScopedIndexEntry[] | undefined {
+    protected parseScopedIndexListing(listing: string): { entries: QaapScopedIndexEntry[]; untracked: string[] } | undefined {
         const entries: QaapScopedIndexEntry[] = [];
+        const untracked: string[] = [];
         for (const record of listing.split('\0')) {
             if (!record) {
+                continue;
+            }
+            if (record.startsWith('? ')) {
+                untracked.push(record.slice(2));
                 continue;
             }
             const match = /^(.) (\d{6}) ([0-9a-f]+) (\d)\t([\s\S]*)$/.exec(record);
@@ -1267,7 +1272,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             }
             entries.push({ mode, sha, path: entryPath });
         }
-        return entries;
+        return { entries, untracked };
     }
 
     /**
