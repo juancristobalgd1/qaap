@@ -386,7 +386,12 @@ for (const mode of MODES) {
 
         it('matches the snapshot for names with spaces, Unicode, a leading dash and glob characters', async () => {
             const root = repo();
-            const names = ['with space.ts', 'café ünï.ts', '数据.ts', '-dash.ts', 'star*.ts', 'starX.ts', 'br[a]cket?.ts', 'tab\tname.ts'];
+            // Windows forbids `* ? " < > |` and control characters (a tab) in file names: only the POSIX runs create those.
+            const posixOnly = ['star*.ts', 'br[a]cket?.ts', 'tab\tname.ts'];
+            const names = [
+                'with space.ts', 'café ünï.ts', '数据.ts', '-dash.ts', 'starX.ts', 'bra.ts', 'br[ab].ts',
+                ...(process.platform === 'win32' ? [] : posixOnly),
+            ];
             for (const name of names) {
                 write(root, name, `${name}\n`);
             }
@@ -397,8 +402,15 @@ for (const mode of MODES) {
             }
             write(root, '-new-dash.ts', 'new\n');
             await expectNoFallback(root, base, names);
-            // A glob must not reach the file it would match.
-            expect(await endpoint.diffForTest(root, 'star*.ts', base, undefined)).to.not.contain('starX.ts');
+            // A bracket class names only the files it matches: `br[ab].ts` is the file itself, not `bra.ts`.
+            const bracket = await endpoint.diffForTest(root, 'br[ab].ts', base, undefined);
+            expect(bracket).to.contain('diff --git a/br[ab].ts b/br[ab].ts');
+            expect(bracket).to.contain('+edited');
+            expect(bracket).to.not.contain('diff --git a/bra.ts');
+            if (process.platform !== 'win32') {
+                // A glob must not reach the file it would match.
+                expect(await endpoint.diffForTest(root, 'star*.ts', base, undefined)).to.not.contain('starX.ts');
+            }
         });
 
         it('falls back to the snapshot for a path that was a directory and is now a file, and the reverse', async () => {
