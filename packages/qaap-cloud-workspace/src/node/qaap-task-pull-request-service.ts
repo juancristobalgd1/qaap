@@ -1091,7 +1091,11 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         if (lastUser?.turnVerdict) {
             return lastUser.turnVerdict;
         }
-        const task = lastUser?.taskId ? this.store.taskRunner.list().find(candidate => candidate.id === lastUser.taskId) : undefined;
+        const task = lastUser?.taskId
+            ? (typeof this.store.taskRunner.get === 'function'
+                ? this.store.taskRunner.get(lastUser.taskId)
+                : this.store.taskRunner.list().find(candidate => candidate.id === lastUser.taskId))
+            : undefined;
         return task ? {
             taskState: task.state,
             ...(task.verification ? { verification: task.verification } : {}),

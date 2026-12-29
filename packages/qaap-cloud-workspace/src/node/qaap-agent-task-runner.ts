@@ -805,6 +805,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         return reorderQueuedTaskExtracted(this, id, direction, ownerLogin);
     }
 
+    get(id: string): QaapAgentTask | undefined {
+        return this.tasks.get(id);
+    }
+
     list(): QaapAgentTask[] {
         return [...this.tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
     }
