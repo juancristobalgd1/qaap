@@ -6,8 +6,11 @@
 import { expect } from 'chai';
 import {
     createQaapTenantBackendAssertion,
+    isQaapTenantBackendMode,
+    QAAP_TENANT_BACKEND_MODE_ENV,
     verifyQaapTenantBackendAssertion,
 } from './qaap-tenant-backend-auth';
+import { isQaapTenantBackendMode as isTenantBackendModeFromPureModule } from './qaap-tenant-backend-mode';
 import { QaapAuthSessionUser } from './qaap-github-api-types';
 
 describe('Qaap tenant backend assertions', () => {
@@ -96,5 +99,13 @@ describe('Qaap tenant backend assertions', () => {
                 expect(verified?.user.githubId, String(bad)).to.equal(undefined);
             }
         });
+    });
+
+    it('re-exports isQaapTenantBackendMode from the crypto-free qaap-tenant-backend-mode module', () => {
+        expect(isQaapTenantBackendMode).to.equal(isTenantBackendModeFromPureModule);
+        expect(isQaapTenantBackendMode({ [QAAP_TENANT_BACKEND_MODE_ENV]: '1' })).to.equal(true);
+        expect(isQaapTenantBackendMode({ [QAAP_TENANT_BACKEND_MODE_ENV]: 'true' })).to.equal(true);
+        expect(isQaapTenantBackendMode({ [QAAP_TENANT_BACKEND_MODE_ENV]: '0' })).to.equal(false);
+        expect(isQaapTenantBackendMode({})).to.equal(false);
     });
 });
