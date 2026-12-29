@@ -88,11 +88,16 @@ class CountingSpawnService extends QaapTenantSpawnService {
         }
     });
 
-    const run = (file: string, args: string[], extra: { shortLived?: boolean; stdio?: ('pipe' | 'ignore')[]; env?: NodeJS.ProcessEnv; cwd?: string } = {}): Promise<ChildProcess> =>
-        spawnService.spawnArgvPreparedAsync(file, args, {
+    const run = async (file: string, args: string[], extra: { shortLived?: boolean; stdio?: ('pipe' | 'ignore')[]; env?: NodeJS.ProcessEnv; cwd?: string } = {}): Promise<ChildProcess> => {
+        const child = await spawnService.spawnArgvPreparedAsync(file, args, {
             cwd: extra.cwd ?? work, env: { SPEC_VALUE: 'seen', QAAP_SANDBOX_SECRET: 'no', ...extra.env }, stdio: extra.stdio ?? ['ignore', 'pipe', 'pipe'],
             detached: true, shortLived: extra.shortLived ?? true,
         });
+        // A command may exit without reading its input: the pipe to a real exec client then reports EPIPE. The outcome
+        // is still the exit, which `close` reports, so the error is not an event the spec waits for.
+        child.stdin?.on('error', () => undefined);
+        return child;
+    };
 
     before(async () => {
         work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-direct-exec-')));
