@@ -1196,11 +1196,15 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     protected async computeScopedBaselineDiff(root: string, baseCommit: string, pathspec: readonly string[]): Promise<string | undefined> {
         let entries: readonly QaapScopedIndexEntry[];
         let untracked: readonly string[];
+        // git reads an ancestor .gitattributes from the index when its worktree copy is missing: list those files as well.
+        const attributeFiles = this.ancestorAttributeFiles(pathspec);
         try {
-            // One listing for both: the index entries (with `-v`, assume-unchanged is tagged `h` and skip-worktree `S`) and
-            // the untracked files that `git add` would take.
+            // One listing for everything: the index entries (with `-v`, assume-unchanged is `h` and skip-worktree `S`), the
+            // untracked files that `git add` would take, and, with `-d`, the deleted entries as `R` records.
             const listed = this.parseScopedIndexListing(
-                await this.git(root, ['--literal-pathspecs', 'ls-files', '-s', '-v', '-o', '--exclude-standard', '-z', '--', ...pathspec]),
+                await this.git(root, ['--literal-pathspecs', 'ls-files', '-s', '-v', '-o', '-d', '--exclude-standard', '-z', '--', ...pathspec, ...attributeFiles]),
+                pathspec,
+                attributeFiles,
             );
             if (!listed) {
                 return undefined;
@@ -1246,33 +1250,80 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         }
     }
 
+    /** `.gitattributes` of the root and of every ancestor directory of each path: the files git reads for filters and eol. */
+    protected ancestorAttributeFiles(pathspec: readonly string[]): string[] {
+        const files = new Set(['.gitattributes']);
+        for (const item of pathspec) {
+            const parts = item.split('/');
+            for (let depth = 1; depth < parts.length; depth++) {
+                files.add(`${parts.slice(0, depth).join('/')}/.gitattributes`);
+            }
+        }
+        return [...files];
+    }
+
     /**
-     * Index entries and untracked paths of `ls-files -s -v -o -z`, or `undefined` when an entry cannot be copied exactly:
-     * anything but a plain `H` entry (a conflict, a skip-worktree `S`, an assume-unchanged `h`), or a gitlink. `-v` is
-     * what makes assume-unchanged visible: `-t` tags those entries `H` too.
+     * Index entries and untracked paths of `ls-files -s -v -o -d -z` over the requested paths and their ancestors'
+     * `.gitattributes`, or `undefined` when the scoped index could differ from the snapshot. A requested path is read as a
+     * file: its plain `H` entry is seeded, its `R` record (deleted on disk) is ignored since the `H` record of the same path
+     * covers it, and anything else (a conflict, skip-worktree `S`, assume-unchanged `h`, a gitlink) falls back. An ancestor
+     * `.gitattributes` is only read by git: a plain tracked or untracked one is dropped; a deleted, skip-worktree or
+     * assume-unchanged one is read from the index by git, which the scoped index does not hold, so it falls back. Any other
+     * path, such as a descendant of a requested directory, falls back too. `-v` is what makes assume-unchanged visible:
+     * `-t` tags those entries `H` too.
      */
-    protected parseScopedIndexListing(listing: string): { entries: QaapScopedIndexEntry[]; untracked: string[] } | undefined {
+    protected parseScopedIndexListing(
+        listing: string,
+        requested: readonly string[],
+        attributeFiles: readonly string[],
+    ): { entries: QaapScopedIndexEntry[]; untracked: string[] } | undefined {
+        const exact = new Set(requested);
+        const attributes = new Set(attributeFiles);
         const entries: QaapScopedIndexEntry[] = [];
         const untracked: string[] = [];
         for (const record of listing.split('\0')) {
             if (!record) {
                 continue;
             }
-            if (record.startsWith('? ')) {
-                untracked.push(record.slice(2));
-                continue;
-            }
-            const match = /^(.) (\d{6}) ([0-9a-f]+) (\d)\t([\s\S]*)$/.exec(record);
-            if (!match) {
+            const parsed = this.parseIndexListingRecord(record);
+            if (!parsed) {
                 return undefined;
             }
-            const [, tag, mode, sha, stage, entryPath] = match;
-            if (tag !== 'H' || stage !== '0' || mode === GITLINK_MODE) {
+            const { tag, mode, sha, stage, path: entryPath } = parsed;
+            if (exact.has(entryPath)) {
+                if (tag === 'R') {
+                    continue;
+                }
+                if (tag === '?') {
+                    untracked.push(entryPath);
+                    continue;
+                }
+                if (tag !== 'H' || stage !== '0' || mode === GITLINK_MODE) {
+                    return undefined;
+                }
+                entries.push({ mode, sha, path: entryPath });
+            } else if (attributes.has(entryPath) && !requested.some(item => entryPath.startsWith(`${item}/`))) {
+                if (tag === '?' || (tag === 'H' && stage === '0' && mode !== GITLINK_MODE)) {
+                    continue;
+                }
+                return undefined;
+            } else {
                 return undefined;
             }
-            entries.push({ mode, sha, path: entryPath });
         }
         return { entries, untracked };
+    }
+
+    /** One record of `ls-files -s -v -o -d -z`: a `?` untracked path, or an index entry with its tag, mode, sha and stage. */
+    protected parseIndexListingRecord(record: string): { tag: string; mode: string; sha: string; stage: string; path: string } | undefined {
+        if (record.startsWith('? ')) {
+            return { tag: '?', mode: '', sha: '', stage: '0', path: record.slice(2) };
+        }
+        const match = /^(.) (\d{6}) ([0-9a-f]+) (\d)\t([\s\S]*)$/.exec(record);
+        if (!match) {
+            return undefined;
+        }
+        return { tag: match[1], mode: match[2], sha: match[3], stage: match[4], path: match[5] };
     }
 
     /**
