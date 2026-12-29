@@ -10,8 +10,10 @@ import { resolveQaapWorktreeLabelsByCwd } from '@theia/qaap-shared-core/lib/comm
 import { qaapProjectRemovalIdentity } from '@theia/qaap-shared-core/lib/common/qaap-project-removal-identity';
 import { qaapCloneRootIdentity, qaapProjectCloneIdentities } from '@theia/qaap-shared-core/lib/common/qaap-project-clone-identity';
 
+const projectIdForUri = (uri: { toString(): string }): string => `ws:${uri.toString()}`;
+
 /** Id of the synthetic sidebar project that stands for a conversation cwd. */
-export const conversationCwdProjectId = (cwd: string): string => `ws:${FileUri.create(cwd).toString()}`;
+export const conversationCwdProjectId = (cwd: string): string => projectIdForUri(FileUri.create(cwd));
 
 // Trailing separators are dropped: `…/repo/` and `…/repo` are the same folder.
 const uriKey = (uri: { toString(): string } | undefined): string | undefined => uri?.toString().toLowerCase().replace(/\/+$/, '');
@@ -41,6 +43,29 @@ export const worktreeSourceCwdOf = (
     return summary ? conversationWorktreeSourceCwd(summary) : undefined;
 };
 
+type CwdKeyLookup = (cwd: string) => string;
+
+// Share only normalized keys within a single merge or standalone resolver. A cwd can belong to
+// different projects depending on the conversation's parent and worktree links.
+const createCwdKeyLookup = (): CwdKeyLookup => {
+    const keys = new Map<string, string>();
+    return cwd => {
+        let key = keys.get(cwd);
+        if (key === undefined) {
+            key = uriKey(FileUri.create(cwd))!;
+            keys.set(cwd, key);
+        }
+        return key;
+    };
+};
+
+interface ConversationProjectSources {
+    /** Project clone of the conversation when it is not its own cwd; `undefined` when it runs in the project itself. */
+    sourceOf(summary: QaapAgentConversationSummaryDTO): string | undefined;
+    /** `path` followed through known worktrees to the clone they came from (`path` itself when it is no known worktree). */
+    resolvePath(path: string | undefined): string | undefined;
+}
+
 /**
  * The project a conversation belongs to when it does not run in the project's own clone, for the "never list a project
  * twice" rule. A delegated helper belongs to its parent's project, whatever its own cwd says: a helper delegated from a
@@ -48,37 +73,44 @@ export const worktreeSourceCwdOf = (
  * conversation moved to a device and mirrored back is rewritten under the clone while its helpers' copies still name the
  * parent's old worktree. A worktree source that is itself a known worktree is followed to its own source.
  */
-export const resolveConversationProjectSources = (summaries: readonly QaapAgentConversationSummaryDTO[]): {
-    /** Project clone of the conversation when it is not its own cwd; `undefined` when it runs in the project itself. */
-    sourceOf(summary: QaapAgentConversationSummaryDTO): string | undefined;
-    /** `path` followed through known worktrees to the clone they came from (`path` itself when it is no known worktree). */
-    resolvePath(path: string | undefined): string | undefined;
-} => {
-    const byId = new Map(summaries.map(summary => [summary.id, summary]));
+export const resolveConversationProjectSources = (summaries: readonly QaapAgentConversationSummaryDTO[]): ConversationProjectSources =>
+    createConversationProjectSources(summaries, createCwdKeyLookup());
+
+const createConversationProjectSources = (
+    summaries: readonly QaapAgentConversationSummaryDTO[],
+    keyFor: CwdKeyLookup,
+): ConversationProjectSources => {
+    const byId = new Map<string, QaapAgentConversationSummaryDTO>();
     const directSources = new Map<string, string>();
     for (const summary of summaries) {
+        byId.set(summary.id, summary);
         const source = conversationWorktreeSourceCwd(summary);
         if (summary.cwd && source) {
-            directSources.set(uriKey(FileUri.create(summary.cwd))!, source);
+            directSources.set(keyFor(summary.cwd), source);
         }
     }
     const resolvePath = (path: string | undefined): string | undefined => {
-        const visited = new Set<string>();
+        if (directSources.size === 0) {
+            return path;
+        }
+        let visited: Set<string> | undefined;
         let current = path;
         while (current) {
-            const key = uriKey(FileUri.create(current))!;
+            const key = keyFor(current);
             const next = directSources.get(key);
-            if (!next || visited.has(key)) {
+            if (!next || visited?.has(key)) {
                 break;
             }
+            visited ??= new Set();
             visited.add(key);
             current = next;
         }
         return current;
     };
-    const projectCwdOf = (summary: QaapAgentConversationSummaryDTO, visited: Set<string>): string | undefined => {
+    const projectCwdOf = (summary: QaapAgentConversationSummaryDTO, visited?: Set<string>): string | undefined => {
         const parent = summary.parentConversationId ? byId.get(summary.parentConversationId) : undefined;
-        if (parent && !visited.has(parent.id)) {
+        if (parent && !visited?.has(parent.id)) {
+            visited ??= new Set();
             visited.add(summary.id);
             return projectCwdOf(parent, visited);
         }
@@ -87,8 +119,8 @@ export const resolveConversationProjectSources = (summaries: readonly QaapAgentC
     return {
         resolvePath,
         sourceOf: summary => {
-            const project = projectCwdOf(summary, new Set());
-            return project && summary.cwd && uriKey(FileUri.create(project)) !== uriKey(FileUri.create(summary.cwd)) ? project : undefined;
+            const project = projectCwdOf(summary);
+            return project && summary.cwd && project !== summary.cwd && keyFor(project) !== keyFor(summary.cwd) ? project : undefined;
         },
     };
 };
@@ -121,6 +153,7 @@ export const mergeConversationCwdProjects = (
     isRemovalPending: (projectId: string, uri: { toString(): string }) => boolean = () => false,
     removedProjects: ReadonlySet<string> = new Set(),
 ): MobileProjectEntry[] => {
+    const keyFor = createCwdKeyLookup();
     const inRemovedProject = (cwd: string | undefined): boolean => {
         const identity = removedProjects.size > 0 ? qaapProjectRemovalIdentity(cwd) : undefined;
         return !!identity && removedProjects.has(identity);
@@ -144,24 +177,20 @@ export const mergeConversationCwdProjects = (
             byUri.set(key, project);
         }
     }
-    const labelsByCwd = resolveQaapWorktreeLabelsByCwd(summaries, baseCwd => byUri.get(uriKey(FileUri.create(baseCwd))!)?.name);
+    const labelsByCwd = resolveQaapWorktreeLabelsByCwd(summaries, baseCwd => byUri.get(keyFor(baseCwd))?.name);
     const labelsByUri = new Map<string, string>();
     for (const [cwd, label] of labelsByCwd) {
-        labelsByUri.set(uriKey(FileUri.create(cwd))!, label);
+        labelsByUri.set(keyFor(cwd), label);
     }
-    const labelFor = (uri: { toString(): string } | undefined): string | undefined => {
-        const key = uriKey(uri);
-        return key ? labelsByUri.get(key) : undefined;
-    };
 
     // Task worktrees (`parallelBaseCwd`) and linked worktrees the IDE made (`linkedWorktreeSourceCwd`) alike, resolved to
     // the project they belong to (see resolveConversationProjectSources).
-    const projectSources = resolveConversationProjectSources(summaries);
+    const projectSources = createConversationProjectSources(summaries, keyFor);
     const worktreeSources = new Map<string, string>();
     for (const summary of summaries) {
         const source = projectSources.sourceOf(summary);
         if (summary.cwd && source) {
-            worktreeSources.set(uriKey(FileUri.create(summary.cwd))!, source);
+            worktreeSources.set(keyFor(summary.cwd), source);
         }
     }
 
@@ -174,7 +203,7 @@ export const mergeConversationCwdProjects = (
         .map(project => uriKey(project.uri))
         .filter((key): key is string => !!key));
     const sourceHasCard = (baseCwd: string | undefined): boolean => !!baseCwd
-        && (sourceCardKeys.has(uriKey(FileUri.create(baseCwd))!) || coveredByCatalog(baseCwd));
+        && (sourceCardKeys.has(keyFor(baseCwd)) || coveredByCatalog(baseCwd));
 
     const merged = projects.flatMap(project => {
         if (!project.id.startsWith('ws:')) {
@@ -202,7 +231,7 @@ export const mergeConversationCwdProjects = (
         if (coveredByCatalog(project.uri?.path.toString())) {
             return [];
         }
-        const label = labelFor(project.uri);
+        const label = key ? labelsByUri.get(key) : undefined;
         const relabelled = label && label !== project.name ? { ...project, name: label } : project;
         return [worktreeSourceCwd && worktreeSourceCwd !== relabelled.worktreeSourceCwd ? { ...relabelled, worktreeSourceCwd } : relabelled];
     });
@@ -220,18 +249,18 @@ export const mergeConversationCwdProjects = (
         if (!summary.cwd || summary.archived || inRemovedProject(summary.cwd) || inRemovedProject(sourceCwd)) {
             continue;
         }
-        const uri = FileUri.create(summary.cwd);
-        const key = uriKey(uri)!;
+        const key = keyFor(summary.cwd);
         if (seen.has(key) || coveredByCatalog(summary.cwd) || sourceHasCard(sourceCwd)) {
             continue;
         }
-        const id = conversationCwdProjectId(summary.cwd);
+        const uri = FileUri.create(summary.cwd);
+        const id = projectIdForUri(uri);
         if (isRemovalPending(id, uri)) {
             continue;
         }
         seen.add(key);
         merged.push({
-            id, name: labelFor(uri) ?? uri.path.base, uri, ...(sourceCwd ? { worktreeSourceCwd: sourceCwd } : {}),
+            id, name: labelsByUri.get(key) ?? uri.path.base, uri, ...(sourceCwd ? { worktreeSourceCwd: sourceCwd } : {}),
             color: 'var(--theia-descriptionForeground)', branch: '', status: 'idle',
             task: '', progress: 0, agents: [], lastActive: '', tokens: '—', cost: '—', pinned: false, isCurrent: false
         });
@@ -247,6 +276,6 @@ export const mergeConversationCwdProjects = (
             return true;
         }
         const source = worktreeSources.get(uriKey(project.uri) ?? '') ?? projectSources.resolvePath(project.worktreeSourceCwd);
-        return !source || !(finalSourceKeys.has(uriKey(FileUri.create(source))!) || coveredByCatalog(source));
+        return !source || !(finalSourceKeys.has(keyFor(source)) || coveredByCatalog(source));
     });
 };
