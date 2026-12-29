@@ -13,6 +13,7 @@ import * as path from 'path';
 import { buildConversationListMetrics, type QaapAgentConversationListMetricsInput } from './qaap-agent-conversation-list-metrics';
 import { applyQaapAgUiEventToReducer, buildAgentMessageFromQaapAgUiReducer, createQaapAgUiTraceReducer, type QaapAgUiEvent } from './qaap-ag-ui-transcript-adapter';
 import { computeAgentMessageWireDelta, type QaapAgentMessageWireSnapshot } from './qaap-agent-message-wire-delta';
+import { createAgUiCliStreamEmitter } from './qaap-cli-ag-ui-stream';
 import { createAgentStreamAccumulator, type QaapAgentStreamAccumulator } from './qaap-cli-transcript-stream';
 import { resolveAgentMessageDisplayContent, type QaapTranscriptTraceEventDTO } from './qaap-transcript-trace-model';
 
@@ -85,6 +86,43 @@ const cached = (messages: QaapAgentConversationListMetricsInput['messages']) =>
     buildConversationListMetrics({ status: 'streaming', messages });
 
 describe('qaap agent stream caches', () => {
+
+    for (const agentId of [...Object.keys(FIXTURES), 'antigravity']) {
+        it(`${agentId}: fragmented records produce the same transcript and AG-UI events as complete lines`, () => {
+            const lines = FIXTURES[agentId === 'antigravity' ? 'qaiq' : agentId]();
+            const log = lines.join('\r\n\n') + '\r\n';
+            const whole = createAgentStreamAccumulator(agentId)!;
+            const fragmented = createAgentStreamAccumulator(agentId)!;
+            whole.push(log);
+            const emitter = createAgUiCliStreamEmitter(agentId);
+            const events: QaapAgUiEvent[] = [];
+            for (let offset = 0; offset < log.length; offset += 17) {
+                const chunk = log.slice(offset, offset + 17);
+                fragmented.push(chunk);
+                events.push(...(emitter?.push(chunk) ?? []));
+            }
+            expect(reading(fragmented)).to.deep.equal(reading(whole));
+            expect(events).to.deep.equal(createAgUiCliStreamEmitter(agentId)?.push(log) ?? []);
+        });
+    }
+
+    it('Codex keeps the last snapshot and emits nothing until the interrupted line ends', () => {
+        const reader = createAgentStreamAccumulator('codex')!;
+        const emitter = createAgUiCliStreamEmitter('codex')!;
+        const [first, second] = json({ msg: { type: 'text', content: 'Hola ' } }, { msg: { type: 'text', content: '世界🌍' } });
+        const split = second.indexOf('🌍') + 1;
+        const start = first + '\n\n' + second.slice(0, split);
+        const segments = reader.push(start);
+        expect(emitter.push(start)).to.deep.equal(createAgUiCliStreamEmitter('codex')!.push(first + '\n'));
+        for (const chunk of ['', second.slice(split), '\r']) {
+            expect(reader.push(chunk)).to.equal(segments);
+            expect(reader.getDisplayText()).to.equal('Hola');
+            expect(emitter.push(chunk)).to.deep.equal([]);
+        }
+        reader.push('\n');
+        expect(reader.getDisplayText()).to.equal('Hola 世界🌍');
+        expect(emitter.push('\n')).to.deep.equal([{ type: 'TEXT_MESSAGE_CONTENT', messageId: 'text-1', delta: '世界🌍' }]);
+    });
 
     for (const agentId of [...Object.keys(FIXTURES), ...Object.keys(PLAIN_FIXTURES)]) {
         it(`${agentId}: reading now and then gives what reading on every line gives`, () => {

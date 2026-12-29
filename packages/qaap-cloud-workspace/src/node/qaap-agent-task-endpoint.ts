@@ -80,6 +80,24 @@ import { QaapHarnessSignOutService } from './qaap-harness-sign-out-service';
 const SSE_HEARTBEAT_MS = 25_000;
 /** Ping interval for WebSocket connections — keeps the socket alive through proxies. */
 const WS_PING_MS = 25_000;
+/**
+ * Negotiate permessage-deflate so large snapshot frames shrink on the wire without
+ * holding per-connection zlib context buffers (~300KB/socket) or burning level-6 CPU.
+ */
+const WS_PER_MESSAGE_DEFLATE = {
+    serverNoContextTakeover: true,
+    clientNoContextTakeover: true,
+    zlibDeflateOptions: { level: 1 },
+    zlibInflateOptions: { chunkSize: 16 * 1024 },
+    concurrencyLimit: 10,
+    threshold: 2048,
+};
+/**
+ * Largest inbound frame accepted from a task-socket client, measured after inflating permessage-deflate
+ * (`ws` enforces `maxPayload` on the inflated size). The client never sends data on this socket, so
+ * anything bigger is a protocol error and closes the connection with 1009.
+ */
+const WS_MAX_CLIENT_PAYLOAD_BYTES = 4 * 1024;
 const WS_PATH = `${QAAP_AGENT_TASK_API_PATH}/ws`;
 /** How long the picker's model request waits for a cold native CLI model discovery. */
 const QAAP_NATIVE_MODEL_DISCOVERY_BUDGET_MS = 2_500;
@@ -103,9 +121,8 @@ const QAAP_AGENT_MODELS_BILLING_BUDGET_MS = 800;
 const HELPER_TOKEN_HEADER = 'x-qaap-task-token';
 
 /**
- * Wire cap for `task.command` in the WebSocket snapshot. Commands carry the FULL agent prompt
- * (100KB+ observed), the history spans thousands of tasks, and the UI only reads the first ~80
- * chars as a title fallback — ship a generous prefix instead of the whole prompt.
+ * Wire cap for `task.command` when the UI still needs it (shell tasks, legacy tasks without
+ * `agentId`, or untitled tasks that derive their title from the leading command prefix).
  */
 const TASK_COMMAND_WIRE_MAX_CHARS = 2048;
 
@@ -115,10 +132,157 @@ function trimTaskCommandForWire<T extends { readonly command: string }>(task: T)
         : task;
 }
 
-function trimTaskGroupCommandsForWire(group: QaapAgentTaskCwdGroup): QaapAgentTaskCwdGroup {
+/**
+ * Command prefix kept for agent tasks that have a title. The Team activity label
+ * (`resolveTaskMemberActivityLabel`) shows at most 80 characters of the trimmed command, so 81 is
+ * enough for it to render exactly as it did with the full command, without shipping the prompt.
+ */
+const TASK_COMMAND_LABEL_WIRE_MAX_CHARS = 81;
+
+/**
+ * Leading part of the trimmed command that yields the same Team label as the full command. The
+ * client trims again and decides on the ellipsis from the length, so a window that ends on
+ * whitespace would shrink below 81 and lose it. The window therefore runs on past trailing
+ * whitespace until it ends on a visible character (bounded by the wire cap).
+ */
+function labelCommandPrefix(command: string): string {
+    const trimmed = command.trim();
+    let end = Math.min(trimmed.length, TASK_COMMAND_LABEL_WIRE_MAX_CHARS);
+    while (end < trimmed.length && end < TASK_COMMAND_WIRE_MAX_CHARS && /\s/.test(trimmed.charAt(end - 1))) {
+        end++;
+    }
+    return trimmed.slice(0, end);
+}
+
+/**
+ * Minimal task projection sent over `/qaap/api/agent-tasks/ws`.
+ * Contains every field read by `MobileProjectsActiveTasks` (`toTaskView`, `applySnapshot`,
+ * `applyEvent`, `upsertTaskList`) and by the Team label through `getAllTasks()`, and omits
+ * server-only internals (`closingReport`, `review`, worktree baselines, sensitive snapshot paths,
+ * usage, latency marks, prompts, etc.).
+ */
+export interface QaapAgentTaskWsWire {
+    readonly id: string;
+    readonly cwd: string;
+    readonly state: QaapAgentTask['state'];
+    readonly createdAt: number;
+    readonly title?: string;
+    readonly command?: string;
+    readonly agentId?: string;
+    readonly startedAt?: number;
+    readonly finishedAt?: number;
+    readonly queuePosition?: number;
+    readonly parentId?: string;
+    readonly verification?: QaapAgentTask['verification'];
+    readonly fallbackFromTaskId?: string;
+    readonly modelFallbackTaskId?: string;
+    readonly agentModel?: { readonly modelId: string };
+}
+
+/** Minimal cwd group sent in the `/qaap/api/agent-tasks/ws` `snapshot` frame. */
+export interface QaapAgentTaskGroupWsWire {
+    readonly cwd: string;
+    readonly projectName: string;
+    readonly activeCount: number;
+    readonly tasks: QaapAgentTaskWsWire[];
+}
+
+/**
+ * Projects a full `QaapAgentTask` down to the fields consumed by WebSocket clients.
+ * `title` is sent whenever it is non-empty, as the client's `task.title || …` expects. `command` is
+ * sent in full (capped) only when the UI needs it: shell tasks, agent-less tasks and untitled tasks.
+ * An agent task with a title keeps just its command prefix, which is all the Team label reads;
+ * full task details come from `GET /agent-tasks/:id`.
+ */
+export function toWireTaskForWs(task: QaapAgentTask): QaapAgentTaskWsWire {
+    const wire: {
+        id: string;
+        cwd: string;
+        state: QaapAgentTask['state'];
+        createdAt: number;
+        title?: string;
+        command?: string;
+        agentId?: string;
+        startedAt?: number;
+        finishedAt?: number;
+        queuePosition?: number;
+        parentId?: string;
+        verification?: QaapAgentTask['verification'];
+        fallbackFromTaskId?: string;
+        modelFallbackTaskId?: string;
+        agentModel?: { readonly modelId: string };
+    } = {
+        id: task.id,
+        cwd: task.cwd,
+        state: task.state,
+        createdAt: task.createdAt,
+    };
+    if (typeof task.title === 'string' && task.title.length > 0) {
+        wire.title = task.title;
+    }
+    if (task.agentId !== undefined) {
+        wire.agentId = task.agentId;
+    }
+    const hasTitle = typeof task.title === 'string' && task.title.trim().length > 0;
+    const needsFullCommand = !hasTitle || !task.agentId || task.agentId === 'shell';
+    if (typeof task.command === 'string' && task.command.length > 0) {
+        if (needsFullCommand) {
+            wire.command = task.command.length > TASK_COMMAND_WIRE_MAX_CHARS
+                ? task.command.slice(0, TASK_COMMAND_WIRE_MAX_CHARS)
+                : task.command;
+        } else {
+            wire.command = labelCommandPrefix(task.command);
+        }
+    }
+    if (task.startedAt !== undefined) {
+        wire.startedAt = task.startedAt;
+    }
+    if (task.finishedAt !== undefined) {
+        wire.finishedAt = task.finishedAt;
+    }
+    if (task.queuePosition !== undefined) {
+        wire.queuePosition = task.queuePosition;
+    }
+    if (task.parentId !== undefined) {
+        wire.parentId = task.parentId;
+    }
+    if (task.verification !== undefined) {
+        wire.verification = task.verification;
+    }
+    if (task.fallbackFromTaskId !== undefined) {
+        wire.fallbackFromTaskId = task.fallbackFromTaskId;
+        const fallbackModelId = (task.agentModel?.modelId ?? task.qaiqModel?.modelId)?.trim();
+        if (fallbackModelId) {
+            wire.agentModel = { modelId: fallbackModelId };
+        }
+    }
+    if (task.modelFallbackTaskId !== undefined) {
+        wire.modelFallbackTaskId = task.modelFallbackTaskId;
+    }
+    return wire;
+}
+
+/**
+ * Projects a cwd group for the WebSocket `snapshot` frame: filters out `cancelled` tasks and
+ * failed tasks already replaced by a model-fallback retry (which `MobileProjectsActiveTasks.applySnapshot`
+ * discards immediately), and strips server-only fields from the remaining tasks.
+ */
+export function toWireTaskGroupForWs(group: QaapAgentTaskCwdGroup): QaapAgentTaskGroupWsWire | undefined {
+    const tasks: QaapAgentTaskWsWire[] = [];
+    for (const task of group.tasks) {
+        if (task.state === 'cancelled' || task.modelFallbackTaskId) {
+            continue;
+        }
+        tasks.push(toWireTaskForWs(task));
+    }
+    if (tasks.length === 0 && group.activeCount === 0) {
+        return undefined;
+    }
     return {
-        ...group,
-        tasks: group.tasks.map(trimTaskCommandForWire),
+        cwd: group.cwd,
+        projectName: group.projectName,
+        activeCount: group.activeCount,
+        tasks,
     };
 }
 
@@ -455,7 +619,11 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
      * Incremental task-change messages follow using the same `QaapAgentTaskEvent` shapes.
      */
     protected attachWebSocketServer(server: http.Server | https.Server): void {
-        const wss = new WebSocketServer({ noServer: true });
+        const wss = new WebSocketServer({
+            noServer: true,
+            maxPayload: WS_MAX_CLIENT_PAYLOAD_BYTES,
+            perMessageDeflate: WS_PER_MESSAGE_DEFLATE,
+        });
 
         server.on('upgrade', (request, socket, head) => {
             try {
@@ -483,9 +651,16 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 return;
             }
             const socketOwnerLogin = this.auth.resolveUserLogin(ctx);
+            const groups: QaapAgentTaskGroupWsWire[] = [];
+            for (const group of this.filterTaskGroups(ctx, this.runner.listAllGroupedByCwd())) {
+                const wireGroup = toWireTaskGroupForWs(group);
+                if (wireGroup) {
+                    groups.push(wireGroup);
+                }
+            }
             const snapshot = {
                 type: 'snapshot',
-                groups: this.filterTaskGroups(ctx, this.runner.listAllGroupedByCwd()).map(trimTaskGroupCommandsForWire),
+                groups,
                 agentConfigured: this.runner.isAgentConfigured(),
                 qaiqInstalled: this.runner.isQaiqInstalled(),
                 agents: this.runner.listAgents(socketOwnerLogin),
@@ -500,10 +675,9 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
                 if (!this.auth.ownsWorkspacePath(ctx, event.task.cwd)) {
                     return;
                 }
-                const wireTask = trimTaskCommandForWire(event.task);
                 const msg = event.type === 'output'
-                    ? { type: event.type, task: wireTask, chunk: event.chunk }
-                    : { type: event.type, task: wireTask };
+                    ? { type: event.type, task: { id: event.task.id }, chunk: event.chunk }
+                    : { type: event.type, task: toWireTaskForWs(event.task) };
                 client.send(JSON.stringify(msg));
             });
 

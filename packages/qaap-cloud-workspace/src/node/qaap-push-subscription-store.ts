@@ -24,8 +24,8 @@ export class QaapPushSubscriptionStore {
     protected sqliteStore: QaapSqliteStore | undefined;
 
     async upsert(userLogin: string, subscription: QaapPushSubscriptionJson): Promise<void> {
-        // Reading first runs the one-time legacy import, so a later per-key write cannot be overwritten by it.
-        await this.readAll();
+        // Migrating first runs the one-time legacy import, so a later per-key write cannot be overwritten by it.
+        this.migrateLegacyFile();
         this.getSqliteStore().set<StoredPushSubscription>(subscription.endpoint, {
             // Logins are compared case-insensitively: the tenant side names owners in lower case.
             userLogin: userLogin.toLowerCase(),
@@ -36,7 +36,7 @@ export class QaapPushSubscriptionStore {
 
     /** Forgets one subscription (the push service reported it gone). */
     async remove(endpoint: string): Promise<void> {
-        await this.readAll();
+        this.migrateLegacyFile();
         this.getSqliteStore().delete(endpoint);
     }
 
@@ -50,19 +50,26 @@ export class QaapPushSubscriptionStore {
     }
 
     protected async readAll(): Promise<Record<string, StoredPushSubscription>> {
+        this.migrateLegacyFile();
         try {
-            const store = this.getSqliteStore();
-            try {
-                store.migrateLegacy<StoredPushSubscription>(raw => {
-                    const parsed = JSON.parse(raw) as Record<string, StoredPushSubscription>;
-                    return Object.entries(parsed && typeof parsed === 'object' ? parsed : {});
-                });
-            } catch {
-                // A malformed legacy file must not hide valid SQLite state.
-            }
-            return Object.fromEntries(store.list<StoredPushSubscription>());
+            return Object.fromEntries(this.getSqliteStore().list<StoredPushSubscription>());
         } catch {
             return {};
+        }
+    }
+
+    /**
+     * Runs the one-time legacy import without reading any rows. Writers call only this, so a write does not
+     * parse every stored subscription. A malformed legacy file must not hide valid SQLite state.
+     */
+    protected migrateLegacyFile(): void {
+        try {
+            this.getSqliteStore().migrateLegacy<StoredPushSubscription>(raw => {
+                const parsed = JSON.parse(raw) as Record<string, StoredPushSubscription>;
+                return Object.entries(parsed && typeof parsed === 'object' ? parsed : {});
+            });
+        } catch {
+            // Keep serving the SQLite rows.
         }
     }
 

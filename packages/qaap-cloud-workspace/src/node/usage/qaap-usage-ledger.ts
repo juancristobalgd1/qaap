@@ -46,6 +46,10 @@ export class QaapUsageLedger {
         this.files.set(file, state);
     }
 
+    delete(file: string): void {
+        this.files.delete(file);
+    }
+
     /** Keeps only the files for which `keep` is true. */
     retain(keep: (file: string) => boolean): void {
         for (const file of [...this.files.keys()]) {

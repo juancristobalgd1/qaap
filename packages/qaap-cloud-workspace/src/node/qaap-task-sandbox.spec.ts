@@ -596,15 +596,13 @@ describe('QaapTaskSandboxService', function (): void {
             const service = new FakeDockerSandboxService();
             const owned = await service.acquire({ taskId: 't1', cwd: worktreeA, ownerLogin: 'alice' });
             const unowned = await service.acquire({ taskId: 't2', cwd: worktreeB });
-            const ownedPort = await freePort();
-            const unownedPort = await freePort();
+            // The kernel picks each port and the forwarder keeps it, so no other process can take it between a probe and
+            // the bind (the freePort() probe left that window, and a lost bind surfaced as "undefined" owners here).
+            const ownedPort = await service.forwardPort(owned, 5180, 0, 'preview');
+            const unownedPort = await service.forwardPort(unowned, 5181, 0, 'preview');
             try {
                 service.expectPreviewPort(owned, ownedPort);
                 service.expectPreviewPort(unowned, unownedPort);
-                await waitForForward(service, ownedPort);
-                for (let attempt = 0; attempt < 100 && await canBind(unownedPort); attempt++) {
-                    await new Promise(resolve => setTimeout(resolve, 10));
-                }
 
                 service.releasePreviewPort(ownedPort, 'bob');
                 service.releasePreviewPort(unownedPort, 'alice');

@@ -666,43 +666,71 @@ export async function readLogExtracted(ctx: QaapAgentTaskRunnerContext, id: stri
         }
 }
 
+/**
+ * The one flush queued behind the running write, per runner. It has not built its index yet, so it
+ * writes whatever state exists when it starts: every persist() that joins it is covered by that write.
+ */
+const queuedPersistFlushes = new WeakMap<QaapAgentTaskRunnerContext, Promise<void>>();
+
+function buildPersistedAgentTaskIndex(ctx: QaapAgentTaskRunnerContext): PersistedAgentTaskIndex {
+    const queuedRequests: Record<string, QaapCreateAgentTaskRequest> = {};
+    for (const [taskId, request] of ctx.queuedCreateRequests) {
+        if (ctx.tasks.get(taskId)?.state === 'queued') {
+            queuedRequests[taskId] = request;
+        }
+    }
+    return {
+        version: 2,
+        tasks: [...ctx.tasks.values()],
+        queuedRequests,
+    };
+}
+
+/**
+ * Writes the whole index. Every call is chained on `ctx.persistChain`, so writes never overlap. While a
+ * flush is still queued, later calls join it instead of queueing another, so a burst costs at most two
+ * writes: the one already running and one queued flush. A queued flush builds its index when it starts,
+ * so the promise a caller gets always resolves after a write that includes the state at the time of the call.
+ */
 export function persistExtracted(ctx: QaapAgentTaskRunnerContext): Promise<void> {
+    if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
+        return Promise.resolve();
+    }
+    const queuedFlush = queuedPersistFlushes.get(ctx);
+    if (queuedFlush) {
+        return queuedFlush;
+    }
+    const previous = ctx.persistChain ?? Promise.resolve();
+    const flush: Promise<void> = previous
+        .catch(() => undefined)
+        .then(async () => {
+            queuedPersistFlushes.delete(ctx);
+            await runPersistedIndexFlush(ctx);
+        });
+    queuedPersistFlushes.set(ctx, flush);
+    ctx.persistChain = flush;
+    return flush;
+}
+
+async function runPersistedIndexFlush(ctx: QaapAgentTaskRunnerContext): Promise<void> {
+    try {
         if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
-            return Promise.resolve();
+            return;
         }
-        const queuedRequests: Record<string, QaapCreateAgentTaskRequest> = {};
-        for (const [taskId, request] of ctx.queuedCreateRequests) {
-            if (ctx.tasks.get(taskId)?.state === 'queued') {
-                queuedRequests[taskId] = request;
-            }
+        const index = buildPersistedAgentTaskIndex(ctx);
+        await fsp.mkdir(STORE_DIR, { recursive: true, mode: STORE_DIR_MODE });
+        await fsp.chmod(STORE_DIR, STORE_DIR_MODE).catch(() => undefined);
+        await writeJsonAtomic(INDEX_PATH, index, { mode: STORE_FILE_MODE, space: 0 });
+        const wasFailed = ctx.storageWriteFailed;
+        ctx.storageWriteFailed = false;
+        if (wasFailed) {
+            ctx.drainQueuedTasks();
         }
-        const index: PersistedAgentTaskIndex = {
-            version: 2,
-            tasks: [...ctx.tasks.values()],
-            queuedRequests,
-        };
-        const previous = ctx.persistChain ?? Promise.resolve();
-        ctx.persistChain = previous
-            .catch(() => undefined)
-            .then(async () => {
-                if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
-                    return;
-                }
-                await fsp.mkdir(STORE_DIR, { recursive: true, mode: STORE_DIR_MODE });
-                await fsp.chmod(STORE_DIR, STORE_DIR_MODE).catch(() => undefined);
-                await writeJsonAtomic(INDEX_PATH, index, { mode: STORE_FILE_MODE });
-                const wasFailed = ctx.storageWriteFailed;
-                ctx.storageWriteFailed = false;
-                if (wasFailed) {
-                    ctx.drainQueuedTasks();
-                }
-            })
-            .catch((error: unknown) => {
-                ctx.storageWriteFailed = true;
-                console.warn(`[qaap-agent-tasks] task storage write failed; new tasks and queue promotion are blocked: ${(error as Error)?.message ?? String(error)}`);
-                scheduleStorageWriteRetry(ctx);
-            });
-        return ctx.persistChain;
+    } catch (error: unknown) {
+        ctx.storageWriteFailed = true;
+        console.warn(`[qaap-agent-tasks] task storage write failed; new tasks and queue promotion are blocked: ${(error as Error)?.message ?? String(error)}`);
+        scheduleStorageWriteRetry(ctx);
+    }
 }
 
 /** Delay before a failed index write is retried on its own. */

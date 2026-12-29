@@ -59,23 +59,19 @@ export class QaapPreviewShareStore {
             createdAt: createdAt.toISOString(),
             expiresAt: new Date(createdAt.getTime() + resolveShareTtlMs()).toISOString(),
         };
-        const all = await this.readAll();
-        this.pruneExpired(all);
-        all[token] = entry;
-        await this.writeAll(all);
+        // Only write the new share and prune expired keys. Replaying a snapshot could undo a concurrent revocation.
+        const expired = this.expiredTokens();
+        this.getSqliteStore().applyBatch([[token, entry]], expired);
         return { token, port, publicUrl, createdAt: entry.createdAt };
     }
 
     async resolve(token: string): Promise<QaapPreviewShareEntry | undefined> {
-        const all = await this.readAll();
-        const entry = all[token];
+        const entry = this.readEntry(token);
         if (!entry) {
             return undefined;
         }
         if (isPreviewShareExpired(entry, Date.now(), resolveShareTtlMs())) {
-            // Opportunistically drop the expired entry so the store does not grow unbounded.
-            delete all[token];
-            await this.writeAll(all);
+            this.getSqliteStore().delete(token);
             return undefined;
         }
         return entry;
@@ -83,31 +79,28 @@ export class QaapPreviewShareStore {
 
     /** Revoke a share. When ownerLogin is given, only revokes a share owned by that login. */
     async revoke(token: string, ownerLogin?: string): Promise<boolean> {
-        const all = await this.readAll();
-        const entry = all[token];
+        const entry = this.readEntry(token);
         if (!entry) {
             return false;
         }
         if (ownerLogin !== undefined && entry.ownerLogin !== ownerLogin) {
             return false;
         }
-        delete all[token];
-        await this.writeAll(all);
-        return true;
+        return this.getSqliteStore().delete(token);
     }
 
-    /** Drops expired entries from an in-memory map (caller persists). */
-    protected pruneExpired(all: Record<string, QaapPreviewShareEntry>): void {
+    protected expiredTokens(): string[] {
+        const entries = this.read(store => store.list<QaapPreviewShareEntry>()) ?? [];
         const now = Date.now();
         const ttl = resolveShareTtlMs();
-        for (const [token, entry] of Object.entries(all)) {
-            if (isPreviewShareExpired(entry, now, ttl)) {
-                delete all[token];
-            }
-        }
+        return entries.filter(([, entry]) => isPreviewShareExpired(entry, now, ttl)).map(([token]) => token);
     }
 
-    protected async readAll(): Promise<Record<string, QaapPreviewShareEntry>> {
+    protected readEntry(token: string): QaapPreviewShareEntry | undefined {
+        return this.read(store => store.get<QaapPreviewShareEntry>(token));
+    }
+
+    protected read<T>(operation: (store: QaapSqliteStore) => T): T | undefined {
         try {
             const store = this.getSqliteStore();
             try {
@@ -118,14 +111,10 @@ export class QaapPreviewShareStore {
             } catch {
                 // A malformed legacy file must not hide valid SQLite state.
             }
-            return Object.fromEntries(store.list<QaapPreviewShareEntry>());
+            return operation(store);
         } catch {
-            return {};
+            return undefined;
         }
-    }
-
-    protected async writeAll(data: Record<string, QaapPreviewShareEntry>): Promise<void> {
-        this.getSqliteStore().replace(Object.entries(data));
     }
 
     protected getSqliteStore(): QaapSqliteStore {

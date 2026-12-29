@@ -162,6 +162,105 @@ const VENDOR_SHIMS = {
         + '\nmodule.exports = hljs;',
 };
 const VENDOR_SHIM_RESOLVE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const requireFromBrowserBuild = createRequire(import.meta.url);
+
+/** Matches `@theia/bundle-plugin`'s `exposeModulePlugin` suffix for JS files intercepted earlier in the plugin chain. */
+function theiaExposeSuffix(moduleName) {
+    return `\n;(globalThis['theia'] = globalThis['theia'] || {})['${moduleName}'] = (typeof module === 'object' && module.exports) || this;\n`;
+}
+
+/**
+ * TypeScript compiles `import('mermaid')` and `import('jschardet')` under `"module": "commonjs"`
+ * into `Promise.resolve().then(() => require(...))`, turning intentionally lazy libraries into
+ * eager boot chunks (~2 MB raw mermaid + deps, ~460 KB raw jschardet). Restore true dynamic
+ * `import()` with CJS/ESM default interop so esbuild code-splits them into on-demand chunks
+ * without modifying upstream Theia packages.
+ */
+const LAZY_DYNAMIC_IMPORT_REWRITES = [
+    {
+        filter: /[\\/]packages[\\/]ai-chat-ui[\\/]lib[\\/]browser[\\/]chat-response-renderer[\\/]mermaid-rendering\.js$/,
+        moduleName: '@theia/ai-chat-ui/lib/browser/chat-response-renderer/mermaid-rendering',
+        target: "Promise.resolve().then(() => require('mermaid'))",
+        replacement: "import('mermaid').then(m => (m && m.default && typeof m.default.initialize === 'function' ? m : { default: (m && m.default && m.default.default) || (m && m.default) || m }))",
+    },
+    {
+        filter: /[\\/]packages[\\/]core[\\/]lib[\\/]common[\\/]encoding-service\.js$/,
+        moduleName: '@theia/core/lib/common/encoding-service',
+        target: "Promise.resolve().then(() => require('jschardet'))",
+        replacement: "import('jschardet').then(m => (m && typeof m.detect === 'function' ? m : (m && m.default) || m))",
+    },
+];
+
+const restoreLazyDynamicImportsPlugin = {
+    name: 'qaap-restore-lazy-dynamic-imports',
+    setup(build) {
+        for (const rule of LAZY_DYNAMIC_IMPORT_REWRITES) {
+            build.onLoad({ filter: rule.filter }, async args => {
+                const source = await fs.promises.readFile(args.path, 'utf8');
+                if (!source.includes(rule.target)) {
+                    return { errors: [{ text: `[qaap] expected lazy require pattern not found in ${args.path}: ${rule.target}` }] };
+                }
+                const contents = source.replace(rule.target, rule.replacement) + theiaExposeSuffix(rule.moduleName);
+                return { contents, loader: 'js', resolveDir: path.dirname(args.path) };
+            });
+        }
+    },
+};
+
+/**
+ * English-only NLS metadata optimization (launch audit L1).
+ * When `QaapSupportedLocales.isLocalizationEnabled()` is false (only `'en'` ships), no VS Code
+ * language pack translations are ever loaded in the browser, yet `nls.js` still bundles the
+ * 1.8 MB `nls.metadata.json` and builds an 18,790-entry Map synchronously during boot because
+ * `QaapTextReplacementContribution` sets `nls.localization` with 14 branding replacements.
+ *
+ * Gated on `!QaapSupportedLocales.isLocalizationEnabled()`: re-enabling any non-English locale in
+ * `@theia/qaap-product` automatically disables this plugin and bundles full `nls.metadata.json`.
+ * While English-only, `localizeByDefault` still applies `nls.localization.replacements` first and
+ * returns the formatted English default without calling `getDefaultKey` or logging warnings.
+ */
+function isQaapLocalizationEnabled() {
+    try {
+        const { QaapSupportedLocales } = requireFromBrowserBuild('@theia/qaap-product/lib/common/qaap-supported-locales.js');
+        return Boolean(QaapSupportedLocales?.isLocalizationEnabled?.());
+    } catch {
+        return true;
+    }
+}
+
+const englishOnlyNlsMetadataPlugin = {
+    name: 'qaap-english-only-nls-metadata',
+    setup(build) {
+        if (isQaapLocalizationEnabled()) {
+            return;
+        }
+        build.onLoad({ filter: /[\\/]packages[\\/]core[\\/]src[\\/]common[\\/]i18n[\\/]nls\.metadata\.json$/ }, () => ({
+            contents: '{"keys":{},"messages":{}}',
+            loader: 'json',
+        }));
+        build.onLoad({ filter: /[\\/]packages[\\/]core[\\/]lib[\\/]common[\\/]nls\.js$/ }, async args => {
+            const source = await fs.promises.readFile(args.path, 'utf8');
+            const target = 'if (nls.localization) {\n            const key = getDefaultKey(defaultValue);';
+            const normalized = source.replace(/\r\n/g, '\n');
+            if (!normalized.includes(target)) {
+                return { errors: [{ text: `[qaap] expected localizeByDefault pattern not found in ${args.path}` }] };
+            }
+            const replacement = [
+                'if (nls.localization) {',
+                '            const replacement = nls.localization.replacements?.[defaultValue];',
+                "            if (typeof replacement === 'string') {",
+                '                return localization_1.Localization.format(replacement, args);',
+                '            }',
+                '            if (!nls.localization.languagePack) {',
+                '                return localization_1.Localization.format(defaultValue, args);',
+                '            }',
+                '            const key = getDefaultKey(defaultValue);',
+            ].join('\n');
+            const contents = normalized.replace(target, replacement) + theiaExposeSuffix('@theia/core/lib/common/nls');
+            return { contents, loader: 'js', resolveDir: path.dirname(args.path) };
+        });
+    },
+};
 
 const vendorShimPlugin = {
     name: 'qaap-vendor-shims',
@@ -186,6 +285,24 @@ const vendorShimPlugin = {
 const FONT_FACE = /@font-face\s*\{[^}]*\}/g;
 const WOFF2_SOURCE = /url\([^)]*\)\s*format\(\s*['"]?woff2['"]?\s*\)/;
 const SRC_DECLARATION = /src\s*:[^;}]*;?/g;
+
+/**
+ * Both `@theia/monaco-editor-core/.../codicon/codicon.css` (536 glyphs, 165 KB base64) and
+ * `@vscode/codicons/dist/codicon.css` (542 glyphs, strict superset, 168 KB base64) declare
+ * `@font-face { font-family: "codicon" }` in every entry CSS bundle (`bundle.css`,
+ * `bundle-mobile.css`, `secondary-window.css`). Strip Monaco's shadowed `@font-face` block while
+ * keeping its `.codicon[class*='codicon-']` rule intact.
+ */
+const dedupeCodiconFontPlugin = {
+    name: 'qaap-dedupe-codicon-font',
+    setup(build) {
+        build.onLoad({ filter: /[\\/]@theia[\\/]monaco-editor-core[\\/]esm[\\/]vs[\\/]base[\\/]browser[\\/]ui[\\/]codicons[\\/]codicon[\\/]codicon\.css$/ }, async args => {
+            const css = await fs.promises.readFile(args.path, 'utf8');
+            const contents = css.replace(FONT_FACE, '');
+            return { contents, loader: 'css', resolveDir: path.dirname(args.path) };
+        });
+    },
+};
 
 const woff2OnlyFontsPlugin = {
     name: 'qaap-woff2-only-fonts',
@@ -520,7 +637,7 @@ const mainOptions = {
     banner: { ...browserOptions.banner, js: [browserOptions.banner?.js, CHUNK_HASH_EPOCH].filter(Boolean).join('\n') },
     // Interop plugin FIRST: esbuild gives the file to the first onLoad that
     // returns contents, and exposeModulePlugin also intercepts .js files.
-    plugins: [esmDiInteropPlugin, vendorShimPlugin, woff2OnlyFontsPlugin, lazyCssPlugin, ...browserOptions.plugins, modulePreloadPlugin, dropStaleCompressedPlugin, pruneStaleChunksPlugin, writeMetafilePlugin],
+    plugins: [esmDiInteropPlugin, restoreLazyDynamicImportsPlugin, englishOnlyNlsMetadataPlugin, vendorShimPlugin, dedupeCodiconFontPlugin, woff2OnlyFontsPlugin, lazyCssPlugin, ...browserOptions.plugins, modulePreloadPlugin, dropStaleCompressedPlugin, pruneStaleChunksPlugin, writeMetafilePlugin],
 };
 /**
  * The transcript markdown worker (`new Worker('./qaap-transcript-markdown-worker.js')`)

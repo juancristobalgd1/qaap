@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as fs from 'fs';
 import {
     isQaapSecretPlaceholder,
     maskQaapUserSecretsForClient,
@@ -48,5 +49,13 @@ describe('qaap-secret-placeholder', () => {
         for (const off of ['0', 'false', 'OFF']) {
             expect(maskQaapUserSecretsForClient(settings, { ...TENANT_ENV, QAAP_MASK_USER_SECRETS: off }), off).to.deep.equal(settings);
         }
+    });
+
+    it('stays browser-safe without pulling Node crypto into the frontend bundle', () => {
+        const placeholderCompiled = fs.readFileSync(require.resolve('./qaap-secret-placeholder'), 'utf8');
+        expect(placeholderCompiled).to.not.include('qaap-tenant-backend-auth');
+        expect(placeholderCompiled).to.not.match(/require\(['"](?:node:)?crypto['"]\)/);
+        const tenantModeCompiled = fs.readFileSync(require.resolve('@theia/qaap-adapters/lib/common/qaap-tenant-backend-mode'), 'utf8');
+        expect(tenantModeCompiled).to.not.match(/require\(['"](?:node:)?crypto['"]\)/);
     });
 });

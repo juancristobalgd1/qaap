@@ -16,9 +16,15 @@ import { QaapUsageRoots } from './qaap-usage-roots';
 import type { QaapUsageLedgerEntry } from './qaap-usage-ledger';
 
 class TestUsageScanner extends QaapUsageScanner {
+    readonly extraDiscoveries: Awaited<ReturnType<QaapUsageScanner['discover']>> = [];
+
     constructor(roots: QaapUsageRoots) {
         super();
         this.roots = roots;
+    }
+
+    protected override async discover(): ReturnType<QaapUsageScanner['discover']> {
+        return [...await super.discover(), ...this.extraDiscoveries];
     }
 }
 
@@ -107,6 +113,51 @@ describe('QaapUsageScanner', () => {
         const scanner = new TestUsageScanner(roots);
         await scanner.scan();
         expect(entriesOf(scanner)).to.have.length(0);
+    });
+
+    it('evicts expired, missing and unlisted files with one ledger sweep per refresh', async () => {
+        const [fresh, expired, missing, absent] = ['fresh', 'expired', 'missing', 'absent'].map(name => path.join(roots.claudeProjects, `${name}.jsonl`));
+        for (const file of [fresh, expired, missing, absent]) {
+            writeFile(file, '{bad json\n' + claudeLine(path.basename(file), new Date().toISOString(), 7));
+        }
+        const scanner = new TestUsageScanner(roots);
+        await scanner.scan();
+        const ledger = scanner.getLedger();
+        const original = ledger.get(fresh);
+        expect(ledger.skippedRecords()).to.equal(4);
+        const old = new Date(Date.now() - 100 * 86_400_000);
+        fs.utimesSync(expired, old, old);
+        fs.unlinkSync(missing);
+        fs.unlinkSync(absent);
+        // Simulate a file listed without metadata that disappeared before stat.
+        scanner.extraDiscoveries.push({ file: missing, kind: 'claude' });
+        let sweeps = 0;
+        const retain = ledger.retain.bind(ledger);
+        ledger.retain = keep => {
+            sweeps++;
+            retain(keep);
+        };
+        await scanner.scan();
+        expect(sweeps).to.equal(1);
+        expect(ledger.get(fresh)).to.equal(original);
+        for (const file of [expired, missing, absent]) {
+            expect(ledger.get(file)).to.equal(undefined);
+        }
+        expect(entriesOf(scanner)).to.have.length(1);
+        expect(ledger.skippedRecords()).to.equal(1);
+    });
+
+    it('rereads a queued file when the same path is also reported as expired', async () => {
+        const file = path.join(roots.claudeProjects, 'duplicate.jsonl');
+        writeFile(file, claudeLine('duplicate', new Date().toISOString(), 5));
+        const scanner = new TestUsageScanner(roots);
+        await scanner.scan();
+        const previous = scanner.getLedger().get(file);
+        expect(previous).not.to.equal(undefined);
+        scanner.extraDiscoveries.push({ file, kind: 'claude', stat: { file, size: 0, mtimeMs: 0 } });
+        await scanner.scan();
+        expect(scanner.getLedger().get(file)).not.to.equal(previous);
+        expect(entriesOf(scanner).map(entry => entry.tokens.input)).to.deep.equal([5]);
     });
 
     it('counts skipped records per file', async () => {

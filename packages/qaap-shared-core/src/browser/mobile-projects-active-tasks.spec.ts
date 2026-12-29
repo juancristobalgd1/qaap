@@ -289,7 +289,7 @@ describe('MobileProjectsActiveTasks', () => {
         activeTasks.onDidTaskOutput(tail => tails.push(tail.text));
 
         activeTasks.applyOutput(
-            { id: 'task-log', cwd: '/repo/mobile', state: 'running' },
+            { id: 'task-log' },
             'line 1\n',
         );
         activeTasks.applyOutput(

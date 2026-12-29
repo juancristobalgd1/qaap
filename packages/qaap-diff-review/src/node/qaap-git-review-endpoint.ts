@@ -149,6 +149,13 @@ interface QaapGitTreeEntry {
     readonly sha: string;
 }
 
+/** One tracked index entry of a path a scoped diff lists (`ls-files -s`): what `update-index --cacheinfo` seeds. */
+interface QaapScopedIndexEntry {
+    readonly mode: string;
+    readonly sha: string;
+    readonly path: string;
+}
+
 /** What a task commit will write, decided before the branch or the index changes. */
 interface QaapTaskCommitPlan {
     readonly newTree: string;
@@ -160,6 +167,8 @@ interface QaapTaskCommitPlan {
 const GITLINK_MODE = '160000';
 /** `ls-tree` mode of a directory: never an index entry. */
 const TREE_MODE = '040000';
+/** Git's built-in empty tree: a path absent from both the index and the worktree diffs as a deletion against it. */
+const GIT_EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 /** Characters of path arguments per git call. Windows caps a whole command line at 32k characters; Linux and macOS allow more. */
 const GIT_PATH_ARGS_BUDGET = 16_000;
 
@@ -548,14 +557,18 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 throw new Error(`"${candidate}" is a nested repository; discard its changes inside it.`);
             }
         }
-        for (const candidate of paths) {
-            if (await this.existsAtCommit(root, baseCommit, candidate)) {
-                // Worktree only: the index is left as the user had it.
-                await this.git(root, ['--literal-pathspecs', 'restore', `--source=${baseCommit}`, '--worktree', '--', candidate]);
-            } else {
-                await this.git(root, ['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '--quiet', '--', candidate]);
-                await this.removeUntrackedPath(root, candidate);
+        try {
+            for (const candidate of paths) {
+                if (await this.existsAtCommit(root, baseCommit, candidate)) {
+                    // Worktree only: the index is left as the user had it.
+                    await this.git(root, ['--literal-pathspecs', 'restore', `--source=${baseCommit}`, '--worktree', '--', candidate]);
+                } else {
+                    await this.git(root, ['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '--quiet', '--', candidate]);
+                    await this.removeUntrackedPath(root, candidate);
+                }
             }
+        } finally {
+            this.invalidateTaskSnapshot(root);
         }
     }
 
@@ -1162,9 +1175,167 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
      * Pre-task dirt is not part of the patch, and a file the task created shows as added.
      */
     protected async computeFileDiffSinceBaseline(root: string, file: string, baseCommit: string, state: QaapGitFileDiffState | undefined): Promise<string> {
-        const tree = await this.snapshotTaskTree(root, false);
         const pathspec = state?.oldPath && state.oldPath !== file ? [state.oldPath, file] : [file];
+        const scoped = await this.computeScopedBaselineDiff(root, baseCommit, pathspec);
+        if (scoped !== undefined) {
+            return this.enforceFileDiffLimit(scoped);
+        }
+        // The scoped index cannot match the worktree snapshot exactly for this path: take the full snapshot instead.
+        const tree = await this.snapshotTaskTree(root, false);
         return this.enforceFileDiffLimit(await this.git(root, ['--literal-pathspecs', 'diff', ...PATCH_SAFETY_FLAGS, baseCommit, tree, '--', ...pathspec]));
+    }
+
+    /**
+     * Patch of `pathspec` against the task baseline, computed from a throwaway index that holds only those paths, so its
+     * cost does not grow with the repository. The index gets the entries a full worktree snapshot would give them: the
+     * real index's tracked entries, then `git add -A` over the tracked and untracked (non-ignored) files on disk. The real
+     * index is only read. Returns `undefined` whenever that cannot be guaranteed to match the snapshot: a conflict, a
+     * skip-worktree or assume-unchanged entry, a nested repository or gitlink, or any git failure. The caller then takes
+     * the full snapshot. The throwaway index is always removed.
+     */
+    protected async computeScopedBaselineDiff(root: string, baseCommit: string, pathspec: readonly string[]): Promise<string | undefined> {
+        let entries: readonly QaapScopedIndexEntry[];
+        let untracked: readonly string[];
+        // git reads an ancestor .gitattributes from the index when its worktree copy is missing: list those files as well.
+        const attributeFiles = this.ancestorAttributeFiles(pathspec);
+        try {
+            // One listing for everything: the index entries (with `-v`, assume-unchanged is `h` and skip-worktree `S`), the
+            // untracked files that `git add` would take, and, with `-d`, the deleted entries as `R` records.
+            const listed = this.parseScopedIndexListing(
+                await this.git(root, ['--literal-pathspecs', 'ls-files', '-s', '-v', '-o', '-d', '--exclude-standard', '-z', '--', ...pathspec, ...attributeFiles]),
+                pathspec,
+                attributeFiles,
+            );
+            if (!listed) {
+                return undefined;
+            }
+            ({ entries, untracked } = listed);
+        } catch {
+            return undefined;
+        }
+        // `ls-files -o` lists a nested repository as "dir/": it needs a gitlink, which the scoped index does not build.
+        if (untracked.some(entry => entry.endsWith('/'))) {
+            return undefined;
+        }
+        if (entries.length === 0 && untracked.length === 0) {
+            // Nothing in the index or on disk: the snapshot has no entry for these paths, so the diff is their deletion.
+            return this.git(root, ['--literal-pathspecs', 'diff', ...PATCH_SAFETY_FLAGS, baseCommit, GIT_EMPTY_TREE_SHA, '--', ...pathspec]).catch(() => undefined);
+        }
+        const indexDir = await resolveTemporaryIndexDir(root, (cwd, args) => this.gitResult(cwd, args));
+        if (!indexDir) {
+            return undefined;
+        }
+        const indexFile = assertTemporaryIndexFile(path.join(indexDir, `qaap-diff-${randomUUID()}.index`), root);
+        const env: NodeJS.ProcessEnv = { GIT_INDEX_FILE: indexFile };
+        try {
+            for (const chunk of this.chunkByArgumentLength(entries, entry => entry.path.length + entry.sha.length + entry.mode.length + 16)) {
+                const seeded = await this.gitWithIndexFile(root, ['update-index', '--add', ...chunk.flatMap(entry => ['--cacheinfo', entry.mode, entry.sha, entry.path])], env);
+                if (seeded.status !== 0) {
+                    return undefined;
+                }
+            }
+            // Explicit paths only: a pathspec that matches nothing makes `git add` fail, and a path that is only in the index
+            // (deleted from disk) still matches there, so it is staged as a removal, as the snapshot does.
+            const candidates = [...new Set([...entries.map(entry => entry.path), ...untracked])];
+            for (const chunk of this.chunkByArgumentLength(candidates, candidate => candidate.length)) {
+                const added = await this.gitWithIndexFile(root, ['--literal-pathspecs', 'add', '-A', '--', ...chunk], env);
+                if (added.status !== 0) {
+                    return undefined;
+                }
+            }
+            const diff = await this.gitWithIndexFile(root, ['--literal-pathspecs', 'diff', '--cached', ...PATCH_SAFETY_FLAGS, baseCommit, '--', ...pathspec], env);
+            return diff.status === 0 ? diff.stdout : undefined;
+        } finally {
+            await this.removeGitDirFiles(root, [indexFile, `${indexFile}.lock`]);
+        }
+    }
+
+    /** `.gitattributes` of the root and of every ancestor directory of each path: the files git reads for filters and eol. */
+    protected ancestorAttributeFiles(pathspec: readonly string[]): string[] {
+        const files = new Set(['.gitattributes']);
+        for (const item of pathspec) {
+            const parts = item.split('/');
+            for (let depth = 1; depth < parts.length; depth++) {
+                files.add(`${parts.slice(0, depth).join('/')}/.gitattributes`);
+            }
+        }
+        return [...files];
+    }
+
+    /**
+     * Index entries and untracked paths of `ls-files -s -v -o -d -z` over the requested paths and their ancestors'
+     * `.gitattributes`, or `undefined` when the scoped index could differ from the snapshot. A requested path is read as a
+     * file: its plain `H` entry is seeded, its `R` record (deleted on disk) is ignored since the `H` record of the same path
+     * covers it, and anything else (a conflict, skip-worktree `S`, assume-unchanged `h`, a gitlink) falls back. An ancestor
+     * `.gitattributes` is only read by git: a plain tracked or untracked one is dropped; a deleted, skip-worktree or
+     * assume-unchanged one is read from the index by git, which the scoped index does not hold, so it falls back. Any other
+     * path, such as a descendant of a requested directory, falls back too. `-v` is what makes assume-unchanged visible:
+     * `-t` tags those entries `H` too.
+     */
+    protected parseScopedIndexListing(
+        listing: string,
+        requested: readonly string[],
+        attributeFiles: readonly string[],
+    ): { entries: QaapScopedIndexEntry[]; untracked: string[] } | undefined {
+        const exact = new Set(requested);
+        const attributes = new Set(attributeFiles);
+        const entries: QaapScopedIndexEntry[] = [];
+        const untracked: string[] = [];
+        for (const record of listing.split('\0')) {
+            if (!record) {
+                continue;
+            }
+            const parsed = this.parseIndexListingRecord(record);
+            if (!parsed) {
+                return undefined;
+            }
+            const { tag, mode, sha, stage, path: entryPath } = parsed;
+            if (exact.has(entryPath)) {
+                if (tag === 'R') {
+                    continue;
+                }
+                if (tag === '?') {
+                    untracked.push(entryPath);
+                    continue;
+                }
+                if (tag !== 'H' || stage !== '0' || mode === GITLINK_MODE) {
+                    return undefined;
+                }
+                entries.push({ mode, sha, path: entryPath });
+            } else if (attributes.has(entryPath) && !requested.some(item => entryPath.startsWith(`${item}/`))) {
+                if (tag === '?' || (tag === 'H' && stage === '0' && mode !== GITLINK_MODE)) {
+                    continue;
+                }
+                return undefined;
+            } else {
+                return undefined;
+            }
+        }
+        return { entries, untracked };
+    }
+
+    /** One record of `ls-files -s -v -o -d -z`: a `?` untracked path, or an index entry with its tag, mode, sha and stage. */
+    protected parseIndexListingRecord(record: string): { tag: string; mode: string; sha: string; stage: string; path: string } | undefined {
+        if (record.startsWith('? ')) {
+            return { tag: '?', mode: '', sha: '', stage: '0', path: record.slice(2) };
+        }
+        const match = /^(.) (\d{6}) ([0-9a-f]+) (\d)\t([\s\S]*)$/.exec(record);
+        if (!match) {
+            return undefined;
+        }
+        return { tag: match[1], mode: match[2], sha: match[3], stage: match[4], path: match[5] };
+    }
+
+    /**
+     * Forgets the worktree snapshot a `/changes` read may still reuse: a write that changed the worktree has made it stale.
+     * A snapshot that is still running started before the write, so it is not reused either once it finishes.
+     */
+    protected invalidateTaskSnapshot(root: string): void {
+        const entry = this.taskSnapshots.get(root);
+        if (entry) {
+            entry.tree = undefined;
+            entry.startedAt = 0;
+        }
     }
 
     /**
@@ -1889,6 +2060,8 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                     resolve(stdout);
                 }
             });
+            // git may exit before it reads its input: the write then fails with EPIPE, and the exit code is the answer.
+            child.stdin?.on('error', () => undefined);
             child.stdin?.end(input);
         });
     }
@@ -2033,6 +2206,8 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             } else {
                 signal?.addEventListener('abort', onTimeout, { once: true });
                 if (input !== undefined) {
+                    // As in gitStdin: an early exit of git surfaces as its exit code, not as an unhandled EPIPE.
+                    child.stdin?.on('error', () => undefined);
                     child.stdin?.end(input);
                 }
             }
@@ -2110,7 +2285,14 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             return;
         }
         try {
-            const applied = await this.applyFileHunk(root, file, hunkIndex, mode, hunkChanges, hunkLines);
+            let applied: boolean;
+            try {
+                applied = await this.applyFileHunk(root, file, hunkIndex, mode, hunkChanges, hunkLines);
+            } finally {
+                if (mode === 'discard') {
+                    this.invalidateTaskSnapshot(root);
+                }
+            }
             if (!applied) {
                 res.status(409).json({ error: 'Hunk no longer exists — the file changed. Refresh the diff.' });
                 return;
