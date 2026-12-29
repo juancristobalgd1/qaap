@@ -401,7 +401,7 @@ for (const mode of MODES) {
             expect(await endpoint.diffForTest(root, 'star*.ts', base, undefined)).to.not.contain('starX.ts');
         });
 
-        it('matches the snapshot for a path that was a directory and is now a file, and the reverse', async () => {
+        it('falls back to the snapshot for a path that was a directory and is now a file, and the reverse', async () => {
             const root = repo();
             write(root, 'was-dir/inner.ts', 'inner\n');
             write(root, 'was-file', 'file\n');
@@ -411,7 +411,9 @@ for (const mode of MODES) {
             write(root, 'was-dir', 'now a file\n');
             fs.rmSync(path.join(root, 'was-file'));
             write(root, 'was-file/inner.ts', 'now a directory\n');
-            await expectNoFallback(root, base, ['was-dir/inner.ts', 'was-file/inner.ts']);
+            // The files under the old directory are not requested by name, so their ancestors' .gitattributes are not known
+            // up front: the read falls back. The results still match the snapshot.
+            expect(await compareWithSnapshot(endpoint, root, base, ['was-dir/inner.ts', 'was-file/inner.ts'])).to.be.greaterThan(0);
         });
 
         it('falls back to the snapshot for a nested repository and for a submodule, and still matches it', async () => {
@@ -457,6 +459,117 @@ for (const mode of MODES) {
             write(root, 'other.ts', 'other edited\n');
             const fallbacks = await compareWithSnapshot(endpoint, root, base, ['kept.ts']);
             expect(fallbacks).to.be.greaterThan(0);
+        });
+
+        // git reads an ancestor .gitattributes from the index when the worktree copy is missing (skip-worktree or deleted).
+        // The scoped index holds neither, so these reads must fall back to the snapshot, which does see them.
+        it('falls back when a skip-worktree root .gitattributes sets eol for a CRLF file', async () => {
+            const root = repo();
+            write(root, '.gitattributes', '* text eol=lf\n');
+            write(root, 'crlf.txt', 'a\nb\n');
+            commitAll(root);
+            const base = await baselineOf(root);
+            git(root, ['update-index', '--skip-worktree', '.gitattributes']);
+            fs.rmSync(path.join(root, '.gitattributes'));
+            write(root, 'crlf.txt', 'a\r\nb\r\nc\r\n');
+            expect(await compareWithSnapshot(endpoint, root, base, ['.gitattributes'])).to.be.greaterThan(0);
+            const full = await endpoint.fullSnapshotDiffForTest(root, 'crlf.txt', base, undefined);
+            expect(full, 'the snapshot sees eol=lf from the index').to.contain('+c');
+            expect(full).to.not.contain('-b');
+        });
+
+        it('falls back when a skip-worktree nested .gitattributes sets eol for a CRLF file in its directory', async () => {
+            const root = repo();
+            write(root, 'sub/.gitattributes', '* text eol=lf\n');
+            write(root, 'sub/crlf.txt', 'a\nb\n');
+            commitAll(root);
+            const base = await baselineOf(root);
+            git(root, ['update-index', '--skip-worktree', 'sub/.gitattributes']);
+            fs.rmSync(path.join(root, 'sub', '.gitattributes'));
+            write(root, 'sub/crlf.txt', 'a\r\nb\r\nc\r\n');
+            expect(await compareWithSnapshot(endpoint, root, base, ['sub/.gitattributes'])).to.be.greaterThan(0);
+            expect(await endpoint.fullSnapshotDiffForTest(root, 'sub/crlf.txt', base, undefined)).to.not.contain('-b');
+        });
+
+        it('falls back when a skip-worktree root .gitattributes names a clean filter', async () => {
+            const root = repo();
+            git(root, ['config', 'filter.up.clean', 'tr a-z A-Z']);
+            git(root, ['config', 'filter.up.smudge', 'cat']);
+            write(root, '.gitattributes', '*.up filter=up\n');
+            write(root, 'file.up', 'lower\n');
+            commitAll(root);
+            const base = await baselineOf(root);
+            git(root, ['update-index', '--skip-worktree', '.gitattributes']);
+            fs.rmSync(path.join(root, '.gitattributes'));
+            write(root, 'file.up', 'lower\nedited\n');
+            expect(await compareWithSnapshot(endpoint, root, base, ['.gitattributes'])).to.be.greaterThan(0);
+            expect(await endpoint.fullSnapshotDiffForTest(root, 'file.up', base, undefined)).to.contain('+EDITED');
+        });
+
+        it('falls back when a tracked root .gitattributes is deleted from disk', async () => {
+            const root = repo();
+            write(root, '.gitattributes', '* text eol=lf\n');
+            write(root, 'crlf.txt', 'a\nb\n');
+            commitAll(root);
+            const base = await baselineOf(root);
+            fs.rmSync(path.join(root, '.gitattributes'));
+            write(root, 'crlf.txt', 'a\r\nb\r\nc\r\n');
+            expect(await compareWithSnapshot(endpoint, root, base, ['.gitattributes'])).to.be.greaterThan(0);
+        });
+
+        it('keeps a normal tracked .gitattributes on disk on the scoped path', async () => {
+            const root = repo();
+            write(root, '.gitattributes', '* text eol=lf\n');
+            write(root, 'sub/.gitattributes', '*.up filter=up\n');
+            write(root, 'crlf.txt', 'a\nb\n');
+            write(root, 'sub/crlf.txt', 'a\nb\n');
+            commitAll(root);
+            const base = await baselineOf(root);
+            write(root, 'crlf.txt', 'a\r\nb\r\nc\r\n');
+            write(root, 'sub/crlf.txt', 'a\r\nb\r\n');
+            await expectNoFallback(root, base);
+        });
+
+        it('keeps an untracked .gitattributes created by the task on the scoped path', async () => {
+            const root = repo();
+            write(root, 'crlf.txt', 'a\nb\n');
+            write(root, 'sub/keep.txt', 'k\n');
+            commitAll(root);
+            const base = await baselineOf(root);
+            write(root, '.gitattributes', '* text eol=lf\n');
+            write(root, 'sub/.gitattributes', '* text eol=lf\n');
+            write(root, 'crlf.txt', 'a\r\nb\r\nc\r\n');
+            write(root, 'sub/crlf.txt', 'a\r\nb\r\n');
+            await expectNoFallback(root, base);
+        });
+
+        it('keeps a requested .gitattributes itself on the scoped path', async () => {
+            const root = repo();
+            write(root, '.gitattributes', '* text eol=lf\n');
+            write(root, 'crlf.txt', 'a\nb\n');
+            commitAll(root);
+            const base = await baselineOf(root);
+            write(root, '.gitattributes', '* text eol=crlf\n');
+            await expectNoFallback(root, base);
+        });
+
+        it('keeps a skip-worktree .gitignore on the scoped path: ignore rules come from the real index in both reads', async () => {
+            const root = repo();
+            write(root, '.gitignore', '*.log\n');
+            write(root, 'ok.ts', 'ok\n');
+            commitAll(root);
+            const base = await baselineOf(root);
+            git(root, ['update-index', '--skip-worktree', '.gitignore']);
+            fs.rmSync(path.join(root, '.gitignore'));
+            write(root, 'ignored.log', 'ignored\n');
+            write(root, 'ok.ts', 'ok edited\n');
+            // `.gitignore` itself is skip-worktree and falls back, as it should; the two files under test must not.
+            const before = endpoint.scopedFallbacks;
+            for (const file of ['ok.ts', 'ignored.log']) {
+                expect(await endpoint.diffForTest(root, file, base, undefined)).to.equal(await endpoint.fullSnapshotDiffForTest(root, file, base, undefined));
+            }
+            expect(endpoint.scopedFallbacks - before).to.equal(0);
+            expect(await endpoint.diffForTest(root, 'ignored.log', base, undefined)).to.equal('');
         });
 
         it('matches the snapshot in an unborn repository whose baseline is a commit made outside its branch', async () => {
