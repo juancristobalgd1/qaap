@@ -655,7 +655,9 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */
     public findTaskById(id: string): QaapAgentTask | undefined {
-        return this.taskRunner.list().find(candidate => candidate.id === id);
+        return typeof this.taskRunner.get === 'function'
+            ? this.taskRunner.get(id)
+            : this.taskRunner.list().find(candidate => candidate.id === id);
     }
 
     /** @internal Used by the extracted qaap-agent-conversation-store-* modules. */

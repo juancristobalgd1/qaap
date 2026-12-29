@@ -666,43 +666,101 @@ export async function readLogExtracted(ctx: QaapAgentTaskRunnerContext, id: stri
         }
 }
 
+interface PersistCoalesceState {
+    inFlight: boolean;
+    flushStarted: boolean;
+    active: Promise<void> | undefined;
+    pending: Promise<void> | undefined;
+}
+
+const persistCoalesceStates = new WeakMap<QaapAgentTaskRunnerContext, PersistCoalesceState>();
+
+function buildPersistedAgentTaskIndex(ctx: QaapAgentTaskRunnerContext): PersistedAgentTaskIndex {
+    const queuedRequests: Record<string, QaapCreateAgentTaskRequest> = {};
+    for (const [taskId, request] of ctx.queuedCreateRequests) {
+        if (ctx.tasks.get(taskId)?.state === 'queued') {
+            queuedRequests[taskId] = request;
+        }
+    }
+    return {
+        version: 2,
+        tasks: [...ctx.tasks.values()],
+        queuedRequests,
+    };
+}
+
 export function persistExtracted(ctx: QaapAgentTaskRunnerContext): Promise<void> {
-        if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
-            return Promise.resolve();
+    if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
+        return Promise.resolve();
+    }
+    let state = persistCoalesceStates.get(ctx);
+    if (!state) {
+        state = { inFlight: false, flushStarted: false, active: undefined, pending: undefined };
+        persistCoalesceStates.set(ctx, state);
+    }
+    if (state.inFlight) {
+        if (!state.flushStarted && state.active) {
+            return state.active;
         }
-        const queuedRequests: Record<string, QaapCreateAgentTaskRequest> = {};
-        for (const [taskId, request] of ctx.queuedCreateRequests) {
-            if (ctx.tasks.get(taskId)?.state === 'queued') {
-                queuedRequests[taskId] = request;
-            }
+        if (state.pending) {
+            return state.pending;
         }
-        const index: PersistedAgentTaskIndex = {
-            version: 2,
-            tasks: [...ctx.tasks.values()],
-            queuedRequests,
-        };
         const previous = ctx.persistChain ?? Promise.resolve();
-        ctx.persistChain = previous
+        const queued = previous
             .catch(() => undefined)
             .then(async () => {
-                if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
-                    return;
+                if (state!.pending === queued) {
+                    state!.pending = undefined;
                 }
-                await fsp.mkdir(STORE_DIR, { recursive: true, mode: STORE_DIR_MODE });
-                await fsp.chmod(STORE_DIR, STORE_DIR_MODE).catch(() => undefined);
-                await writeJsonAtomic(INDEX_PATH, index, { mode: STORE_FILE_MODE });
-                const wasFailed = ctx.storageWriteFailed;
-                ctx.storageWriteFailed = false;
-                if (wasFailed) {
-                    ctx.drainQueuedTasks();
-                }
-            })
-            .catch((error: unknown) => {
-                ctx.storageWriteFailed = true;
-                console.warn(`[qaap-agent-tasks] task storage write failed; new tasks and queue promotion are blocked: ${(error as Error)?.message ?? String(error)}`);
-                scheduleStorageWriteRetry(ctx);
+                state!.active = queued;
+                await runPersistedIndexFlush(ctx, state!);
             });
-        return ctx.persistChain;
+        state.pending = queued;
+        ctx.persistChain = queued;
+        return queued;
+    }
+    state.inFlight = true;
+    state.flushStarted = false;
+    const previous = ctx.persistChain ?? Promise.resolve();
+    const run = previous
+        .catch(() => undefined)
+        .then(async () => {
+            await runPersistedIndexFlush(ctx, state!);
+        });
+    state.active = run;
+    ctx.persistChain = run;
+    return run;
+}
+
+async function runPersistedIndexFlush(ctx: QaapAgentTaskRunnerContext, state: PersistCoalesceState): Promise<void> {
+    state.inFlight = true;
+    state.flushStarted = true;
+    try {
+        if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
+            return;
+        }
+        const index = buildPersistedAgentTaskIndex(ctx);
+        await fsp.mkdir(STORE_DIR, { recursive: true, mode: STORE_DIR_MODE });
+        await fsp.chmod(STORE_DIR, STORE_DIR_MODE).catch(() => undefined);
+        await writeJsonAtomic(INDEX_PATH, index, { mode: STORE_FILE_MODE, space: 0 });
+        const wasFailed = ctx.storageWriteFailed;
+        ctx.storageWriteFailed = false;
+        if (wasFailed) {
+            ctx.drainQueuedTasks();
+        }
+    } catch (error: unknown) {
+        ctx.storageWriteFailed = true;
+        console.warn(`[qaap-agent-tasks] task storage write failed; new tasks and queue promotion are blocked: ${(error as Error)?.message ?? String(error)}`);
+        scheduleStorageWriteRetry(ctx);
+    } finally {
+        if (state.pending) {
+            state.flushStarted = false;
+        } else {
+            state.inFlight = false;
+            state.flushStarted = false;
+            state.active = undefined;
+        }
+    }
 }
 
 /** Delay before a failed index write is retried on its own. */

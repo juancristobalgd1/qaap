@@ -74,18 +74,20 @@ export function isTeamSynthesisUserMessage(content: string): boolean {
     return content.trimStart().startsWith(TEAM_SYNTHESIS_USER_PREFIX);
 }
 
-/** True when `task` is a descendant of `leaderTaskId` via {@link parentId} links. */
-export function isSubtaskOfLeader(
+function isSubtaskOfLeaderWithIndex(
     task: TeamTaskParentRef,
     leaderTaskId: string,
-    tasks: readonly TeamTaskParentRef[],
+    byId: ReadonlyMap<string, TeamTaskParentRef>,
 ): boolean {
     let parentId = task.parentId;
     if (!parentId) {
         return false;
     }
-    const byId = new Map(tasks.map(entry => [entry.id, entry]));
-    const visited = new Set<string>();
+    if (parentId === leaderTaskId) {
+        return true;
+    }
+    const visited = new Set<string>([parentId]);
+    parentId = byId.get(parentId)?.parentId;
     while (parentId && !visited.has(parentId)) {
         visited.add(parentId);
         if (parentId === leaderTaskId) {
@@ -96,11 +98,52 @@ export function isSubtaskOfLeader(
     return false;
 }
 
+/** True when `task` is a descendant of `leaderTaskId` via {@link parentId} links. */
+export function isSubtaskOfLeader(
+    task: TeamTaskParentRef,
+    leaderTaskId: string,
+    tasks: readonly TeamTaskParentRef[],
+): boolean {
+    const parentId = task.parentId;
+    if (!parentId) {
+        return false;
+    }
+    if (parentId === leaderTaskId) {
+        return true;
+    }
+    const byId = new Map<string, TeamTaskParentRef>();
+    for (const entry of tasks) {
+        byId.set(entry.id, entry);
+    }
+    return isSubtaskOfLeaderWithIndex(task, leaderTaskId, byId);
+}
+
 export function collectSubtasksForLeader(
     leaderTaskId: string,
     tasks: readonly TeamTaskParentRef[],
 ): TeamTaskParentRef[] {
-    return tasks.filter(task => isSubtaskOfLeader(task, leaderTaskId, tasks));
+    let byId: Map<string, TeamTaskParentRef> | undefined;
+    const result: TeamTaskParentRef[] = [];
+    for (const task of tasks) {
+        const parentId = task.parentId;
+        if (!parentId) {
+            continue;
+        }
+        if (parentId === leaderTaskId) {
+            result.push(task);
+            continue;
+        }
+        if (!byId) {
+            byId = new Map<string, TeamTaskParentRef>();
+            for (const entry of tasks) {
+                byId.set(entry.id, entry);
+            }
+        }
+        if (isSubtaskOfLeaderWithIndex(task, leaderTaskId, byId)) {
+            result.push(task);
+        }
+    }
+    return result;
 }
 
 /** Requires at least one subtask and every one in a terminal state. */
