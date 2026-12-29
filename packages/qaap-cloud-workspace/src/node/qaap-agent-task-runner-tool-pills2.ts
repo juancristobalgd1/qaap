@@ -666,14 +666,11 @@ export async function readLogExtracted(ctx: QaapAgentTaskRunnerContext, id: stri
         }
 }
 
-interface PersistCoalesceState {
-    inFlight: boolean;
-    flushStarted: boolean;
-    active: Promise<void> | undefined;
-    pending: Promise<void> | undefined;
-}
-
-const persistCoalesceStates = new WeakMap<QaapAgentTaskRunnerContext, PersistCoalesceState>();
+/**
+ * The one flush queued behind the running write, per runner. It has not built its index yet, so it
+ * writes whatever state exists when it starts: every persist() that joins it is covered by that write.
+ */
+const queuedPersistFlushes = new WeakMap<QaapAgentTaskRunnerContext, Promise<void>>();
 
 function buildPersistedAgentTaskIndex(ctx: QaapAgentTaskRunnerContext): PersistedAgentTaskIndex {
     const queuedRequests: Record<string, QaapCreateAgentTaskRequest> = {};
@@ -689,52 +686,33 @@ function buildPersistedAgentTaskIndex(ctx: QaapAgentTaskRunnerContext): Persiste
     };
 }
 
+/**
+ * Writes the whole index. Every call is chained on `ctx.persistChain`, so writes never overlap. While a
+ * flush is still queued, later calls join it instead of queueing another, so a burst costs at most two
+ * writes: the one already running and one queued flush. A queued flush builds its index when it starts,
+ * so the promise a caller gets always resolves after a write that includes the state at the time of the call.
+ */
 export function persistExtracted(ctx: QaapAgentTaskRunnerContext): Promise<void> {
     if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
         return Promise.resolve();
     }
-    let state = persistCoalesceStates.get(ctx);
-    if (!state) {
-        state = { inFlight: false, flushStarted: false, active: undefined, pending: undefined };
-        persistCoalesceStates.set(ctx, state);
+    const queuedFlush = queuedPersistFlushes.get(ctx);
+    if (queuedFlush) {
+        return queuedFlush;
     }
-    if (state.inFlight) {
-        if (!state.flushStarted && state.active) {
-            return state.active;
-        }
-        if (state.pending) {
-            return state.pending;
-        }
-        const previous = ctx.persistChain ?? Promise.resolve();
-        const queued = previous
-            .catch(() => undefined)
-            .then(async () => {
-                if (state!.pending === queued) {
-                    state!.pending = undefined;
-                }
-                state!.active = queued;
-                await runPersistedIndexFlush(ctx, state!);
-            });
-        state.pending = queued;
-        ctx.persistChain = queued;
-        return queued;
-    }
-    state.inFlight = true;
-    state.flushStarted = false;
     const previous = ctx.persistChain ?? Promise.resolve();
-    const run = previous
+    const flush: Promise<void> = previous
         .catch(() => undefined)
         .then(async () => {
-            await runPersistedIndexFlush(ctx, state!);
+            queuedPersistFlushes.delete(ctx);
+            await runPersistedIndexFlush(ctx);
         });
-    state.active = run;
-    ctx.persistChain = run;
-    return run;
+    queuedPersistFlushes.set(ctx, flush);
+    ctx.persistChain = flush;
+    return flush;
 }
 
-async function runPersistedIndexFlush(ctx: QaapAgentTaskRunnerContext, state: PersistCoalesceState): Promise<void> {
-    state.inFlight = true;
-    state.flushStarted = true;
+async function runPersistedIndexFlush(ctx: QaapAgentTaskRunnerContext): Promise<void> {
     try {
         if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
             return;
@@ -752,14 +730,6 @@ async function runPersistedIndexFlush(ctx: QaapAgentTaskRunnerContext, state: Pe
         ctx.storageWriteFailed = true;
         console.warn(`[qaap-agent-tasks] task storage write failed; new tasks and queue promotion are blocked: ${(error as Error)?.message ?? String(error)}`);
         scheduleStorageWriteRetry(ctx);
-    } finally {
-        if (state.pending) {
-            state.flushStarted = false;
-        } else {
-            state.inFlight = false;
-            state.flushStarted = false;
-            state.active = undefined;
-        }
     }
 }
 
