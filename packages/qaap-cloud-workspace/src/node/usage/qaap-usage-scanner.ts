@@ -357,23 +357,35 @@ export class QaapUsageScanner {
     protected async consumeLines(file: string, start: number, size: number, onLine: (line: string) => void): Promise<number> {
         let position = start;
         let consumed = start;
-        let carry: Buffer = Buffer.alloc(0);
+        const fragments: Buffer[] = [];
         while (position < size) {
             const chunk = await this.access.readRange(file, position, Math.min(position + READ_CHUNK_BYTES, size));
             if (chunk.length === 0) {
                 break;
             }
-            position += chunk.length;
-            const buffer = Buffer.concat([carry, chunk]);
             let lineStart = 0;
-            let newline = buffer.indexOf(0x0a, lineStart);
+            let newline = chunk.indexOf(0x0a, lineStart);
             while (newline !== -1) {
-                onLine(buffer.toString('utf8', lineStart, newline).replace(/\r$/, ''));
-                consumed += newline - lineStart + 1;
+                let line: string;
+                if (fragments.length) {
+                    // Only the first newline can finish a split line. Join its bytes once, before decoding UTF-8.
+                    fragments.push(chunk.subarray(0, newline));
+                    line = Buffer.concat(fragments, position + newline - consumed).toString('utf8');
+                    fragments.length = 0;
+                } else {
+                    line = chunk.toString('utf8', lineStart, newline);
+                }
+                onLine(line.replace(/\r$/, ''));
                 lineStart = newline + 1;
-                newline = buffer.indexOf(0x0a, lineStart);
+                consumed = position + lineStart;
+                newline = chunk.indexOf(0x0a, lineStart);
             }
-            carry = Buffer.from(buffer.subarray(lineStart));
+            position += chunk.length;
+            if (position < size && lineStart < chunk.length) {
+                const tail = chunk.subarray(lineStart);
+                // Detach small tails so they do not pin a whole read buffer until the next newline.
+                fragments.push(tail.length < chunk.buffer.byteLength / 8 ? Buffer.from(tail) : tail);
+            }
             await new Promise<void>(resolve => setImmediate(resolve));
         }
         return consumed;
