@@ -1925,10 +1925,9 @@ export class QaapDockerOrchestrator {
         tenantRootHostPath: string,
         options: QaapTenantBackendEnsureOptions = {},
     ): Promise<QaapTenantBackendTarget> {
-        // Tenant storage, the runtime store, and all Docker object names use the GitHub login's
-        // canonical lower-case identity. Refreshes start from that identity too; keep mixed-case
-        // browser-session logins from producing a different container specification.
-        ownerLogin = canonicalQaapTenantLogin(ownerLogin);
+        // The refresher persists candidates under canonical login keys. Use the same identity throughout its
+        // container specification, but preserve legacy mixed-case identity while the refresher is disabled.
+        ownerLogin = this.tenantBackendIdentityLogin(ownerLogin);
         const wake = new QaapTenantBackendWakeTimeline();
         this.tenantBackendWakeTimelines.set(ownerLogin.trim().toLowerCase(), wake);
         const node = this.dockerNodeForTenant(ownerLogin);
@@ -2117,7 +2116,7 @@ export class QaapDockerOrchestrator {
             `QAAP_TENANT_CONFIG_ROOT=${TENANT_BACKEND_QAAP_HOME_MOUNT}`,
             'QAAP_TENANT_BACKEND_MODE=1',
             `QAAP_TENANT_BACKEND_SECRET=${secret}`,
-            `QAAP_TENANT_LOGIN=${canonicalQaapTenantLogin(ownerLogin)}`,
+            `QAAP_TENANT_LOGIN=${this.tenantBackendIdentityLogin(ownerLogin)}`,
             `QAAP_SQLITE_STORE_PATH=${TENANT_BACKEND_SQLITE_STORE_PATH}`,
             // Agent processes use the image's private non-root HOME and put package caches and
             // harness databases on this tenant's disk-backed config mount.
@@ -2216,6 +2215,13 @@ export class QaapDockerOrchestrator {
                 .update(JSON.stringify([fingerprint, directEgressNetwork ?? '', withoutImage])).digest('hex');
         }
         return options;
+    }
+
+    /** Background refresh candidates use canonical store keys; preserve the historical spelling while refresh is off. */
+    protected tenantBackendIdentityLogin(ownerLogin: string): string {
+        return /^(1|true|yes)$/i.test(process.env.QAAP_TENANT_BACKEND_REFRESH?.trim() ?? '')
+            ? canonicalQaapTenantLogin(ownerLogin)
+            : ownerLogin;
     }
 
     /**
@@ -2821,7 +2827,7 @@ export class QaapDockerOrchestrator {
             `QAAP_TENANT_CONFIG_ROOT=${TENANT_BACKEND_QAAP_HOME_MOUNT}`,
             'QAAP_TENANT_BACKEND_MODE=1',
             `QAAP_TENANT_BACKEND_SECRET=${this.tenantBackendSecret(ownerLogin)}`,
-            `QAAP_TENANT_LOGIN=${canonicalQaapTenantLogin(ownerLogin)}`,
+            `QAAP_TENANT_LOGIN=${this.tenantBackendIdentityLogin(ownerLogin)}`,
             `QAAP_SQLITE_STORE_PATH=${TENANT_BACKEND_SQLITE_STORE_PATH}`,
             `${QAAP_TENANT_AGENT_STORAGE_ROOT_ENV}=${this.getTenantBackendAgentStorageRoot()}`,
             `HOME=${TENANT_BACKEND_QAAP_HOME_MOUNT.replace('/.qaap', '')}`,

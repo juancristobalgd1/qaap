@@ -322,6 +322,59 @@ describe('QaapDockerOrchestrator keep-serving with the durable runtime store', (
         expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
         expect(store.list().map(record => record.tenantLogin)).to.deep.equal(['alice']);
     });
+
+    it('joins Alice to the v2 refresh already creating and keeps that returned container for the next request', async () => {
+        process.env.QAAP_TENANT_DOCKER_IMAGE = 'qaap:v2';
+        orchestrator = new TestOrchestrator(docker, store);
+        await orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
+
+        let releaseCreate: (() => void) | undefined;
+        let markCreateStarted: (() => void) | undefined;
+        const createStarted = new Promise<void>(resolve => { markCreateStarted = resolve; });
+        const originalCreate = docker.createContainer.bind(docker);
+        docker.createContainer = async options => {
+            if (options.Image === 'qaap:v2' && String(options.name).includes('qaap-backend-')) {
+                markCreateStarted?.();
+                await new Promise<void>(resolve => { releaseCreate = resolve; });
+            }
+            return originalCreate(options);
+        };
+
+        const refreshPromise = orchestrator.refreshStaleTenantBackendInBackground('alice');
+        await createStarted;
+        const joinedEnsure = orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
+        expect(releaseCreate).to.be.a('function');
+        releaseCreate!();
+
+        const refresh = await refreshPromise;
+        const joinedTarget = await joinedEnsure;
+        expect(refresh.outcome).to.equal('refreshed');
+        expect(joinedTarget.containerId).to.equal(docker.backend.Id);
+        const nextTarget = await orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
+        expect(nextTarget.containerId).to.equal(joinedTarget.containerId);
+        expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
+    });
+
+    it('reuses a same-digest master container with a mixed-case login when both feature flags are off', async () => {
+        // Model the pre-feature master container: with both flags off it keeps the session spelling in its env.
+        delete process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY;
+        delete process.env.QAAP_TENANT_BACKEND_REFRESH;
+        process.env.QAAP_TENANT_DOCKER_IMAGE = 'qaap:v1';
+        docker.containers.clear();
+        docker.created.length = 0;
+
+        orchestrator = new TestOrchestrator(docker, store);
+        const masterBackend = await orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
+        expect(docker.backend.Config.Env).to.contain('QAAP_TENANT_LOGIN=Alice');
+        expect(docker.containers.has(masterBackend.containerName)).to.equal(true);
+
+        orchestrator = new TestOrchestrator(docker, store);
+        const target = await orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
+        expect(target.containerId).to.equal(masterBackend.containerId);
+        expect(target.tenantLogin).to.equal('Alice');
+        expect(docker.created).to.deep.equal(['qaap:v1']);
+        expect(store.get('Alice')?.tenantLogin).to.equal('alice');
+    });
 });
 
 describe('QaapTenantBackendContract', () => {
