@@ -5,7 +5,12 @@
 
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 import { expect } from 'chai';
-import { enhanceTranscriptVideoLinks, handleTranscriptImageClick, openQaapImageLightbox } from './qaap-transcript-image-lightbox';
+import {
+    enhanceTranscriptVideoLinks,
+    handleTranscriptImageClick,
+    openQaapImageLightbox,
+    QaapTranscriptImageLightboxContribution,
+} from './qaap-transcript-image-lightbox';
 
 describe('qaap-transcript-image-lightbox', () => {
     let disableJSDOM: () => void;
@@ -74,5 +79,55 @@ describe('qaap-transcript-image-lightbox', () => {
         Object.defineProperty(outsideEvent, 'target', { value: outside });
         expect(handleTranscriptImageClick(document, outsideEvent)).to.equal(false);
         expect(document.querySelector('.qaap-transcript-image-lightbox')).to.equal(null);
+    });
+
+    it('observer skips streaming code-line mutations and still enhances newly added video links', async () => {
+        const created: MutationObserver[] = [];
+        const OrigMO = global.MutationObserver;
+        global.MutationObserver = class extends OrigMO {
+            constructor(cb: MutationCallback) {
+                super(cb);
+                created.push(this);
+            }
+        };
+        const contribution = new QaapTranscriptImageLightboxContribution();
+        contribution.onStart();
+        global.MutationObserver = OrigMO;
+
+        let qsaCalls = 0;
+        const origQSA = Element.prototype.querySelectorAll;
+        Element.prototype.querySelectorAll = function (sel: string): NodeListOf<Element> {
+            qsaCalls++;
+            return origQSA.call(this, sel);
+        };
+
+        try {
+            const content = document.createElement('div');
+            content.className = 'theia-mobile-agent-transcript-content';
+            document.body.append(content);
+
+            for (let i = 0; i < 50; i++) {
+                const line = document.createElement('div');
+                line.className = 'qaap-code-line';
+                const sp = document.createElement('span');
+                sp.textContent = `const x = ${i};`;
+                line.append(sp);
+                content.append(line);
+            }
+            await Promise.resolve();
+            expect(qsaCalls).to.equal(0);
+
+            const p = document.createElement('p');
+            const a = document.createElement('a');
+            a.setAttribute('href', '/qaap/api/agent-conversations/c1/visual-verifications/abc.webm');
+            a.textContent = 'video';
+            p.append(a);
+            content.append(p);
+            await Promise.resolve();
+            expect(content.querySelector('video.qaap-transcript-video-evidence')).to.not.equal(null);
+        } finally {
+            Element.prototype.querySelectorAll = origQSA;
+            created.forEach(o => o.disconnect());
+        }
     });
 });

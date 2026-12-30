@@ -121,7 +121,11 @@ export class QaapTranscriptImageLightboxContribution implements FrontendApplicat
         // Transcript rows render and patch continuously (markdown, streaming, deferred rows) —
         // enhance video links as they appear without running querySelectorAll on unrelated nodes.
         const observer = new MutationObserver(mutations => {
+            const inTranscriptCache = new Map<Node, boolean>();
             for (const mutation of mutations) {
+                if (mutation.addedNodes.length === 0) {
+                    continue;
+                }
                 for (const node of Array.from(mutation.addedNodes)) {
                     if (!(node instanceof Element)) {
                         continue;
@@ -129,15 +133,32 @@ export class QaapTranscriptImageLightboxContribution implements FrontendApplicat
                     const isAnchor = node.tagName === 'A';
                     // Fast-path skip streaming text spans/code lines/Monaco/xterm nodes that cannot
                     // contain a visual-verification video link.
-                    if (!isAnchor && node.childElementCount === 0) {
+                    if (!isAnchor && (node.childElementCount === 0 || node.classList.contains('qaap-code-line'))) {
                         continue;
                     }
-                    if (!isAnchor && !node.classList.contains('theia-mobile-agent-transcript-content')
+                    if (!isAnchor && node.getElementsByTagName('a').length === 0) {
+                        continue;
+                    }
+                    if (isAnchor) {
+                        const href = node.getAttribute('href') ?? '';
+                        if (!href.includes('/visual-verifications/') || !href.endsWith('.webm')) {
+                            continue;
+                        }
+                    }
+                    const target = mutation.target;
+                    let insideTranscript = inTranscriptCache.get(target);
+                    if (insideTranscript === undefined) {
+                        insideTranscript = target instanceof Element
+                            && target.closest('.theia-mobile-agent-transcript-content') !== null;
+                        inTranscriptCache.set(target, insideTranscript);
+                    }
+                    if (!insideTranscript
+                        && !node.classList.contains('theia-mobile-agent-transcript-content')
                         && !node.closest('.theia-mobile-agent-transcript-content')
                         && !node.querySelector('.theia-mobile-agent-transcript-content')) {
                         continue;
                     }
-                    enhanceTranscriptVideoLinks(node, document);
+                    enhanceTranscriptVideoLinks(isAnchor ? (node.parentElement ?? document) : node, document);
                 }
             }
         });
