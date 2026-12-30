@@ -94,8 +94,24 @@ export const ENV_AGENT_ID = 'env';
 
 export const STORE_DIR = path.join(os.homedir(), '.qaap', 'agent-tasks');
 export const INDEX_PATH = path.join(STORE_DIR, 'index.json');
+export const TASK_SQLITE_NAMESPACE = 'agent-tasks.v2';
+export const TASK_SQLITE_PATH = path.join(STORE_DIR, 'index.sqlite');
 export const STORE_DIR_MODE = 0o700;
 export const STORE_FILE_MODE = 0o600;
+
+/**
+ * Maximum number of terminal tasks (`completed`, `completed_with_warnings`, `blocked`, `failed`,
+ * `interrupted`, `cancelled`) retained in memory and SQLite. Active tasks and any ancestor/descendant
+ * linked to an active task are never pruned. Override with `QAAP_AGENT_TASK_MAX_TERMINAL`.
+ */
+export const DEFAULT_MAX_PERSISTED_TERMINAL_TASKS = 500;
+
+export function resolveMaxPersistedTerminalTasks(rawValue = process.env.QAAP_AGENT_TASK_MAX_TERMINAL): number {
+    const parsed = Number.parseInt(rawValue?.trim() ?? '', 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_MAX_PERSISTED_TERMINAL_TASKS;
+}
+
+export const MAX_PERSISTED_TERMINAL_TASKS = resolveMaxPersistedTerminalTasks();
 
 /**
  * Versioned task index. Queued requests must be persisted alongside their public task summaries:

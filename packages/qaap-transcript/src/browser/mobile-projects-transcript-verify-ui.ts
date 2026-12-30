@@ -631,7 +631,7 @@ export class MobileProjectsTranscriptVerifyUi {
         if (summary.source !== 'theia-chat') {
             try {
                 const agentModel = resolveStoredAgentModelForSubmit(summary.agentId, summary.cwd);
-                await postConversationMessage(summary.id, report, { agentModel });
+                await postConversationMessage(summary.id, report, { agentModel, replyTail: true });
                 if (!auto) {
                     // Manual send: jump to Chat so the user watches the agent react.
                     this.host.executionSurfaceTabsUi.selectTranscriptTab('messages', project, summary);

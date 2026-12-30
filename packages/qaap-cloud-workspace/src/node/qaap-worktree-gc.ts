@@ -216,6 +216,7 @@ export class QaapWorktreeGcContribution implements BackendApplicationContributio
             cwd,
             env: { PATH: process.env.PATH ?? '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin', LANG: 'C' },
             stdio: ['ignore', 'pipe', 'pipe'],
+            shortLived: true,
         });
         return this.collectGitOutput(child, timeoutMs);
     }

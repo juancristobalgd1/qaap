@@ -235,6 +235,7 @@ describe('qaap-work-hub-aux-side-chat-view', () => {
         expect(h.calls.post).to.have.length(1);
         expect((h.calls.post[0] as { id: string; content: string }).id).to.equal('side-1');
         expect((h.calls.post[0] as { content: string }).content).to.equal('Second');
+        expect((h.calls.post[0] as { postOptions?: { replyTail?: boolean } }).postOptions?.replyTail).to.equal(true);
     });
 
     it('shows the user words, never the preamble, in the bubble of the stored first message', async () => {

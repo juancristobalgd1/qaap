@@ -30,15 +30,28 @@ export class QaapChatScrollFadeContribution implements FrontendApplicationContri
         }
         this.fadePatches = new DisposableCollection();
         this.patchExisting(document.body);
+        const ignoredContainerSelector = '.theia-mobile-agent-transcript-content, .monaco-editor, .xterm';
         this.observer = new MutationObserver(mutations => {
+            const ignoredTargets = new Map<Node, boolean>();
             for (const mutation of mutations) {
+                const target = mutation.target;
+                let ignored = ignoredTargets.get(target);
+                if (ignored === undefined) {
+                    ignored = target instanceof Element
+                        && (target.classList.contains('qaap-code-line')
+                            || target.closest(ignoredContainerSelector) !== null);
+                    ignoredTargets.set(target, ignored);
+                }
+                if (ignored) {
+                    continue;
+                }
                 for (const node of mutation.addedNodes) {
-                    if (node instanceof HTMLElement) {
+                    if (node instanceof HTMLElement && !node.classList.contains('qaap-code-line')) {
                         this.patchExisting(node);
                     }
                 }
-                if (mutation.type === 'attributes' && mutation.target instanceof HTMLElement) {
-                    this.patchAttributeTarget(mutation.target);
+                if (mutation.type === 'attributes' && target instanceof HTMLElement && !target.classList.contains('qaap-code-line')) {
+                    this.patchAttributeTarget(target);
                 }
             }
         });

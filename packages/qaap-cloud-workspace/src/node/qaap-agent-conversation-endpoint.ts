@@ -24,7 +24,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as http from 'http';
 import * as https from 'https';
-import * as zlib from 'node:zlib';
 import { WebSocketServer, WebSocket as WsClient } from 'ws';
 import {
     QAAP_AGENT_CONVERSATION_API_PATH,
@@ -97,6 +96,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
 import { readQaapPluginIds } from '@theia/qaap-plugins/lib/common/qaap-plugin-manifest';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
+import { sendJsonMaybeCompressed } from '@theia/qaap-shared-core/lib/node/qaap-http-json-response';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapUserMcpGateway } from './user-mcp/qaap-user-mcp-gateway';
@@ -119,7 +119,7 @@ const WS_PER_MESSAGE_DEFLATE = {
     threshold: 2048,
 };
 /** Minimum UTF-8 payload bytes before gzip-compressing conversation HTTP JSON responses. */
-const HTTP_JSON_GZIP_THRESHOLD_BYTES = 4096;
+/** Bytes above which a conversation JSON response is gzip-encoded (shared helper in `@theia/qaap-shared-core`). */
 const CONVERSATION_PAGE_DEFAULT_LIMIT = 30;
 const CONVERSATION_PAGE_MAX_LIMIT = 500;
 
@@ -235,7 +235,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 return;
             }
             const conversations = this.store.list(cwd).filter(summary => this.auth.ownsWorkspacePath(ctx, summary.cwd));
-            res.json({ conversations } satisfies QaapAgentConversationListResponse);
+            sendJsonMaybeCompressed(req, res, { conversations } satisfies QaapAgentConversationListResponse);
         });
         // Cross-project dashboard feed — static segments before the `:id` handler.
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/all`, (req, res) => {
@@ -425,7 +425,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             sendJsonMaybeCompressed(req, res, {
                 ...pageConversation(conv, limit, trim),
                 // A page cannot answer this about the messages before it (see the dev preview autopilot).
-                ...(limit === undefined ? {} : { devPreviewRequested: conv.messages.some(message => message.role === 'user' && messageRequestsDevPreview(message.content)) }),
+                ...(limit === undefined ? {} : {
+                    devPreviewRequested: conv.messages.some(message => message.role === 'user' && messageRequestsDevPreview(message.content)),
+                    summary: toConversationSummary(conv),
+                }),
                 ...cursor,
             });
         });
@@ -480,7 +483,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                     res.status(409).json({ error: 'No open repair proposal on that message.' });
                     return;
                 }
-                res.json(conv);
+                sendJsonMaybeCompressed(req, res, conv);
             }, (error: unknown) => {
                 res.status(500).json({ error: error instanceof Error ? error.message : String(error) });
             });
@@ -568,7 +571,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 res.status(404).json({ error: 'Conversation not found.' });
                 return;
             }
-            res.status(201).json(forked);
+            res.status(201);
+            sendJsonMaybeCompressed(req, res, forked);
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/cancel`, (req, res) => this.handleCancel(req, res));
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/goal-loop`, (req, res) => {
@@ -641,7 +645,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                         ...(agentId ? { agentId } : {}),
                         ...(agentModel ? { agentModel } : {}),
                     });
-                    res.json(conv);
+                    sendJsonMaybeCompressed(req, res, conv);
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
                     const status = message.includes('not found') ? 404 : 400;
@@ -687,7 +691,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                         res.status(404).json({ error: 'Conversation not found.' });
                         return;
                     }
-                    res.json(conv);
+                    sendJsonMaybeCompressed(req, res, conv);
                 } catch (error) {
                     const status = error instanceof QaapRewindConfirmationRequiredError ? 409 : 400;
                     res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
@@ -730,7 +734,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                         res.status(404).json({ error: 'Conversation not found.' });
                         return;
                     }
-                    res.json(conv);
+                    sendJsonMaybeCompressed(req, res, conv);
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
                     const status = error instanceof QaapRewindConfirmationRequiredError ? 409 : message === 'Message not found.' ? 404 : 400;
@@ -1497,7 +1501,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(404).json({ error: 'Conversation not found.' });
             return;
         }
-        res.status(200).json(conv);
+        res.status(200);
+        sendJsonMaybeCompressed(req, res, conv);
     }
 
     protected async handleDispatchQueuedMessage(req: Request, res: Response): Promise<void> {
@@ -1516,7 +1521,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 res.status(404).json({ error: 'Conversation not found.' });
                 return;
             }
-            res.status(202).json(conv);
+            res.status(202);
+            sendJsonMaybeCompressed(req, res, conv);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             res.status(message === 'Conversation not found.' ? 404 : 400).json({ error: message });
@@ -2472,34 +2478,4 @@ function trimMessagesText(
     return trimConversationMessagesText(conv.id, page as unknown as readonly QaapAgentMessageDTO[], {
         streaming: options.includesLast && conv.status === 'streaming',
     }) as unknown as QaapAgentMessage[];
-}
-
-function sendJsonMaybeCompressed(req: Request, res: Response, payload: unknown): void {
-    const acceptEncoding = firstString(req.headers?.['accept-encoding']);
-    const supportsGzip = Boolean(acceptEncoding && /\bgzip\b/i.test(acceptEncoding));
-    if (!supportsGzip || typeof res.setHeader !== 'function' || typeof res.end !== 'function') {
-        res.json(payload);
-        return;
-    }
-    const json = JSON.stringify(payload);
-    if (json.length < HTTP_JSON_GZIP_THRESHOLD_BYTES) {
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(json);
-        return;
-    }
-    zlib.gzip(Buffer.from(json, 'utf8'), { level: 1 }, (error, compressed) => {
-        if (res.headersSent) {
-            return;
-        }
-        if (error || !compressed) {
-            res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            res.end(json);
-            return;
-        }
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader('Content-Encoding', 'gzip');
-        res.setHeader('Vary', 'Accept-Encoding');
-        res.setHeader('Content-Length', String(compressed.length));
-        res.end(compressed);
-    });
 }

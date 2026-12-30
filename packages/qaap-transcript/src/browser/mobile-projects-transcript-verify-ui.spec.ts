@@ -146,4 +146,23 @@ describe('MobileProjectsTranscriptVerifyUi', () => {
         expect(hostEl.querySelectorAll('.theia-mobile-transcript-checks-control')).to.have.lengthOf(1);
         expect(hostEl.textContent).to.contain('Run Build');
     });
+
+    it('sendVerifyFailureToAgent requests replyTail on the follow-up POST', async () => {
+        const posted: string[] = [];
+        const savedFetch = globalThis.fetch;
+        globalThis.fetch = (async (url: string) => {
+            posted.push(String(url));
+            return new Response(JSON.stringify({ id: 'conv-1', messages: [] }), { status: 202 });
+        }) as typeof globalThis.fetch;
+        try {
+            const host = createHost(document.createElement('div'), undefined);
+            host.verifyResults = [{ check: { label: 'Lint', command: 'npm run lint' }, state: 'fail', exitCode: 1, logTail: 'boom' }];
+            const ui = new MobileProjectsTranscriptVerifyUi(host);
+            await ui.sendVerifyFailureToAgent(createProject(), createSummary('/tmp/demo'), true);
+            expect(posted).to.have.length(1);
+            expect(posted[0]).to.contain('/conv-1/messages?limit=30&compact=1&trim=1');
+        } finally {
+            globalThis.fetch = savedFetch;
+        }
+    });
 });

@@ -144,6 +144,8 @@ function pruneStaleFrontendChunks(metafile) {
  * - `@theia/ai-chat-ui` chat-date-utils uses only `formatDistance`, yet pulled all of date-fns
  *   plus all ~100 locales (~1 MB). Its `locales[nls.locale]` lookup can only ever match a
  *   VS Code language pack id, so exposing exactly those locales keeps the behaviour identical.
+ * - `@theia/ai-ide` token-usage-configuration-widget uses only `formatDistanceToNow`, yet pulled
+ *   the entire `date-fns` barrel (364 files / ~733 KB source).
  * - `@theia/preview` (Work Hub README, markdown preview) pulled highlight.js with all 190
  *   languages (~1 MB). Common languages only; any other fence renders as plain escaped code,
  *   the handler's existing fallback for unknown languages.
@@ -157,6 +159,7 @@ const VENDOR_SHIMS = {
     'chat-date-utils|date-fns': "module.exports = { formatDistance: require('date-fns/formatDistance').formatDistance };",
     'chat-date-utils|date-fns/locale': 'module.exports = {\n' + Object.entries(DATE_FNS_LOCALES)
         .map(([name, file]) => `    ${name}: require('date-fns/locale/${file}').${name},`).join('\n') + '\n};',
+    'token-usage-configuration-widget|date-fns': "module.exports = { formatDistanceToNow: require('date-fns/formatDistanceToNow').formatDistanceToNow };",
     'markdown-preview-handler|highlight.js': "const hljs = require('highlight.js/lib/core');\n" + HIGHLIGHT_LANGUAGES
         .map(language => `hljs.registerLanguage('${language}', require('highlight.js/lib/languages/${language}'));`).join('\n')
         + '\nmodule.exports = hljs;',
@@ -273,6 +276,38 @@ const vendorShimPlugin = {
         build.onLoad({ filter: /.*/, namespace: VENDOR_SHIM_NAMESPACE }, args => ({
             contents: VENDOR_SHIMS[args.path], loader: 'js', resolveDir: VENDOR_SHIM_RESOLVE_DIR,
         }));
+    },
+};
+
+/**
+ * `vscode-oniguruma/release/onig.wasm` (462 KB binary / 631 KB base64) is fetched at runtime via
+ * `fetch(onigasmPath, { method: 'GET' })` in `monaco-textmate-frontend-bindings.ts`. The default
+ * `.wasm: 'dataurl'` loader inlines it as base64 inside a JS chunk. Emit it as a standalone static
+ * asset in `lib/frontend/onig.wasm` (already covered by `copy-frontend-static.mjs` gzip compression)
+ * and export its resolved URL via `import.meta.url` so base paths and subpath proxies continue to work.
+ */
+const externalOnigWasmPlugin = {
+    name: 'qaap-external-onig-wasm',
+    setup(build) {
+        build.onLoad({ filter: /[\\/]vscode-oniguruma[\\/]release[\\/]onig\.wasm$/ }, async args => {
+            fs.mkdirSync(FRONTEND_OUT_DIR, { recursive: true });
+            const target = path.join(FRONTEND_OUT_DIR, 'onig.wasm');
+            const srcStat = await fs.promises.stat(args.path);
+            let needsCopy = true;
+            try {
+                const dstStat = await fs.promises.stat(target);
+                needsCopy = dstStat.size !== srcStat.size || dstStat.mtimeMs < srcStat.mtimeMs;
+            } catch {
+                needsCopy = true;
+            }
+            if (needsCopy) {
+                await fs.promises.copyFile(args.path, target);
+            }
+            return {
+                contents: "module.exports = new URL('./onig.wasm', import.meta.url).href;",
+                loader: 'js',
+            };
+        });
     },
 };
 
@@ -637,7 +672,7 @@ const mainOptions = {
     banner: { ...browserOptions.banner, js: [browserOptions.banner?.js, CHUNK_HASH_EPOCH].filter(Boolean).join('\n') },
     // Interop plugin FIRST: esbuild gives the file to the first onLoad that
     // returns contents, and exposeModulePlugin also intercepts .js files.
-    plugins: [esmDiInteropPlugin, restoreLazyDynamicImportsPlugin, englishOnlyNlsMetadataPlugin, vendorShimPlugin, dedupeCodiconFontPlugin, woff2OnlyFontsPlugin, lazyCssPlugin, ...browserOptions.plugins, modulePreloadPlugin, dropStaleCompressedPlugin, pruneStaleChunksPlugin, writeMetafilePlugin],
+    plugins: [esmDiInteropPlugin, restoreLazyDynamicImportsPlugin, englishOnlyNlsMetadataPlugin, vendorShimPlugin, externalOnigWasmPlugin, dedupeCodiconFontPlugin, woff2OnlyFontsPlugin, lazyCssPlugin, ...browserOptions.plugins, modulePreloadPlugin, dropStaleCompressedPlugin, pruneStaleChunksPlugin, writeMetafilePlugin],
 };
 /**
  * The transcript markdown worker (`new Worker('./qaap-transcript-markdown-worker.js')`)
