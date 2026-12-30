@@ -37,7 +37,6 @@ class TestTaskRunner extends QaapAgentTaskRunner {
         this.releasePrefetch = release;
         return { started: startedPromise, release: () => {
             this.releasePrefetch?.();
-            this.alive.delete('task-1');
         } };
     }
 
@@ -53,7 +52,6 @@ class TestTaskRunner extends QaapAgentTaskRunner {
     override create(): QaapAgentTask {
         const task = { id: `task-${this.nextId++}`, state: 'running' } as unknown as QaapAgentTask;
         this.testTasks.set(task.id, task);
-        this.alive.add(task.id);
         return task;
     }
 
@@ -135,6 +133,8 @@ describe('QaapAgentConversationStore: deleting a conversation that works', () =>
         store.postUserMessage('c1', 'first');
         store.postUserMessage('c1', 'second', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'parallel');
         store.postUserMessage('other', 'not mine');
+        runner.alive.add('task-1');
+        runner.alive.add('task-2');
         runner.addSubtask('sub-running', 'task-1', 'running');
         runner.addSubtask('sub-queued', 'task-1', 'queued');
 
@@ -160,6 +160,7 @@ describe('QaapAgentConversationStore: deleting a conversation that works', () =>
     it('waits for the process of a turn the user had already stopped', () => {
         const { store, runner } = build();
         store.postUserMessage('c1', 'first');
+        runner.alive.add('task-1');
         store.cancel('c1');
         expect(store.stopForDeletion('c1')).to.not.equal(undefined);
         runner.alive.clear();
@@ -205,15 +206,12 @@ describe('QaapAgentConversationStore: deleting a conversation that works', () =>
         const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-delete-prefetch-'));
         fs.mkdirSync(path.join(cwd, '.git'));
         const prefetch = runner.holdGitPrefetch();
+        let running: Promise<void> | undefined;
         try {
             store.postUserMessage('c1', 'first');
             const created = runner.testTasks.get('task-1')!;
             const task = { ...created, cwd, state: 'running' as const };
             runner.testTasks.set(task.id, task);
-            const child = runner.startRealProcess(task.id);
-            runner.processes.set(task.id, child);
-            child.once('exit', () => runner.processes.delete(task.id));
-
             let spawned = 0;
             const start = {
                 tasks: runner.testTasks,
@@ -242,24 +240,27 @@ describe('QaapAgentConversationStore: deleting a conversation that works', () =>
                 persist: () => Promise.resolve(),
                 taskStartStepTimeoutMs: 100,
             };
-            const running = spawnProcessWhenReadyExtracted(start as never, task, { cwd, prompt: 'first', agent: 'qaiq' });
+            running = spawnProcessWhenReadyExtracted(start as never, task, { cwd, prompt: 'first', agent: 'qaiq' });
             await prefetch.started;
             expect(runner.gitPrefetchCalls.some(call => call.kind === 'git'), 'the real turn-prefetch path reached its Git read').to.equal(true);
 
             const processesExited = store.stopForDeletion('c1');
-            expect(processesExited).to.not.equal(undefined);
-            expect(child.killed).to.equal(true);
+            expect(processesExited).to.equal(undefined, 'prefetch has not spawned a process to wait for');
             expect(store.delete('c1')).to.equal(true);
             prefetch.release();
             await running;
-            expect(await processesExited).to.equal(true);
 
             expect(spawned).to.equal(0);
             expect(runner.testTasks.get(task.id)?.state).to.equal('cancelled');
             expect(store.get('c1')).to.equal(undefined);
             expect(store.getActiveTaskIdsForConversation('c1')).to.deep.equal([]);
         } finally {
+            store.stopForDeletion('c1');
+            store.delete('c1');
             prefetch.release();
+            if (running) {
+                await running;
+            }
             fs.rmSync(cwd, { recursive: true, force: true });
         }
     });
