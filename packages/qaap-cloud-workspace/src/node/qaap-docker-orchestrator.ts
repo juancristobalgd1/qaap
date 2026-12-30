@@ -299,8 +299,6 @@ export class QaapDockerOrchestrator {
     protected docker: Dockerode | undefined;
     /** Per-node verification is needed when a tenant pool uses more than one remote daemon. */
     protected readonly verifiedDockerNodeIds = new Set<string>();
-    /** Fresh `docker.info()` captured by `verifyDockerNode`, consumed once by `verifyRunscDockerNode` to avoid a duplicate call. */
-    protected readonly lastVerifiedDockerInfo = new Map<string, QaapDockerRuntimeInfo>();
     /** When each node last passed the gVisor checks. Bounded in time: the daemon can be reconfigured under a running control plane. */
     protected readonly verifiedRunscNodeAt = new Map<string, number>();
     /** When a tenant was first seen running under the wrong runtime, for the migration deadline. */
@@ -1151,9 +1149,9 @@ export class QaapDockerOrchestrator {
         if (networkMode === 'none') {
             throw new Error('Task sandboxes need the isolated tenant bridge to reach their exec server.');
         }
-        const docker = await this.getDocker(ownerLogin);
+        const { docker, prefetchedInfo } = await this.getDockerWithInfo(ownerLogin);
         if (options.forCreate && this.getTenantRuntime(ownerLogin) === 'runsc') {
-            await this.assertRunscAvailable(ownerLogin);
+            await this.assertRunscAvailable(ownerLogin, prefetchedInfo);
             // A sandbox needs Squid's current address, and a restarted control plane may not have started it yet.
             await this.ensureTenantNetwork(docker, networkMode, ownerLogin);
         }
@@ -1203,15 +1201,20 @@ export class QaapDockerOrchestrator {
         return node.docker;
     }
 
+    protected async getDockerWithInfo(ownerLogin?: string): Promise<{ docker: Dockerode; prefetchedInfo?: QaapDockerRuntimeInfo }> {
+        if (this.getDocker !== QaapDockerOrchestrator.prototype.getDocker) {
+            return { docker: await this.getDocker(ownerLogin) };
+        }
+        assertQaapDockerControlPlane(process.env);
+        const node = this.dockerNodeForTenant(ownerLogin);
+        const prefetchedInfo = await this.verifyDockerNode(node);
+        return { docker: node.docker, prefetchedInfo };
+    }
+
     /** A container selected for gVisor is never created on a daemon that cannot provide it, in any deployment. */
     protected async assertRunscAvailable(ownerLogin?: string, prefetchedInfo?: QaapDockerRuntimeInfo): Promise<void> {
-        const node = this.dockerNodeForTenant(ownerLogin);
-        try {
-            if (this.getTenantRuntime(ownerLogin) === 'runsc') {
-                await this.verifyRunscDockerNode(node, ownerLogin, prefetchedInfo);
-            }
-        } finally {
-            this.lastVerifiedDockerInfo.delete(node.config.id);
+        if (this.getTenantRuntime(ownerLogin) === 'runsc') {
+            await this.verifyRunscDockerNode(this.dockerNodeForTenant(ownerLogin), ownerLogin, prefetchedInfo);
         }
     }
 
@@ -1220,21 +1223,15 @@ export class QaapDockerOrchestrator {
         ownerLogin?: string,
         prefetchedInfo?: QaapDockerRuntimeInfo,
     ): Promise<void> {
-        try {
-            if (this.getTenantRuntime(ownerLogin) !== 'runsc' || Date.now() - (this.verifiedRunscNodeAt.get(node.config.id) ?? -Infinity) < RUNSC_DAEMON_RECHECK_MS) {
-                return;
-            }
-            const info = prefetchedInfo
-                ?? this.lastVerifiedDockerInfo.get(node.config.id)
-                ?? await node.docker.info() as QaapDockerRuntimeInfo;
-            const problem = qaapRunscDaemonProblem(info, isQaapHostedRuntime(process.env));
-            if (problem) {
-                throw new Error(`Refusing to start a gVisor tenant on Docker node ${node.config.id}: ${problem}.`);
-            }
-            this.verifiedRunscNodeAt.set(node.config.id, Date.now());
-        } finally {
-            this.lastVerifiedDockerInfo.delete(node.config.id);
+        if (this.getTenantRuntime(ownerLogin) !== 'runsc' || Date.now() - (this.verifiedRunscNodeAt.get(node.config.id) ?? -Infinity) < RUNSC_DAEMON_RECHECK_MS) {
+            return;
         }
+        const info = prefetchedInfo ?? await node.docker.info() as QaapDockerRuntimeInfo;
+        const problem = qaapRunscDaemonProblem(info, isQaapHostedRuntime(process.env));
+        if (problem) {
+            throw new Error(`Refusing to start a gVisor tenant on Docker node ${node.config.id}: ${problem}.`);
+        }
+        this.verifiedRunscNodeAt.set(node.config.id, Date.now());
     }
 
     protected async verifyDockerNode(node: QaapDockerNodeClient): Promise<QaapDockerRuntimeInfo | undefined> {
@@ -1249,7 +1246,6 @@ export class QaapDockerOrchestrator {
                 throw new Error(`Refusing hosted Docker control-plane access: Docker node ${node.config.id} ${seccompProblem}.`);
             }
             this.verifiedDockerNodeIds.add(node.config.id);
-            this.lastVerifiedDockerInfo.set(node.config.id, info);
             return info;
         }
         return undefined;
@@ -1732,9 +1728,9 @@ export class QaapDockerOrchestrator {
         networkMode: string,
         ownerLogin?: string,
     ): Promise<QaapDockerEnsureResult> {
-        const docker = await this.getDocker(ownerLogin);
+        const { docker, prefetchedInfo } = await this.getDockerWithInfo(ownerLogin);
         await this.tenantResourceSizing?.refresh(ownerLogin);
-        await this.assertRunscAvailable(ownerLogin);
+        await this.assertRunscAvailable(ownerLogin, prefetchedInfo);
         const dockerMounts = this.tenantMountsForDocker(mounts);
         for (const root of Object.values(mounts)) {
             fs.mkdirSync(root, { recursive: true });
@@ -1906,7 +1902,7 @@ export class QaapDockerOrchestrator {
         const wake = new QaapTenantBackendWakeTimeline();
         this.tenantBackendWakeTimelines.set(ownerLogin.trim().toLowerCase(), wake);
         const node = this.dockerNodeForTenant(ownerLogin);
-        const docker = await this.getDocker(ownerLogin);
+        const { docker, prefetchedInfo } = await this.getDockerWithInfo(ownerLogin);
         const name = this.backendContainerNameForTenant(ownerLogin);
         await this.tenantResourceSizing?.refresh(ownerLogin);
         const mounts = this.tenantMountsForRoot(tenantRootHostPath);
@@ -1916,7 +1912,7 @@ export class QaapDockerOrchestrator {
         if (actualSegment !== expectedSegment) {
             throw new Error(`Tenant identity ${ownerLogin} does not match the requested backend root ${tenantRootHostPath}.`);
         }
-        await this.assertRunscAvailable(ownerLogin);
+        await this.assertRunscAvailable(ownerLogin, prefetchedInfo);
         const networkMode = this.getTenantNetworkMode(ownerLogin);
         if (networkMode === 'none') {
             throw new Error('Backend-per-tenant routing requires the isolated tenant bridge so its ingress relay can reach the backend.');

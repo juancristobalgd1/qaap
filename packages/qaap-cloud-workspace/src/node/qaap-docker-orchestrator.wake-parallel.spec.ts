@@ -40,7 +40,6 @@ interface OrchestratorTestAccess {
     tenantBackendWakeTimelines: Map<string, QaapTenantBackendWakeTimeline>;
     verifiedDockerNodeIds: Set<string>;
     verifiedRunscNodeAt: Map<string, number>;
-    lastVerifiedDockerInfo: Map<string, Record<string, unknown>>;
     getDocker(ownerLogin?: string): Promise<Dockerode>;
     verifyDockerNode(node: { config: { id: string }; docker: Dockerode }): Promise<Record<string, unknown> | undefined>;
     verifyRunscDockerNode(node: { config: { id: string }; docker: Dockerode }, ownerLogin?: string, prefetchedInfo?: Record<string, unknown>): Promise<void>;
@@ -366,11 +365,10 @@ describe('QaapDockerOrchestrator backend wake parallelization (R7-E)', () => {
         expect(verified).to.not.equal(undefined);
         expect(infoCalls).to.equal(1);
 
-        await acc.verifyRunscDockerNode(node, 'alice');
+        await acc.verifyRunscDockerNode(node, 'alice', verified);
         expect(infoCalls).to.equal(1);
-        expect(acc.lastVerifiedDockerInfo.has('node-1')).to.equal(false);
 
-        // Simulate cache expiry: must call docker.info() fresh because the prefetched entry was consumed once.
+        // Simulate cache expiry: must call docker.info() fresh because no info is persisted on the instance.
         acc.verifiedRunscNodeAt.set('node-1', Date.now() - 10 * 60 * 1000);
         await acc.verifyRunscDockerNode(node, 'alice');
         expect(infoCalls).to.equal(2);
@@ -393,8 +391,51 @@ describe('QaapDockerOrchestrator backend wake parallelization (R7-E)', () => {
         const acc = asAccess(orchestrator);
         const node = { config: { id: 'node-missing-runsc' }, docker: fake.docker };
 
+        const verified = await acc.verifyDockerNode(node);
+        expect(infoCalls).to.equal(1);
+
+        let errorMessage = '';
+        try {
+            await acc.verifyRunscDockerNode(node, 'alice', verified);
+        } catch (error) {
+            errorMessage = (error as Error).message;
+        }
+        expect(errorMessage).to.include('runsc');
+        expect(infoCalls).to.equal(1);
+    });
+
+    it('does not reuse a prior verifyDockerNode response across separate operations when the daemon changes before wake', async () => {
+        process.env.QAAP_CLOUD_MODE = 'docker';
+        process.env.QAAP_TENANT_RUNTIME = 'runsc';
+        let infoCalls = 0;
+        let hasRunsc = true;
+        const fake = createFakeDocker({
+            infoFn: async () => {
+                infoCalls++;
+                return {
+                    SecurityOptions: ['name=rootless', 'name=seccomp,profile=builtin'],
+                    Runtimes: hasRunsc
+                        ? {
+                            runsc: {
+                                path: '/usr/local/lib/qaap-gvisor/20261001.0/runsc',
+                                runtimeArgs: ['--platform=systrap', '--directfs=false', '--systemd-cgroup'],
+                            },
+                        }
+                        : { runc: { path: 'runc' } },
+                };
+            },
+        });
+        const orchestrator = createOrchestrator(fake.docker);
+        const acc = asAccess(orchestrator);
+        const node = { config: { id: 'node-reconfigured' }, docker: fake.docker };
+
+        // Simulate an unrelated operation (e.g. listManagedTenantContainers / taskSandboxToolchainPlacements)
+        // calling verifyDockerNode without subsequently calling assertRunscAvailable.
         await acc.verifyDockerNode(node);
         expect(infoCalls).to.equal(1);
+
+        // Daemon is reconfigured before the first tenant wake.
+        hasRunsc = false;
 
         let errorMessage = '';
         try {
@@ -402,9 +443,8 @@ describe('QaapDockerOrchestrator backend wake parallelization (R7-E)', () => {
         } catch (error) {
             errorMessage = (error as Error).message;
         }
+        expect(infoCalls).to.equal(2);
         expect(errorMessage).to.include('runsc');
-        expect(infoCalls).to.equal(1);
-        expect(acc.lastVerifiedDockerInfo.has('node-missing-runsc')).to.equal(false);
     });
 
     it('runs the three tenant network preparations in parallel and chains tenantRunscExtraHosts after ensureTenantNetwork', async () => {
