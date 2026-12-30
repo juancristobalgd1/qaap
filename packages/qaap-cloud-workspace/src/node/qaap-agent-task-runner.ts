@@ -163,7 +163,7 @@ import {
     noteReadOnlyEnforcement as noteReadOnlyEnforcementHelper,
     changedSensitiveFiles as changedSensitiveFilesHelper,
 } from './qaap-agent-task-runner-utils';
-import { parseCustomAgent as parseCustomAgentHelper, maxConcurrentAgents as maxConcurrentAgentsHelper, maxConcurrentAgentsPerUser as maxConcurrentAgentsPerUserHelper, maxConcurrentAgentsPerRepo as maxConcurrentAgentsPerRepoHelper, buildRepoTree as buildRepoTreeHelper, buildRecentlyChangedFiles as buildRecentlyChangedFilesHelper, readGitStatusSnapshot as readGitStatusSnapshotHelper, captureWorktreeStatus as captureWorktreeStatusHelper, captureWorktreeFingerprint as captureWorktreeFingerprintHelper, resolveVerificationScriptsForCwd as resolveVerificationScriptsForCwdHelper, appendBoundedCommandOutput as appendBoundedCommandOutputHelper, readUserSettingsFromDisk as readUserSettingsFromDiskHelper, listUnreadableSealedUserSettings as listUnreadableSealedUserSettingsHelper, preferenceReaderForOwner as preferenceReaderForOwnerHelper, stripSharedProviderEnv as stripSharedProviderEnvHelper, } from './qaap-agent-task-runner-utils2';
+import { type QaapGitReadSync, parseCustomAgent as parseCustomAgentHelper, maxConcurrentAgents as maxConcurrentAgentsHelper, maxConcurrentAgentsPerUser as maxConcurrentAgentsPerUserHelper, maxConcurrentAgentsPerRepo as maxConcurrentAgentsPerRepoHelper, buildRepoTree as buildRepoTreeHelper, buildRecentlyChangedFiles as buildRecentlyChangedFilesHelper, readGitStatusSnapshot as readGitStatusSnapshotHelper, captureWorktreeStatus as captureWorktreeStatusHelper, captureWorktreeFingerprint as captureWorktreeFingerprintHelper, resolveVerificationScriptsForCwd as resolveVerificationScriptsForCwdHelper, appendBoundedCommandOutput as appendBoundedCommandOutputHelper, readUserSettingsFromDisk as readUserSettingsFromDiskHelper, listUnreadableSealedUserSettings as listUnreadableSealedUserSettingsHelper, preferenceReaderForOwner as preferenceReaderForOwnerHelper, stripSharedProviderEnv as stripSharedProviderEnvHelper, } from './qaap-agent-task-runner-utils2';
 import { runWorktreeFingerprintAsync, worktreeFingerprintCache, WORKTREE_FINGERPRINT_MAX_BUFFER } from './qaap-worktree-fingerprint';
 import { QaapGitExecConfigChecker, type QaapGitExecCheckOptions } from './qaap-git-exec-config-checker';
 import { QaapShellPathContainmentChecker } from './qaap-shell-path-containment-checker';
@@ -1763,7 +1763,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     /** Recently-changed files via git, so the agent knows where work is already in flight. */
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public buildRecentlyChangedFiles(cwd: string): string | undefined {
-        return buildRecentlyChangedFilesHelper(cwd, this.readGitSync.bind(this));
+        return buildRecentlyChangedFilesHelper(cwd, this.readTurnStartGitSync.bind(this));
     }
 
     /**
@@ -1773,7 +1773,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      */
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public readGitStatusSnapshot(cwd: string, precomputedStatus?: string): string | undefined {
-        return readGitStatusSnapshotHelper(cwd, this.readGitSync.bind(this), precomputedStatus);
+        return readGitStatusSnapshotHelper(cwd, this.readTurnStartGitSync.bind(this), precomputedStatus);
     }
 
     /**
@@ -2142,9 +2142,13 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public captureWorktreeBaseline(cwd: string, precomputed?: { readonly fingerprint: string | undefined }): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'worktreeBaselinePaths' | 'worktreeBaselineHead' | 'sensitiveBaselineHashes'> {
-        const baseline = captureWorktreeBaselineExtracted(this, cwd, precomputed);
-        const baselineChanges = this.listWorktreeChanges(cwd);
-        const head = this.readWorktreeHead(cwd);
+        const gitRead = this.readTurnStartGitSync.bind(this);
+        const baseline = captureWorktreeBaselineExtracted({
+            captureWorktreeFingerprint: () => captureWorktreeFingerprintHelper(cwd, gitRead),
+            captureWorktreeStatus: () => captureWorktreeStatusHelper(cwd, gitRead),
+        }, cwd, precomputed);
+        const baselineChanges = this.listWorktreeChanges(cwd, gitRead);
+        const head = this.readWorktreeHead(cwd, gitRead);
         return {
             ...baseline,
             ...(baselineChanges !== undefined ? { worktreeBaselinePaths: baselineChanges.map(change => change.path) } : {}),
@@ -2153,11 +2157,11 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
     }
 
     /** Full `HEAD` commit id of `cwd`, or `undefined` (no repository, unborn branch, git error). */
-    protected readWorktreeHead(cwd: string): string | undefined {
+    protected readWorktreeHead(cwd: string, gitRead: QaapGitReadSync = this.readGitSync.bind(this)): string | undefined {
         if (!fs.existsSync(path.join(cwd, '.git'))) {
             return undefined;
         }
-        const result = this.readGitSync(cwd, TURN_GIT_BASELINE_HEAD_ARGS);
+        const result = gitRead(cwd, TURN_GIT_BASELINE_HEAD_ARGS);
         const sha = result.status === 0 && typeof result.stdout === 'string' ? result.stdout.trim() : '';
         return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha) ? sha : undefined;
     }
@@ -2266,11 +2270,11 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         return buildAgentVerificationFixPromptExtracted(this, failedCommand, failure, attempt, task, scopePaths);
     }
 
-    public listWorktreeChanges(cwd: string): readonly QaapWorktreeChange[] | undefined {
+    public listWorktreeChanges(cwd: string, gitRead: QaapGitReadSync = this.readGitSync.bind(this)): readonly QaapWorktreeChange[] | undefined {
         if (!fs.existsSync(path.join(cwd, '.git'))) {
             return undefined;
         }
-        const result = this.readGitSync(cwd, TURN_GIT_BASELINE_CHANGES_ARGS);
+        const result = gitRead(cwd, TURN_GIT_BASELINE_CHANGES_ARGS);
         if (result.status !== 0 || result.error || typeof result.stdout !== 'string') {
             return undefined;
         }
@@ -2488,6 +2492,34 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         this.tenantSpawn.prepareTenantIsolation(cwd);
     }
 
+    /** Turns being started, by resolved cwd, and whether a synchronous git read of theirs timed out. */
+    protected readonly turnStartReads = new Map<string, { timedOut: boolean }>();
+
+    /** The turn at `cwd` started, or will not: from now on its git reads are made again. */
+    public endTurnStartReads(cwd: string): void {
+        this.turnStartReads.delete(path.resolve(cwd));
+    }
+
+    /**
+     * {@link readGitSync} for what a starting turn reads. Each read blocks the backend until its timeout when git does not
+     * answer, so after the first timeout the others of that turn are answered as timed out, without running.
+     */
+    protected readTurnStartGitSync(cwd: string, args: readonly string[], maxBuffer = TURN_PREFETCH_GIT_MAX_BUFFER): SpawnSyncReturns<string> {
+        const turn = this.turnStartReads.get(path.resolve(cwd));
+        if (turn?.timedOut) {
+            return takePrefetchedOr({ kind: 'git', cwd, file: 'git', args, maxBuffer }, () => ({
+                pid: 0, output: [], stdout: '', stderr: '', status: null, signal: 'SIGTERM', // eslint-disable-line no-null/no-null
+                error: Object.assign(new Error('git did not answer an earlier read of this turn'), { code: 'ETIMEDOUT' }),
+            }));
+        }
+        const result = this.readGitSync(cwd, args, maxBuffer);
+        // Not a prefetched timeout: those cost no time here, and a busy event loop alone can cause them.
+        if (turn && (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') {
+            turn.timedOut = true;
+        }
+        return result;
+    }
+
     /** Read Git metadata through the tenant worker whenever container/uid isolation is active. */
     protected readGitSync(cwd: string, args: readonly string[], maxBuffer = TURN_PREFETCH_GIT_MAX_BUFFER): SpawnSyncReturns<string> {
         // A turn's prefetched result for this exact call wins; every other caller gets the synchronous read.
@@ -2581,6 +2613,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * Never rejects.
      */
     public async prefetchTurnContext(cwd: string, userQuery: string | undefined): Promise<void> {
+        this.turnStartReads.set(path.resolve(cwd), { timedOut: false });
         const calls = this.turnPrefetchCalls(cwd, userQuery);
         if (calls.length === 0) {
             return;

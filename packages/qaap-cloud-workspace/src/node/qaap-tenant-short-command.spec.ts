@@ -256,6 +256,42 @@ class SpecWorktrees extends QaapConversationWorktreeService {
         }
     });
 
+    it('waits only once for a sandbox that stopped answering while a turn starts', async () => {
+        const runner = new QaapAgentTaskRunner();
+        Object.assign(runner, { tenantSpawn });
+        const listen = async (onRequest: (socket: net.Socket) => void): Promise<net.Server> => {
+            const fake = net.createServer(socket => { socket.on('error', () => undefined).once('data', () => onRequest(socket)); });
+            await new Promise<void>(resolve => fake.listen(0, '127.0.0.1', () => resolve()));
+            return fake;
+        };
+        const at = (fake: net.Server): QaapTaskSandbox =>
+            ({ ...sandbox, exec: { host: '127.0.0.1', port: (fake.address() as net.AddressInfo).port, token: TOKEN } });
+        const dropping = await listen(socket => socket.destroy());
+        const silent = await listen(() => undefined);
+        const connected = box.sandboxFor;
+        try {
+            box.sandboxFor = () => at(dropping);
+            await runner.prefetchTurnContext(repo, undefined);
+            box.sandboxFor = () => at(silent);
+            clients.splice(0);
+            const baseline = runner.captureWorktreeBaseline(repo, { fingerprint: undefined });
+            runner.readGitStatusSnapshot(repo, baseline.worktreeBaselineStatus);
+            runner.buildRecentlyChangedFiles(repo);
+            expect(clients, 'reads that block the backend').to.have.length(1);
+            // Unknown, as after a timeout: never an empty list of changes.
+            expect(baseline).to.not.have.any.keys('worktreeBaselinePaths', 'worktreeBaselineHead', 'worktreeBaselineStatus');
+            // Only for that turn, and only for what it reads to start.
+            box.sandboxFor = connected;
+            expect(runner.listWorktreeChanges(repo)).to.have.length(2);
+            runner.endTurnStartReads(repo);
+            expect(runner.captureWorktreeBaseline(repo, { fingerprint: undefined }).worktreeBaselinePaths).to.have.members(['a.txt', 'new.txt']);
+        } finally {
+            runner.discardTurnContextPrefetch(repo, undefined);
+            dropping.close();
+            silent.close();
+        }
+    });
+
     describe('posting a message', () => {
         let gates: Promise<unknown>[];
 

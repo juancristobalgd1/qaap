@@ -336,6 +336,8 @@ export interface QaapAgentTaskRunnerContext {
     warmTenantWorkspaceAccess?(cwd: string): void;
     /** Optional: starts the turn's git and search reads in parallel (see qaap-agent-turn-context-prefetch.ts). */
     prefetchTurnContext?(cwd: string, userQuery: string | undefined): Promise<void>;
+    /** Optional: ends what {@link prefetchTurnContext} began, once the turn has started or failed to. */
+    endTurnStartReads?(cwd: string): void;
     /** Optional: drops the turn's prefetched results when the turn ends before reading them (e.g. a Stop). */
     discardTurnContextPrefetch?(cwd: string, userQuery: string | undefined): void;
     listCommittedPathsSinceBaseline(task: Pick<QaapAgentTask, 'cwd' | 'worktreeBaselineHead'>): readonly string[] | undefined;
