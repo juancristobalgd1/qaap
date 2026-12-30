@@ -435,6 +435,37 @@ describe('MobileProjectsTranscriptMessagesRenderUi', () => {
         }
     });
 
+    it('keeps the whole answer on screen when the turn ends after its text grew inside one trace event', () => {
+        const { renderUi, host } = createRenderUi();
+        const chatHost = document.createElement('div');
+        chatHost.className = 'theia-mobile-agent-transcript-real-chat';
+        document.body.append(chatHost);
+        const base = Date.now();
+        const mk = (text: string, status: 'streaming' | 'completed'): QaapAgentConversationDTO => ({
+            id: 'conv-grown', cwd: '/workspace', agentId: 'claude', title: '', status: 'streaming', createdAt: base, updatedAt: base,
+            messages: [
+                { id: 'user-1', role: 'user', content: 'go', createdAt: base },
+                {
+                    id: 'agent-1', role: 'agent', content: '', createdAt: base + 1,
+                    traceEvents: [
+                        { type: 'tool_call', id: 't1', name: 'Read', args: '{}', status: 'completed', result: 'ok' },
+                        { type: 'assistant_text', id: 'x1', content: text, status },
+                    ],
+                },
+            ],
+        });
+        const opened = mk(`Opening. ${'The answer so far. '.repeat(20)}`, 'streaming');
+        renderUi.renderTranscriptMessages(chatHost, opened);
+        host.transcriptLastConv = opened;
+        const whole = mk(`Opening. ${'The answer so far. '.repeat(20)}And its last words.`, 'completed');
+        expect(renderUi.resolveTranscriptAgentSegments(opened, opened.messages[1])?.at(-1)).to.have.property('type', 'text');
+        const text = renderUi.resolveTranscriptAgentSegments(whole, whole.messages[1])?.at(-1);
+        expect(text?.type === 'text' && text.content).to.contain('And its last words.');
+        renderUi.settleVisuallySettledAgentTranscript(renderUi.resolveTranscriptMessageHost(chatHost), whole);
+        expect(chatHost.textContent).to.contain('And its last words.');
+        chatHost.remove();
+    });
+
     it('mounts the final answer when its first streaming tick read as process text', () => {
         // The first SSE flush of the closing answer can carry only a prefix that reads as process
         // text ('', 'Let me…'), so no block was mounted, and every later in-place tick found no

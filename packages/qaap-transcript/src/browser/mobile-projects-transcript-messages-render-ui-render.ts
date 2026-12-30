@@ -144,9 +144,39 @@ export function transcriptAgentSegmentsCacheKeyExtracted(ctx: MobileProjectsTran
         msg.role,
         ctx.transcriptTextSignature(msg.content),
         msg.error?.length ?? 0,
-        msg.traceEvents?.length ?? 0,
+        transcriptTraceEventsSignature(ctx, msg.traceEvents),
         ctx.transcriptSegmentsSignature(msg.segments),
     ].join('|');
+}
+
+/**
+ * Live text and tool results grow inside an event that already exists: the number of events alone kept the key of the
+ * first paint, and the end of the turn repainted the answer as it was when the conversation was opened.
+ */
+function transcriptTraceEventsSignature(ctx: MobileProjectsTranscriptMessagesRenderUiContext, events: QaapAgentMessageDTO['traceEvents']): string {
+    if (!events?.length) {
+        return '0';
+    }
+    let hash = 17;
+    const mix = (value: number): void => { hash = (Math.imul(hash, 31) + value) | 0; };
+    const mixText = (text: string | undefined): void => mix(text === undefined ? -1 : text.length);
+    for (const event of events) {
+        if ('status' in event && event.status) {
+            mix(event.status.length * 128 + event.status.charCodeAt(0));
+        }
+        if ('content' in event) {
+            mixText(event.content);
+        }
+        if (event.type === 'tool_call') {
+            mixText(event.args);
+            mixText(event.result);
+        }
+        if ('message' in event) {
+            mixText(event.message);
+        }
+    }
+    const last = events[events.length - 1];
+    return `${events.length}:${hash}:${'content' in last ? ctx.transcriptTextSignature(last.content) : ''}`;
 }
 
 export function transcriptTextSignatureExtracted(ctx: MobileProjectsTranscriptMessagesRenderUiContext, text: string | undefined): string {
