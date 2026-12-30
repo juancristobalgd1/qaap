@@ -13,6 +13,10 @@ import { QAAP_AGENT_CONVERSATION_API_PATH, QaapAgentConversation, QaapAgentMessa
 
 import { agentSupportsModelPicker } from '@theia/qaap-shared-core/lib/common/qaap-agent-task-client';
 
+import { cancelExtracted } from './qaap-agent-conversation-store-render2';
+import { AGENT_STOP_GRACE_TIMEOUT_MS, AGENT_STOP_SLOT_RELEASE_TIMEOUT_MS } from './qaap-agent-task-runner-constants';
+import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
+
 import { collectSubtasksForLeader } from '../common/qaap-team-mailbox';
 
 import { appendTracePreviewFailureEvent } from '@theia/qaap-transcript/lib/common/qaap-transcript-trace-lifecycle';
@@ -189,6 +193,51 @@ export function forkExtracted(ctx: QaapAgentConversationStoreContext, id: string
         ctx.fire({ type: 'created', conversation: toConversationSummary(forked) });
         void ctx.persist();
         return forked;
+}
+
+/**
+ * Longest wait for the processes of a deleted conversation: the graceful stop, plus the time a SIGKILL gets to be reported.
+ */
+export const QAAP_DELETE_PROCESS_EXIT_TIMEOUT_MS = AGENT_STOP_GRACE_TIMEOUT_MS + AGENT_STOP_SLOT_RELEASE_TIMEOUT_MS;
+
+/**
+ * `undefined` when no process of the conversation's tasks (its turns and their subtasks) is alive, else a promise of whether
+ * they all exited in time. A run that was already stopped counts too: its state changes at once, its process gets a grace period.
+ */
+export function waitForConversationProcessesExtracted(ctx: QaapAgentConversationStoreContext, id: string): Promise<boolean> | undefined {
+        const taskIds = new Set(ctx.getActiveTaskIdsForConversation(id));
+        for (const message of ctx.conversations.get(id)?.messages ?? []) {
+            if (message.taskId) {
+                taskIds.add(message.taskId);
+            }
+        }
+        if (taskIds.size === 0) {
+            return undefined;
+        }
+        const tasks = ctx.taskRunner.list();
+        for (const taskId of [...taskIds]) {
+            for (const subtask of collectSubtasksForLeader(taskId, tasks)) {
+                taskIds.add(subtask.id);
+            }
+        }
+        const live = [...taskIds].filter(taskId => ctx.taskRunner.hasLiveProcess(taskId));
+        return live.length > 0 ? ctx.taskRunner.waitForProcessExit(live, QAAP_DELETE_PROCESS_EXIT_TIMEOUT_MS) : undefined;
+}
+
+/**
+ * Stops everything a conversation about to be deleted runs, exactly as Stop does (its turns and their subtasks; the cancel
+ * notification ends its delegated children and background jobs). Deleting only forgot the runs: the agent went on
+ * invisibly, held the project's slot and lost its worktree under its feet. A copy held by a computer runs nothing here.
+ *
+ * Returns what is left to wait for, see {@link waitForConversationProcessesExtracted}.
+ */
+export function stopForDeletionExtracted(ctx: QaapAgentConversationStoreContext, id: string): Promise<boolean> | undefined {
+        const conv = ctx.conversations.get(id);
+        if (!conv || !isQaapConversationWritableHere(conv)) {
+            return undefined;
+        }
+        cancelExtracted(ctx, id);
+        return waitForConversationProcessesExtracted(ctx, id);
 }
 
 export function deleteExtracted(ctx: QaapAgentConversationStoreContext, id: string): boolean {

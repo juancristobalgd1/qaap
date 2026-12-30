@@ -1500,8 +1500,29 @@ export class QaapAgentDelegationService {
         this.notifyWaiters();
     }
 
+    /** Children being collected: the parent's retirement and the end of the child's own turn can both ask for it. */
+    protected readonly collectingChildren = new Set<string>();
+
     protected async collectRetiredChild(child: QaapAgentConversation): Promise<void> {
+        if (this.collectingChildren.has(child.id)) {
+            return;
+        }
+        this.collectingChildren.add(child.id);
+        try {
+            await this.collectRetiredChildOnce(child);
+        } finally {
+            this.collectingChildren.delete(child.id);
+        }
+    }
+
+    protected async collectRetiredChildOnce(child: QaapAgentConversation): Promise<void> {
         const delegation = child.delegation;
+        // A child reads as cancelled the moment it is stopped, while its process may still write in the worktree.
+        const exit = this.store.waitForConversationProcesses(child.id);
+        if (exit && !await exit) {
+            console.warn(`[qaap-agent-delegation] a process of ${child.id} did not end: its worktree is kept`);
+            return;
+        }
         await this.closeChildTerminals(child.id);
         // A retired parent cannot send to its children any more, so the pin of the landed commit is no longer needed.
         if (child.parallelBaseCwd) {

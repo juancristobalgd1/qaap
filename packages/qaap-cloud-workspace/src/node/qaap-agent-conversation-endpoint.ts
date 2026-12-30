@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QAAP_DELETE_PROCESS_EXIT_TIMEOUT_MS } from './qaap-agent-conversation-store-streaming2';
 import { isQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
 import { QaapAgentLimitResumeService } from './qaap-agent-limit-resume-service';
 import { COMPOSER_GIT_ACTION_ERROR_MAX_CHARS, type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
@@ -750,12 +751,30 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         if (!conv) {
             return;
         }
+        const tasksExit = this.store.stopForDeletion(req.params.id);
         const ok = this.store.delete(req.params.id);
         if (ok) {
             this.closeConversationDevices(req.params.id);
-            this.cleanupDeletedConversationWorktree(conv, req.query?.keepDirtyWorktree === '1');
+            // Read after the delete: its event stops the jobs that Stop left alone.
+            const jobsExit = this.backgroundJobs?.waitForJobsExit(req.params.id, QAAP_DELETE_PROCESS_EXIT_TIMEOUT_MS);
+            const cleanup = (): void => this.cleanupDeletedConversationWorktree(conv, req.query?.keepDirtyWorktree === '1');
+            if (tasksExit || jobsExit) {
+                void this.afterProcessesExit(conv.id, [tasksExit, jobsExit], cleanup);
+            } else {
+                cleanup();
+            }
         }
         res.status(ok ? 204 : 404).end();
+    }
+
+    /** The answer does not wait for this: a process that is still stopping may write in the worktree until it ends. */
+    protected async afterProcessesExit(conversationId: string, exits: ReadonlyArray<Promise<boolean> | undefined>, cleanup: () => void): Promise<void> {
+        const exited = await Promise.all(exits.map(exit => exit ?? true));
+        if (exited.includes(false)) {
+            console.warn(`[qaap-delete] a process of ${conversationId} did not end: its worktree is kept`);
+            return;
+        }
+        cleanup();
     }
 
     onStart(server: http.Server | https.Server): void {

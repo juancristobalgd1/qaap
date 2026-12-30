@@ -652,6 +652,20 @@ describe('QaapAgentBackgroundJobService', () => {
         expect(h.posted).to.have.length(0);
     });
 
+    it('deleting a conversation stops its jobs, and its worktree can wait until the last one ended', async () => {
+        const h = make([conversation(), conversation({ id: 'conv-b' })]);
+        await h.service.start(caller(), 'npm test');
+        await h.service.start(caller('conv-b'), 'npm test');
+        expect(h.service.waitForJobsExit('conv-none', 1000)).to.equal(undefined);
+        h.events.fire({ type: 'deleted', conversationId: 'conv-a', cwd: '/repo' });
+        const exit = h.service.waitForJobsExit('conv-a', 60_000);
+        expect(h.service.signals).to.deep.equal([{ pid: 4000, signal: 'SIGTERM' }]);
+        h.service.children[0].exit(null, 'SIGTERM');
+        expect(await exit).to.equal(true);
+        expect(h.service.waitForJobsExit('conv-a', 1000)).to.equal(undefined);
+        expect(h.service.waitForJobsExit('conv-b', 0)).to.not.equal(undefined);
+    });
+
     it('a Stop on the idle conversation stops its running job at once, which settles stopped and never resumes the agent', async () => {
         const h = make();
         await h.service.start(caller(), 'npm test');
