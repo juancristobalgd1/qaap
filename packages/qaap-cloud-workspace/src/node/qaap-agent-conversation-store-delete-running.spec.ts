@@ -5,6 +5,9 @@
 
 import { expect } from 'chai';
 import { spawn, type ChildProcess } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationSseBatcher } from '../common/qaap-agent-conversation-sse-batcher';
 import type { QaapAgentTask } from '../common/qaap-agent-task';
@@ -143,6 +146,7 @@ describe('QaapAgentConversationStore: deleting a conversation that works', () =>
         const subagent = runner.startRealProcess('sub-running');
         const agentExit = new Promise<void>(resolve => agent.once('exit', () => resolve()));
         const subagentExit = new Promise<void>(resolve => subagent.once('exit', () => resolve()));
+        const worktreePath = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-delete-running-'));
         let worktreeRemovals = 0;
         let cleanupSawLiveProcess = false;
 
@@ -154,14 +158,17 @@ describe('QaapAgentConversationStore: deleting a conversation that works', () =>
             if (exited) {
                 worktreeRemovals++;
                 cleanupSawLiveProcess = runner.hasLiveProcess('task-1') || runner.hasLiveProcess('sub-running');
+                fs.rmSync(worktreePath, { recursive: true, force: true });
             }
         });
+        expect(fs.existsSync(worktreePath), 'the worktree remains while the agent stops').to.equal(true);
         await Promise.all([agentExit, subagentExit, cleanup]);
 
         expect(runner.hasLiveProcess('task-1')).to.equal(false);
         expect(runner.hasLiveProcess('sub-running')).to.equal(false);
         expect(cleanupSawLiveProcess).to.equal(false);
         expect(worktreeRemovals).to.equal(1);
+        expect(fs.existsSync(worktreePath), 'the worktree is removed after both processes exit').to.equal(false);
     });
 
     it('stops nothing for an idle conversation, an unknown one or a copy a computer holds', () => {
