@@ -556,6 +556,46 @@ describe('QaapTaskSandboxService', function (): void {
         await service.end(worktreeA);
     });
 
+    it('waits for an in-flight orphan destroy before starting a resumed acquisition', async () => {
+        setEnv({ QAAP_TENANT_BACKEND_MODE: '1' });
+        let sandbox!: QaapTaskSandboxBrokerSandbox;
+        const removal = gate();
+        let removalStarted!: () => void;
+        const removalHasStarted = new Promise<void>(resolve => { removalStarted = resolve; });
+        let removed = false;
+        let creates = 0;
+        const service = new BrokerReapSandboxService({
+            isEnabled: () => true,
+            create: async () => {
+                expect(removed).to.equal(true);
+                creates++;
+                return sandbox;
+            },
+            destroy: async () => {
+                removalStarted();
+                await removal.promise;
+                removed = true;
+            },
+            list: async () => [{ name: sandbox.name, root: worktreeA, running: true, archived: false }],
+        } as TestReapBroker, worktreeA);
+        sandbox = {
+            name: service.nameFor(worktreeA), root: worktreeA, image: 'qaap-base', imageKind: 'base', created: false,
+            startupMs: 0, host: '127.0.0.1', port: 4321, token: 'test-token',
+        };
+
+        const reaping = service.reapOrphans();
+        await removalHasStarted;
+        const acquiring = service.acquire({ taskId: 'resumed', cwd: worktreeA });
+        await new Promise(resolve => setImmediate(resolve));
+        expect(creates).to.equal(0);
+        removal.open();
+
+        expect(await reaping).to.equal(1);
+        expect((await acquiring).name).to.equal(sandbox.name);
+        expect(creates).to.equal(1);
+        await service.end(worktreeA);
+    });
+
     it('reaps a genuine orphan after a failed acquisition clears its pending entry', async () => {
         setEnv({ QAAP_TENANT_BACKEND_MODE: '1' });
         const orphan = 'qaap-task-orphan';

@@ -882,7 +882,22 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                 if (isLive(sandbox.name)) {
                     continue;
                 }
-                await broker.destroy({ name: sandbox.name }).catch(() => undefined);
+                const root = sandbox.archived ? undefined : sandbox.root;
+                if (root && this.ending.has(root)) {
+                    continue;
+                }
+                const removal = broker.destroy({ name: sandbox.name }).catch(() => undefined);
+                if (root) {
+                    // Acquires that start after this point wait until the destroy is settled, then create/reuse safely.
+                    this.ending.set(root, removal);
+                }
+                try {
+                    await removal;
+                } finally {
+                    if (root && this.ending.get(root) === removal) {
+                        this.ending.delete(root);
+                    }
+                }
                 reaped++;
             }
             return reaped;
