@@ -333,12 +333,14 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
 
     /** The live entry of `root`, after any end in flight finished; created at most once at a time. */
     protected async ensureEntry(root: string, options: QaapTaskSandboxAcquireOptions): Promise<SandboxEntry> {
+        let sandboxNameKey: string | undefined;
         for (;;) {
             const live = this.entries.get(root);
             if (live) {
                 return live;
             }
-            const ending = this.ending.get(root) ?? this.endingByName.get(this.sandboxNameForRoot(root));
+            sandboxNameKey ??= this.sandboxNameForRoot(root);
+            const ending = this.ending.get(root) ?? this.endingByName.get(sandboxNameKey);
             if (!ending) {
                 break;
             }
@@ -346,10 +348,11 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         }
         let pending = this.pending.get(root);
         if (!pending) {
-            this.addLiveSandboxName(this.sandboxNameForRoot(root));
+            const nameKey = sandboxNameKey!;
+            this.addLiveSandboxNameKey(nameKey);
             pending = this.createEntry(root, options).finally(() => {
                 this.pending.delete(root);
-                this.removeLiveSandboxName(this.sandboxNameForRoot(root));
+                this.removeLiveSandboxNameKey(nameKey);
             });
             this.pending.set(root, pending);
         }
@@ -1563,12 +1566,18 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
     }
 
     protected addLiveSandboxName(name: string): void {
-        const key = this.sandboxNameKey(name);
+        this.addLiveSandboxNameKey(this.sandboxNameKey(name));
+    }
+
+    protected addLiveSandboxNameKey(key: string): void {
         this.liveSandboxNameCounts.set(key, (this.liveSandboxNameCounts.get(key) ?? 0) + 1);
     }
 
     protected removeLiveSandboxName(name: string): void {
-        const key = this.sandboxNameKey(name);
+        this.removeLiveSandboxNameKey(this.sandboxNameKey(name));
+    }
+
+    protected removeLiveSandboxNameKey(key: string): void {
         const count = this.liveSandboxNameCounts.get(key) ?? 0;
         if (count <= 1) {
             this.liveSandboxNameCounts.delete(key);

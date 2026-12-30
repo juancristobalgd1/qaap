@@ -734,7 +734,7 @@ describe('QaapTaskSandboxService', function (): void {
             },
             destroy: async () => undefined,
             list: async () => Array.from({ length: pendingCount }, (_, index) => ({
-                name: `stg-qaap-task-orphan${String(index).padStart(8, '0')}`,
+                name: `stg-qaap-task-${index.toString(16).padStart(12, '0')}`,
                 root: '', running: true, archived: false,
             })),
         } as TestReapBroker);
@@ -746,12 +746,13 @@ describe('QaapTaskSandboxService', function (): void {
             await new Promise(resolve => setImmediate(resolve));
         }
         expect(startedCreates).to.equal(pendingCount);
-        const rootKeyComputations = service.rootKeyComputations;
+        expect(service.rootKeyComputations).to.equal(pendingCount);
         expect(await service.reapOrphans()).to.equal(pendingCount);
-        expect(service.rootKeyComputations).to.equal(rootKeyComputations);
+        expect(service.rootKeyComputations).to.equal(pendingCount);
 
         pendingCreate.open();
         await Promise.all(acquires);
+        expect(service.rootKeyComputations).to.equal(pendingCount);
         expect(service.liveIndexSize).to.equal(0);
         expect(service.pendingRootCount).to.equal(0);
     });
