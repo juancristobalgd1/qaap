@@ -82,18 +82,12 @@ Still open before re-enabling: the Git/SCM cause or a fix for it, staging checkl
 
 Still disabled: `QAAP_TENANT_BACKEND_ENTRY` is unset and the image `CMD` boots `src-gen/backend/main.js`.
 
-**Pure ASCII (done).** The non-ASCII that survived esbuild in `lib/backend/main.js` was: 70 regular expression literals,
-190 identifiers, 1 tagged template (`String.raw` building a regex from Spanish keywords) and 1 license comment. esbuild's
-`charset` leaves regular expressions and template literals alone. `dev-packages/bundle-plugin/src/ascii-only.ts` rewrites
-each literal from the AST (acorn, `ecmaVersion: 'latest'`), never by text search: regex, untagged template, string,
-identifier and comment in source text; a tagged template becomes an array with the same cooked and raw strings, so the
-tag sees the same values. The spec compares evaluated results before and after (12 tests, including the nested and
-invalid-escape cases). The production build runs it on `lib/backend` (`examples/browser/esbuild.mjs`), and the image check
-asserts every `lib/backend/*.js` is pure ASCII. Measured on the real production bundle: 40 non-ASCII lines before, 0 after;
-size 21,140,460 → 21,141,828 bytes; transform 2.9 s. Known difference: a regex's `.source` text is the ASCII spelling
-(`d\u00f3nde`), so `.source` is not byte-identical; matching behaviour is.
+**Pure-ASCII pass: removed.** It rewrote non-ASCII in regex, template, identifier and comment literals from the AST (313
+lines of code) and made the bundle 40 → 0 non-ASCII lines. On the VPS (owner's measurement, 3 alternated rounds, 1 CPU) the
+bundle with the cache served in 4408–6101 ms with 131 MB anonymous memory, and with the pass in 4806–5066 ms with 111 MB:
+no speed gain and about 20 MB, so it was not kept. `src-gen` is about 145 MB.
 
-**Read-only compile cache (done, not yet measured in the image).** `main.js` is now a stub that enables
+**Read-only compile cache (done).** `main.js` is now a stub that enables
 `lib/compile-cache` only when that directory exists, then loads `main-app.js` (the whole backend). Node compiles the entry
 before running it, so the stub is needed for the entry itself to be cached. The cache is enabled in code, not through
 `NODE_COMPILE_CACHE`, so terminals, agents and plugin hosts do not inherit it. The runtime never creates or writes it.
@@ -139,9 +133,32 @@ status, diff and commit fail nowhere in these cases, and the terminal through th
 
 The owner ran the new image check block on the real image: PASS (recorded here as reported).
 
-Still open before re-enabling: the terminal through the backend service under the bundle (needs a WebSocket RPC client);
+Still open before re-enabling: the terminal through the backend service under the bundle (see Round 10);
 the Dec 13 staging failure has no cause on this image; the uid-1001 read-only cache miss; the image build with the new
 `RUN` (not built here); the RSS figure on the VPS.
+
+## Round 10 (Dec 30): cache failure tolerated, remote build id, consumers checked
+
+- **The cache generation never fails the image build.** Any error (missing bundle, no health answer, a backend that throws
+  while loading, no cache file written) prints one `WARNING: backend compile cache not generated (...)` line, removes the
+  partial `lib/compile-cache` and exits 0. `scripts/qaap-generate-backend-compile-cache.test.mjs` covers the healthy case and
+  the three failure cases (partial cache left behind each time): `node --test scripts/qaap-generate-backend-compile-cache.test.mjs`.
+- **The image check only reports the cache** (`INFO:` lines): present or absent, file count and size, and whether every entry
+  is root-owned and not writable by group or others. It never fails.
+- **Remote SSH build id.** `computeRemoteBuildId` hashes `lib/backend/main-app.js` too when it exists. Without this the stub
+  stays the same across builds and a host reused the old backend folder. Builds without `main-app.js` keep the old id.
+- **Consumers of `lib/backend/main.js` after the rename to `main-app.js`, checked by reading:**
+  - Launch gate (`qaap-vps-launch-gate.sh`) and prewarm lock (`qaap-prewarm-lock.py`): match the command line `lib/backend/main.js`;
+    the stub is that process, so unchanged.
+  - Plugin host: `plugin-ext-hosted-backend-module.ts` uses `path.join(__dirname, 'plugin-host')`; `__dirname` of `main-app.js`
+    is still `lib/backend`.
+  - `start` script of `examples/browser`: runs `theia start` (not the bundle), so production start is unaffected.
+  - Electron: `electron-builder.yml` packs `lib/**/*`, which includes `main-app.js`; the electron entry is `lib/backend/electron-main.js`.
+  - Source maps: production emits none; development is not stubbed (`main.js` stays the bundle).
+  - Remote copy: Theia copies the backend folder; the unit spec lists `main.js` only and was not run on a remote host.
+  - Not checked: a real Electron build and a remote host run (no runs here).
+  - `require.main` is read by yargs only for the usage name; with the stub it is the stub path (cosmetic).
+- **The desktop SSH setup copies `lib/backend/main.js` by name in one spec only.**
 
 ## Original design (bundle, currently opt-in)
 

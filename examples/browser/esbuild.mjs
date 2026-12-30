@@ -4,7 +4,7 @@
  */
 import { browserOptions, watch } from './gen-esbuild.browser.mjs';
 import { nodeOptions } from './gen-esbuild.node.mjs';
-import { asciiOnlyJavaScriptFiles, exposeModulePlugin } from '@theia/bundle-plugin';
+import { exposeModulePlugin } from '@theia/bundle-plugin';
 import esbuild from 'esbuild';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -744,8 +744,5 @@ if (watch) {
         // The whole backend moves to main-app.js; main.js becomes the stub that enables the compile cache first.
         fs.renameSync(path.join(backendDir, 'main.js'), path.join(backendDir, 'main-app.js'));
         fs.writeFileSync(path.join(backendDir, 'main.js'), backendEntryStub);
-        // Pure ASCII (V8 stores non-ASCII source as two-byte text).
-        const changed = asciiOnlyJavaScriptFiles(backendDir);
-        console.log(`[qaap] ASCII-only backend: rewrote ${changed.length} file(s) in lib/backend; entry stub enables lib/compile-cache`);
     }
 }

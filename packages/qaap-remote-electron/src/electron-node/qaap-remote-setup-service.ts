@@ -107,11 +107,23 @@ export class QaapRemoteSetupService extends RemoteSetupService {
         return buildId ? `${base.replace(/-remote$/, '')}-${buildId}-remote` : base;
     }
 
-    /** First 10 hex characters of SHA-256 over the size and mtime of `lib/backend/main.js`; empty when unreadable. */
+    /**
+     * First 10 hex characters of SHA-256 over the size and mtime of `lib/backend/main.js`; empty when unreadable.
+     * A production bundle has an entry stub at `main.js` and the backend in `main-app.js`: that file is hashed too, so a new
+     * build changes the id even when the stub is the same. Builds without `main-app.js` keep the same id as before.
+     */
     protected computeRemoteBuildId(): string {
         try {
-            const stat = fs.statSync(path.join(this.applicationPackage.projectPath, 'lib', 'backend', 'main.js'));
-            return crypto.createHash('sha256').update(`${stat.size}:${stat.mtimeMs}`).digest('hex').slice(0, 10);
+            const backendFolder = path.join(this.applicationPackage.projectPath, 'lib', 'backend');
+            const hash = crypto.createHash('sha256');
+            const entry = fs.statSync(path.join(backendFolder, 'main.js'));
+            hash.update(`${entry.size}:${entry.mtimeMs}`);
+            const app = path.join(backendFolder, 'main-app.js');
+            if (fs.existsSync(app)) {
+                const stat = fs.statSync(app);
+                hash.update(`main-app.js:${stat.size}:${stat.mtimeMs}`);
+            }
+            return hash.digest('hex').slice(0, 10);
         } catch {
             return '';
         }
