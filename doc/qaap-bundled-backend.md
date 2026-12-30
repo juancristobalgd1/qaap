@@ -159,6 +159,19 @@ the Dec 13 staging failure has no cause on this image; the uid-1001 read-only ca
   - Not checked: a real Electron build and a remote host run (no runs here).
   - `require.main` is read by yargs only for the usage name; with the stub it is the stub path (cosmetic).
 - **The desktop SSH setup copies `lib/backend/main.js` by name in one spec only.**
+- **Terminal through the real backend service: not reached (stuck at the Socket.IO handshake).** The client is the one the
+  Node test helper uses (`messagingFrontendModule`, `ServiceConnectionProvider`, `IShellTerminalServer` on
+  `/services/shell-terminal`, channel `/services/terminals/<attachId>`), with the tenant assertion header. In a disposable
+  container with the staging image, as uid 0, the polling handshake `GET /socket.io/?EIO=4&transport=polling` returns
+  **403 `{"code":4,"message":"Forbidden"}`** for `src-gen` and for `lib` alike, so neither entry gets to a terminal. The
+  refusal comes from Socket.IO's `allowRequest` chain (`WsRequestValidator`); the validator that decides was not identified.
+  The same assertion passes the HTTP API. Next step: run the validator contributions one by one inside the container with
+  a request copied from the probe.
+- **Changes since December 13 in the terminal, tenant spawn, package-file and process code: none** (checked with `git log`:
+  `packages/terminal/src`, `packages/process/src`, `qaap-tenant-spawn-service.ts`, `qaap-docker-orchestrator.ts`,
+  `qaap-package-file.ts`, `qaap-authenticated-ws-request-validator.ts`). The bundler and the native plugin
+  (`esbuild-plugin.ts`, `bundler-generator.ts`) have no commit since December 13 either, apart from this round. The December 13
+  fix that keeps production on `src-gen` is `8d0074312c`.
 
 ## Original design (bundle, currently opt-in)
 
