@@ -15,6 +15,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { resolveQaapConversationWorktreeRoots, resolveQaapWorktreesRoot, safeUserIdSegment } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
+import { collectQaapShortCommand } from './qaap-tenant-short-command';
 import { QaapNeutralGit } from './qaap-neutral-git';
 import { QaapGitPreferencesStore } from './qaap-git-preferences-store';
 import { qaapGitCommitIdentityArgs, resolveQaapGitCommitIdentity, type QaapGitCommitIdentity } from './qaap-git-commit-identity';
@@ -1001,7 +1002,17 @@ export class QaapConversationWorktreeService {
         // Read-only Git must use the same tenant boundary as worktree mutations. Git may still load
         // repository config, extensions, and filter metadata for a status/rev-parse query.
         await this.ensureTenantContainerReady(cwd);
-        const { file, args: argv, env } = this.neutralInvocation(cwd, args, neutral);
+        const neutralEnv = neutral ? QaapNeutralGit.env() : undefined;
+        const direct = await this.tenantSpawn.startGitInSandboxDirectly?.(cwd, neutral ? [...QaapNeutralGit.ARGS, ...args] : args,
+            neutralEnv && QaapNeutralGit.forwardedEnv(neutralEnv));
+        if (direct?.child) {
+            const result = await collectQaapShortCommand(direct.child, ['git', ...args].join(' '), { maxBuffer: GIT_MAX_BUFFER });
+            if (result.error) {
+                throw result.error;
+            }
+            return result.stdout.toString('utf8');
+        }
+        const { file, args: argv, env } = direct?.wrapped ? { ...direct.wrapped, env: neutralEnv } : this.neutralInvocation(cwd, args, neutral);
         const { stdout } = await execFileAsync(file, argv, { maxBuffer: GIT_MAX_BUFFER, ...(env ? { env } : {}) });
         return stdout;
     }

@@ -2427,6 +2427,8 @@ function buildConversationEtag(
         conv.discardCheckpointId ?? '',
         // Arrives after the turn settled with nothing else changing: without it a 304 keeps the document without it.
         conv.promptSuggestion?.taskId ?? '',
+        // As is the link to the branch, read after the message was stored. A branch name may hold any character, a header not.
+        Buffer.from(conv.linkedPullRequest?.branch ?? '').toString('base64url'),
         conv.limitResume ? `${conv.limitResume.at}:${conv.limitResume.firedAt ?? ''}` : '',
         // Transient (memory only, never in updatedAt): a parked secret request must not come back as a 304 without its flag.
         conv.secretRequestPending === true ? 'secret-pending' : '',

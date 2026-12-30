@@ -288,9 +288,14 @@ export function tryAutoLinkConversationToGitBranchExtracted(ctx: QaapAgentConver
     if (conv.linkedPullRequest?.number) {
         return undefined;
     }
-    const repo = ctx.parseGithubRepoFromCwd(conv.cwd);
-    const branch = ctx.readGitBranch(conv.cwd);
-    if (!repo || !branch) {
+    return linkConversationToGitBranch(conv, ctx.parseGithubRepoFromCwd(conv.cwd), ctx.readGitBranch(conv.cwd));
+}
+
+/** `conv` linked to `branch` of `repo`; `undefined` when nothing changes. */
+export function linkConversationToGitBranch(
+    conv: QaapAgentConversation, repo: { readonly owner: string; readonly name: string } | undefined, branch: string | undefined,
+): QaapAgentConversation | undefined {
+    if (conv.linkedPullRequest?.number || !repo || !branch) {
         return undefined;
     }
     const link: QaapLinkedPullRequest = {

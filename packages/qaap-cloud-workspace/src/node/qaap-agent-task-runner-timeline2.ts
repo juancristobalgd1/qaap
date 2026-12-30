@@ -699,6 +699,8 @@ export async function spawnProcessWhenReadyExtracted(ctx: QaapAgentTaskRunnerCon
             await spawnProcessWhenReadyStepsExtracted(ctx, task, request, progress);
         } catch (error) {
             failTaskStartExtracted(ctx, task.id, error, progress.stage);
+        } finally {
+            ctx.endTurnStartReads?.(task.cwd);
         }
 }
 

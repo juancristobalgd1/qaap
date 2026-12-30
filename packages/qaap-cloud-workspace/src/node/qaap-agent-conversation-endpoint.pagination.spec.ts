@@ -227,6 +227,13 @@ describe('QaapAgentConversationEndpoint pagination, ETag, and read-only getExtra
         expect(res304.statusCode).to.equal(304);
         expect(res304.body).to.equal(undefined);
 
+        // The link to the branch arrives after the message without moving updatedAt: the client must get it.
+        map.set(conv.id, { ...map.get(conv.id)!, linkedPullRequest: { owner: 'o', repo: 'r', branch: 'función/ñ' } });
+        const resLinked = makeRes();
+        getDetail({ params: { id: conv.id }, query: { limit: '10', compact: '1' }, headers: { 'if-none-match': etag } }, resLinked);
+        expect(resLinked.statusCode).to.equal(200);
+        expect(resLinked.headers.get('etag')).to.match(/^[\x20-\x7e]+$/);
+
         // 3. Upward infinite scroll page strictly before msg-40.
         const resPage = makeRes();
         getMessages({ params: { id: conv.id }, query: { before: 'msg-40', limit: '15', compact: '1' }, headers: {} }, resPage);

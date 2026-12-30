@@ -81,7 +81,7 @@ import {
     resolveVisualVerificationFile as resolveVisualVerificationFileHelper,
     sweepUnreferencedVisualEvidence as sweepUnreferencedVisualEvidenceHelper,
 } from './qaap-agent-conversation-store-visual';
-import { parseGithubRepoFromCwd as parseGithubRepoFromCwdHelper, readGitBranch as readGitBranchHelper, captureGitSha as captureGitShaHelper, computeGitDiffStats as computeGitDiffStatsHelper, QaapGitCwdSerializer, QaapGitBufferRunResult, QaapGitRunResult, runGitAsync,checkpointLabel as checkpointLabelHelper, isDirectory as isDirectoryHelper, } from './qaap-agent-conversation-store-git';
+import { parseGithubRepoFromCwd as parseGithubRepoFromCwdHelper, readGitBranch as readGitBranchHelper, captureGitSha as captureGitShaHelper, computeGitDiffStats as computeGitDiffStatsHelper, QaapGitCwdSerializer, QaapGitBufferRunResult, QaapGitRunResult, QaapTurnStartGit, readTurnStartGit as readTurnStartGitHelper, runGitAsync, checkpointLabel as checkpointLabelHelper, isDirectory as isDirectoryHelper, } from './qaap-agent-conversation-store-git';
 import {
     resolveLoopBudgetKey as resolveLoopBudgetKeyHelper,
     countAutoContinueAttempts as countAutoContinueAttemptsHelper,
@@ -139,6 +139,9 @@ import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapAgentAttachmentStore } from './qaap-agent-attachment-store';
 import { formatQaapAgentAttachmentPromptLine, type QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { seedWorktreeTurnAttachments } from './qaap-agent-conversation-store-attachment-seed';
+
+/** The budget of one synchronous git read (`readGitSync`). */
+const TURN_START_GIT_TIMEOUT_MS = 4_000;
 
 /**
  * Persistent multi-turn conversations with the coding agent. Each user message spawns a one-shot
@@ -1425,11 +1428,33 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     /** Async twin of {@link readGitSync} for the turn-settle path: same tenant worker, same 4s budget. */
     public readGit(cwd: string, args: readonly string[]): Promise<QaapGitRunResult> {
         try {
-            const wrapped = this.tenantSpawn.wrapGitForTenant(cwd, args);
-            return runGitAsync(wrapped.file, wrapped.args, { cwd, timeoutMs: 4000, maxBuffer: 64 * 1024 * 1024 });
+            const direct = this.tenantSpawn.startGitInSandboxDirectly?.(cwd, args);
+            const wrapped = direct ? { file: 'git', args } : this.tenantSpawn.wrapGitForTenant(cwd, args);
+            return runGitAsync(wrapped.file, wrapped.args, { cwd, timeoutMs: 4000, maxBuffer: 64 * 1024 * 1024, direct });
         } catch (error) {
             return Promise.resolve({ status: null, stdout: '', stderr: error instanceof Error ? error.message : String(error) });
         }
+    }
+
+    /**
+     * The git values a new turn at `cwd` starts from, read off the event loop, when a task sandbox owns `cwd`: read
+     * synchronously, each would start a Node process and block the backend until it ends. `undefined` elsewhere. Never fails;
+     * what is not known within {@link TURN_START_GIT_TIMEOUT_MS} is left out, as when a synchronous read times out.
+     */
+    public readTurnStartGit(cwd: string): Promise<QaapTurnStartGit> | undefined {
+        try {
+            if (!this.tenantSpawn.runsShortCommandsDirectly?.(cwd)) {
+                return undefined;
+            }
+        } catch {
+            // A folder that cannot be resolved must not fail the turn: the synchronous reads answer nothing then.
+            return undefined;
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const expired = new Promise<QaapTurnStartGit>(resolve => {
+            timer = setTimeout(() => resolve({}), TURN_START_GIT_TIMEOUT_MS);
+        });
+        return Promise.race([readTurnStartGitHelper(cwd, this.readGit.bind(this)), expired]).finally(() => clearTimeout(timer));
     }
 
     /** Read Git metadata through the validated tenant worker; never reopen the host Git boundary. */

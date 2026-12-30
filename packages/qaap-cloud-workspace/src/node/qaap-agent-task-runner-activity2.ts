@@ -319,7 +319,7 @@ async function readWorktreeFingerprint(ctx: QaapAgentTaskRunnerContext, cwd: str
             : ctx.captureWorktreeFingerprint(cwd, baseline);
 }
 
-export function captureWorktreeBaselineExtracted(ctx: QaapAgentTaskRunnerContext, cwd: string, precomputed?: { readonly fingerprint: string | undefined },
+export function captureWorktreeBaselineExtracted(ctx: Pick<QaapAgentTaskRunnerContext, 'captureWorktreeFingerprint' | 'captureWorktreeStatus'>, cwd: string, precomputed?: { readonly fingerprint: string | undefined },
 ): Pick<QaapAgentTask, 'worktreeBaselineFingerprint' | 'worktreeBaselineStatus' | 'sensitiveBaselineHashes'> {
         const worktreeBaselineFingerprint = precomputed ? precomputed.fingerprint : ctx.captureWorktreeFingerprint(cwd);
         const worktreeBaselineStatus = ctx.captureWorktreeStatus(cwd);
