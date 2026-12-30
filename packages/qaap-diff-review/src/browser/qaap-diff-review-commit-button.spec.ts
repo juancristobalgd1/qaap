@@ -17,6 +17,9 @@ interface CommitButtonProbe {
     bulkActionsEnabled: boolean;
     files: QaapGitChangedFile[];
     uncommittedTaskFileCount: number | undefined;
+    prReadiness?: { canCreatePr: boolean; aheadCount: number };
+    createPullRequestProvider?: () => (() => Promise<unknown>) | undefined;
+    resolveCreatePullRequest(): (() => Promise<unknown>) | undefined;
     commitButtonLabel(): string;
     commitButtonTitle(): string | undefined;
     readUncommittedTaskFileCount(root: string, taskFiles: readonly QaapGitChangedFile[], signal: AbortSignal): Promise<number | undefined>;
@@ -48,6 +51,17 @@ describe('QaapDiffReviewWidget commit button', () => {
         const widget = probe({ uncommittedTaskFileCount: 0 });
         expect(widget.commitButtonLabel()).to.equal('All committed');
         expect(widget.commitButtonTitle()).to.equal('Every change of this task is already committed.');
+    });
+
+    it('offers Create PR only for committed work that is ahead and that the Work Hub can publish', () => {
+        const create = async (): Promise<void> => undefined;
+        const ready = { uncommittedTaskFileCount: 0, prReadiness: { canCreatePr: true, aheadCount: 1 }, createPullRequestProvider: () => create };
+        expect(probe(ready).resolveCreatePullRequest()).to.equal(create);
+        expect(probe({ ...ready, uncommittedTaskFileCount: 1 }).resolveCreatePullRequest()).to.equal(undefined);
+        expect(probe({ ...ready, uncommittedTaskFileCount: undefined }).resolveCreatePullRequest()).to.equal(undefined);
+        expect(probe({ ...ready, prReadiness: { canCreatePr: false, aheadCount: 0 } }).resolveCreatePullRequest()).to.equal(undefined);
+        expect(probe({ ...ready, createPullRequestProvider: () => undefined }).resolveCreatePullRequest()).to.equal(undefined);
+        expect(probe({ ...ready, createPullRequestProvider: undefined }).resolveCreatePullRequest()).to.equal(undefined);
     });
 
     it('keeps the commit label while the uncommitted count is unknown', () => {

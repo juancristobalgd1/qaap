@@ -198,7 +198,8 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
     }
     const activityFiles = ctx.resolveComposerActivityFilesForStack(project, summary, conv);
     void ctx.refreshComposerActivityGitFilesIfNeeded(project, summary, conv, activityFiles);
-    void ctx.refreshComposerPushCreatePrStateIfNeeded(project, summary);
+    const latestProject = resolveLatestComposerProject(ctx, project);
+    void ctx.refreshComposerPushCreatePrStateIfNeeded(latestProject, summary);
     const agentWorking = ctx.isTranscriptStickyComposerAgentWorking();
     if (agentWorking) {
         ctx.composerAgentWorkingSince ??= Date.now();
@@ -284,9 +285,15 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
             : undefined,
         commitBusy: ctx.composerCommitBusy || ctx.composerChangedFilesBulkBusy,
         cloudMove: resolveTranscriptComposerCloudMoveExtracted(ctx, agentWorking),
-        pushCreatePr: resolveComposerPushCreatePrHandlerExtracted(ctx, project, summary, agentWorking),
-        onCreatePullRequest: resolveComposerCreatePullRequestExtracted(ctx, project, summary),
+        pushCreatePr: resolveComposerPushCreatePrHandlerExtracted(ctx, latestProject, summary, agentWorking),
+        onCreatePullRequest: resolveComposerCreatePullRequestExtracted(ctx, latestProject, summary),
     };
+}
+
+/** The composer keeps the project card it was mounted with, often from before the project list loaded; this is its current one. */
+export function resolveLatestComposerProject(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry): MobileProjectEntry {
+    const uri = project.uri?.toString();
+    return ctx.host.projects?.find(candidate => candidate.id === project.id || (!!uri && candidate.uri?.toString() === uri)) ?? project;
 }
 
 /**
@@ -312,16 +319,26 @@ export function resolveComposerCreatePullRequestExtracted(ctx: MobileProjectsTra
  */
 export function resolveComposerPushCreatePrHandlerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO, agentWorking: boolean,): (() => void) | undefined {
-    if (agentWorking || summary.linkedPullRequest?.state === 'open' || summary.taskPullRequest?.number
-        || (summary.taskPullRequestEnabled !== false && summary.taskPullRequest?.state === 'awaiting-consent')
-        || !isStickyComposerPushCreatePrOffered(!!project.github, ctx.composerPushCreatePrStateByConversationId.get(summary.id))) {
+    if (!isStickyComposerPushCreatePrOffered(!!project.github, ctx.composerPushCreatePrStateByConversationId.get(summary.id))) {
+        return undefined;
+    }
+    const publish = resolvePublishCommittedWorkExtracted(ctx, project, summary, agentWorking);
+    return publish && (() => { void publish(); });
+}
+
+/**
+ * Pushes the task's branch and opens its pull request, or `undefined` where the task has none to open: a running turn,
+ * a local project, a pull request that is open already, or one that waits for its own consent. The caller knows whether
+ * the branch has commits to publish. Shared by the composer row and the Changes panel.
+ */
+export function resolvePublishCommittedWorkExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
+    summary: QaapAgentConversationSummaryDTO, agentWorking: boolean,): (() => Promise<unknown>) | undefined {
+    if (agentWorking || !project.github || summary.linkedPullRequest?.state === 'open' || summary.taskPullRequest?.number
+        || (summary.taskPullRequestEnabled !== false && summary.taskPullRequest?.state === 'awaiting-consent')) {
         return undefined;
     }
     const cwd = ctx.resolveComposerWorkspaceRoot(project, summary);
-    if (!cwd) {
-        return undefined;
-    }
-    return () => { void pushAndCreateQaapPullRequest(cwd, summary.id); };
+    return cwd ? () => pushAndCreateQaapPullRequest(cwd, summary.id) : undefined;
 }
 
 /**

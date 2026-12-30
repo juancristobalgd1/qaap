@@ -451,8 +451,8 @@ export class MobileProjectsService {
     }
 
     /** @internal Used by the extracted mobile-projects-service-* modules. */
-    public collapseCurrentWorkspaceDuplicates(entries: MobileProjectEntry[]): MobileProjectEntry[] {
-        return collapseCurrentWorkspaceDuplicatesExtracted(this, entries);
+    public collapseCurrentWorkspaceDuplicates(entries: MobileProjectEntry[], githubCards?: readonly MobileProjectEntry[]): MobileProjectEntry[] {
+        return collapseCurrentWorkspaceDuplicatesExtracted(this, entries, githubCards);
     }
 
     /** @internal Used by the extracted mobile-projects-service-* modules. */

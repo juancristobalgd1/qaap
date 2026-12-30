@@ -139,7 +139,9 @@ export function touchProjectSessionExtracted(ctx: MobileProjectsServiceContext, 
 }
 
 export function projectSessionKeyExtracted(ctx: MobileProjectsServiceContext, project: MobileProjectEntry): string | undefined {
-        if (project.github) {
+        // A workspace card reads its session by path (preview URL, activity), also when it carries the GitHub identity.
+        const workspaceCard = !!project.uri && (project.id.startsWith('recent:') || project.id.startsWith('ws:'));
+        if (project.github && !workspaceCard) {
             return `github:${project.github.fullName}`;
         }
         return project.uri ? `ws:${project.uri.toString()}` : undefined;

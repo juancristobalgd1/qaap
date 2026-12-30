@@ -5,7 +5,7 @@
 
 import { expect } from 'chai';
 import URI from '@theia/core/lib/common/uri';
-import { deduplicateMobileProjectEntries, withoutRemovedMobileProjects } from './mobile-projects-dedup';
+import { deduplicateMobileProjectEntries, inheritGithubIdentity, withoutRemovedMobileProjects } from './mobile-projects-dedup';
 import type { MobileProjectEntry } from './mobile-projects-types';
 
 const ctx = {
@@ -254,6 +254,27 @@ describe('mobile-projects-dedup', () => {
 
         expect(deduped).to.have.length(1);
         expect(deduped[0].id).to.equal(recent.id);
+    });
+
+    describe('inheritGithubIdentity', () => {
+        const github = (fullName: string): MobileProjectEntry => {
+            const [owner, name] = fullName.split('/');
+            return project({ id: `github:${fullName}`, name, github: { owner, name, fullName, htmlUrl: `https://github.com/${fullName}`, private: false } });
+        };
+        const recent = (path: string): MobileProjectEntry => project({ id: `recent:file://${path}`, name: 'card', uri: new URI(`file://${path}`) });
+
+        it('gives a workspace card the identity of its own clone, spelled like the folder', () => {
+            const card = recent('/workspace/repos/users/ana/Acme/SHOP');
+            const [kept] = inheritGithubIdentity([card], [github('acme/shop'), github('Acme/SHOP')], ctx.cwdFromUri);
+            expect(kept.id).to.equal(card.id);
+            expect(kept.github?.fullName).to.equal('Acme/SHOP');
+            expect(inheritGithubIdentity([card], [github('acme/shop')], ctx.cwdFromUri)[0].github?.fullName).to.equal('acme/shop');
+        });
+
+        it('leaves other folders alone: another repository, a plain local folder and a folder inside the clone', () => {
+            const cards = [recent('/workspace/repos/users/ana/acme/other'), recent('/Users/ana/shop'), recent('/workspace/repos/users/ana/acme/shop/packages/web')];
+            expect(inheritGithubIdentity(cards, [github('acme/shop')], ctx.cwdFromUri)).to.deep.equal(cards);
+        });
     });
 
     it('drops a ws session card when a github card describes the same hosted clone', () => {
