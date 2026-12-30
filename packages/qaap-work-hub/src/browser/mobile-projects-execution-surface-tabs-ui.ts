@@ -463,7 +463,8 @@ export class MobileProjectsExecutionSurfaceTabsUi {
         if (!project) {
             return;
         }
-        const summary = conversationToSummary(await getConversation(conversationId));
+        const fetched = await getConversation(conversationId, { limit: 1, compact: true, trimText: true });
+        const summary = fetched.summary ?? conversationToSummary(fetched);
         await this.host.conversationOpenUi?.openConversationSummary(project, summary);
     }
 

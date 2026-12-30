@@ -25,6 +25,7 @@ import {
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapToolGateTokenService } from './qaap-tool-gate-token-service';
 import type { QaapAgentBackgroundJob } from '@theia/qaap-shared-core/lib/common/qaap-agent-background-job';
+import { sendJsonMaybeCompressed } from '@theia/qaap-shared-core/lib/node/qaap-http-json-response';
 
 const BODY_LIMIT = '32kb';
 
@@ -99,7 +100,7 @@ export class QaapAgentBgEndpoint implements BackendApplicationContribution {
         const log = this.jobs.readLog(caller.conversationId, id, tail);
         this.jobs.markObserved(caller.conversationId, [id]);
         const job = this.jobs.find(caller.conversationId, id);
-        res.json({ id, state: job?.state, log });
+        sendJsonMaybeCompressed(req, res, { id, state: job?.state, log });
     }
 
     protected handleStop(req: Request, res: Response): void {

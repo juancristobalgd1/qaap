@@ -51,7 +51,7 @@ export async function sendQaapPreviewFailureToAgent(
 ): Promise<void> {
     try {
         const agentModel = resolveStoredAgentModelForSubmit(conversation.agentId, conversation.cwd);
-        await postConversationMessage(conversation.id, buildQaapPreviewFailureReport(state, options), { agentModel });
+        await postConversationMessage(conversation.id, buildQaapPreviewFailureReport(state, options), { agentModel, replyTail: true });
         MobileSnackbar.show(
             nls.localize('qaap/previewHandoff/sent', 'The app did not start. The agent is fixing it.'),
             { kind: 'default', duration: 2600 },
