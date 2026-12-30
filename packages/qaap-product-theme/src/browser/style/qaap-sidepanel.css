@@ -278,9 +278,6 @@
   min-width: var(--theia-right-activity-bar-width, 32px);
   max-width: var(--theia-right-activity-bar-width, 32px);
   background: var(--theia-activityBar-background);
-  /* Inset shadow, not border-left: Lumino adds a border's width to the min-width it writes inline, so a
-     1px border made the 32px rail lay out at 33px. The shadow draws the same line inside the 32px box. */
-  box-shadow: inset var(--theia-panel-border-width) 0 0 var(--theia-activityBar-border);
   box-sizing: border-box;
   --theia-private-sidebar-tab-width: var(--theia-right-activity-bar-width, 32px);
   --theia-private-sidebar-tab-height: 24px;
@@ -557,10 +554,23 @@ body.theia-mobile-mod-desktop-ide #theia-app-shell:not(.theia-mod-mobile-one-col
   border-left: none;
 }
 
-/* The rail is a direct `.lm-Panel` child too, so the rule above also reached it; its line is the inset
-   shadow from the rail rule. A border would add 1px to Lumino's min-width (33px instead of 32px). */
+/* The rail is a direct `.lm-Panel` child too, so the rule above also reached it. A border would add 1px to
+   Lumino's min-width (33px instead of 32px), so the rail's left line is a pseudo-element instead: absolutely
+   positioned inside the 32px box, above the child widgets (an inset shadow sat under their backgrounds). */
 #theia-right-content-panel > .theia-app-activity-bar-col.theia-app-activity-bar-right {
   border-left: none;
+}
+
+#theia-right-content-panel > .theia-app-activity-bar-col.theia-app-activity-bar-right::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--theia-panel-border-width);
+  background: var(--theia-activityBar-border);
+  z-index: 1;
+  pointer-events: none;
 }
 
 .theia-side-panel {

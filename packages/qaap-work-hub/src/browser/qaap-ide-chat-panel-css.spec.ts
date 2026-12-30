@@ -69,6 +69,16 @@ describe('IDE chat panel CSS', () => {
         expect(baseCss).to.match(rule);
     });
 
+    it('suppresses the focus ring on the IDE chat root widget only, not on its descendants', () => {
+        const rule = new RegExp([
+            'body\\.theia-mobile-mod-desktop-ide\\s+\\.qaap-work-hub-chat-view-widget:focus,\\s*',
+            'body\\.theia-mobile-mod-desktop-ide\\s+\\.qaap-work-hub-chat-view-widget:focus-visible\\s*\\{[^}]*outline:\\s*none\\s*!important;',
+        ].join(''), 's');
+        expect(baseCss).to.match(rule);
+        // Descendants must not be matched by the root rule.
+        expect(baseCss).to.not.match(/qaap-work-hub-chat-view-widget\s+\*:focus/);
+    });
+
     it('hides the right activity bar rail in mobile fullwidth AI chat mode', () => {
         const rule = new RegExp([
             'body\\.theia-mod-mobile-ai-chat-fullwidth\\s+\\.lm-TabBar\\.theia-app-right\\.theia-app-sides,\\s*',

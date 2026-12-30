@@ -332,6 +332,14 @@ body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .theia-mobile-
   display: none !important;
 }
 
+/* Classic IDE right chat panel root: it takes programmatic focus on activation (tabindex -1, never reached
+ * by Tab). Its focus-visible outline is the full-height line on the editor side of the panel, so the root
+ * alone shows no ring. Its descendants keep their focus rings. */
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget:focus,
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget:focus-visible {
+  outline: none !important;
+}
+
 /* Classic IDE right chat panel empty/welcome screen: hide redundant project and branch chips
  * (the IDE already exposes workspace & branch context natively) while keeping the execution
  * destination chip (Current workspace / New Worktree / Cloud) visible. */
