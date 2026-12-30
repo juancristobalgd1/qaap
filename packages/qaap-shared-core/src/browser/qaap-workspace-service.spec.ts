@@ -376,6 +376,17 @@ describe('QaapWorkspaceService short project addresses', () => {
         await service.start();
         expect(service.opened).to.equal(false);
         expect(service.loginRequests).to.equal(2);
+        expect(window.location.hash).to.equal('#/acme/web', 'the link stays, so a reload tries again');
+        expect(service.mostRecent).to.deep.equal([], 'other pages keep their most recent workspace');
+    });
+
+    it('drops a short address whose repository the signed-in user does not have', async () => {
+        window.location.hash = '#/acme/gone';
+        const service = new TestWorkspaceService(undefined, 'alice');
+        await service.start();
+        expect(service.opened).to.equal(false);
+        expect(window.location.hash).to.equal('');
+        expect(service.mostRecent).to.deep.equal([]);
     });
 
     it('F5 on a short address with a failing session and a remembered clone keeps the short address', async () => {

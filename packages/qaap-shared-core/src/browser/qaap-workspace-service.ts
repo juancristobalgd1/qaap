@@ -63,6 +63,11 @@ export class QaapWorkspaceService extends CollaborationWorkspaceService {
      */
     protected resolvedShortUrl: { readonly short: string; readonly clonePath: string } | undefined;
 
+    /** The last session request failed (timeout, server error), as opposed to answering "signed out". */
+    protected signedInLoginFailed = false;
+    /** The page's short address could not be resolved because the session failed: it stays, so a reload tries again. */
+    protected keepsUnresolvedShortUrl = false;
+
     /** Project root the Work Hub pinned (`QaapProjectBootstrapService.hubPinnedWorkspaceRoot`), if any. */
     protected hubProjectRoot: URI | undefined;
 
@@ -131,6 +136,7 @@ export class QaapWorkspaceService extends CollaborationWorkspaceService {
 
     /** One session request, retried once when it fails (threw). Never rejects. */
     protected async requestSignedInLogin(): Promise<string | undefined> {
+        this.signedInLoginFailed = false;
         try {
             return await this.fetchSignedInLogin();
         } catch {
@@ -139,6 +145,7 @@ export class QaapWorkspaceService extends CollaborationWorkspaceService {
         try {
             return await this.fetchSignedInLogin();
         } catch {
+            this.signedInLoginFailed = true;
             return undefined;
         }
     }
@@ -210,11 +217,13 @@ export class QaapWorkspaceService extends CollaborationWorkspaceService {
         // Not a clone of this user: the path is a folder only when that folder exists. Otherwise upstream would open
         // the backend's most recent workspace (another project, silently) because the URI does not exist (see doInit).
         const folder = await super.getDefaultWorkspaceUri();
-        if (!folder) {
-            return undefined;
+        if (folder && await this.toFileStat(folder)) {
+            return folder;
         }
-        const folderExists = !!await this.toFileStat(folder);
-        return folderExists ? folder : undefined;
+        // Nothing opens because of this address: the backend's most recent workspace must survive for its other pages.
+        this.skippedMostRecentWorkspace = true;
+        this.keepsUnresolvedShortUrl = this.signedInLoginFailed;
+        return undefined;
     }
 
     /** The `{owner}/{repo}` short address of the fragment, or `undefined` when the fragment is not one. */
@@ -296,7 +305,9 @@ export class QaapWorkspaceService extends CollaborationWorkspaceService {
      */
     protected override async setWorkspace(workspaceStat: FileStat | undefined): Promise<void> {
         if (!workspaceStat && !this._workspace && this.skippedMostRecentWorkspace) {
-            this.setURLFragment('');
+            if (!this.keepsUnresolvedShortUrl) {
+                this.setURLFragment('');
+            }
             this.updateTitle();
             await this.updateWorkspace();
             return;
