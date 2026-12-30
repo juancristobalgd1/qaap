@@ -52,6 +52,15 @@ The December 13 staging failure is not reproduced by this probe (uid 0 only; no 
 
 Remote SSH build id: `computeRemoteBuildId` also hashes `lib/backend/main-app.js` when it exists (only with the cache on).
 
+Cache key mismatch (found with the CI image, Dec 30): the folder CI builds is `v22.23.3-x64-9ac5647c-0`, the folder
+the VPS runtime reads is `v22.23.3-x64-9de703df-0`. Zero entries are accepted on the VPS. Ruled out: NODE_OPTIONS (a V8
+flag changes the key, `--disable-warning` does not), NODE_ENV, ESM vs CJS, the build's tmpfs mounts, and the container
+memory limit (1.5 to 16 GB give the same key on the VPS). Not ruled out: the CPU or the host that builds the image. The
+generator now starts its worker with a clean environment and checks the built folder against a clean Node; that check
+passes on the CI runner because it compares the runner with itself, so it cannot see the VPS key. The image check
+reports `matches this Node: NO` on the VPS. Lib without a hit still boots and serves (probes pass); its anonymous memory
+is about 240 MB against about 145 MB for src-gen.
+
 Still open before re-enabling: the December 13 failure (uid 1001, full tenant env, runsc); the RSS on the VPS; a real image
 build with `QAAP_BACKEND_COMPILE_CACHE=1` (the `RUN` is not built here); a staging run with `QAAP_TENANT_BACKEND_ENTRY=bundle`.
 
