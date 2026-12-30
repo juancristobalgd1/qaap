@@ -33,6 +33,8 @@
   --theia-private-sidebar-icon-size: 24px;
   /* Height of the horizontal activity row (top of side panel) */
   --theia-horizontal-toolbar-height: 28px;
+  /* Width of the vertical activity rail (right edge of right side panel) */
+  --theia-right-activity-bar-width: 32px;
 }
 
 /*
@@ -270,6 +272,175 @@
   -webkit-mask-position: 50% 50%;
 }
 
+/* Compact vertical activity rail on the right edge of #theia-right-content-panel. */
+.theia-app-activity-bar-col.theia-app-activity-bar-right {
+  width: var(--theia-right-activity-bar-width, 32px);
+  min-width: var(--theia-right-activity-bar-width, 32px);
+  max-width: var(--theia-right-activity-bar-width, 32px);
+  background: var(--theia-activityBar-background);
+  box-sizing: border-box;
+  --theia-private-sidebar-tab-width: var(--theia-right-activity-bar-width, 32px);
+  --theia-private-sidebar-tab-height: 24px;
+  --theia-private-sidebar-icon-size: 14px;
+  --theia-private-sidebar-tab-padding-top-and-bottom: 4px;
+  --theia-private-sidebar-tab-padding-left-and-right: 4px;
+  --theia-private-sidebar-scrollbar-rail-width: 4px;
+  --theia-private-sidebar-scrollbar-width: 3px;
+}
+
+.theia-app-activity-bar-col.lm-BoxPanel:not(.lm-mod-hidden) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.theia-app-activity-bar-col .theia-app-activity-bar-scroll-host {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.theia-app-activity-bar-col .theia-app-activity-bar-scroll-host > .lm-TabBar.theia-app-right[data-orientation="vertical"],
+.lm-TabBar.theia-app-right[data-orientation="vertical"] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  min-width: var(--theia-right-activity-bar-width, 32px);
+  max-width: var(--theia-right-activity-bar-width, 32px);
+  color: var(--theia-activityBar-inactiveForeground);
+  font-size: var(--theia-ui-font-size0);
+  background: var(--theia-activityBar-background);
+  overflow: hidden;
+}
+
+.lm-TabBar.theia-app-right[data-orientation="vertical"] .theia-tabBar-tab-row {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  align-items: stretch;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.lm-TabBar.theia-app-right[data-orientation="vertical"] .lm-TabBar-content-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  padding-block: var(--q-space-2, 4px);
+  overflow-x: hidden !important;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.lm-TabBar.theia-app-right[data-orientation="vertical"] .lm-TabBar-content-container::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.lm-TabBar.theia-app-right[data-orientation="vertical"] .lm-TabBar-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--q-space-2, 4px);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.lm-TabBar.theia-app-right[data-orientation="vertical"] .lm-TabBar-tab {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  width: var(--theia-private-sidebar-tab-height, 24px);
+  min-width: var(--theia-private-sidebar-tab-height, 24px);
+  max-width: var(--theia-private-sidebar-tab-height, 24px);
+  height: var(--theia-private-sidebar-tab-height, 24px);
+  min-height: var(--theia-private-sidebar-tab-height, 24px);
+  max-height: var(--theia-private-sidebar-tab-height, 24px);
+  padding: 0;
+  margin: 0;
+  box-sizing: border-box;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.lm-TabBar.theia-app-right[data-orientation="vertical"] .lm-TabBar-tab.lm-mod-current,
+.lm-TabBar.theia-app-right[data-orientation="vertical"] .lm-TabBar-tab:hover {
+  color: var(--theia-activityBar-foreground);
+  background-color: var(--theia-activityBar-activeBackground);
+  border-top: none;
+  box-shadow: none;
+}
+
+.lm-TabBar.theia-app-right[data-orientation="vertical"] .lm-TabBar-tabIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--theia-private-sidebar-icon-size, 14px);
+  text-align: center;
+  color: inherit;
+  width: var(--theia-private-sidebar-tab-height, 24px);
+  height: var(--theia-private-sidebar-tab-height, 24px);
+  mask-repeat: no-repeat;
+  -webkit-mask-repeat: no-repeat;
+  mask-size: var(--theia-private-sidebar-icon-size, 14px);
+  -webkit-mask-size: var(--theia-private-sidebar-icon-size, 14px);
+  mask-position: 50% 50%;
+  -webkit-mask-position: 50% 50%;
+}
+
+.theia-app-activity-bar-col .theia-additional-views-menu {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: var(--q-space-1, 2px);
+}
+
+.theia-app-activity-bar-col .theia-additional-views-menu .theia-sidebar-menu-item,
+.theia-app-activity-bar-col .theia-sidebar-menu .theia-sidebar-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--theia-private-sidebar-tab-height, 24px);
+  height: var(--theia-private-sidebar-tab-height, 24px);
+  min-width: var(--theia-private-sidebar-tab-height, 24px);
+  min-height: var(--theia-private-sidebar-tab-height, 24px);
+  border-radius: 6px;
+  box-sizing: border-box;
+}
+
+.theia-app-activity-bar-col .theia-additional-views-menu .theia-sidebar-menu-item i,
+.theia-app-activity-bar-col .theia-sidebar-menu .theia-sidebar-menu-item i {
+  font-size: var(--theia-private-sidebar-icon-size, 14px);
+  line-height: 1;
+  padding: 0;
+  width: var(--theia-private-sidebar-tab-height, 24px);
+  height: var(--theia-private-sidebar-tab-height, 24px);
+  background-color: transparent;
+}
+
+.theia-app-activity-bar-col .theia-additional-views-menu .theia-sidebar-menu-item:hover,
+.theia-app-activity-bar-col .theia-sidebar-menu .theia-sidebar-menu-item:hover {
+  background-color: var(--theia-activityBar-activeBackground);
+}
+
 /* Chevron overflow control — same size and rhythm as activity tabs */
 .theia-app-activity-bar-row .theia-additional-views-menu {
   display: flex;
@@ -350,6 +521,11 @@
   border-left: none;
 }
 
+/* The IDE rail never shows over the Work Hub surface on desktop (body without desktop-ide class). */
+body:not(.theia-mobile-mod-desktop-ide) #theia-app-shell:not(.theia-mod-mobile-one-column) #theia-right-content-panel .theia-app-activity-bar-right {
+  display: none !important;
+}
+
 #theia-left-content-panel.theia-mod-collapsed
   .lm-TabBar.theia-app-sides[data-orientation="horizontal"]
   .lm-TabBar-content,
@@ -369,6 +545,32 @@
 #theia-right-content-panel > .lm-Panel {
   border-left: var(--theia-panel-border-width) solid
     var(--theia-activityBar-border);
+}
+
+/* Desktop IDE: the content column drops its left border, the full-height line between the editor
+   and the right panel. The rail keeps its own left border, and the splitter (sash) keeps its drag
+   area and hover highlight. Mobile one-column keeps the border. */
+body.theia-mobile-mod-desktop-ide #theia-app-shell:not(.theia-mod-mobile-one-column) #theia-right-content-panel > .lm-Panel:not(.theia-app-activity-bar-col) {
+  border-left: none;
+}
+
+/* The rail is a direct `.lm-Panel` child too, so the rule above also reached it. A border would add 1px to
+   Lumino's min-width (33px instead of 32px), so the rail's left line is a pseudo-element instead: absolutely
+   positioned inside the 32px box, above the child widgets (an inset shadow sat under their backgrounds). */
+#theia-right-content-panel > .theia-app-activity-bar-col.theia-app-activity-bar-right {
+  border-left: none;
+}
+
+#theia-right-content-panel > .theia-app-activity-bar-col.theia-app-activity-bar-right::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--theia-panel-border-width);
+  background: var(--theia-activityBar-border);
+  z-index: 1;
+  pointer-events: none;
 }
 
 .theia-side-panel {

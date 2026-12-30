@@ -21,6 +21,62 @@ import { withoutRemovedMobileProjects } from '@theia/qaap-shared-core/lib/browse
 import { qaapProjectCloneIdentities } from '@theia/qaap-shared-core/lib/common/qaap-project-clone-identity';
 import { qaapProjectRemovalIdentity } from '@theia/qaap-shared-core/lib/common/qaap-project-removal-identity';
 
+export function isIdeChatSessionsSidebarExtracted(ctx: MobileProjectsSessionsSidebarUiContext): boolean {
+    if (typeof document === 'undefined' || !document.body?.classList.contains('theia-mobile-mod-desktop-ide')) {
+        return false;
+    }
+    const sidebarNode = ctx.host.sessionsSidebar?.node;
+    if (sidebarNode?.classList.contains('theia-mod-settings')
+        || sidebarNode?.classList.contains('theia-mod-pull-requests')) {
+        return false;
+    }
+    if (ctx.host.ideChatPanel === true) {
+        return true;
+    }
+    const container = ctx.host.sessionsSidebarContainer?.() ?? ctx.host.root;
+    if (!container) {
+        return false;
+    }
+    return container.classList.contains('qaap-work-hub-chat-view-panel')
+        || container.classList.contains('qaap-work-hub-chat-view-widget')
+        || Boolean(container.closest?.('.qaap-work-hub-chat-view-widget, .qaap-work-hub-chat-view-panel'));
+}
+
+export function resolveIdeChatSessionsSidebarProjectExtracted(
+    ctx: MobileProjectsSessionsSidebarUiContext,
+    projects: readonly MobileProjectEntry[],
+): MobileProjectEntry | undefined {
+    if (projects.length === 0) {
+        return ctx.host.projectsService?.resolveCurrentWorkspaceProject?.(projects)
+            ?? ctx.host.projectNavigationUi?.resolveSelectedProject?.();
+    }
+    const current = projects.find(p => p.isCurrent);
+    if (current) {
+        return current;
+    }
+    const workspaceCurrent = ctx.host.projectsService?.resolveCurrentWorkspaceProject?.(projects);
+    if (workspaceCurrent) {
+        const matched = projects.find(p => p.id === workspaceCurrent.id
+            || (!!workspaceCurrent.uri && p.uri?.toString() === workspaceCurrent.uri.toString()));
+        return matched ?? workspaceCurrent;
+    }
+    const navSelected = ctx.host.projectNavigationUi?.resolveSelectedProject?.();
+    if (navSelected) {
+        const matched = projects.find(p => p.id === navSelected.id
+            || (!!navSelected.uri && p.uri?.toString() === navSelected.uri.toString()));
+        if (matched) {
+            return matched;
+        }
+    }
+    if (ctx.host.agentsHubSelectedProjectId) {
+        const selected = projects.find(p => p.id === ctx.host.agentsHubSelectedProjectId);
+        if (selected) {
+            return selected;
+        }
+    }
+    return projects[0];
+}
+
 export function openWorkHubSessionsSidebarExtracted(ctx: MobileProjectsSessionsSidebarUiContext): void {
     const sidebar = ctx.ensureWorkHubSessionsSidebar();
     // Seed before the first paint: loadProjects() omits composer-targetable
@@ -253,11 +309,16 @@ export function bindSessionsSidebarInteractionGuardExtracted(ctx: MobileProjects
 }
 
 export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobileProjectsSessionsSidebarUiContext): string {
+    const ideChatMode = isIdeChatSessionsSidebarExtracted(ctx);
     const projects = sortSessionsSidebarProjectsExtracted(ctx, ctx.host.projects);
     const query = ctx.host.query.trim().toLowerCase();
-    const focusedProject = typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
-        ? ctx.resolveFocusedSessionsSidebarProject(projects)
-        : (ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined);
+    // ADE always resolves the focused project (as HEAD did): the control tower fingerprint is a non-empty
+    // string even when empty, so it must not gate the focused project.
+    const focusedProject = ideChatMode
+        ? resolveIdeChatSessionsSidebarProjectExtracted(ctx, projects)
+        : (typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
+            ? ctx.resolveFocusedSessionsSidebarProject(projects)
+            : (ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined));
     const pinnedGroups = focusedProject ? [] : ctx.collectSessionsSidebarPinnedGroups(projects, query);
     const visibleProjectGroupIds: string[] = [];
     const threads = collectSidebarThreads(ctx);
@@ -280,7 +341,8 @@ export function buildSessionsSidebarStructureFingerprintExtracted(ctx: MobilePro
         conversation: entry.summary,
         pinned: entry.pinned,
     }));
-    const controlTowerFingerprint = !query && ctx.host.conversationIndexUi
+    // The IDE chat panel shows one project and no control tower.
+    const controlTowerFingerprint = !ideChatMode && !query && ctx.host.conversationIndexUi
         ? buildSessionsSidebarControlTowerFingerprint(ctx, projects)
         : undefined;
     const settledCount = focusedProject
@@ -429,11 +491,14 @@ export function buildSidebarRowFingerprintExtracted(
 }
 
 export function collectSessionsSidebarConversationEntriesExtracted(ctx: MobileProjectsSessionsSidebarUiContext): SessionsSidebarConversationEntry[] {
+    const ideChatMode = isIdeChatSessionsSidebarExtracted(ctx);
     const projects = sortSessionsSidebarProjectsExtracted(ctx, ctx.host.projects);
     const query = ctx.host.query.trim().toLowerCase();
-    const focusedProject = typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
-        ? ctx.resolveFocusedSessionsSidebarProject(projects)
-        : (ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined);
+    const focusedProject = ideChatMode
+        ? resolveIdeChatSessionsSidebarProjectExtracted(ctx, projects)
+        : (typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
+            ? ctx.resolveFocusedSessionsSidebarProject(projects)
+            : (ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined));
     const bypassConversationLimit = query.length > 0 || focusedProject !== undefined;
     const onActivate = (): void => {
         ctx.host.sessionsSidebar?.hideForMobileOverlay();
@@ -555,6 +620,9 @@ export function refreshWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSe
 }
 
 export function resolveWorkHubSessionsSidebarProjectExtracted(ctx: MobileProjectsSessionsSidebarUiContext): MobileProjectEntry | undefined {
+    if (isIdeChatSessionsSidebarExtracted(ctx)) {
+        return resolveIdeChatSessionsSidebarProjectExtracted(ctx, ctx.host.projects);
+    }
     const focused = typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
         ? ctx.resolveFocusedSessionsSidebarProject(ctx.host.projects)
         : (ctx.focusedProjectId ? ctx.host.projects.find(p => p.id === ctx.focusedProjectId) : undefined);

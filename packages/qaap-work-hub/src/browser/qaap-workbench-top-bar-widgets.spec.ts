@@ -89,4 +89,152 @@ describe('qaap-workbench-top-bar-widgets', () => {
         expect(widget.node.querySelectorAll('.theia-workbench-history-nav-btn')).to.have.length(2);
         widget.dispose();
     });
+
+    describe('right controls AI chat button', () => {
+
+        let originalRequestAnimationFrame: typeof window.requestAnimationFrame | undefined;
+        let originalCancelAnimationFrame: typeof window.cancelAnimationFrame | undefined;
+
+        before(() => {
+            // jsdom has no animation frames; the widget schedules and cancels frame-based updates.
+            originalRequestAnimationFrame = window.requestAnimationFrame;
+            originalCancelAnimationFrame = window.cancelAnimationFrame;
+            window.requestAnimationFrame = (callback: FrameRequestCallback): number => setTimeout(() => callback(Date.now()), 0) as unknown as number;
+            window.cancelAnimationFrame = (handle: number): void => clearTimeout(handle);
+        });
+
+        after(() => {
+            window.requestAnimationFrame = originalRequestAnimationFrame as typeof window.requestAnimationFrame;
+            window.cancelAnimationFrame = originalCancelAnimationFrame as typeof window.cancelAnimationFrame;
+        });
+
+        interface FakeRightControlsState {
+            /** Whether the right icon rail is shown (command `isToggled`). */
+            railVisible: boolean;
+            rightWidgets: number;
+            /** Commands that are explicitly disabled in the fake registry. */
+            disabled?: string[];
+        }
+
+        /** Builds the right controls with fake services; `executed` records the command ids run. */
+        const createRightControls = (state: FakeRightControlsState): { widget: any; executed: string[] } => {
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const { Event } = require('@theia/core/lib/common');
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const { QAAP_TOGGLE_RIGHT_ACTIVITY_BAR_COMMAND_ID } = require('@theia/qaap-shell/lib/browser/qaap-right-activity-bar-command-contribution');
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const { QaapWorkbenchRightControlsWidget } = require('./qaap-workbench-top-bar-widgets');
+            const executed: string[] = [];
+            const commands = {
+                onDidExecuteCommand: Event.None,
+                onCommandsChanged: Event.None,
+                getCommand: () => undefined,
+                isEnabled: (id: string) => {
+                    if (state.disabled?.includes(id)) {
+                        return false;
+                    }
+                    return id === 'aiChat:toggle' || (id === QAAP_TOGGLE_RIGHT_ACTIVITY_BAR_COMMAND_ID && state.rightWidgets > 0);
+                },
+                isToggled: (id: string) => id === QAAP_TOGGLE_RIGHT_ACTIVITY_BAR_COMMAND_ID && state.railVisible,
+                executeCommand: async (id: string) => {
+                    executed.push(id);
+                    return undefined;
+                },
+            };
+            const shell = {
+                node: document.createElement('div'),
+                onDidChangeActiveWidget: Event.None,
+                onDidChangeCurrentWidget: Event.None,
+                onDidAddWidget: Event.None,
+                onDidRemoveWidget: Event.None,
+                // Not a QaapSidePanelHandler: the widget then subscribes to nothing on the handler.
+                rightPanelHandler: { state: { expansion: 'collapsed' } },
+                isExpanded: () => false,
+                collapsePanel: () => undefined,
+                expandPanel: () => undefined,
+            };
+            const workspaceService = {
+                onWorkspaceChanged: Event.None,
+                onWorkspaceLocationChanged: Event.None,
+            };
+            const widget = new QaapWorkbenchRightControlsWidget(commands, shell, undefined, {}, {}, workspaceService);
+            return { widget, executed };
+        };
+
+        const clickAiChat = (widget: any): void => {
+            widget['aiChatBtn'].click();
+        };
+
+        const railCommandId = (): string => require('@theia/qaap-shell/lib/browser/qaap-right-activity-bar-command-contribution').QAAP_TOGGLE_RIGHT_ACTIVITY_BAR_COMMAND_ID;
+
+        it('desktop click runs qaap.toggleRightActivityBar and not core.toggle.right.panel or aiChat:toggle', () => {
+            markPreferDesktopIde();
+            const { widget, executed } = createRightControls({ railVisible: true, rightWidgets: 2 });
+            clickAiChat(widget);
+            expect(executed).to.deep.equal([railCommandId()]);
+            expect(executed).to.not.include('core.toggle.right.panel');
+            expect(executed).to.not.include('aiChat:toggle');
+            widget.dispose();
+        });
+
+        it('desktop click falls back to aiChat:toggle when the right panel has no widgets', () => {
+            markPreferDesktopIde();
+            const { widget, executed } = createRightControls({ railVisible: false, rightWidgets: 0 });
+            clickAiChat(widget);
+            expect(executed).to.deep.equal(['aiChat:toggle']);
+            widget.dispose();
+        });
+
+        it('desktop button is disabled only when neither command is enabled', () => {
+            markPreferDesktopIde();
+            const { widget } = createRightControls({ railVisible: false, rightWidgets: 0 });
+            // aiChat:toggle is enabled in the fake, so the button stays enabled.
+            widget.refreshChrome();
+            expect(widget['aiChatBtn'].disabled).to.equal(false);
+            widget.dispose();
+
+            const disabledBoth = createRightControls({ railVisible: false, rightWidgets: 0, disabled: ['aiChat:toggle'] });
+            disabledBoth.widget.refreshChrome();
+            expect(disabledBoth.widget['aiChatBtn'].disabled).to.equal(true);
+            disabledBoth.widget.dispose();
+        });
+
+        it('desktop label and aria-expanded follow the rail state from isToggled', () => {
+            markPreferDesktopIde();
+            const state: FakeRightControlsState = { railVisible: false, rightWidgets: 1 };
+            const { widget } = createRightControls(state);
+            widget.refreshChrome();
+            expect(widget['aiChatBtn'].title).to.equal('Show Right Sidebar');
+            expect(widget['aiChatBtn'].getAttribute('aria-label')).to.equal('Show Right Sidebar');
+            expect(widget['aiChatBtn'].getAttribute('aria-expanded')).to.equal('false');
+            expect(widget['aiChatBtn'].classList.contains('theia-mod-toggled')).to.equal(false);
+            state.railVisible = true;
+            widget.refreshChrome();
+            expect(widget['aiChatBtn'].title).to.equal('Hide Right Sidebar');
+            expect(widget['aiChatBtn'].getAttribute('aria-label')).to.equal('Hide Right Sidebar');
+            expect(widget['aiChatBtn'].getAttribute('aria-expanded')).to.equal('true');
+            expect(widget['aiChatBtn'].classList.contains('theia-mod-toggled')).to.equal(false);
+            widget.dispose();
+        });
+
+        it('desktop label is right after a reload with the rail saved as hidden', () => {
+            markPreferDesktopIde();
+            // Attach runs updateEnabledStates; the restored rail flag is already false at that point.
+            const { widget } = createRightControls({ railVisible: false, rightWidgets: 1 });
+            widget.refreshChrome();
+            expect(widget['aiChatBtn'].title).to.equal('Show Right Sidebar');
+            widget.dispose();
+        });
+
+        it('mobile click does not run the right activity rail or core.toggle.right.panel', () => {
+            // No markPreferDesktopIde(): the one-column Work Hub surface is narrow.
+            const { widget, executed } = createRightControls({ railVisible: true, rightWidgets: 2 });
+            clickAiChat(widget);
+            expect(executed).to.not.include(railCommandId());
+            expect(executed).to.not.include('core.toggle.right.panel');
+            expect(executed).to.deep.equal(['aiChat:toggle']);
+            expect(widget['aiChatBtn'].hasAttribute('aria-expanded')).to.equal(false);
+            widget.dispose();
+        });
+    });
 });
