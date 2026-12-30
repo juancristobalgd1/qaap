@@ -11,7 +11,9 @@ import { MAX_LOG_BYTES } from './qaap-agent-task-runner-constants';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import { appendAndFireOutputExtracted, discardTaskLogWrites, flushTaskLog, pendingTaskLogWriteCount, readLogExtracted } from './qaap-agent-task-runner-tool-pills2';
 
-describe('appendAndFireOutputExtracted (async batched log writer)', () => {
+describe('appendAndFireOutputExtracted (async batched log writer)', function (): void {
+    // Real log files written on a slow disk (Windows runners); checks contents, not speed.
+    this.timeout(30_000);
     let dir: string;
 
     beforeEach(() => {

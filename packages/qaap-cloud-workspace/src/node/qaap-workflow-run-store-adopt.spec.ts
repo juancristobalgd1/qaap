@@ -22,7 +22,9 @@ class MemoryStore extends QaapWorkflowRunStore {
     protected override async persist(): Promise<void> { /* in-memory */ }
 }
 
-describe('QaapWorkflowRunStore.adoptRun (ADR-002)', () => {
+describe('QaapWorkflowRunStore.adoptRun (ADR-002)', function (): void {
+    // Real SQLite and temp files on a slow disk (Windows runners); checks contents, not speed.
+    this.timeout(30_000);
     let directory: string;
     let store: TestStore;
 
