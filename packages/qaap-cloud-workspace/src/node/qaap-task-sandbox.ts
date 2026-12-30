@@ -866,17 +866,20 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
      * sandboxes are never touched; archives of any owner expire by the time in their name.
      */
     async reapOrphans(now: number = Date.now()): Promise<number> {
-        // Starting sandboxes count as live too: an auto-resumed task may be adopting one right now.
-        const live = new Set([...[...this.entries.values()].map(entry => entry.sandbox.name), ...[...this.pending.keys()].map(root => this.containerName(root))]);
+        // Check at each deletion boundary: a task can resume while the backend is awaiting the listing
+        // or a previous removal. Pending acquisitions count as live before their broker create resolves.
+        const isLive = (name: string): boolean => [...this.entries.values()].some(entry => entry.sandbox.name === name)
+            || [...this.pending.keys()].some(root => this.containerName(root) === name);
         if (this.mode() === 'broker') {
             const broker = this.requireBroker();
             let reaped = 0;
             for (const sandbox of await broker.list().catch(() => [])) {
-                if (live.has(sandbox.name)) {
-                    continue;
-                }
                 const archivedAt = Number(/-archived-(\d+)$/.exec(sandbox.name)?.[1]);
                 if (sandbox.archived && !sandbox.running && !(now - archivedAt > this.archiveTtlMs())) {
+                    continue;
+                }
+                // Listing and prior destroys await the broker and leave time for a task to resume.
+                if (isLive(sandbox.name)) {
                     continue;
                 }
                 await broker.destroy({ name: sandbox.name }).catch(() => undefined);
@@ -893,12 +896,16 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         let removed = 0;
         for (const line of listed.split('\n').filter(Boolean)) {
             const [name, state, labelOwner] = line.split('\t');
-            if (!name.startsWith(prefix) || live.has(name)) {
+            if (!name.startsWith(prefix)) {
                 continue;
             }
             const archivedAt = ARCHIVED_NAME.exec(name);
             const expired = archivedAt ? state !== 'running' && now - Number(archivedAt[1]) > this.archiveTtlMs() : labelOwner === owner;
             if (!expired) {
+                continue;
+            }
+            // Earlier removals await Docker and leave time for another task to resume.
+            if (isLive(name)) {
                 continue;
             }
             await this.docker(['rm', '-f', name]).catch(() => undefined);
