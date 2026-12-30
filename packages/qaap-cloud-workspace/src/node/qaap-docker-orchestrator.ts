@@ -299,6 +299,8 @@ export class QaapDockerOrchestrator {
     protected docker: Dockerode | undefined;
     /** Per-node verification is needed when a tenant pool uses more than one remote daemon. */
     protected readonly verifiedDockerNodeIds = new Set<string>();
+    /** Fresh `docker.info()` captured by `verifyDockerNode`, consumed once by `verifyRunscDockerNode` to avoid a duplicate call. */
+    protected readonly lastVerifiedDockerInfo = new Map<string, QaapDockerRuntimeInfo>();
     /** When each node last passed the gVisor checks. Bounded in time: the daemon can be reconfigured under a running control plane. */
     protected readonly verifiedRunscNodeAt = new Map<string, number>();
     /** When a tenant was first seen running under the wrong runtime, for the migration deadline. */
@@ -1202,26 +1204,42 @@ export class QaapDockerOrchestrator {
     }
 
     /** A container selected for gVisor is never created on a daemon that cannot provide it, in any deployment. */
-    protected async assertRunscAvailable(ownerLogin?: string): Promise<void> {
-        if (this.getTenantRuntime(ownerLogin) === 'runsc') {
-            await this.verifyRunscDockerNode(this.dockerNodeForTenant(ownerLogin), ownerLogin);
+    protected async assertRunscAvailable(ownerLogin?: string, prefetchedInfo?: QaapDockerRuntimeInfo): Promise<void> {
+        const node = this.dockerNodeForTenant(ownerLogin);
+        try {
+            if (this.getTenantRuntime(ownerLogin) === 'runsc') {
+                await this.verifyRunscDockerNode(node, ownerLogin, prefetchedInfo);
+            }
+        } finally {
+            this.lastVerifiedDockerInfo.delete(node.config.id);
         }
     }
 
-    protected async verifyRunscDockerNode(node: QaapDockerNodeClient, ownerLogin?: string): Promise<void> {
-        if (this.getTenantRuntime(ownerLogin) !== 'runsc' || Date.now() - (this.verifiedRunscNodeAt.get(node.config.id) ?? -Infinity) < RUNSC_DAEMON_RECHECK_MS) {
-            return;
+    protected async verifyRunscDockerNode(
+        node: QaapDockerNodeClient,
+        ownerLogin?: string,
+        prefetchedInfo?: QaapDockerRuntimeInfo,
+    ): Promise<void> {
+        try {
+            if (this.getTenantRuntime(ownerLogin) !== 'runsc' || Date.now() - (this.verifiedRunscNodeAt.get(node.config.id) ?? -Infinity) < RUNSC_DAEMON_RECHECK_MS) {
+                return;
+            }
+            const info = prefetchedInfo
+                ?? this.lastVerifiedDockerInfo.get(node.config.id)
+                ?? await node.docker.info() as QaapDockerRuntimeInfo;
+            const problem = qaapRunscDaemonProblem(info, isQaapHostedRuntime(process.env));
+            if (problem) {
+                throw new Error(`Refusing to start a gVisor tenant on Docker node ${node.config.id}: ${problem}.`);
+            }
+            this.verifiedRunscNodeAt.set(node.config.id, Date.now());
+        } finally {
+            this.lastVerifiedDockerInfo.delete(node.config.id);
         }
-        const problem = qaapRunscDaemonProblem(await node.docker.info() as QaapDockerRuntimeInfo, isQaapHostedRuntime(process.env));
-        if (problem) {
-            throw new Error(`Refusing to start a gVisor tenant on Docker node ${node.config.id}: ${problem}.`);
-        }
-        this.verifiedRunscNodeAt.set(node.config.id, Date.now());
     }
 
-    protected async verifyDockerNode(node: QaapDockerNodeClient): Promise<void> {
+    protected async verifyDockerNode(node: QaapDockerNodeClient): Promise<QaapDockerRuntimeInfo | undefined> {
         if (isQaapHostedRuntime(process.env) && !this.verifiedDockerNodeIds.has(node.config.id)) {
-            const info = await node.docker.info() as { SecurityOptions?: readonly string[] };
+            const info = await node.docker.info() as QaapDockerRuntimeInfo & { SecurityOptions?: readonly string[] };
             const rootless = (info.SecurityOptions ?? []).some(option => /rootless/i.test(option));
             if (!rootless) {
                 throw new Error(`Refusing hosted Docker control-plane access: Docker node ${node.config.id} did not report rootless mode.`);
@@ -1231,7 +1249,10 @@ export class QaapDockerOrchestrator {
                 throw new Error(`Refusing hosted Docker control-plane access: Docker node ${node.config.id} ${seccompProblem}.`);
             }
             this.verifiedDockerNodeIds.add(node.config.id);
+            this.lastVerifiedDockerInfo.set(node.config.id, info);
+            return info;
         }
+        return undefined;
     }
 
     /**
@@ -1900,15 +1921,32 @@ export class QaapDockerOrchestrator {
         if (networkMode === 'none') {
             throw new Error('Backend-per-tenant routing requires the isolated tenant bridge so its ingress relay can reach the backend.');
         }
-        await this.ensureTenantNetwork(docker, networkMode, ownerLogin);
         const directEgressNetwork = this.tenantDirectEgressNetworkFor(networkMode, ownerLogin);
         const tenantEgressNetwork = networkMode === 'none' ? undefined : this.tenantDirectEgressNetworkNameFor(ownerLogin);
-        const extraHosts = await this.tenantRunscExtraHosts(docker, networkMode, ownerLogin);
-        if (directEgressNetwork) {
-            await this.ensureTenantDirectEgressNetwork(docker, directEgressNetwork, ownerLogin);
-        }
         const ingressNetwork = this.backendIngressNetworkNameForTenant(ownerLogin);
-        await this.ensureTenantIngressNetwork(docker, ingressNetwork, ownerLogin);
+        // The three tenant networks are independent bridges. Run them in parallel and wait for
+        // all three to settle so a failure never leaves an unhandled rejection or half-finished
+        // createNetwork racing with the next wake retry. `tenantRunscExtraHosts` reads the egress
+        // proxy IP attached by `ensureTenantNetwork`, so it stays chained after it.
+        const [tenantNetworkResult, directEgressResult, ingressResult] = await Promise.allSettled([
+            this.ensureTenantNetwork(docker, networkMode, ownerLogin).then(
+                () => this.tenantRunscExtraHosts(docker, networkMode, ownerLogin),
+            ),
+            directEgressNetwork
+                ? this.ensureTenantDirectEgressNetwork(docker, directEgressNetwork, ownerLogin)
+                : Promise.resolve(),
+            this.ensureTenantIngressNetwork(docker, ingressNetwork, ownerLogin),
+        ]);
+        if (tenantNetworkResult.status === 'rejected') {
+            throw tenantNetworkResult.reason;
+        }
+        if (directEgressResult.status === 'rejected') {
+            throw directEgressResult.reason;
+        }
+        if (ingressResult.status === 'rejected') {
+            throw ingressResult.reason;
+        }
+        const extraHosts = tenantNetworkResult.value;
         const tenantDataRoot = this.normalizeHostPath(resolveQaapTenantUserRoot(ownerLogin));
         const theiaHome = path.join(tenantDataRoot, 'theia-home');
         const publishHostIp = this.dockerPublishHostIp(node.config);
@@ -1919,93 +1957,44 @@ export class QaapDockerOrchestrator {
         }
         const secret = this.tenantBackendSecret(ownerLogin);
         wake.mark('prepare');
-        let container: Dockerode.Container;
-        let inspect: Dockerode.ContainerInspectInfo;
-        try {
-            container = docker.getContainer(name);
-            inspect = await container.inspect();
-            if (inspect.State.Paused && this.isManagedTenantBackendFor(inspect, ownerLogin)) {
-                // The reaper froze this idle backend: thawing keeps its warm process (no backend boot).
-                wake.action = 'resumed';
-                await container.unpause();
-                inspect = await container.inspect();
+        const containerPhaseStart = Date.now();
+        const runTimed = async <T>(phase: 'container' | 'relay', fn: () => Promise<T>): Promise<T> => {
+            const startedAt = Date.now();
+            try {
+                return await fn();
+            } finally {
+                wake.record(phase, Date.now() - startedAt);
             }
-            inspect = await this.syncTenantResourceLimits(docker, name, inspect, ownerLogin);
-            if (tenantEgressNetwork) {
-                if (directEgressNetwork
-                    && !this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode, directEgressNetwork)
-                    && this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode)) {
-                    // Upgrade a valid pre-egress backend in place so deploy-time routing changes do
-                    // not interrupt an active agent turn.
-                    await docker.getNetwork(directEgressNetwork).connect({ Container: name });
-                    inspect = await container.inspect();
-                } else if (!directEgressNetwork
-                    && this.tenantContainerHasExpectedNetworks(inspect, networkMode, tenantEgressNetwork)
-                    && this.isManagedTenantBackendFor(inspect, ownerLogin)) {
-                    // Remove the direct route immediately when an allowlist proxy is enabled, even
-                    // if a busy backend must continue running with its prior environment for now.
-                    await docker.getNetwork(tenantEgressNetwork).disconnect({ Container: name, Force: true });
-                    inspect = await container.inspect();
-                }
+        };
+        const verifyBackendInspect = (candidate: Dockerode.ContainerInspectInfo): Dockerode.ContainerInspectInfo => {
+            if (!candidate.State.Running || !this.tenantBackendContainerMatches(candidate, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode, directEgressNetwork, extraHosts)) {
+                throw new Error(`Tenant backend ${name} did not start with the required isolated configuration.`);
             }
-            if (!this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode, directEgressNetwork, extraHosts)
-                || !(await this.runsCurrentTenantImage(docker, inspect))) {
-                if (!this.isManagedTenantBackendFor(inspect, ownerLogin)) {
-                    throw new Error(`Tenant backend ${name} has an unexpected security or mount configuration; refusing to reuse it.`);
-                }
-                // Tenant backends are disposable data-plane containers: all user data lives in
-                // the bind-mounted tenant roots above. Recreate a managed backend when the
-                // serving image or hardening contract changed after a control-plane deploy.
-                // Unlabelled or differently-owned containers still fail closed below.
-                // Never recreate under a running agent turn: a deploy would otherwise kill it. Keep
-                // serving the old backend and let the reaper retry once the turns have finished.
-                const runningTarget = inspect.State.Running
-                    ? await this.inspectTenantBackendIngressRelayTarget(
-                        docker, inspect.Id, name, node.config, ownerLogin, networkMode, ingressNetwork, publishHostIp,
-                    )
-                    : undefined;
-                const busy = runningTarget ? await this.fetchTenantBusyStatus(runningTarget) : undefined;
-                // A runtime migration waits for running turns only until its deadline: `busy` is what the tenant's
-                // own backend reports, so otherwise a tenant could stay out of gVisor for as long as it liked.
-                // A user-requested update ("Update now") skips the wait on purpose: the user accepted the interruption.
-                if (options.interruptRunningTurns) {
-                    console.warn(`[qaap-docker] Recreating stale tenant backend ${name} for ${ownerLogin} on user request `
-                        + `(interrupting ${busy?.runningTasks ?? 0} agent turn(s)).`);
-                } else if (runningTarget && busy?.busy && !this.tenantRuntimeMigrationIsOverdue(inspect, ownerLogin)) {
-                    console.warn(`[qaap-docker] Deferring recreation of stale tenant backend ${name} for ${ownerLogin}: `
-                        + `${busy.runningTasks} agent turn(s) running.`);
-                    this.deferredTenantBackendRecreations.add(ownerLogin.trim().toLowerCase());
-                    wake.action = 'deferred';
-                    wake.mark('container');
-                    await this.waitForTenantBackendReady(runningTarget);
-                    wake.mark('ready');
-                    return runningTarget;
-                }
-                if (!options.interruptRunningTurns) {
-                    console.warn(`[qaap-docker] Recreating stale tenant backend ${name} for ${ownerLogin}.`);
-                }
-                await this.removeTenantBackendIngressRelay(docker, ownerLogin);
-                await container.remove({ force: true });
-                const recreated = Object.assign(new Error(`Tenant backend ${name} was removed for recreation.`), { statusCode: 404 });
-                throw recreated;
+            return candidate;
+        };
+        const runBackendAndRelay = async (
+            backendWork: () => Promise<Dockerode.ContainerInspectInfo>,
+        ): Promise<{ inspect: Dockerode.ContainerInspectInfo; relayInspect: Dockerode.ContainerInspectInfo }> => {
+            // The relay only resolves `backendName:4873` lazily per client TCP connection and depends
+            // solely on `tenantNetwork` + `ingressNetwork` (already ready after `prepare`), so it can
+            // start concurrently with the backend container. Wait for both to settle so a failure in
+            // one branch never leaves an unhandled rejection or half-finished create in flight.
+            const [backendResult, relayResult] = await Promise.allSettled([
+                runTimed('container', backendWork),
+                runTimed('relay', () => this.ensureTenantBackendIngressRelay(
+                    docker, ownerLogin, name, networkMode, ingressNetwork, publishHostIp,
+                )),
+            ]);
+            wake.resetMark();
+            if (backendResult.status === 'rejected') {
+                throw backendResult.reason;
             }
-            if (!inspect.State.Running) {
-                wake.action = 'started';
-                try {
-                    await container.start();
-                } catch (startError) {
-                    // 304: the on-failure restart policy brought it up between inspect and start.
-                    if (!this.isDockerAlreadyStopped(startError)) {
-                        throw startError;
-                    }
-                }
-            } else if (wake.action !== 'resumed') {
-                wake.action = 'running';
+            if (relayResult.status === 'rejected') {
+                throw relayResult.reason;
             }
-        } catch (error) {
-            if (!this.isDockerNotFound(error)) {
-                throw error;
-            }
+            return { inspect: backendResult.value, relayInspect: relayResult.value };
+        };
+        const createAndStartBackend = async (): Promise<Dockerode.ContainerInspectInfo> => {
             wake.action = 'created';
             const env = [
                 'NODE_ENV=development',
@@ -2049,7 +2038,7 @@ export class QaapDockerOrchestrator {
             const repoMount =`${dockerMounts.reposRoot}:${TENANT_BACKEND_REPOS_MOUNT}/${expectedSegment}:rw`;
             const worktreeMount = `${dockerMounts.worktreesRoot}:${TENANT_BACKEND_WORKTREES_MOUNT}/${expectedSegment}:rw`;
             const parallelMount = `${dockerMounts.parallelRoot}:${TENANT_BACKEND_PARALLEL_MOUNT}/${expectedSegment}:rw`;
-            container = await docker.createContainer({
+            const created = await docker.createContainer({
                 name,
                 Image: this.getTenantImage(),
                 User: this.getTenantContainerUser(),
@@ -2116,17 +2105,117 @@ export class QaapDockerOrchestrator {
                 // tenant-only non-internal bridge for the container's default outbound route.
                 await docker.getNetwork(directEgressNetwork).connect({ Container: name });
             }
-            await container.start();
+            await created.start();
+            return verifyBackendInspect(await created.inspect());
+        };
+        let existingContainer: Dockerode.Container | undefined;
+        let existingInspect: Dockerode.ContainerInspectInfo | undefined;
+        try {
+            existingContainer = docker.getContainer(name);
+            existingInspect = await existingContainer.inspect();
+        } catch (error) {
+            if (!this.isDockerNotFound(error)) {
+                throw error;
+            }
+            existingContainer = undefined;
+            existingInspect = undefined;
         }
-        inspect = await container.inspect();
-        if (!inspect.State.Running || !this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode, directEgressNetwork, extraHosts)) {
-            throw new Error(`Tenant backend ${name} did not start with the required isolated configuration.`);
+        let backendWork: () => Promise<Dockerode.ContainerInspectInfo>;
+        if (!existingContainer || !existingInspect) {
+            backendWork = createAndStartBackend;
+        } else {
+            const container = existingContainer;
+            let inspect = existingInspect;
+            const needsUnpause = Boolean(inspect.State.Paused && this.isManagedTenantBackendFor(inspect, ownerLogin));
+            if (needsUnpause) {
+                // The reaper froze this idle backend: thawing keeps its warm process (no backend boot).
+                wake.action = 'resumed';
+            }
+            inspect = await this.syncTenantResourceLimits(docker, name, inspect, ownerLogin);
+            if (tenantEgressNetwork) {
+                if (directEgressNetwork
+                    && !this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode, directEgressNetwork)
+                    && this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode)) {
+                    // Upgrade a valid pre-egress backend in place so deploy-time routing changes do
+                    // not interrupt an active agent turn.
+                    await docker.getNetwork(directEgressNetwork).connect({ Container: name });
+                    inspect = await container.inspect();
+                } else if (!directEgressNetwork
+                    && this.tenantContainerHasExpectedNetworks(inspect, networkMode, tenantEgressNetwork)
+                    && this.isManagedTenantBackendFor(inspect, ownerLogin)) {
+                    // Remove the direct route immediately when an allowlist proxy is enabled, even
+                    // if a busy backend must continue running with its prior environment for now.
+                    await docker.getNetwork(tenantEgressNetwork).disconnect({ Container: name, Force: true });
+                    inspect = await container.inspect();
+                }
+            }
+            if (!this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode, directEgressNetwork, extraHosts)
+                || !(await this.runsCurrentTenantImage(docker, inspect))) {
+                if (!this.isManagedTenantBackendFor(inspect, ownerLogin)) {
+                    throw new Error(`Tenant backend ${name} has an unexpected security or mount configuration; refusing to reuse it.`);
+                }
+                // Tenant backends are disposable data-plane containers: all user data lives in
+                // the bind-mounted tenant roots above. Recreate a managed backend when the
+                // serving image or hardening contract changed after a control-plane deploy.
+                // Unlabelled or differently-owned containers still fail closed below.
+                // Never recreate under a running agent turn: a deploy would otherwise kill it. Keep
+                // serving the old backend and let the reaper retry once the turns have finished.
+                const runningTarget = inspect.State.Running && !inspect.State.Paused
+                    ? await this.inspectTenantBackendIngressRelayTarget(
+                        docker, inspect.Id, name, node.config, ownerLogin, networkMode, ingressNetwork, publishHostIp,
+                    )
+                    : undefined;
+                const busy = runningTarget ? await this.fetchTenantBusyStatus(runningTarget) : undefined;
+                // A runtime migration waits for running turns only until its deadline: `busy` is what the tenant's
+                // own backend reports, so otherwise a tenant could stay out of gVisor for as long as it liked.
+                // A user-requested update ("Update now") skips the wait on purpose: the user accepted the interruption.
+                if (options.interruptRunningTurns) {
+                    console.warn(`[qaap-docker] Recreating stale tenant backend ${name} for ${ownerLogin} on user request `
+                        + `(interrupting ${busy?.runningTasks ?? 0} agent turn(s)).`);
+                } else if (runningTarget && busy?.busy && !this.tenantRuntimeMigrationIsOverdue(inspect, ownerLogin)) {
+                    console.warn(`[qaap-docker] Deferring recreation of stale tenant backend ${name} for ${ownerLogin}: `
+                        + `${busy.runningTasks} agent turn(s) running.`);
+                    this.deferredTenantBackendRecreations.add(ownerLogin.trim().toLowerCase());
+                    wake.action = 'deferred';
+                    wake.mark('container');
+                    await this.waitForTenantBackendReady(runningTarget);
+                    wake.mark('ready');
+                    return runningTarget;
+                }
+                if (!options.interruptRunningTurns) {
+                    console.warn(`[qaap-docker] Recreating stale tenant backend ${name} for ${ownerLogin}.`);
+                }
+                // Remove relay and stale backend sequentially before launching the parallel
+                // replacement so the new relay never races with `removeTenantBackendIngressRelay`.
+                await this.removeTenantBackendIngressRelay(docker, ownerLogin);
+                await container.remove({ force: true });
+                backendWork = createAndStartBackend;
+            } else if (!inspect.State.Running) {
+                wake.action = 'started';
+                backendWork = async () => {
+                    try {
+                        await container.start();
+                    } catch (startError) {
+                        // 304: the on-failure restart policy brought it up between inspect and start.
+                        if (!this.isDockerAlreadyStopped(startError)) {
+                            throw startError;
+                        }
+                    }
+                    return verifyBackendInspect(await container.inspect());
+                };
+            } else if (needsUnpause) {
+                backendWork = async () => {
+                    await container.unpause();
+                    return verifyBackendInspect(await container.inspect());
+                };
+            } else {
+                wake.action = 'running';
+                const validatedInspect = inspect;
+                backendWork = async () => verifyBackendInspect(validatedInspect);
+            }
         }
-        wake.mark('container');
-        const relayInspect = await this.ensureTenantBackendIngressRelay(
-            docker, ownerLogin, name, networkMode, ingressNetwork, publishHostIp,
-        );
-        wake.mark('relay');
+        wake.record('container', Date.now() - containerPhaseStart);
+        const { inspect, relayInspect } = await runBackendAndRelay(backendWork);
         const target = this.tenantBackendTargetFromIngressRelayInspect(relayInspect, inspect.Id, name, node.config, ownerLogin);
         if (!target) {
             throw new Error(`Tenant ingress relay for ${name} has no published port on ${publishHostIp}.`);
