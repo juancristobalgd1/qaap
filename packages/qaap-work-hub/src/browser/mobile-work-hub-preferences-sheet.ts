@@ -28,6 +28,7 @@ import {
     readQaapAccountUser,
 } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import {
+    activateQaapBillingPlanDev,
     cancelQaapBillingSubscription,
     createQaapBillingCheckout,
     fetchQaapBilling,
@@ -409,7 +410,6 @@ export class MobileWorkHubPreferencesSheet {
         protected readonly preferenceService?: PreferenceService,
         protected readonly appearanceModeService?: QaapAppearanceModeService,
         protected readonly themeService?: ThemeService,
-        protected readonly openBilling?: () => Promise<void>,
         resolveWorkHubHost?: () => HTMLElement | undefined,
         resolveSettingsSidebar?: () => MobileWorkHubSessionsSidebar | undefined,
         protected readonly keybindingsPanel?: WorkHubKeybindingsPanelContract,
@@ -647,6 +647,10 @@ export class MobileWorkHubPreferencesSheet {
         }
         this.applySettingsSidebarWidth(this.settingsSidebarWidth);
         document.addEventListener('keydown', this.onKeyDown, true);
+        // Settings can already be open (switching to Billing from another section): never stack a second resize listener.
+        if (this.windowResizeListener) {
+            window.removeEventListener('resize', this.windowResizeListener);
+        }
         this.windowResizeListener = () => {
             const activeWidget = this.embeddedSettingsWidget ?? this.preferencesWidget;
             if (activeWidget) {
@@ -1910,9 +1914,8 @@ export class MobileWorkHubPreferencesSheet {
     }
 
     /**
-     * Plan section: the plans side by side (stacked on phones), the current one marked,
-     * one clear action per plan that goes straight to Whop checkout, and "Manage subscription"
-     * for cancellation and the full details sheet.
+     * Plan picker: the plans side by side (stacked on phones), the current one marked and one clear
+     * action per plan that goes straight to Whop checkout. Cancellation lives in the Billing section.
      */
     protected renderPlanUsageData(panel: HTMLElement, data: QaapBillingApiResponse): void {
         const currentPlanId = data.entitlements.planId;
@@ -1958,17 +1961,6 @@ export class MobileWorkHubPreferencesSheet {
             'Secure monthly checkout by Whop · Cancel anytime',
         )));
         footer.append(secure);
-        if (this.openBilling) {
-            const manage = document.createElement('button');
-            manage.type = 'button';
-            manage.className = 'qaap-plan-picker-manage';
-            manage.textContent = nls.localize('qaap/workHubSettings/plans/manage', 'Manage subscription');
-            manage.addEventListener('click', () => {
-                this.hide();
-                void this.openBilling?.();
-            });
-            footer.append(manage);
-        }
         panel.append(footer);
     }
 
@@ -2059,21 +2051,28 @@ export class MobileWorkHubPreferencesSheet {
         return card;
     }
 
-    /** Straight to Whop hosted checkout; without checkout configured, the Billing sheet takes over. */
+    /**
+     * Straight to Whop hosted checkout. Without checkout configured, a local preview activates the plan without
+     * payment (when the server allows it), then the Billing section reloads on the new plan.
+     */
     protected async startPlanCheckout(planId: string, button: HTMLButtonElement, data: QaapBillingApiResponse, error: HTMLElement): Promise<void> {
         if (button.disabled) {
             return;
         }
         error.hidden = true;
-        if (!data.checkout?.checkoutEnabled || (planId !== 'starter' && planId !== 'pro')) {
-            this.hide();
-            void this.openBilling?.();
+        if (planId !== 'starter' && planId !== 'pro') {
             return;
         }
         const label = button.textContent ?? '';
         button.disabled = true;
-        button.textContent = nls.localize('qaap/workHubSettings/plans/opening', 'Opening checkout…');
         try {
+            if (!data.checkout?.checkoutEnabled) {
+                button.textContent = nls.localize('qaap/billing/ctaActivating', 'Activating…');
+                await activateQaapBillingPlanDev(planId);
+                await this.billingSection?.show();
+                return;
+            }
+            button.textContent = nls.localize('qaap/workHubSettings/plans/opening', 'Opening checkout…');
             const { url } = await createQaapBillingCheckout(planId);
             window.location.assign(url);
         } catch (err) {

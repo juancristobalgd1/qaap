@@ -18,6 +18,7 @@ import {
     resolveWorkHubProfileIdentity,
     WORK_HUB_AI_FEATURES_PREFERENCES_QUERY,
 } from './mobile-work-hub-preferences-sheet';
+import { rememberQaapAccountBillingPlanId } from './qaap-workbench-account-menu';
 
 disableImportJSDOM();
 
@@ -52,6 +53,9 @@ describe('resolveWorkHubProfileIdentity', () => {
 describe('Settings → Remote section', () => {
 
     useSuiteJSDOM();
+
+    // Opening the Billing section remembers the plan for the account menu; do not leak it into other suites.
+    afterEach(() => rememberQaapAccountBillingPlanId(undefined));
 
     class TestSheet extends MobileWorkHubPreferencesSheet {
         desktop = true;
@@ -95,7 +99,7 @@ describe('Settings → Remote section', () => {
     } as never);
 
     const create = (enabled: boolean, desktop = true, withService = true): TestSheet => {
-        const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
             withService ? service(enabled) : undefined);
         sheet.desktop = desktop;
         return sheet;
@@ -145,7 +149,7 @@ describe('Settings → Remote section', () => {
         const handoff = { getAutoSettings: async () => ({ enabled: false }), setAutoSettings: async () => undefined };
         const positional = (): TestSheet => {
             const sheet = new TestSheet(
-                {} as never, undefined, undefined, undefined, () => Promise.resolve(), () => undefined, () => undefined, undefined, undefined,
+                {} as never, undefined, undefined, undefined, () => undefined, () => undefined, undefined, undefined,
                 service(true), async () => [], handoff as never, undefined,
             );
             sheet.desktop = true;
@@ -178,7 +182,7 @@ describe('Settings → Remote section', () => {
             ...(service(true) as object),
             getStatus: () => new Promise(resolve => { release = () => resolve({ enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev' }); }),
         } as never;
-        const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, slow);
+        const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, slow);
         let refreshed = 0;
         sheet.setSidebar({ refreshSettingsSections: () => { refreshed++; }, refreshSettingsNavigation: () => undefined });
         const options = (): string[] => sheet.sidebarSectionIds();
@@ -201,7 +205,7 @@ describe('Settings → Remote section', () => {
                 return { enabled: true, storageAvailable: true, cloudUrl: 'https://qaaq.dev' };
             },
         } as never;
-        const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, flaky);
+        const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, flaky);
         await sheet.probe();
         expect(sheet.sections()).to.not.include(CLOUD_DEVICES_SECTION_ID);
         await sheet.probe();
@@ -215,7 +219,7 @@ describe('Settings → Remote section', () => {
         } as never);
 
         const createWeb = (available: boolean, withSource = true): TestSheet => {
-            const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+            const sheet = new TestSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
                 undefined, undefined, undefined, undefined, withSource ? devices(available) : undefined);
             sheet.desktop = false;
             return sheet;
@@ -269,7 +273,7 @@ describe('MobileWorkHubPreferencesSheet Projects subscription', () => {
             onDidChange: () => { subscribed.count++; return { dispose: () => { subscribed.count--; } }; },
         };
         const sheet = new ProjectsSheet({} as never, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-            undefined, undefined, undefined, () => source as never);
+            undefined, undefined, () => source as never);
         return { sheet, subscribed };
     };
 

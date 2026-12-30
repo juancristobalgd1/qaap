@@ -131,7 +131,6 @@
   .theia-mobile-agent-log-output,
   .theia-mobile-work-hub-preferences-embed .settings-main-scroll-container,
   .theia-mobile-work-hub-preferences-embed .preferences-tree-widget,
-  .theia-mobile-work-hub-billing-scroll,
   .theia-mobile-work-hub-mcp-server-dialog-scroll,
   .theia-mobile-agent-activity-timeline:not(.theia-mod-cursor-trace) .theia-mobile-agent-activity-list.theia-mod-virtualized,
   .theia-mobile-agent-activity-terminal-stack,
@@ -333,15 +332,6 @@
   /* Model picker harness rail — horizontal snap rail in the narrow layout; the sheet must not take its swipe. */
   .qaap-model-picker-rail {
     touch-action: pan-x;
-    overscroll-behavior-x: contain;
-  }
-
-  /* Billing plan picker — horizontal snap slider. */
-  .theia-mobile-work-hub-billing-plan-slider {
-    overflow-x: auto !important;
-    overflow-y: hidden !important;
-    -webkit-overflow-scrolling: touch;
-    touch-action: pan-x !important;
     overscroll-behavior-x: contain;
   }
 

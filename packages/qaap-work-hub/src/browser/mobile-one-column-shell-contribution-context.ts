@@ -201,7 +201,6 @@ export type MobileOneColumnShellContributionContextMember =
     | 'tryBootstrapMobileAgentsChat'
     | 'variableService'
     | 'widgetManager'
-    | 'workHubBillingSheet'
     | 'workHubBootstrap'
     | 'workHubBootstrapHost'
     | 'workHubDiff'

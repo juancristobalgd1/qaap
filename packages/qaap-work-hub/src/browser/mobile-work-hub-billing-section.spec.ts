@@ -11,6 +11,7 @@ const disableImportJSDOM = enableJSDOM();
 import { expect } from 'chai';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import type { QaapBillingApiResponse, QaapBillingDetailsResponse } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { rememberQaapAccountBillingPlanId } from './qaap-workbench-account-menu';
 import {
     MobileWorkHubBillingSection,
     formatMobileWorkHubBillingAmount,
@@ -72,7 +73,11 @@ describe('MobileWorkHubBillingSection', () => {
 
     const text = (harness: Harness): string => harness.section.node.textContent ?? '';
 
-    afterEach(() => document.body.replaceChildren());
+    afterEach(() => {
+        document.body.replaceChildren();
+        // show() remembers the plan for the account menu label; do not leak it into other suites.
+        rememberQaapAccountBillingPlanId(undefined);
+    });
 
     it('shows the plan, its monthly price and the renewal date from the backend', async () => {
         const h = create(billing({ status: 'active', subscriptionId: 'sub_1' }), { renewsAt: '2026-12-25T10:00:00.000Z' });
@@ -91,7 +96,9 @@ describe('MobileWorkHubBillingSection', () => {
         expect(h.section.node.querySelector('.qaap-billing-invoices')).to.equal(null);
         expect(h.section.node.querySelector('.qaap-billing-cancel')).to.equal(null);
         expect(text(h)).to.contain('No paid subscription.');
-        expect(h.section.node.querySelector('button')?.textContent).to.equal('Choose a plan');
+        // No paid plan: the plans are shown at once (the picker, not a "Choose a plan" button).
+        expect(h.section.node.querySelector('.qaap-billing-plan button')).to.equal(null);
+        expect(text(h)).to.contain('picker');
         expect(text(h)).to.not.contain('Monthly');
     });
 
@@ -128,6 +135,15 @@ describe('MobileWorkHubBillingSection', () => {
         await h.section.show();
         expect(h.section.node.querySelector('.qaap-billing-plan button')).to.equal(null);
         expect(text(h)).to.contain("Plan changes aren't available on this server.");
+    });
+
+    it('shows the plans at once, without a click, when the account has no paid plan', async () => {
+        const h = create(billing({ planId: 'starter', checkoutEnabled: true }), {});
+        await h.section.show();
+        const picker = h.section.node.querySelector<HTMLElement>('.qaap-billing-plan-picker')!;
+        expect(picker.hidden).to.equal(false);
+        expect(h.pickers).to.equal(1);
+        expect(h.section.node.querySelector('.qaap-billing-plan button')).to.equal(null);
     });
 
     it('opens the plan picker once and toggles it', async () => {
