@@ -247,8 +247,10 @@ export class MobileProjectsHubHeaderUi {
         const compact = showForOpenTask || this.shouldUseCompactHeaderProjectControl();
         const conversationTitle = compact ? '' : this.resolveHeaderProjectConversationTitle();
         const projectName = project?.name?.trim() ?? '';
-        // Never drop the project name: an open conversation reads "project · conversation title".
-        const sectionTitle = conversationTitle && projectName
+        const omitProjectPrefix = this.isDesktopIdeChatPanelHeader();
+        // In the classic Desktop IDE chat panel, the active project is already shown by the IDE chrome,
+        // so an open conversation shows just its own title; elsewhere keep "project · conversation title".
+        const sectionTitle = conversationTitle && projectName && !omitProjectPrefix
             ? nls.localize('qaap/mobileProjects/headerProjectConversation', '{0} · {1}', projectName, conversationTitle)
             : (conversationTitle || projectName);
         const showProject = (showSessionsMenu || showForOpenTask) && !!project && sectionTitle.length > 0;
@@ -301,6 +303,14 @@ export class MobileProjectsHubHeaderUi {
         this.host.headerConversationsBtn.title = conversationsAria;
         this.host.headerConversationsBtn.setAttribute('aria-label', conversationsAria);
         this.host.headerConversationsBtn.setAttribute('aria-haspopup', 'menu');
+    }
+
+    protected isDesktopIdeChatPanelHeader(): boolean {
+        if (typeof document === 'undefined' || !document.body?.classList.contains('theia-mobile-mod-desktop-ide')) {
+            return false;
+        }
+        const cluster = this.host.headerProjectCluster;
+        return Boolean(cluster?.closest?.('.qaap-work-hub-chat-view-widget, .qaap-work-hub-chat-view-panel'));
     }
 
     /**

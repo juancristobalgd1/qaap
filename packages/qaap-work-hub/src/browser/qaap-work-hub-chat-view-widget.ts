@@ -73,6 +73,7 @@ import { QaapComposerPromptImprover } from '@theia/qaap-composer/lib/browser/qaa
 import { QaapProjectBootstrapService } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-service';
 import { QaapWorkHubComposerPromptService } from './qaap-work-hub-composer-prompt-service';
 import { QaapWorkHubProjectSkillRoots } from './qaap-work-hub-project-skill-roots';
+import { resolveWorkHubChatFocusTarget } from './qaap-work-hub-chat-focus-target';
 import { QaapAppearanceModeService } from '@theia/qaap-shared-core/lib/browser/qaap-appearance-mode-service';
 
 /**
@@ -385,10 +386,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
         if (host) {
             this.resetWorkHubHostScroll(host);
         }
-        const target = this.workHubPanel?.node.querySelector<HTMLElement>(
-            'textarea, input, [contenteditable="true"], button:not(:disabled), [tabindex]:not([tabindex="-1"])',
-        ) ?? this.node;
-        target.focus({ preventScroll: true });
+        resolveWorkHubChatFocusTarget(this.workHubPanel?.node, this.node).focus({ preventScroll: true });
         window.requestAnimationFrame(() => {
             if (!this.node.contains(document.activeElement)) {
                 this.node.focus({ preventScroll: true });

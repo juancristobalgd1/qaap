@@ -6,6 +6,8 @@
 
 import { CommandRegistry, Disposable, DisposableCollection, nls } from '@theia/core/lib/common';
 import { ApplicationShell, CommonCommands, Widget } from '@theia/core/lib/browser';
+import { QAAP_TOGGLE_RIGHT_ACTIVITY_BAR_COMMAND_ID } from '@theia/qaap-shell/lib/browser/qaap-right-activity-bar-command-contribution';
+import { QaapSidePanelHandler } from '@theia/qaap-shell/lib/browser/qaap-side-panel-handler';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { Message } from '@theia/core/lib/browser/widgets/widget';
 import { BrowserMainMenuFactory } from '@theia/core/lib/browser/menu/browser-menu-plugin';
@@ -475,6 +477,11 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
         this.toDispose.push(this.shell.onDidChangeCurrentWidget(refresh));
         this.toDispose.push(this.shell.onDidAddWidget(refresh));
         this.toDispose.push(this.shell.onDidRemoveWidget(refresh));
+        // The rail can also change by layout restore, which runs no command; the label follows its event.
+        const rightHandler = this.shell.rightPanelHandler;
+        if (rightHandler instanceof QaapSidePanelHandler) {
+            this.toDispose.push(rightHandler.onDidChangeActivityRailVisible(refresh));
+        }
         // The view picker's enable checks depend on `workspaceService.opened`, which flips
         // asynchronously after startup. Without these, a cold boot straight into the IDE
         // surface can run the last picker update while `opened` is still false and leave
@@ -502,7 +509,15 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
                 void this.commands.executeCommand(QAAP_MOBILE_IDE_HEADER_VIEW_ACTIVATE, 'agent');
                 return;
             }
+            this.runIfEnabled(WORKBENCH_AI_CHAT_TOGGLE);
+            return;
         }
+        // Desktop IDE: the button only shows or hides the right icon rail; the open view stays as it is.
+        if (this.commands.isEnabled(QAAP_TOGGLE_RIGHT_ACTIVITY_BAR_COMMAND_ID)) {
+            this.runIfEnabled(QAAP_TOGGLE_RIGHT_ACTIVITY_BAR_COMMAND_ID);
+            return;
+        }
+        // The right panel has no widgets yet: open the chat so the button still does something.
         this.runIfEnabled(WORKBENCH_AI_CHAT_TOGGLE);
     };
     protected readonly onAccountClick = (): void => {
@@ -621,7 +636,9 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
         const canToggleBottom = this.commands.isEnabled(CommonCommands.TOGGLE_BOTTOM_PANEL.id);
         const canOpenTerminal = this.commands.isEnabled(WORKBENCH_TOGGLE_TERMINAL);
         this.terminalBtn.disabled = !canToggleBottom && !canOpenTerminal;
-        this.aiChatBtn.disabled = !this.commands.isEnabled(WORKBENCH_AI_CHAT_TOGGLE);
+        this.aiChatBtn.disabled = shouldShowMobileIdeHeaderViews()
+            ? !this.commands.isEnabled(WORKBENCH_AI_CHAT_TOGGLE)
+            : !this.commands.isEnabled(QAAP_TOGGLE_RIGHT_ACTIVITY_BAR_COMMAND_ID) && !this.commands.isEnabled(WORKBENCH_AI_CHAT_TOGGLE);
         this.updateTerminalSwitchVisual();
         this.updateAiChatSwitchVisual();
         this.scheduleMobileViewPickerUpdate();
@@ -656,13 +673,19 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
         this.aiChatBtn.classList.toggle('codicon-layout-sidebar-right', !narrow);
         this.aiChatBtn.classList.toggle('codicon-comment-discussion', narrow);
         if (!narrow) {
+            // Desktop: the button mirrors whether the right icon rail is shown, not the open view.
+            const railVisible = this.commands.isToggled(QAAP_TOGGLE_RIGHT_ACTIVITY_BAR_COMMAND_ID);
             this.aiChatBtn.classList.remove('theia-mod-toggled');
-            this.aiChatBtn.title = nls.localize('theia/core/workbenchBar/openAiChat', 'Open AI Chat');
+            this.aiChatBtn.title = railVisible
+                ? nls.localize('qaap/workbenchBar/hideRightSidebar', 'Hide Right Sidebar')
+                : nls.localize('qaap/workbenchBar/showRightSidebar', 'Show Right Sidebar');
             this.aiChatBtn.setAttribute('aria-label', this.aiChatBtn.title);
+            this.aiChatBtn.setAttribute('aria-expanded', railVisible ? 'true' : 'false');
             this.mobileChatTabBtn.classList.remove('theia-mod-toggled');
             this.mobileChatTabBtn.setAttribute('aria-checked', 'false');
             return;
         }
+        this.aiChatBtn.removeAttribute('aria-expanded');
         const title = this.shell.rightPanelHandler.tabBar.currentTitle;
         const on = this.shell.isExpanded('right') && title?.owner?.id === WORKBENCH_CHAT_VIEW_WIDGET_ID;
         this.aiChatBtn.classList.toggle('theia-mod-toggled', on);

@@ -29,4 +29,51 @@ describe('IDE chat panel CSS', () => {
             /body\.theia-mobile-mod-desktop-ide\s+\.lm-TabBar\.theia-app-right\.theia-app-sides\s+#shell-tab-chat-view-widget\s*\{[^}]*display:\s*flex\s*!important;/s,
         );
     });
+
+    it('hides the redundant project switcher and compact empty-chat project cluster in the IDE chat header', () => {
+        const rule = new RegExp([
+            'body\\.theia-mobile-mod-desktop-ide\\s+\\.qaap-work-hub-chat-view-widget\\s+\\.theia-mobile-projects-header-project-switcher,\\s*',
+            'body\\.theia-mobile-mod-desktop-ide\\s+\\.qaap-work-hub-chat-view-widget\\s+\\.theia-mobile-projects-header-project\\.theia-mod-compact-project\\s*',
+            '\\{[^}]*display:\\s*none\\s*!important;',
+        ].join(''), 's');
+        expect(baseCss).to.match(rule);
+    });
+
+    it('hides the redundant project and branch welcome workspace controls in the IDE chat panel without hiding destination', () => {
+        const rule = new RegExp([
+            'body\\.theia-mobile-mod-desktop-ide\\s+\\.qaap-work-hub-chat-view-widget\\s+',
+            '\\.qaap-empty-welcome-workspace-controls\\s*>\\s*\\[data-workspace-control="project"\\],\\s*',
+            'body\\.theia-mobile-mod-desktop-ide\\s+\\.qaap-work-hub-chat-view-widget\\s+',
+            '\\.qaap-empty-welcome-workspace-controls\\s*>\\s*\\[data-workspace-control="branch"\\]\\s*',
+            '\\{[^}]*display:\\s*none\\s*!important;',
+        ].join(''), 's');
+        expect(baseCss).to.match(rule);
+        expect(baseCss).to.not.match(/data-workspace-control="destination"/);
+        const broadHide = new RegExp([
+            'body\\.theia-mobile-mod-desktop-ide\\s+\\.qaap-work-hub-chat-view-widget\\s+',
+            '\\.qaap-empty-welcome-workspace-controls(?:\\s*>\\s*\\.qaap-empty-welcome-project)?\\s*\\{[^}]*display:\\s*none',
+        ].join(''), 's');
+        expect(baseCss).to.not.match(broadHide);
+    });
+
+    it('hides the ADE view-mode switch, shortcuts nav, and sessions footer in the IDE chat sessions sidebar', () => {
+        const rule = new RegExp([
+            'body\\.theia-mobile-mod-desktop-ide\\s+\\.qaap-work-hub-chat-view-widget\\s+\\.theia-mobile-work-hub-sessions-sidebar\\s+',
+            '\\.theia-mobile-work-hub-sessions-sidebar-view-mode,\\s*',
+            'body\\.theia-mobile-mod-desktop-ide\\s+\\.qaap-work-hub-chat-view-widget\\s+\\.theia-mobile-work-hub-sessions-sidebar\\s+',
+            '\\.theia-mobile-work-hub-sessions-sidebar-nav,\\s*',
+            'body\\.theia-mobile-mod-desktop-ide\\s+\\.qaap-work-hub-chat-view-widget\\s+',
+            '\\.theia-mobile-work-hub-sessions-sidebar:not\\(\\.theia-mod-settings\\):not\\(\\.theia-mod-pull-requests\\):not\\(\\.theia-mod-issues\\)\\s+',
+            '\\.theia-mobile-work-hub-sessions-sidebar-foot\\s*\\{[^}]*display:\\s*none\\s*!important;',
+        ].join(''), 's');
+        expect(baseCss).to.match(rule);
+    });
+
+    it('hides the right activity bar rail in mobile fullwidth AI chat mode', () => {
+        const rule = new RegExp([
+            'body\\.theia-mod-mobile-ai-chat-fullwidth\\s+\\.lm-TabBar\\.theia-app-right\\.theia-app-sides,\\s*',
+            'body\\.theia-mod-mobile-ai-chat-fullwidth\\s+\\.theia-app-activity-bar-right\\s*\\{[^}]*display:\\s*none\\s*!important;',
+        ].join(''), 's');
+        expect(baseCss).to.match(rule);
+    });
 });

@@ -27,6 +27,10 @@ import {
     createControlTowerBucketIcon,
     createWorkHubControlTowerSection,
 } from './mobile-work-hub-control-tower-ui';
+import {
+    isIdeChatSessionsSidebarExtracted,
+    resolveIdeChatSessionsSidebarProjectExtracted,
+} from './mobile-projects-sessions-sidebar-ui-render';
 
 export function createSessionsSidebarSignInHintExtracted(options?: { readonly compact?: boolean }): HTMLElement {
         const hint = document.createElement('div');
@@ -374,8 +378,12 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         if (ctx.host.conversations?.onDidChange) {
             ctx.bindSessionsSidebarThreadStoreSubscriptions?.();
         }
+        const ideChatMode = isIdeChatSessionsSidebarExtracted(ctx);
         const snapshotState = ctx.host.conversations?.snapshotState;
         const projects = sortSessionsSidebarProjectsExtracted(ctx, ctx.host.projects);
+        const ideFocusedProject = ideChatMode
+            ? resolveIdeChatSessionsSidebarProjectExtracted(ctx, projects)
+            : undefined;
         const rawQuery = (ctx.host.query ?? '').trim();
         const query = rawQuery.toLowerCase();
         host.removeAttribute('aria-busy');
@@ -390,22 +398,40 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
                 ? nls.localize('qaap/sessionsSidebar/loadingHistory', 'Loading session history…')
                 : nls.localize('qaap/sessionsSidebar/historyReconnecting', 'Reconnecting to session history…'));
             host.append(progress);
-            if (projects.length === 0) {
+            if (projects.length === 0 && !ideFocusedProject) {
                 // The Projects head stays reachable (add a repository) while rows load as skeletons.
-                host.append(createSessionsSidebarProjectsHeadExtracted(ctx), createSessionsSidebarSkeletonExtracted());
+                if (!ideChatMode) {
+                    host.append(createSessionsSidebarProjectsHeadExtracted(ctx, false, undefined));
+                }
+                host.append(createSessionsSidebarSkeletonExtracted());
                 return;
             }
-        } else if (snapshotState === 'error' && projects.length === 0) {
+        } else if (snapshotState === 'error' && projects.length === 0 && !ideFocusedProject) {
             // Persistent failure with nothing to show: a discreet empty state with Retry.
-            host.append(createSessionsSidebarProjectsHeadExtracted(ctx), createSessionsSidebarHistoryRetryExtracted(ctx));
+            if (!ideChatMode) {
+                host.append(createSessionsSidebarProjectsHeadExtracted(ctx, false, undefined));
+            }
+            host.append(createSessionsSidebarHistoryRetryExtracted(ctx));
             return;
         }
         const signedIn = typeof ctx.readQaapSignedIn === 'function' ? ctx.readQaapSignedIn() : readQaapSignedIn();
-        if (projects.length === 0) {
-            // Always paint the Projects head: its folder+ action is how a new user adds a first repository.
-            host.append(createSessionsSidebarProjectsHeadExtracted(ctx));
+        if (projects.length === 0 && !ideFocusedProject) {
+            // Always paint the Projects head in Work Hub: its folder+ action is how a new user adds a first repository.
+            if (!ideChatMode) {
+                host.append(createSessionsSidebarProjectsHeadExtracted(ctx, false, undefined));
+            }
             if (!query && !signedIn) {
                 host.append(createSessionsSidebarSignInHintExtracted());
+                return;
+            }
+            if (ideChatMode) {
+                host.append(query
+                    ? createSessionsSidebarNoMatchesExtracted(rawQuery)
+                    : createSessionsSidebarEmptyState({
+                        icon: 'codicon-comment-discussion',
+                        title: nls.localize('qaap/sessionsSidebar/noProjectSessionsTitle', 'No sessions yet'),
+                        hint: '',
+                    }));
                 return;
             }
             host.append(query
@@ -419,27 +445,28 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         const onActivate = (): void => {
             ctx.host.sessionsSidebar?.hideForMobileOverlay();
         };
-        if (typeof ctx.openSessionsSidebarProjectFocus !== 'function') {
+        if (!ideChatMode && typeof ctx.openSessionsSidebarProjectFocus !== 'function') {
             ctx.seedSessionsSidebarAccordionDefaults(projects);
             ctx.ensureSessionsSidebarActiveProjectExpanded(projects);
         }
-        const controlTowerModel = !query && ctx.host.conversationIndexUi
+        const controlTowerModel = !ideChatMode && !query && ctx.host.conversationIndexUi
             ? collectWorkHubControlTowerModel(ctx, projects)
             : undefined;
         const controlTowerSection = controlTowerModel
             ? createWorkHubControlTowerSection(ctx, controlTowerModel, { onActivate })
             : undefined;
-        const focusedProject = !controlTowerSection
-            ? (typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
-                ? ctx.resolveFocusedSessionsSidebarProject(projects)
-                : (ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined))
-            : undefined;
-        if (!controlTowerSection && (ctx.focusedProjectId || ctx.focusedProjectKey) && !focusedProject) {
+        const focusedProject = ideChatMode
+            ? ideFocusedProject
+            : (!controlTowerSection
+                ? (typeof ctx.resolveFocusedSessionsSidebarProject === 'function'
+                    ? ctx.resolveFocusedSessionsSidebarProject(projects)
+                    : (ctx.focusedProjectId ? projects.find(p => p.id === ctx.focusedProjectId) : undefined))
+                : undefined);
+        if (!ideChatMode && !controlTowerSection && (ctx.focusedProjectId || ctx.focusedProjectKey) && !focusedProject) {
             ctx.focusedProjectId = undefined;
             ctx.focusedProjectKey = undefined;
         }
         if (focusedProject) {
-            const focusedHead = createSessionsSidebarProjectsHeadExtracted(ctx, false, focusedProject);
             const threads = collectSidebarThreads(ctx);
             const allForProject = [...ctx.host.conversationIndexUi.conversationsForProject(focusedProject)].filter(summary => !threads.isNested(summary.id))
                 .filter(summary => !ctx.host.conversationIndexUi.resolveConversationFlags(summary).paused);
@@ -475,7 +502,12 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
                 focusedContainer.append(chatsList);
             }
             focusedContainer.append(createFocusedProjectSettledSectionExtracted(ctx, focusedProject, settledConversations, onActivate));
-            host.append(focusedHead, focusedContainer);
+            if (ideChatMode) {
+                host.append(focusedContainer);
+            } else {
+                const focusedHead = createSessionsSidebarProjectsHeadExtracted(ctx, false, focusedProject);
+                host.append(focusedHead, focusedContainer);
+            }
             if (focusedConversations.length > 0) {
                 ctx.prefetchVisibleSidebarDocuments();
             }

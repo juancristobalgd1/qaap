@@ -11,7 +11,7 @@ import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mob
 import { MobileWorkHubSessionsSidebar } from './mobile-work-hub-sessions-sidebar';
 import { QAAP_SESSIONS_SIDEBAR_CONVERSATIONS_PAGE_SIZE } from '../common/qaap-sessions-sidebar-conversation-limit';
 import type { QaapControlTowerBucketSelection } from '../common/qaap-work-hub-control-tower';
-import { beginSessionsSidebarConversationActivationExtracted, bindSessionsSidebarInteractionGuardExtracted, buildSessionsSidebarStructureFingerprintExtracted, buildSidebarRowFingerprintExtracted, collectParentIdsExtracted, collectSessionsSidebarConversationEntriesExtracted, ensureWorkHubSessionsSidebarExtracted, mergeSessionsSidebarProjectsExtracted, openWorkHubSessionsSidebarExtracted, prepareSessionsSidebarDataExtracted, refreshWorkHubSessionsSidebarListExtracted, rememberSessionsSidebarListFingerprintExtracted, resolveWorkHubSessionsSidebarProjectExtracted, seedSessionsSidebarProjectsForPaintExtracted, shouldDeferSessionsSidebarListRefreshExtracted, shouldSkipSessionsSidebarListRenderExtracted, stampSessionsSidebarRowFingerprintsExtracted, toggleWorkHubSessionsSidebarExtracted, tryPatchSessionsSidebarListExtracted } from './mobile-projects-sessions-sidebar-ui-render';
+import { beginSessionsSidebarConversationActivationExtracted, bindSessionsSidebarInteractionGuardExtracted, buildSessionsSidebarStructureFingerprintExtracted, buildSidebarRowFingerprintExtracted, collectParentIdsExtracted, collectSessionsSidebarConversationEntriesExtracted, ensureWorkHubSessionsSidebarExtracted, isIdeChatSessionsSidebarExtracted, mergeSessionsSidebarProjectsExtracted, openWorkHubSessionsSidebarExtracted, prepareSessionsSidebarDataExtracted, refreshWorkHubSessionsSidebarListExtracted, rememberSessionsSidebarListFingerprintExtracted, resolveIdeChatSessionsSidebarProjectExtracted, resolveWorkHubSessionsSidebarProjectExtracted, seedSessionsSidebarProjectsForPaintExtracted, shouldDeferSessionsSidebarListRefreshExtracted, shouldSkipSessionsSidebarListRenderExtracted, stampSessionsSidebarRowFingerprintsExtracted, toggleWorkHubSessionsSidebarExtracted, tryPatchSessionsSidebarListExtracted } from './mobile-projects-sessions-sidebar-ui-render';
 import { appendSessionsSidebarConversationItemsExtracted, bindSessionsSidebarThreadStoreSubscriptionsExtracted, collectSessionsSidebarPinnedGroupsExtracted, compareSessionsSidebarProjectOrderExtracted, createSessionsSidebarClearFailedModeFooterExtracted, createSessionsSidebarPinnedProjectGroupExtracted, createSessionsSidebarPinnedSectionExtracted, createSessionsSidebarShowLessControlExtracted, createSessionsSidebarShowMoreControlExtracted, ensureSessionsSidebarActiveProjectExpandedExtracted, getSessionsSidebarConversationDisplayLimitExtracted, prefetchVisibleSidebarDocumentsExtracted, renderWorkHubSessionsSidebarListExtracted, resolveSessionsSidebarCollapsedLimitExtracted, resolveSessionsSidebarVisibleConversationsExtracted, seedSessionsSidebarAccordionDefaultsExtracted, syncSessionsSidebarAnimatedListHeightsExtracted, toggleSessionsSidebarAddProjectPopoverExtracted, toggleSessionsSidebarProjectSortPopoverExtracted } from './mobile-projects-sessions-sidebar-ui-streaming';
 import { createSessionsSidebarNewAgentControlExtracted, createSessionsSidebarProjectGroupExtracted, createSessionsSidebarProjectRowHeadExtracted, onSessionsSidebarAccountClickExtracted, onSessionsSidebarViewModeChangeExtracted, onWorkHubSessionsSidebarNewChatExtracted, openEmptyMobileChatSheetExtracted, openSessionsSidebarSearchExtracted } from './mobile-projects-sessions-sidebar-ui-timeline';
 import type { MobileWorkHubUnifiedSearchTab } from './mobile-work-hub-unified-search-dialog';
@@ -42,6 +42,9 @@ export interface MobileProjectsSessionsSidebarHost {
     sessionsSidebarVisibleConversationCountByProjectId: Map<string, number>;
     sessionsSidebarAccordionDefaultsApplied: boolean;
     sessionsSidebarContainer?: () => HTMLElement | undefined;
+    root?: HTMLElement;
+    ideChatPanel?: boolean;
+    projectNavigationUi?: import('./mobile-projects-project-navigation-ui').MobileProjectsProjectNavigationUi;
     projects: MobileProjectEntry[];
     query: string;
     transcriptOpenSummaryId: string | undefined;
@@ -202,8 +205,21 @@ export class MobileProjectsSessionsSidebarUi {
     /** @internal Number of settled conversations visible when the Settled drawer is expanded. */
     public focusedProjectSettledVisibleCount = 10;
 
+    /** True when this sidebar belongs to the classic Desktop IDE right chat panel (sessions view). */
+    isIdeChatSessionsSidebar(): boolean {
+        return isIdeChatSessionsSidebarExtracted(this);
+    }
+
+    /** Resolves the active/current workspace project for the Desktop IDE chat sessions sidebar. */
+    resolveIdeChatSessionsSidebarProject(projects: readonly MobileProjectEntry[]): MobileProjectEntry | undefined {
+        return resolveIdeChatSessionsSidebarProjectExtracted(this, projects);
+    }
+
     /** Resolves the currently focused project across refreshes (matching by id, then normalized URI). */
     resolveFocusedSessionsSidebarProject(projects: readonly MobileProjectEntry[]): MobileProjectEntry | undefined {
+        if (this.isIdeChatSessionsSidebar()) {
+            return this.resolveIdeChatSessionsSidebarProject(projects);
+        }
         if (!this.focusedProjectId && !this.focusedProjectKey) {
             return undefined;
         }
@@ -247,6 +263,9 @@ export class MobileProjectsSessionsSidebarUi {
 
     /** Returns the Projects section from a focused project breadcrumb back to all projects. */
     clearSessionsSidebarProjectFocus(): void {
+        if (this.isIdeChatSessionsSidebar()) {
+            return;
+        }
         if (this.focusedProjectId === undefined && this.focusedProjectKey === undefined) {
             return;
         }

@@ -136,8 +136,9 @@ body.theia-mobile-mod-desktop-ide #theia-right-content-panel.theia-mod-has-work-
  * collapse BoxLayout — the dock panel itself keeps a y-offset, leaving a dead band above
  * the hamburger header. Pull the dock out of the toolbar row with absolute fill.
  */
-body.theia-mobile-mod-desktop-ide #theia-right-content-panel.theia-mod-has-work-hub-chat-view>.lm-Panel {
+body.theia-mobile-mod-desktop-ide #theia-right-content-panel.theia-mod-has-work-hub-chat-view>.lm-Panel:not(.theia-app-activity-bar-col) {
   position: relative;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -324,9 +325,52 @@ body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .theia-mobile-
   display: none !important;
 }
 
-body.theia-mod-mobile-ai-chat-fullwidth .lm-TabBar.theia-app-right.theia-app-sides {
+/* Classic IDE right chat panel header: hide redundant project switcher and empty-chat compact
+ * project cluster while keeping active conversation title + task options menu functional. */
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .theia-mobile-projects-header-project-switcher,
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .theia-mobile-projects-header-project.theia-mod-compact-project {
+  display: none !important;
+}
+
+/* Classic IDE right chat panel empty/welcome screen: hide redundant project and branch chips
+ * (the IDE already exposes workspace & branch context natively) while keeping the execution
+ * destination chip (Current workspace / New Worktree / Cloud) visible. */
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .qaap-empty-welcome-workspace-controls > [data-workspace-control="project"],
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .qaap-empty-welcome-workspace-controls > [data-workspace-control="branch"] {
+  display: none !important;
+}
+
+/* Classic IDE right chat panel: embedded sessions sidebar shows only the current project's
+ * sessions — hide ADE-level view-mode switcher, shortcuts nav, and footer chrome (preserving
+ * the footer Back button when Settings / Pull requests / Issues opens inline). */
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .theia-mobile-work-hub-sessions-sidebar .theia-mobile-work-hub-sessions-sidebar-view-mode,
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .theia-mobile-work-hub-sessions-sidebar .theia-mobile-work-hub-sessions-sidebar-nav,
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .theia-mobile-work-hub-sessions-sidebar:not(.theia-mod-settings):not(.theia-mod-pull-requests):not(.theia-mod-issues) .theia-mobile-work-hub-sessions-sidebar-foot {
+  display: none !important;
+}
+
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .theia-mobile-work-hub-sessions-sidebar .theia-mobile-work-hub-sessions-sidebar-foot > :not(.theia-mobile-work-hub-sessions-sidebar-foot-back) {
+  display: none !important;
+}
+
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .theia-mobile-work-hub-sessions-sidebar .theia-mobile-work-hub-sessions-sidebar-head {
+  min-height: 40px;
+  padding: 4px 8px;
+}
+
+body.theia-mobile-mod-desktop-ide .qaap-work-hub-chat-view-widget .theia-mobile-work-hub-sessions-sidebar .theia-mobile-work-hub-sessions-sidebar-focused-project {
+  padding-top: 6px;
+}
+
+body.theia-mod-mobile-ai-chat-fullwidth .lm-TabBar.theia-app-right.theia-app-sides,
+body.theia-mod-mobile-ai-chat-fullwidth .theia-app-activity-bar-right {
   display: none !important;
   pointer-events: none !important;
+}
+
+body.theia-mod-mobile-ai-chat-fullwidth #theia-right-content-panel>.lm-Panel:not(.theia-app-activity-bar-right) {
+  left: 0 !important;
+  width: 100% !important;
 }
 
 body.theia-mod-mobile-ai-chat-fullwidth #theia-right-content-panel .theia-sidepanel-toolbar {
@@ -1629,6 +1673,7 @@ body.theia-mobile-mod-keyboard-open .theia-mobile-bottom-chrome-host {
 #theia-app-shell.theia-mod-mobile-one-column #theia-right-content-panel .lm-TabBar-tab,
 #theia-app-shell.theia-mod-mobile-one-column #theia-left-content-panel .theia-app-activity-bar-row,
 #theia-app-shell.theia-mod-mobile-one-column #theia-right-content-panel .theia-app-activity-bar-row,
+#theia-app-shell.theia-mod-mobile-one-column #theia-right-content-panel .theia-app-activity-bar-col,
 #theia-app-shell.theia-mod-mobile-one-column #theia-left-content-panel .theia-sidepanel-toolbar,
 #theia-app-shell.theia-mod-mobile-one-column #theia-right-content-panel .theia-sidepanel-toolbar,
 #theia-app-shell.theia-mod-mobile-one-column #theia-left-content-panel .theia-sidebar-menu,
@@ -1694,7 +1739,7 @@ body.theia-mobile-mod-desktop-ide #theia-app-shell.theia-mod-mobile-one-column #
 
 /* Side sheet body must fill space between activity row and viewport bottom (Lumino often keeps 0 height). */
 #theia-app-shell.theia-mod-mobile-one-column #theia-left-content-panel:not(.theia-mod-collapsed):not(.lm-mod-hidden)>.lm-Panel,
-#theia-app-shell.theia-mod-mobile-one-column #theia-right-content-panel:not(.theia-mod-collapsed):not(.lm-mod-hidden)>.lm-Panel {
+#theia-app-shell.theia-mod-mobile-one-column #theia-right-content-panel:not(.theia-mod-collapsed):not(.lm-mod-hidden)>.lm-Panel:not(.theia-app-activity-bar-col) {
   flex: 1 1 auto;
   min-height: 0;
   height: 100%;

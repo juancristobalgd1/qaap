@@ -21,6 +21,7 @@ import { QaapDockPanelRenderer } from './qaap-dock-panel-renderer';
 import { QaapSidePanelHandler } from './qaap-side-panel-handler';
 import { QaapStatusBarImpl } from './qaap-status-bar';
 import { QaapShellCommandContribution } from './qaap-shell-command-contribution';
+import { QaapRightActivityBarCommandContribution } from './qaap-right-activity-bar-command-contribution';
 import { TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { QaapTabBarToolbarRegistry } from './qaap-tab-bar-toolbar-registry';
 
@@ -34,6 +35,9 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
 
     bind(QaapSidePanelHandler).toSelf();
     rebind(SidePanelHandler).toService(QaapSidePanelHandler);
+
+    bind(QaapRightActivityBarCommandContribution).toSelf().inSingletonScope();
+    bind(CommandContribution).toService(QaapRightActivityBarCommandContribution);
 
     bind(QaapDockPanelRenderer).toSelf().inSingletonScope();
     rebind(DockPanelRenderer).toService(QaapDockPanelRenderer);
