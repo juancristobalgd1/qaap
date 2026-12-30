@@ -99,17 +99,16 @@ if [[ "$SECRETS_KEYS_LENGTH" -eq 0 ]]; then
     warn "QAAP_SECRETS_KEYS is not set: user API keys and GitHub tokens are stored in plain text (see doc/qaap-secrets-at-rest.md)"
 fi
 # Third party = an admitted login that is not an operator; only those need isolated previews.
-OPERATOR_SET=",$(printf '%s' "$OPERATOR_LOGINS" | tr -d '[:space:]' | LC_ALL=C tr '[:upper:]' '[:lower:]'),"
+OPERATOR_SET=",${OPERATOR_LOGINS//[[:space:]]/},"
+OPERATOR_SET="${OPERATOR_SET,,}"
 ADMITS_THIRD_PARTY=0
-if [[ -n "${BETA_ALLOWED_LOGINS//[[:space:]]/}" ]]; then
-    IFS=',' read -ra BETA_LOGIN_LIST <<< "${BETA_ALLOWED_LOGINS//[[:space:]]/}"
-    for login in "${BETA_LOGIN_LIST[@]}"; do
-        login="$(printf '%s' "$login" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
-        if [[ -n "$login" && "$OPERATOR_SET" != *",$login,"* ]]; then
-            ADMITS_THIRD_PARTY=1
-        fi
-    done
-fi
+IFS=',' read -ra BETA_LOGIN_LIST <<< "${BETA_ALLOWED_LOGINS//[[:space:]]/}"
+for login in "${BETA_LOGIN_LIST[@]}"; do
+    login="${login,,}"
+    if [[ -n "$login" && "$OPERATOR_SET" != *",$login,"* ]]; then
+        ADMITS_THIRD_PARTY=1
+    fi
+done
 if [[ -n "${BETA_ALLOWED_LOGINS//[[:space:],]/}" && "$BACKEND_ISOLATION_MODE" != "per-tenant" ]]; then
     bad "public beta is configured but the compiled backend isolation mode is '$BACKEND_ISOLATION_MODE'; backend-per-tenant is required"
 elif [[ -n "${BETA_ALLOWED_LOGINS//[[:space:],]/}" && ! "$BACKEND_PER_TENANT" =~ ^(1|true)$ ]]; then
@@ -145,46 +144,27 @@ fi
 if [[ "$BACKEND_ISOLATION_MODE" == "per-tenant" && "$BACKEND_PER_TENANT" =~ ^(1|true)$ ]]; then
     # Only the logins of managed tenant backends; names/logins are validated before any reuse.
     BACKEND_ROWS="$(dexec 'docker ps -a --filter label=com.qaap.managed=true --filter label=com.qaap.tenant-backend=true --format "{{.Label \"com.qaap.tenant-login\"}} {{.Names}}"' || true)"
-    BACKEND_LOGINS=()
-    BACKEND_NAMES=()
+    declare -A BACKEND_BY_LOGIN=()
     while read -r row_login row_name _; do
         [[ "$row_login" =~ ^[a-z0-9][a-z0-9_.-]*$ && "$row_login" != "__anonymous__" ]] || continue
         [[ "$row_name" =~ ^qaap-backend-[0-9a-f]{12}$ ]] || continue
-        already_seen=0
-        if [[ "${#BACKEND_LOGINS[@]}" -gt 0 ]]; then
-            for existing_login in "${BACKEND_LOGINS[@]}"; do
-                [[ "$existing_login" == "$row_login" ]] && already_seen=1 && break
-            done
-        fi
-        if [[ "$already_seen" == 0 ]]; then
-            BACKEND_LOGINS+=("$row_login")
-            BACKEND_NAMES+=("$row_name")
-        fi
+        [[ -n "${BACKEND_BY_LOGIN[$row_login]:-}" ]] || BACKEND_BY_LOGIN[$row_login]="$row_name"
     done <<< "$BACKEND_ROWS"
-    TENANT_COUNT="${#BACKEND_LOGINS[@]}"
-    TENANT_LOGINS=''
-    if [[ "$TENANT_COUNT" -gt 0 ]]; then
-        TENANT_LOGINS="$(printf '%s\n' "${BACKEND_LOGINS[@]}" | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
-    fi
+    TENANT_LOGINS="$(printf '%s\n' "${!BACKEND_BY_LOGIN[@]}" | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')"
+    TENANT_COUNT="${#BACKEND_BY_LOGIN[@]}"
     echo "  INFO tenant backend containers: ${TENANT_COUNT} (${TENANT_LOGINS:-none})"
     if [[ "$TENANT_COUNT" -ge 2 ]]; then
         # shellcheck disable=SC2086
         set -- $TENANT_LOGINS
         LOGIN_A="$1"
         LOGIN_B="$2"
-        BACKEND_A=''
-        BACKEND_B=''
-        for backend_index in "${!BACKEND_LOGINS[@]}"; do
-            [[ "${BACKEND_LOGINS[$backend_index]}" == "$LOGIN_A" ]] && BACKEND_A="${BACKEND_NAMES[$backend_index]}"
-            [[ "${BACKEND_LOGINS[$backend_index]}" == "$LOGIN_B" ]] && BACKEND_B="${BACKEND_NAMES[$backend_index]}"
-        done
         echo "  INFO verifying backend-per-tenant isolation for ${LOGIN_A} and ${LOGIN_B}"
         CHECK_JS="$(sed '1{/^#!/d;}' ./scripts/qaap-tenant-backend-isolation-check.js)"
         # Rootless daemons map container uid 0 to the unprivileged daemon owner; ask the daemon itself.
         DAEMON_SECURITY="$(dexec 'docker info --format "{{json .SecurityOptions}}"' 2>/dev/null || true)"
         DAEMON_MODE=rootful
         [[ "$DAEMON_SECURITY" == *'name=rootless'* ]] && DAEMON_MODE=rootless
-        if dexec "docker inspect '${BACKEND_A}' '${BACKEND_B}'" \
+        if dexec "docker inspect '${BACKEND_BY_LOGIN[$LOGIN_A]}' '${BACKEND_BY_LOGIN[$LOGIN_B]}'" \
             | qaap_theia_exec node -e "$CHECK_JS" "$LOGIN_A" "$LOGIN_B" "$DAEMON_MODE"; then
             ok "backend-per-tenant isolation PASSED"
         else
@@ -239,7 +219,6 @@ if [[ "$BACKEND_ISOLATION_MODE" == "per-tenant" && "$BACKEND_PER_TENANT" =~ ^(1|
         probe_backend() {
             dexec "timeout ${QAAP_LAUNCH_GATE_PROBE_TIMEOUT_S:-60} docker exec --user 1001:1001 '$1' sh -c '${PROBE_SCRIPT}'" 2>/dev/null || true
         }
-        if [[ "${#PROBE_TARGETS[@]}" -gt 0 ]]; then
         for backend_name in "${PROBE_TARGETS[@]}"; do
             PROBE_OUT="$(probe_backend "$backend_name")"
             if ! grep -qx 'PROBE:done' <<< "$PROBE_OUT"; then
@@ -264,7 +243,6 @@ if [[ "$BACKEND_ISOLATION_MODE" == "per-tenant" && "$BACKEND_PER_TENANT" =~ ^(1|
                 ok "agent uid 1001 cannot read backend secrets in ${backend_name} nor write ~/.theia or the ~/.qaap root"
             fi
         done
-        fi
         if [[ "${#PROBE_TARGETS[@]}" -eq 0 && -z "$PAUSED_TARGET" ]]; then
             echo "  SKIP agent-uid runtime probe: no running or paused tenant backend (stopped ones are recreated and re-checked by S1 on wake)"
         fi

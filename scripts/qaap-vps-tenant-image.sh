@@ -210,7 +210,7 @@ preload_tenant_image() {
 # QAAP_TENANT_IMAGE_WARM=0 (environment or .env) skips it.
 # Args: the Theia container to exec into, the tenant image (default: that container's QAAP_TENANT_DOCKER_IMAGE).
 warm_tenant_image() {
-    local container_id="${1:-}" tenant_image="${2:-}" enabled="${QAAP_TENANT_IMAGE_WARM:-}" environment script status=0
+    local container_id="${1:-}" tenant_image="${2:-}" enabled="${QAAP_TENANT_IMAGE_WARM:-}" backend_entry="${QAAP_TENANT_BACKEND_ENTRY:-}" environment script status=0
     local -a limit=()
     [[ -n "$container_id" ]] || return 0
     if [[ -z "$enabled" ]] && declare -F qaap_env_value >/dev/null; then
@@ -220,6 +220,12 @@ warm_tenant_image() {
         echo '[qaap-vps-update] tenant image warm-up is off (QAAP_TENANT_IMAGE_WARM)'
         return 0
     fi
+    if [[ -z "${QAAP_TENANT_BACKEND_ENTRY+x}" ]] && declare -F qaap_env_value >/dev/null; then
+        backend_entry="$(qaap_env_value QAAP_TENANT_BACKEND_ENTRY || true)"
+    fi
+    backend_entry="$(printf '%s' "$backend_entry" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+    local backend_script='src-gen/backend/main.js'
+    [[ "$backend_entry" == 'bundle' ]] && backend_script='lib/backend/main.js'
     environment="$(docker inspect "$container_id" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null || true)"
     grep -Eq '^QAAP_DOCKER_ROOTLESS=(1|true)$' <<< "$environment" || return 0
     if [[ -z "$tenant_image" ]]; then
@@ -229,7 +235,7 @@ warm_tenant_image() {
     # Same entry and plugins as tenant backends (qaap-docker-orchestrator.ts, tenantBackendEntry()).
     # The shell is PID 1: when it exits the container ends, and the backend with it.
     script='mkdir -p "$HOME"; s=$(date +%s%N)
-node src-gen/backend/main.js --hostname=127.0.0.1 --port=4873 --no-cluster --plugins=local-dir:/app/plugins > /tmp/warm.log 2>&1 &
+node __QAAP_BACKEND_ENTRY__ --hostname=127.0.0.1 --port=4873 --no-cluster --plugins=local-dir:/app/plugins > /tmp/warm.log 2>&1 &
 p=$!; i=0
 while [ $i -lt 120 ]; do
     if grep -q "contributions settled" /tmp/warm.log; then echo "tenant image warmed: boot $(( ($(date +%s%N) - s) / 1000000 )) ms"; exit 0; fi
@@ -237,6 +243,7 @@ while [ $i -lt 120 ]; do
     sleep 0.5; i=$((i + 1))
 done
 echo "warm-up backend did not settle in 60 s"; exit 1'
+    script="${script/__QAAP_BACKEND_ENTRY__/$backend_script}"
     if command -v timeout >/dev/null; then
         limit=(timeout -k 5 90)
     fi

@@ -13,6 +13,8 @@ import { QaapAgentConversationSseBatcher } from '../common/qaap-agent-conversati
 import type { QaapAgentTask } from '../common/qaap-agent-task';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
+import type { TurnPrefetchCall, TurnPrefetchResult } from './qaap-agent-turn-context-prefetch';
+import { spawnProcessWhenReadyExtracted } from './qaap-agent-task-runner-timeline2';
 
 /** Task states and live processes without spawning anything: a cancelled task keeps its process until `exit`. */
 class TestTaskRunner extends QaapAgentTaskRunner {
@@ -20,7 +22,33 @@ class TestTaskRunner extends QaapAgentTaskRunner {
     readonly alive = new Set<string>();
     readonly testTasks = new Map<string, QaapAgentTask>();
     readonly children = new Map<string, ChildProcess>();
+    readonly gitPrefetchCalls: TurnPrefetchCall[] = [];
+    private prefetchStarted?: () => void;
+    private prefetchReleased?: Promise<void>;
+    private releasePrefetch?: () => void;
     private nextId = 1;
+
+    holdGitPrefetch(): { started: Promise<void>; release: () => void } {
+        let started!: () => void;
+        let release!: () => void;
+        const startedPromise = new Promise<void>(resolve => { started = resolve; });
+        this.prefetchReleased = new Promise<void>(resolve => { release = resolve; });
+        this.prefetchStarted = started;
+        this.releasePrefetch = release;
+        return { started: startedPromise, release: () => {
+            this.releasePrefetch?.();
+            this.alive.delete('task-1');
+        } };
+    }
+
+    protected override async runPrefetchCall(call: TurnPrefetchCall): Promise<TurnPrefetchResult> {
+        if (call.kind === 'git' && this.prefetchReleased) {
+            this.gitPrefetchCalls.push(call);
+            this.prefetchStarted?.();
+            await this.prefetchReleased;
+        }
+        return { status: 0, stdout: '', stderr: '' };
+    }
 
     override create(): QaapAgentTask {
         const task = { id: `task-${this.nextId++}`, state: 'running' } as unknown as QaapAgentTask;
@@ -169,6 +197,71 @@ describe('QaapAgentConversationStore: deleting a conversation that works', () =>
         expect(cleanupSawLiveProcess).to.equal(false);
         expect(worktreeRemovals).to.equal(1);
         expect(fs.existsSync(worktreePath), 'the worktree is removed after both processes exit').to.equal(false);
+    });
+
+    it('deleting during a pending Git context prefetch settles it without starting an agent or restoring the conversation', async function (): Promise<void> {
+        this.timeout(10_000);
+        const { store, runner } = build();
+        const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-delete-prefetch-'));
+        fs.mkdirSync(path.join(cwd, '.git'));
+        const prefetch = runner.holdGitPrefetch();
+        try {
+            store.postUserMessage('c1', 'first');
+            const created = runner.testTasks.get('task-1')!;
+            const task = { ...created, cwd, state: 'running' as const };
+            runner.testTasks.set(task.id, task);
+            const child = runner.startRealProcess(task.id);
+            runner.processes.set(task.id, child);
+            child.once('exit', () => runner.processes.delete(task.id));
+
+            let spawned = 0;
+            const start = {
+                tasks: runner.testTasks,
+                processes: new Map(),
+                logPath: () => path.join(cwd, 'start.log'),
+                recordTaskLatencyMark: () => undefined,
+                prefetchTurnContext: (dir: string) => runner.prefetchTurnContext(dir, undefined),
+                discardTurnContextPrefetch: (dir: string) => runner.discardTurnContextPrefetch(dir, undefined),
+                captureWorktreeFingerprintAsync: () => Promise.resolve(undefined),
+                captureWorktreeBaseline: () => ({}),
+                normalizeAgentId: (id: string | undefined) => id,
+                awaitAgentSessionSettled: () => Promise.resolve(),
+                buildAgentCommand: () => ({ command: 'qaiq run', agentId: 'qaiq' }),
+                stripLeadingAgentMention: (text: string) => text,
+                warmTenantWorkspaceAccess: () => undefined,
+                ensureAgentCwdOwnershipAsync: () => Promise.resolve(),
+                taskSandbox: undefined,
+                finishTask: (id: string, state: 'failed' | 'completed' | 'cancelled') => {
+                    const current = runner.testTasks.get(id);
+                    if (current) {
+                        runner.testTasks.set(id, { ...current, state } as QaapAgentTask);
+                    }
+                    return current;
+                },
+                spawnProcess: () => { spawned++; return Promise.resolve(undefined); },
+                persist: () => Promise.resolve(),
+                taskStartStepTimeoutMs: 100,
+            };
+            const running = spawnProcessWhenReadyExtracted(start as never, task, { cwd, prompt: 'first', agent: 'qaiq' });
+            await prefetch.started;
+            expect(runner.gitPrefetchCalls.some(call => call.kind === 'git'), 'the real turn-prefetch path reached its Git read').to.equal(true);
+
+            const processesExited = store.stopForDeletion('c1');
+            expect(processesExited).to.not.equal(undefined);
+            expect(child.killed).to.equal(true);
+            expect(store.delete('c1')).to.equal(true);
+            prefetch.release();
+            await running;
+            expect(await processesExited).to.equal(true);
+
+            expect(spawned).to.equal(0);
+            expect(runner.testTasks.get(task.id)?.state).to.equal('cancelled');
+            expect(store.get('c1')).to.equal(undefined);
+            expect(store.getActiveTaskIdsForConversation('c1')).to.deep.equal([]);
+        } finally {
+            prefetch.release();
+            fs.rmSync(cwd, { recursive: true, force: true });
+        }
     });
 
     it('stops nothing for an idle conversation, an unknown one or a copy a computer holds', () => {

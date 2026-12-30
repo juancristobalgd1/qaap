@@ -364,6 +364,35 @@ fi
 setup warm-default-image
 warm theia && grep -Fq -- "--entrypoint sh $TAG_REF -c" "$FAKE_STATE/calls" \
     && pass 'the warm-up defaults to the serving container tenant image' || fail 'warm-up default image'
+setup warm-bundle
+if QAAP_TENANT_BACKEND_ENTRY='  bundle  ' warm theia "$TAG_REF" \
+    && grep -Fq 'node lib/backend/main.js --hostname=127.0.0.1' "$FAKE_STATE/calls"; then
+    pass 'bundle backend entry is trimmed and warmed from the bundle'
+else
+    fail 'bundle backend entry was not warmed'
+fi
+setup warm-backend-env-file
+from_backend_env_file() { qaap_env_value() { [[ "$1" == QAAP_TENANT_BACKEND_ENTRY ]] && printf '  bundle  '; }; }
+if WARM_SETUP=from_backend_env_file warm theia "$TAG_REF" \
+    && grep -Fq 'node lib/backend/main.js --hostname=127.0.0.1' "$FAKE_STATE/calls"; then
+    pass 'the warm-up reads the backend entry from .env when the shell leaves it unset'
+else
+    fail 'the backend entry from .env was not warmed'
+fi
+setup warm-backend-shell-precedence
+if WARM_SETUP=from_backend_env_file QAAP_TENANT_BACKEND_ENTRY=' src-gen ' warm theia "$TAG_REF" \
+    && grep -Fq 'node src-gen/backend/main.js --hostname=127.0.0.1' "$FAKE_STATE/calls"; then
+    pass 'the shell backend entry takes precedence over .env and is trimmed'
+else
+    fail 'the shell backend entry did not take precedence over .env'
+fi
+setup warm-backend-other
+if QAAP_TENANT_BACKEND_ENTRY='anything else' warm theia "$TAG_REF" \
+    && grep -Fq 'node src-gen/backend/main.js --hostname=127.0.0.1' "$FAKE_STATE/calls"; then
+    pass 'non-bundle backend entries use the generated entry'
+else
+    fail 'a non-bundle backend entry did not use the generated entry'
+fi
 setup warm-fails
 if FAKE_RUN_STATUS=1 warm theia "$TAG_REF" && grep -q 'warm-up failed (status 1, ignored)' "$FAKE_STATE/output"; then
     pass 'a failed warm-up never fails the deploy'
