@@ -396,6 +396,37 @@ else
     pass "reconcile rejects missing --op-id"
 fi
 
+# 17) A staging deploy starts the tenants clean; --keep-tenants true leaves them running
+reset_state tenants
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" >"$FAKE_STATE/out" 2>&1 || fail "deploy failed"
+grep -q 'ps -aq --filter label=com.qaap.namespace=stg' "$FAKE_STATE/calls" && pass "a deploy removes staging tenants" || fail "staging tenants were left"
+: > "$FAKE_STATE/calls"
+bash "$REPO/scripts/qaap-staging-update.sh" deploy --image "$IMG_CAND" --keep-tenants true >"$FAKE_STATE/out" 2>&1 || fail "deploy --keep-tenants failed"
+! grep -q 'ps -aq --filter label=com.qaap.namespace=stg' "$FAKE_STATE/calls" && pass "--keep-tenants true leaves them running" || fail "--keep-tenants removed the tenants"
+
+# 18) The keep-serving rehearsal: flags on staging only, and gone after restore even when staging.env is not regenerated
+reset_state rehearsal
+CHECK="$ROOT/scripts/qaap-staging-keep-serving-check.sh"
+export QAAP_STAGING_UPDATE_SCRIPT="$REPO/scripts/qaap-staging-update.sh"
+unset STAGING_CLIENT_ID STAGING_CLIENT_SECRET
+printf 'QAAP_OTHER=1\n' > "$STAGE/staging.extra.env"
+bash "$CHECK" first "$IMG_PREV" >"$FAKE_STATE/out" 2>&1 || fail "first: $(cat "$FAKE_STATE/out")"
+grep -q '^QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY=1' "$STAGE/staging.env" && grep -q '^QAAP_TENANT_BACKEND_REFRESH=1' "$STAGE/staging.env" \
+    && pass "first: flags reach staging.env" || fail "first: flags missing"
+: > "$FAKE_STATE/calls"
+bash "$CHECK" second "$IMG_CAND" >"$FAKE_STATE/out" 2>&1 || fail "second: $(cat "$FAKE_STATE/out")"
+[[ "$(cat "$STAGE/.current-image")" == "$IMG_CAND" ]] && ! grep -q 'ps -aq' "$FAKE_STATE/calls" \
+    && pass "second: deploys B without removing the tenants" || fail "second removed the tenants"
+: > "$FAKE_STATE/calls"
+bash "$CHECK" restore >"$FAKE_STATE/out" 2>&1 || fail "restore: $(cat "$FAKE_STATE/out")"
+if grep -qE 'KEEP_SERVING|BACKEND_REFRESH' "$STAGE/staging.env" "$STAGE/staging.extra.env"; then fail "restore left a flag"; else pass "restore removes the flags"; fi
+grep -q '^QAAP_OTHER=1' "$STAGE/staging.extra.env" && pass "restore keeps the operator's own overrides" || fail "restore lost an override"
+[[ "$(cat "$STAGE/.current-image")" == "$IMG_PREV" ]] && grep -q 'ps -aq' "$FAKE_STATE/calls" \
+    && pass "restore: production's image, tenants clean" || fail "restore did not go back to production's image"
+printf 'QAAP_TENANT_BACKEND_REFRESH=1\n' >> "$STAGE/staging.extra.env"
+if bash "$CHECK" first "$IMG_PREV" >/dev/null 2>&1; then fail "took over an operator's flag"; else pass "refuses to take over an operator's flag"; fi
+grep -q '^QAAP_TENANT_BACKEND_REFRESH=1' "$STAGE/staging.extra.env" && pass "and leaves it alone" || fail "removed an operator's flag"
+
 echo
 echo "staging-update tests finished with $failures failure(s)."
 (( failures == 0 ))

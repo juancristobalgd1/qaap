@@ -152,6 +152,9 @@ do_deploy() {
     local publish_caddy="${3:-1}"
     local op_id="${4:-}"
     local record_prev="${5:-1}"
+    # Only the keep-serving rehearsal (qaap-staging-keep-serving-check.sh): leave the running tenant backends alone, as a
+    # production deploy does. Every other staging deploy starts them clean.
+    local keep_tenants="${6:-false}"
     validate_immutable_image "$image"
 
     local public_host
@@ -198,8 +201,10 @@ do_deploy() {
         echo "::warning::staging feature-flag mirror skipped: script not in checkout yet"
     fi
 
-    docker -H "unix://$ROOTLESS_SOCK" ps -aq --filter label=com.qaap.namespace=stg \
-        | xargs -r docker -H "unix://$ROOTLESS_SOCK" rm -f || true
+    if [[ "$keep_tenants" != "true" ]]; then
+        docker -H "unix://$ROOTLESS_SOCK" ps -aq --filter label=com.qaap.namespace=stg \
+            | xargs -r docker -H "unix://$ROOTLESS_SOCK" rm -f || true
+    fi
 
     if [[ "$copy_data" == "true" ]]; then
         QAAP_COPY_SRC_ROOT="$RUNTIME_DIR/auth/users" QAAP_COPY_DST_ROOT="$STAGE/auth/users" python3 - <<'PY'
@@ -386,17 +391,18 @@ main() {
 
     case "$cmd" in
         deploy)
-            local image="" copy_data="false" op_id=""
+            local image="" copy_data="false" op_id="" keep_tenants="false"
             while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --image) image="${2:-}"; shift 2 ;;
+                    --keep-tenants) keep_tenants="${2:-false}"; shift 2 ;;
                     --copy-operator-data) copy_data="${2:-false}"; shift 2 ;;
                     --op-id) op_id="${2:-}"; shift 2 ;;
                     *) echo "Unknown deploy option: $1" >&2; exit 2 ;;
                 esac
             done
             with_staging_lock
-            do_deploy "$image" "$copy_data" 1 "$op_id" 1
+            do_deploy "$image" "$copy_data" 1 "$op_id" 1 "$keep_tenants"
             ;;
         rollback)
             local op_id=""

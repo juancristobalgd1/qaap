@@ -546,7 +546,11 @@ export class QaapDockerOrchestrator {
         if (!status.updatePending) {
             return status;
         }
-        return { ...status, runningTasks: await this.tenantRunningTaskCount(ownerLogin) };
+        return {
+            ...status,
+            runningTasks: await this.tenantRunningTaskCount(ownerLogin),
+            ...(QaapTenantBackendContract.isKeepServingEnabled() ? { reloadKeepsBuild: true as const } : {}),
+        };
     }
 
     /**

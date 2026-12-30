@@ -116,6 +116,8 @@ export interface QaapTenantBackendUpdateStatus {
     readonly reason?: 'agent-turns-running';
     /** Only while `updatePending`: agent turns running in the backend now (0 when the backend cannot be asked). */
     readonly runningTasks?: number;
+    /** Only while `updatePending`: reloading the page does not bring the new build, only "Update now" does. */
+    readonly reloadKeepsBuild?: true;
 }
 
 export interface QaapTenantRuntimeMetrics {

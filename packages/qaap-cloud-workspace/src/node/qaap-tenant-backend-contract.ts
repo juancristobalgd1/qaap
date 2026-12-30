@@ -11,28 +11,42 @@ import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-packa
 /** Environment variable that stamps a tenant backend with the contract of the control plane that created it. */
 export const QAAP_TENANT_BACKEND_CONTRACT_ENV = 'QAAP_TENANT_BACKEND_CONTRACT';
 
-/**
- * Raise this in a release whose tenant backends must be replaced at once (a security fix in code that runs
- * inside them, for example): every backend of an earlier release then stops matching, whatever
- * `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY` says.
- */
-const CONTRACT_REVISION = 1;
-
 const DEFAULT_KEEP_SERVING_MAX_MS = 12 * 60 * 60 * 1000;
 
-/** Code on both sides of the channel between the control plane and a tenant backend. */
-const CONTRACT_FILES: ReadonlyArray<readonly [packageName: string, packageRelativePath: string]> = [
-    ['@theia/qaap-adapters', 'lib/common/qaap-tenant-backend-auth.js'],
-    ['@theia/qaap-adapters', 'lib/common/qaap-tenant-backend-mode.js'],
-    ['@theia/qaap-remote', 'lib/node/qaap-remote-ssh-tenant-endpoint.js'],
-    ...[
-        'qaap-external-task-endpoint', 'qaap-external-task-intake', 'qaap-handoff-conversation-endpoint',
-        'qaap-push-outbox-endpoint', 'qaap-self-repair-outbox-endpoint', 'qaap-task-sandbox-broker-client',
-        'qaap-task-sandbox-broker-protocol', 'qaap-task-sandbox-direct-exec', 'qaap-task-sandbox-exec-client-main',
-        'qaap-task-sandbox-exec-protocol', 'qaap-task-sandbox-exec-server', 'qaap-tenant-busy-probe',
-        'qaap-tenant-runtime-endpoint',
-    ].map(name => ['@theia/qaap-cloud-workspace', `lib/node/${name}.js`] as const),
+/**
+ * Files that define the channel between the control plane and a tenant backend: signatures, headers, routes and messages.
+ * `scripts/qaap-tenant-contract-check.js` (required in `qaap-guards`) reads this list and fails when a file that uses the
+ * channel is missing from it. The last entry is where a release says that it must replace every backend at once.
+ */
+const CONTRACT_FILES: readonly string[] = [
+    '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth.js',
+    '@theia/qaap-adapters/lib/common/qaap-tenant-backend-mode.js',
+    '@theia/qaap-remote/lib/common/qaap-remote-ssh-protocol.js',
+    '@theia/qaap-remote/lib/node/qaap-remote-ssh-proxy-credential.js',
+    '@theia/qaap-remote/lib/node/qaap-remote-ssh-tenant-endpoint.js',
+    '@theia/qaap-shared-core/lib/common/qaap-preview-route.js',
+    '@theia/qaap-cloud-workspace/lib/common/qaap-cloud-api-types.js',
+    '@theia/qaap-cloud-workspace/lib/common/qaap-external-task.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-external-task-endpoint.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-external-task-intake.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-handoff-conversation-endpoint.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-push-outbox-endpoint.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-remote-ssh-egress-writer.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-remote-ssh-tenant-channel.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-self-repair-outbox-endpoint.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-broker.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-broker-client.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-broker-protocol.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-direct-exec.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-exec-client-main.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-exec-protocol.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-exec-server.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-busy-probe.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-runtime-endpoint.js',
+    '@theia/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt',
 ];
+
+const OWN_PACKAGE = '@theia/qaap-cloud-workspace/';
 
 /**
  * Decides which tenant backends of an earlier release may keep serving after a deploy
@@ -48,14 +62,28 @@ export namespace QaapTenantBackendContract {
      * no backend is then kept.
      */
     export function fingerprint(): string | undefined {
-        return (current ??= { value: compute(CONTRACT_FILES.map(([packageName, file]) => findQaapPackageFile(packageName, file, {
-            startDirectory: __dirname,
-            directCandidate: packageName === '@theia/qaap-cloud-workspace' ? path.join(__dirname, path.basename(file)) : undefined,
-        }))) }).value;
+        if (!current) {
+            const files = CONTRACT_FILES.map(locate);
+            current = { value: compute(files) };
+            if (!current.value) {
+                console.warn('[qaap-tenant] cannot read the control plane protocol files; no tenant backend is kept after a deploy:',
+                    CONTRACT_FILES.filter((_, index) => !files[index]).join(', ') || 'unreadable');
+            }
+        }
+        return current.value;
     }
 
-    export function compute(files: ReadonlyArray<string | undefined>, revision = CONTRACT_REVISION): string | undefined {
-        const hash = crypto.createHash('sha256').update(String(revision));
+    /** The files of {@link fingerprint}, resolved; `undefined` for one that is not installed. */
+    export function locate(entry: string): string | undefined {
+        const [scope, name, ...rest] = entry.split('/');
+        return findQaapPackageFile(`${scope}/${name}`, rest.join('/'), {
+            startDirectory: __dirname,
+            directCandidate: entry.startsWith(OWN_PACKAGE) ? path.join(__dirname, '../..', ...rest) : undefined,
+        });
+    }
+
+    export function compute(files: ReadonlyArray<string | undefined>): string | undefined {
+        const hash = crypto.createHash('sha256');
         try {
             for (const file of files) {
                 if (!file) {

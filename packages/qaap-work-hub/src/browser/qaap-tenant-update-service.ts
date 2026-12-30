@@ -8,6 +8,7 @@ import {
     QaapTenantUpdateClient,
     type QaapTenantBackendUpdate,
 } from '@theia/qaap-shared-core/lib/browser/qaap-tenant-update-client';
+import { QAAP_FORCED_RELOAD_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-resumable-ws-connection-source';
 import { QaapTenantUpdateConfirmDialog } from './qaap-tenant-update-confirm-dialog';
 
 /** How long "Updating…" waits for the recreated backend to stop reporting a pending update before it reloads anyway. */
@@ -86,6 +87,8 @@ export class QaapTenantUpdateService {
 
     /** Protected so specs can observe the reload instead of performing it. */
     protected reloadPage(): void {
+        // This page's backend is gone: unsaved text is kept first, and the browser does not ask to stay on a dead page.
+        window.dispatchEvent(new window.Event(QAAP_FORCED_RELOAD_EVENT));
         globalThis.location.reload();
     }
 

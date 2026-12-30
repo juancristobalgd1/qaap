@@ -285,14 +285,21 @@ refreshed from the first sweep after the deploy, without the 30 min.
 
 Never kept: a rollback (the serving image is not newer), a rotated `QAAP_TENANT_BACKEND_MASTER_SECRET` or
 `QAAP_SECRETS_KEYS`, another hardening, network, mount, limit or feature flag, and another control plane ↔ backend
-protocol. The protocol is a fingerprint of the compiled files listed in `qaap-tenant-backend-contract.ts`; add a file
-there when a new route or message connects both sides. **A release that fixes a vulnerability or a serious bug in code
-that runs inside the tenant backend must raise `CONTRACT_REVISION` in that file** (or be deployed with the switch at
-`0`): nothing else tells it apart from an ordinary image change.
+protocol. The protocol is a fingerprint of the compiled files listed in `qaap-tenant-backend-contract.ts`, so changing one
+of them is enough. `scripts/qaap-tenant-contract-check.js` (required, `qaap-guards`) fails when a file that uses that
+channel, or a new `x-qaap-*` header, is missing from the list.
 
-Known gap, to close before turning it on in production: `/qaap/api/auth/config` reports the control plane's build, so an
-open page offers "Reload to get the latest version" while a reload still loads the kept backend's build. Only "Update
-now" changes the version.
+While a backend is kept, "Reload to get the latest version" runs "Update now": it asks first when agent turns run, and
+reloads once the new backend answers. If the update fails the page stays and says so. Unsaved editor text is kept for
+the page that comes back.
+
+**This release must replace every backend at once** (a security fix, or a serious bug, in code that runs inside the
+tenant backend): add one line at the end of `packages/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt`, in
+the same pull request. The file is part of the fingerprint, so it travels with the release and needs nothing in the
+server's `.env`. Running turns still finish first. Nothing detects a release that needed it: ask it in the review of
+every fix to backend code.
+
+Rehearsal on staging: [`qaap-keep-serving-staging.md`](qaap-keep-serving-staging.md).
 
 ### Rollback (one command)
 

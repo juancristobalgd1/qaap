@@ -106,6 +106,7 @@ import { bindQaapWorkspaceService } from '@theia/qaap-shared-core/lib/browser/qa
 import { bindQaapCodeTheme } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-bindings';
 import { bindQaapWorkspacePreferenceProvider } from '@theia/qaap-shared-core/lib/browser/qaap-workspace-preference-provider';
 import { QaapQuickCommandService } from './qaap-quick-command-service';
+import { QaapBuildUpdateContribution } from './qaap-build-update-contribution';
 import { QaapBuildFreshnessContribution } from '@theia/qaap-shared-core/lib/browser/qaap-build-freshness-contribution';
 import { QaapHasStateClasses } from './qaap-has-state-classes';
 import { QaapWorkHubDialogScrollFadesContribution } from './qaap-work-hub-dialog-scroll-fades-contribution';
@@ -330,7 +331,7 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(FrontendApplicationContribution).toService(MobileOneColumnShellContribution);
     bind(QaapWorkHubDeviceContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapWorkHubDeviceContribution);
-    bind(QaapBuildFreshnessContribution).toSelf().inSingletonScope();
+    bind(QaapBuildFreshnessContribution).to(QaapBuildUpdateContribution).inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapBuildFreshnessContribution);
     bind(QaapWindowTitleProjectContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapWindowTitleProjectContribution);

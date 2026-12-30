@@ -24,6 +24,8 @@ export interface QaapTenantBackendUpdate {
     readonly reason?: 'agent-turns-running';
     /** Agent turns running in the backend now (0 when the backend cannot be asked). */
     readonly runningTasks: number;
+    /** The page would load the running backend's build again: only the update brings the new one. */
+    readonly reloadKeepsBuild?: true;
 }
 
 /** HTTP client for the runtime status (read) and the "Update now" action (`POST`). Errors reject. */
@@ -65,6 +67,7 @@ export class QaapTenantUpdateClient {
             updatePending: record.updatePending === true,
             ...(record.reason === 'agent-turns-running' ? { reason: 'agent-turns-running' as const } : {}),
             runningTasks,
+            ...(record.reloadKeepsBuild === true ? { reloadKeepsBuild: true as const } : {}),
         };
     }
 }

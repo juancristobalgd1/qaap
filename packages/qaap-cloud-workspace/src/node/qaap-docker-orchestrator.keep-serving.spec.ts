@@ -225,7 +225,10 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
         deploy('v2');
         await expectKept();
         expect(Date.parse(orchestrator.fakeStore.record?.staleImageSince ?? '')).to.be.closeTo(Date.now(), 60_000);
-        expect((await orchestrator.getTenantBackendUpdateStatus(OWNER)).updatePending).to.equal(true);
+        const update = await orchestrator.getTenantBackendUpdateStatus(OWNER);
+        expect([update.updatePending, update.reloadKeepsBuild]).to.deep.equal([true, true]);
+        delete process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY;
+        expect(await orchestrator.getTenantBackendUpdateStatus(OWNER)).to.not.have.property('reloadKeepsBuild');
     });
 
     it('resumes a frozen backend and keeps it', async () => {
@@ -313,11 +316,16 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
 
 describe('QaapTenantBackendContract', () => {
 
+    it('includes the file where a release asks to replace every backend', () => {
+        const file = QaapTenantBackendContract.locate('@theia/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt');
+        expect(fs.readFileSync(file!, 'utf8')).to.contain('add ONE line');
+    });
+
     it('fingerprints the compiled protocol files of this build', () => {
         expect(QaapTenantBackendContract.fingerprint()).to.match(/^[0-9a-f]{16}$/);
     });
 
-    it('changes with a file or the revision, ignores line endings, and is unknown when a file is missing', () => {
+    it('changes with a file, ignores line endings, and is unknown when a file is missing', () => {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-contract-'));
         try {
             const file = path.join(directory, 'protocol.js');
@@ -325,7 +333,6 @@ describe('QaapTenantBackendContract', () => {
             const before = QaapTenantBackendContract.compute([file]);
             fs.writeFileSync(file, 'a\r\nb\r\n');
             expect(QaapTenantBackendContract.compute([file])).to.equal(before);
-            expect(QaapTenantBackendContract.compute([file], 99)).to.not.equal(before);
             fs.writeFileSync(file, 'a\nc\n');
             expect(QaapTenantBackendContract.compute([file])).to.not.equal(before);
             expect(QaapTenantBackendContract.compute([file, undefined])).to.equal(undefined);
