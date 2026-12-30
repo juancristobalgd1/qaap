@@ -946,6 +946,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(400).json({ error: '"cwd" is required.' });
             return;
         }
+        // For the turn timing log: this work comes before the task exists.
+        const prepMarks: Partial<Record<QaapTurnLatencyMark, number>> = { create_request_received: Date.now() };
         // Normalize the client-supplied cwd to the caller's canonical per-user repository path.
         // Legacy/flat, bare-name, and container-root cwds are resolved (or rejected) here so the
         // agent always runs under `/workspace/repos/users/{login}/{owner}/{repo}` in production.
@@ -1095,10 +1097,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             }
             if (isolation === 'worktree' || (isolation === 'auto' && this.repoHasActiveThread(repoKey, ownerLogin))) {
                 try {
+                    prepMarks.create_worktree_start = Date.now();
                     const worktree = await this.worktrees.create(cwd, ownerLogin, isolation === 'worktree' ? {
                         ref: isolatedBase ?? baseRef,
                         token: ctx.kind === 'authenticated' ? ctx.session?.accessToken : undefined,
                     } : undefined);
+                    prepMarks.create_worktree_end = Date.now();
                     baseCwd = cwd;
                     cwd = worktree.worktreePath;
                     worktreeBranch = worktree.branch;
@@ -1154,7 +1158,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 effort: QaapAgentEffort.parse(body.effort),
                 approvalPolicyId,
                 ...(toolApprovalRules ? { toolApprovalRules } : {}),
-                latencyMarks: sanitizeLatencyMarks(body.latencyMarks),
+                latencyMarks: { ...sanitizeLatencyMarks(body.latencyMarks), ...prepMarks },
                 // A side chat is a quick conversation beside another one; other bodies never carry the marker.
                 ...sideChat,
                 // A multi-step task starts with its read-only planning turn (roadmap H3.1).

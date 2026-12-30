@@ -343,6 +343,17 @@ describe('QaapAgentConversationEndpoint create isolation', () => {
         expect(h.worktreeBases).to.deep.equal(['release/next']);
     });
 
+    it('hands the time spent before the task exists to the turn timing log, whatever the client sent', async () => {
+        const marksOf = async (body: Record<string, unknown>): Promise<Record<string, number>> =>
+            ((await create(build().endpoint, body)).conv as unknown as { latencyMarks: Record<string, number> }).latencyMarks;
+        const before = Date.now();
+        const isolatedMarks = await marksOf({ isolation: 'worktree', latencyMarks: { ui_submit_clicked: 5, create_request_received: 6 } });
+        expect(isolatedMarks.ui_submit_clicked).to.equal(5);
+        expect(isolatedMarks.create_request_received).to.be.within(before, isolatedMarks.create_worktree_start);
+        expect(isolatedMarks.create_worktree_end).to.be.within(isolatedMarks.create_worktree_start, Date.now());
+        expect(await marksOf({ isolation: 'none' })).to.have.all.keys('create_request_received');
+    });
+
     it('maps the legacy worktree boolean when isolation is absent', async () => {
         const h = build({ active: [{ cwd: repo }] });
         expect(shared((await create(h.endpoint, { worktree: false })).conv)).to.equal(true);
