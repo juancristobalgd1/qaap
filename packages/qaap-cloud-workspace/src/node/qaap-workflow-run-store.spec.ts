@@ -25,7 +25,9 @@ class TestStore extends QaapWorkflowRunStore {
     protected override now(): number { return this.testNow ?? super.now(); }
 }
 
-describe('QaapWorkflowRunStore', () => {
+describe('QaapWorkflowRunStore', function (): void {
+    // Real SQLite and temp files on a slow disk (Windows runners); checks contents, not speed.
+    this.timeout(30_000);
     let directory: string;
     let store: TestStore;
 

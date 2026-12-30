@@ -48,7 +48,9 @@ function makeRunnerCtx(): QaapAgentTaskRunnerContext {
     return ctx;
 }
 
-describe('QaapAgentTaskSqliteStore incremental persistence, migration and pruning', () => {
+describe('QaapAgentTaskSqliteStore incremental persistence, migration and pruning', function (): void {
+    // Real SQLite and 1,200 small log files on a slow disk (Windows runners); checks contents, not speed.
+    this.timeout(30_000);
     let dir: string;
     let dbPath: string;
     let legacyIndexPath: string;
