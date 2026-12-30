@@ -51,6 +51,21 @@ describe('QaapGitReviewEndpoint.readPrReadiness (integration, real git)', () => 
         expect(readiness?.defaultBranch).to.equal('main');
     });
 
+    it('counts the commits of a pushed branch that GitHub does not have yet', async () => {
+        const commit = (name: string): void => {
+            fs.writeFileSync(path.join(repo, name), name);
+            git('add', '-A');
+            git('commit', '-m', name);
+        };
+        git('checkout', '-b', 'feature/x');
+        commit('b.txt');
+        expect(await endpoint.prReadiness(repo)).to.not.have.property('pushed');
+        git('update-ref', 'refs/remotes/origin/feature/x', 'HEAD');
+        expect((await endpoint.prReadiness(repo))?.pushed).to.deep.equal({ branch: 'feature/x', unpushedCount: 0 });
+        commit('c.txt');
+        expect((await endpoint.prReadiness(repo))?.pushed).to.deep.equal({ branch: 'feature/x', unpushedCount: 1 });
+    });
+
     it('does not offer a PR on a feature branch with no commits ahead', async () => {
         git('checkout', '-b', 'feature/empty');
         const readiness = await endpoint.prReadiness(repo);

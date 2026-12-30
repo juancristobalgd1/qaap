@@ -5,6 +5,8 @@
 
 import URI from '@theia/core/lib/common/uri';
 import { MessageService } from '@theia/core/lib/common/message-service';
+import type { QaapPublishCommittedWork } from '@theia/qaap-diff-review/lib/browser/qaap-git-push-pull-request';
+import type { QaapGitPrReadiness } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import type { CommandRegistry } from '@theia/core/lib/common/command';
 import type { QuickInputService } from '@theia/core/lib/common/quick-pick-service';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
@@ -500,14 +502,14 @@ export class MobileProjectsTranscriptStickyComposerUi {
         return refreshComposerPushCreatePrStateIfNeededExtracted(this, project, summary);
     }
 
-    /** "Create PR" of the Changes panel for the task on screen, read from its latest project and summary. */
-    public resolvePublishCommittedWork(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): (() => Promise<unknown>) | undefined {
+    /** "Create PR" / "Push to #12" of the Changes panel for the task on screen, read from its latest project and summary. */
+    public resolvePublishCommittedWork(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO, readiness: QaapGitPrReadiness): QaapPublishCommittedWork | undefined {
         const latestProject = resolveLatestComposerProject(this, project);
         const latest = this.host.conversations?.findSummaryById(summary.id) ?? summary;
         // `settled` is still finalizing; the composer also knows of a run that the summary does not show yet.
         const agentWorking = latest.status === 'streaming' || latest.status === 'settled'
             || (this.host.transcriptComposerSummary?.id === summary.id && this.isTranscriptStickyComposerAgentWorking());
-        return resolvePublishCommittedWorkExtracted(this, latestProject, latest, agentWorking);
+        return resolvePublishCommittedWorkExtracted(this, latestProject, latest, agentWorking, readiness);
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */

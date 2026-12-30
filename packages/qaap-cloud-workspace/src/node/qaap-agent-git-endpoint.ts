@@ -109,6 +109,8 @@ interface QaapOpenedPullRequest {
     readonly url: string;
     readonly draft: boolean;
     readonly existing: boolean;
+    /** Title GitHub has for a pull request that was already open. */
+    readonly title?: string;
 }
 
 /** The conversation's open task pull request, returned instead of pushing and opening another one for the same tree. */
@@ -257,7 +259,7 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
                 base: opened.base,
                 number: opened.number,
                 url: opened.url,
-                title,
+                title: opened.title ?? title,
                 ...(opened.existing ? { existing: true } : {}),
             };
             res.json(payload);
@@ -444,7 +446,11 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
             if (existing === undefined) {
                 throw this.mapGithubError(caller.ownerLogin, error, 'Failed to create GitHub pull request');
             }
-            opened = { base, number: existing, url: `https://github.com/${project.owner}/${project.repo}/pull/${existing}`, draft: false, existing: true };
+            const record = await this.fetchPullRequestRecord(token, project.owner, project.repo, existing).catch(() => undefined);
+            opened = {
+                base: record?.baseRef ?? base, number: existing, url: `https://github.com/${project.owner}/${project.repo}/pull/${existing}`,
+                draft: record?.draft ?? false, existing: true, title: record?.title,
+            };
         }
         if (caller.conversationId) {
             const updated = this.store.update(caller.conversationId, {
@@ -453,7 +459,7 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
                     repo: project.repo,
                     number: opened.number,
                     branch,
-                    title: input.title,
+                    title: opened.title ?? input.title,
                     state: 'open',
                     draft: opened.draft,
                 },

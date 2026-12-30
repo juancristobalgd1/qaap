@@ -51,7 +51,7 @@ import { confirmVerifyCommitReadiness } from './qaap-verify-commit-confirm';
 import { QaapBulkReviewAction, runQaapBulkReviewAction } from './qaap-diff-review-bulk-action';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import { QAAP_DIFF_REVIEW_CHANGES_TIMEOUT_MS, QaapDiffReviewChangesTimeoutError, runQaapDiffReviewChangesRequest } from './qaap-diff-review-changes-request';
-import { pushAndCreateQaapPullRequest } from './qaap-git-push-pull-request';
+import { pushAndCreateQaapPullRequest, type QaapPublishCommittedWork } from './qaap-git-push-pull-request';
 
 /** Git extension commands used by the commit without a message (see also QAAP_BULK_REVIEW_GIT_COMMANDS). */
 const GIT_STAGE_ALL = 'git.stageAll';
@@ -156,7 +156,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
 
     protected commitReadinessProvider: (() => EvaluateVerifyCommitReadinessInput) | undefined;
     protected commitReadinessOnCommitted: (() => void) | undefined;
-    protected createPullRequestProvider: (() => (() => Promise<unknown>) | undefined) | undefined;
+    protected publishProvider: ((readiness: QaapGitPrReadiness) => QaapPublishCommittedWork | undefined) | undefined;
 
     protected rootUri: string | undefined;
     protected rootFsPath: string | undefined;
@@ -406,28 +406,29 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.update();
     }
 
-    /** The Work Hub's "Create PR" for the reviewed task, or `undefined` while it has nothing to open. */
-    setCreatePullRequestProvider(provider?: () => (() => Promise<unknown>) | undefined): void {
-        this.createPullRequestProvider = provider;
+    /** The Work Hub's "Create PR" / "Push to #12" for the reviewed task, or `undefined` while it has nothing to publish. */
+    setPublishProvider(provider?: (readiness: QaapGitPrReadiness) => QaapPublishCommittedWork | undefined): void {
+        this.publishProvider = provider;
         this.update();
     }
 
-    /** "Create PR" once all the work is committed on a branch ahead of the default one; uncommitted work keeps the commit menu. */
-    protected resolveCreatePullRequest(): (() => Promise<unknown>) | undefined {
-        return this.files.length > 0 && this.uncommittedTaskFileCount === 0 && this.prReadiness?.canCreatePr
-            ? this.createPullRequestProvider?.()
+    /** Publishing is offered once all the work is committed; uncommitted work keeps the commit menu. */
+    protected resolvePublish(): QaapPublishCommittedWork | undefined {
+        return this.files.length > 0 && this.uncommittedTaskFileCount === 0 && this.prReadiness
+            ? this.publishProvider?.(this.prReadiness)
             : undefined;
     }
 
-    protected readonly onCreatePullRequest = async (): Promise<void> => {
-        const create = this.resolveCreatePullRequest();
-        if (!create || this.runningBulkAction) {
+    protected readonly onPublish = async (): Promise<void> => {
+        const publish = this.resolvePublish();
+        if (!publish || this.runningBulkAction) {
             return;
         }
         this.runningBulkAction = true;
         this.update();
         try {
-            await create();
+            await publish.run();
+            await this.refresh();
         } finally {
             this.runningBulkAction = false;
             this.update();
@@ -1345,17 +1346,18 @@ export class QaapDiffReviewWidget extends ReactWidget {
     }
 
     protected renderAgentCommitControls(disabled: boolean): React.ReactNode {
-        if (this.resolveCreatePullRequest()) {
+        const publish = this.resolvePublish();
+        if (publish) {
             return (
                 <div className='qaap-agent-changes-commit-group'>
                     <button
                         type='button'
-                        className='qaap-agent-changes-commit-btn qaap-mod-create-pr'
+                        className='qaap-agent-changes-commit-btn qaap-mod-publish'
                         disabled={this.runningBulkAction}
                         title={this.commitButtonTitle()}
-                        onClick={this.onCreatePullRequest}
+                        onClick={this.onPublish}
                     >
-                        {nls.localize('qaap/mobileProjects/createPullRequest', 'Create PR')}
+                        {publish.label}
                     </button>
                 </div>
             );

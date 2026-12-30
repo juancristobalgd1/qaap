@@ -404,11 +404,14 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         try {
             const currentBranch = knownBranch ?? await this.readCurrentBranch(root);
             const defaultBranch = await this.readDefaultBranch(root);
-            let aheadCount = 0;
-            if (currentBranch && defaultBranch && currentBranch !== defaultBranch) {
-                aheadCount = await this.countCommitsAhead(root, defaultBranch);
+            if (!currentBranch || !defaultBranch || currentBranch === defaultBranch) {
+                return computePrReadiness(currentBranch, defaultBranch, 0);
             }
-            return computePrReadiness(currentBranch, defaultBranch, aheadCount);
+            const [aheadCount, unpushedCount] = await Promise.all([this.countCommitsAhead(root, defaultBranch), this.countUnpushedCommits(root, currentBranch)]);
+            return {
+                ...computePrReadiness(currentBranch, defaultBranch, aheadCount),
+                ...(unpushedCount !== undefined ? { pushed: { branch: currentBranch, unpushedCount } } : {}),
+            };
         } catch {
             return undefined;
         }
@@ -454,6 +457,16 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             name = `${wanted}-${suffix}`;
         }
         return name;
+    }
+
+    /** Commits not on `origin/<branch>`, which every push from Qaap updates; `undefined` for a branch that was never pushed. */
+    protected async countUnpushedCommits(root: string, branch: string): Promise<number | undefined> {
+        try {
+            const count = Number.parseInt((await this.git(root, ['rev-list', '--count', `refs/remotes/origin/${branch}..HEAD`])).trim(), 10);
+            return Number.isFinite(count) ? count : undefined;
+        } catch {
+            return undefined;
+        }
     }
 
     /** Count of commits on HEAD not reachable from the default branch (local ref, else origin/<ref>). */
