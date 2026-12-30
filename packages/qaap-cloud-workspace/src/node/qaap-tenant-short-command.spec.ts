@@ -405,6 +405,14 @@ class SpecWorktrees extends QaapConversationWorktreeService {
         expect(clients).to.have.length(1);
         expect(git('for-each-ref', 'refs/heads/outside')).to.equal('');
     });
+
+    it('does not start watchPorts when running short commands via startInSandboxDirectly', async () => {
+        let watchCalls = 0;
+        box.watchPorts = () => { watchCalls++; };
+        const result = await ctx.readGit(repo, ['rev-parse', 'HEAD']);
+        expect(result.status).to.equal(0);
+        expect(watchCalls).to.equal(0);
+    });
 });
 
 describe('Commands of the backend whose time ran out while the event loop was busy', function (): void {
