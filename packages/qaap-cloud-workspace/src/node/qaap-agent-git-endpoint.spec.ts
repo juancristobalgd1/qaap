@@ -479,6 +479,17 @@ describe('QaapAgentGitEndpoint', () => {
             expect(linkedPrs).to.have.length(1);
         });
 
+        it('keeps the title and draft state of the pull request it pushes to', async () => {
+            const { endpoint, linkedPrs } = userHarness();
+            endpoint.createError = Object.assign(new Error('A pull request already exists for octo:feat/demo.'), { status: 422 });
+            endpoint.headPulls = [{ number: 7, state: 'open' }];
+            endpoint.taskPull = { ...endpoint.taskPull, title: 'First title', draft: true };
+            const response = makeRes();
+            await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
+            expect(response.body).to.include({ number: 7, title: 'First title' });
+            expect(JSON.stringify(linkedPrs[0])).to.contain('"title":"First title"').and.to.contain('"draft":true');
+        });
+
         describe('with the open task pull request of the conversation', () => {
             const taskHead = 'b'.repeat(40);
 

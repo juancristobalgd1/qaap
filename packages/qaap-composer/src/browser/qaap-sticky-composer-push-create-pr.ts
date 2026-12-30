@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import type { QaapGitChangesResponse } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
+import type { QaapGitChangesResponse, QaapGitPrReadiness } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 
 /**
  * What the composer knows about a task's "Push & create PR" action, read from the backend `/changes` response
@@ -15,6 +15,8 @@ export interface StickyComposerPushCreatePrState {
     readonly clean: boolean;
     /** Backend verdict: a non-default branch that is ahead of the default branch by at least one commit. */
     readonly canCreatePr: boolean;
+    /** Set once the branch was pushed: the commits GitHub does not have yet. */
+    readonly pushed?: QaapGitPrReadiness['pushed'];
     /** When this state was read (`Date.now()`); older than {@link STICKY_COMPOSER_PUSH_CREATE_PR_TTL_MS} is read again. */
     readonly readAt?: number;
 }
@@ -35,6 +37,7 @@ export function readStickyComposerPushCreatePrState(body: Pick<QaapGitChangesRes
     return {
         clean: (body.files ?? []).length === 0,
         canCreatePr: body.prReadiness?.canCreatePr === true,
+        ...(body.prReadiness?.pushed ? { pushed: body.prReadiness.pushed } : {}),
         ...(readAt !== undefined ? { readAt } : {}),
     };
 }

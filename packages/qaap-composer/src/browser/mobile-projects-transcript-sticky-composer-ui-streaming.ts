@@ -8,7 +8,7 @@ import { qaapPreviewNewVersionNotices } from '@theia/qaap-transcript/lib/browser
 import { nls } from '@theia/core/lib/common/nls';
 import { evaluateVerifyCommitReadiness, invalidateVerifyWorkspaceSnapshots } from '@theia/qaap-diff-review/lib/common/qaap-verify-commit-readiness';
 import { confirmVerifyCommitReadiness } from '@theia/qaap-diff-review/lib/browser/qaap-verify-commit-confirm';
-import { pushAndCreateQaapPullRequest } from '@theia/qaap-diff-review/lib/browser/qaap-git-push-pull-request';
+import { pushAndCreateQaapPullRequest, type QaapPublishCommittedWork } from '@theia/qaap-diff-review/lib/browser/qaap-git-push-pull-request';
 import { ensureTranscriptDevPreview } from '@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap';
 import { ConfirmDialog } from '@theia/core/lib/browser';
 import {
@@ -25,7 +25,7 @@ import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snac
 import { showWorkHubInputDialog } from '@theia/qaap-mobile-shell/lib/browser/qaap-work-hub-dialog';
 import {
     QAAP_GIT_REVIEW_API_PATH,
-    type QaapGitChangesResponse,
+    type QaapGitChangesResponse, type QaapGitPrReadiness,
     type QaapGitCommitWorkflowAction,
     type QaapGitPushDestination,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
@@ -314,31 +314,42 @@ export function resolveComposerCreatePullRequestExtracted(ctx: MobileProjectsTra
 }
 
 /**
- * The "Create PR" handler for the activity row, or `undefined` while the action must stay hidden: a
+ * The publish action of the activity row ("Create PR", or "Push to #12"), or `undefined` while it must stay hidden: a
  * running turn may still commit, and a dirty tree or a non-GitHub project keeps the existing commit menu.
  */
 export function resolveComposerPushCreatePrHandlerExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
-    summary: QaapAgentConversationSummaryDTO, agentWorking: boolean,): (() => void) | undefined {
-    if (!isStickyComposerPushCreatePrOffered(!!project.github, ctx.composerPushCreatePrStateByConversationId.get(summary.id))) {
-        return undefined;
-    }
-    const publish = resolvePublishCommittedWorkExtracted(ctx, project, summary, agentWorking);
-    return publish && (() => { void publish(); });
+    summary: QaapAgentConversationSummaryDTO, agentWorking: boolean,): QaapPublishCommittedWork | undefined {
+    const state = ctx.composerPushCreatePrStateByConversationId.get(summary.id);
+    return state?.clean ? resolvePublishCommittedWorkExtracted(ctx, project, summary, agentWorking, state) : undefined;
 }
 
 /**
- * Pushes the task's branch and opens its pull request, or `undefined` where the task has none to open: a running turn,
- * a local project, a pull request that is open already, or one that waits for its own consent. The caller knows whether
- * the branch has commits to publish. Shared by the composer row and the Changes panel.
+ * What publishes the task's committed work, or `undefined` where there is nothing to publish: a running turn, a local
+ * project, a branch without new commits, or a pull request of the task that publishes through its own flow. With the
+ * branch's pull request open, only commits GitHub does not have yet are offered. Shared by the composer row and Changes.
  */
 export function resolvePublishCommittedWorkExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
-    summary: QaapAgentConversationSummaryDTO, agentWorking: boolean,): (() => Promise<unknown>) | undefined {
-    if (agentWorking || !project.github || summary.linkedPullRequest?.state === 'open' || summary.taskPullRequest?.number
+    summary: QaapAgentConversationSummaryDTO, agentWorking: boolean, readiness: Pick<QaapGitPrReadiness, 'canCreatePr' | 'pushed'>,): QaapPublishCommittedWork | undefined {
+    if (agentWorking || !isStickyComposerPushCreatePrOffered(!!project.github, { clean: true, canCreatePr: readiness.canCreatePr }) || summary.taskPullRequest?.number
         || (summary.taskPullRequestEnabled !== false && summary.taskPullRequest?.state === 'awaiting-consent')) {
         return undefined;
     }
+    const linked = summary.linkedPullRequest;
+    const open = linked?.state === 'open' ? linked : undefined;
+    if (open && (!open.number || open.branch !== readiness.pushed?.branch || !readiness.pushed?.unpushedCount)) {
+        return undefined;
+    }
     const cwd = ctx.resolveComposerWorkspaceRoot(project, summary);
-    return cwd ? () => pushAndCreateQaapPullRequest(cwd, summary.id) : undefined;
+    return cwd ? {
+        label: open ? nls.localize('qaap/mobileProjects/pushToPullRequest', 'Push to #{0}', String(open.number))
+            : nls.localize('qaap/mobileProjects/createPullRequest', 'Create PR'),
+        run: async () => {
+            await pushAndCreateQaapPullRequest(cwd, summary.id);
+            // What was read before the push would keep offering it for a minute.
+            ctx.composerPushCreatePrStateByConversationId.delete(summary.id);
+            ctx.refreshComposerActivityStack();
+        },
+    } : undefined;
 }
 
 /**

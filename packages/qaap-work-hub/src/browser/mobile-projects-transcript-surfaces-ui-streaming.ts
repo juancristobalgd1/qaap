@@ -77,7 +77,7 @@ export async function mountTranscriptReviewWidgetExtracted(ctx: MobileProjectsTr
             isActiveWorkspace: ctx.host.projectsService.projectMatchesCurrentWorkspace(project),
             conversationId: summary.id,
         });
-        ctx.host.diffReviewWidget.setCreatePullRequestProvider(() => ctx.host.transcriptStickyComposerUi.resolvePublishCommittedWork(project, summary));
+        ctx.host.diffReviewWidget.setPublishProvider(readiness => ctx.host.transcriptStickyComposerUi.resolvePublishCommittedWork(project, summary, readiness));
         ctx.host.diffReviewWidget.setCommitReadinessProvider(
             () => ({
                 checksLoading: ctx.host.verifyChecksLoading,

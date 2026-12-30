@@ -97,6 +97,8 @@ export interface QaapGitPrReadiness {
     canCreatePr: boolean;
     /** Commits on HEAD not reachable from the default branch. */
     aheadCount: number;
+    /** Set once the current branch has been pushed: its name and the commits on HEAD that GitHub does not have yet. */
+    pushed?: { readonly branch: string; readonly unpushedCount: number };
     /** Resolved default branch (e.g. `main`), when known. */
     defaultBranch?: string;
 }

@@ -6,6 +6,7 @@
 
 import { appendQaapBorderBeam } from '@theia/qaap-shared-core/lib/browser/qaap-border-beam';
 import { nls } from '@theia/core/lib/common/nls';
+import type { QaapPublishCommittedWork } from '@theia/qaap-diff-review/lib/browser/qaap-git-push-pull-request';
 import type { QaapGitCommitWorkflowAction } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
 import type { StickyComposerChangedFileView } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
@@ -122,10 +123,10 @@ export interface StickyComposerActivityStackOptions {
      */
     cloudMove?: StickyComposerCloudMoveAction;
     /**
-     * "Create PR" for a clean branch that is ahead of the default branch (GitHub projects only). It
-     * stays available after the commit menu is gone, so commits made elsewhere can still reach GitHub.
+     * "Create PR" for a clean branch that is ahead of the default branch (GitHub projects only), or "Push to #12"
+     * for commits its open pull request does not have. It stays available after the commit menu is gone, so commits made elsewhere can still reach GitHub.
      */
-    pushCreatePr?: () => void;
+    pushCreatePr?: QaapPublishCommittedWork;
     /** "Create PR" in the Changes (or Commit options) menu: GitHub projects whose work has no open pull request yet. */
     onCreatePullRequest?: () => void;
 }
@@ -258,7 +259,7 @@ export function buildStickyComposerChangesPillFingerprint(options: StickyCompose
         options.onUndoAll ? 1 : 0,
         options.changedFilesBulkBusy ? 1 : 0,
         options.cloudMove ? (options.cloudMove.busy ? 'cloud-busy' : options.cloudMove.disabled ? 'cloud-wait' : 'cloud') : '',
-        options.pushCreatePr ? 1 : 0,
+        options.pushCreatePr?.label ?? '',
         options.onCreatePullRequest ? 1 : 0,
     ].join('|');
 }
@@ -577,12 +578,13 @@ function renderChangesNextActions(options: StickyComposerActivityStackOptions): 
 function patchChangesNextActions(group: HTMLElement, options: StickyComposerActivityStackOptions): void {
     group.replaceChildren();
     appendRunPreviewNextAction(group, options);
-    if (options.pushCreatePr) {
+    const publish = options.pushCreatePr;
+    if (publish) {
         group.append(createChangesNextActionButton({
             className: 'theia-mod-push-create-pr',
-            label: nls.localize('qaap/mobileProjects/createPullRequest', 'Create PR'),
+            label: publish.label,
             iconClass: 'codicon-git-pull-request',
-            onClick: options.pushCreatePr,
+            onClick: () => { void publish.run(); },
         }));
     }
     if (options.cloudMove) {

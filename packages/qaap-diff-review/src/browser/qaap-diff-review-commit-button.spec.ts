@@ -8,6 +8,7 @@ const disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import type { QaapGitChangedFile } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
+import type { QaapPublishCommittedWork } from './qaap-git-push-pull-request';
 import { QaapDiffReviewWidget } from './qaap-diff-review-widget';
 
 disableJSDOM();
@@ -18,8 +19,8 @@ interface CommitButtonProbe {
     files: QaapGitChangedFile[];
     uncommittedTaskFileCount: number | undefined;
     prReadiness?: { canCreatePr: boolean; aheadCount: number };
-    createPullRequestProvider?: () => (() => Promise<unknown>) | undefined;
-    resolveCreatePullRequest(): (() => Promise<unknown>) | undefined;
+    publishProvider?: () => QaapPublishCommittedWork | undefined;
+    resolvePublish(): QaapPublishCommittedWork | undefined;
     commitButtonLabel(): string;
     commitButtonTitle(): string | undefined;
     readUncommittedTaskFileCount(root: string, taskFiles: readonly QaapGitChangedFile[], signal: AbortSignal): Promise<number | undefined>;
@@ -53,15 +54,15 @@ describe('QaapDiffReviewWidget commit button', () => {
         expect(widget.commitButtonTitle()).to.equal('Every change of this task is already committed.');
     });
 
-    it('offers Create PR only for committed work that is ahead and that the Work Hub can publish', () => {
-        const create = async (): Promise<void> => undefined;
-        const ready = { uncommittedTaskFileCount: 0, prReadiness: { canCreatePr: true, aheadCount: 1 }, createPullRequestProvider: () => create };
-        expect(probe(ready).resolveCreatePullRequest()).to.equal(create);
-        expect(probe({ ...ready, uncommittedTaskFileCount: 1 }).resolveCreatePullRequest()).to.equal(undefined);
-        expect(probe({ ...ready, uncommittedTaskFileCount: undefined }).resolveCreatePullRequest()).to.equal(undefined);
-        expect(probe({ ...ready, prReadiness: { canCreatePr: false, aheadCount: 0 } }).resolveCreatePullRequest()).to.equal(undefined);
-        expect(probe({ ...ready, createPullRequestProvider: () => undefined }).resolveCreatePullRequest()).to.equal(undefined);
-        expect(probe({ ...ready, createPullRequestProvider: undefined }).resolveCreatePullRequest()).to.equal(undefined);
+    it('offers to publish only committed work, when the Work Hub has something to publish', () => {
+        const create: QaapPublishCommittedWork = { label: 'Create PR', run: async () => undefined };
+        const ready = { uncommittedTaskFileCount: 0, prReadiness: { canCreatePr: true, aheadCount: 1 }, publishProvider: () => create };
+        expect(probe(ready).resolvePublish()).to.equal(create);
+        expect(probe({ ...ready, uncommittedTaskFileCount: 1 }).resolvePublish()).to.equal(undefined);
+        expect(probe({ ...ready, uncommittedTaskFileCount: undefined }).resolvePublish()).to.equal(undefined);
+        expect(probe({ ...ready, prReadiness: undefined }).resolvePublish()).to.equal(undefined);
+        expect(probe({ ...ready, publishProvider: () => undefined }).resolvePublish()).to.equal(undefined);
+        expect(probe({ ...ready, publishProvider: undefined }).resolvePublish()).to.equal(undefined);
     });
 
     it('keeps the commit label while the uncommitted count is unknown', () => {

@@ -11,6 +11,13 @@ import {
     type QaapGitPushPullRequestResponse,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 
+/** What publishes a task's committed work now: opening its pull request, or pushing new commits to the open one. */
+export interface QaapPublishCommittedWork {
+    /** "Create PR", or "Push to #12". */
+    readonly label: string;
+    run(): Promise<unknown>;
+}
+
 /**
  * "Push & create PR": the backend pushes the current branch of `root` (sealed push, the GitHub token stays on the
  * server) and opens a pull request into the default branch, recorded on the conversation. A loading toast runs
