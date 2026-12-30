@@ -379,6 +379,33 @@ describe('QaapAgentDelegationService lifecycle', function (): void {
             await settleTicks();
             expect(store.cancelled).to.deep.equal([running]);
         });
+
+        it('a deleted parent\'s stopped child keeps its worktree until its process ended, and is collected once', async () => {
+            const calls: WorktreeCalls = { removed: [], keptBranch: [] };
+            const service = startService(store, calls);
+            const child = (await service.delegate(CTX, { prompt: 'b' })).child.childId;
+            let end: (exited: boolean) => void = () => undefined;
+            store.processExits.set(child, new Promise(resolve => { end = resolve; }));
+            // Deleting stops first: the child already reads as cancelled when its parent goes.
+            store.settle(child, 'cancelled', 'stopped');
+            store.delete('parent');
+            await settleTicks();
+            expect(calls.keptBranch, 'its process still runs').to.deep.equal([]);
+            end(true);
+            await settleTicks();
+            expect(calls.keptBranch).to.deep.equal([`keep-branch:${store.conversations.get(child)!.cwd}`]);
+        });
+
+        it('keeps the worktree of a child whose process never ended', async () => {
+            const calls: WorktreeCalls = { removed: [], keptBranch: [] };
+            const service = startService(store, calls);
+            const child = (await service.delegate(CTX, { prompt: 'b' })).child.childId;
+            store.processExits.set(child, Promise.resolve(false));
+            store.settle(child, 'cancelled', 'stopped');
+            store.delete('parent');
+            await settleTicks();
+            expect(calls.keptBranch).to.deep.equal([]);
+        });
     });
 
     it('builds the parent → children index once instead of listing every conversation per call', async () => {

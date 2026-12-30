@@ -1977,6 +1977,11 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         return waitForQaapAgentTaskProcessesExit(taskId => this.processes.has(taskId), taskIds, timeoutMs);
     }
 
+    /** Whether the task's process (the agent CLI or a verification command) still runs, also after {@link cancel}. */
+    hasLiveProcess(taskId: string): boolean {
+        return this.processes.has(taskId);
+    }
+
     retry(id: string, ownerLogin?: string): QaapAgentTask | undefined {
         return retryExtracted(this, id, ownerLogin);
     }

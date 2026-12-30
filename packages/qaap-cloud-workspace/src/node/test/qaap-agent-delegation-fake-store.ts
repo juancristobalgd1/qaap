@@ -151,6 +151,11 @@ export class FakeStore {
         this.conversations.set(id, next);
         this.changes.fire({ type: 'updated', conversation: toConversationSummary(next) });
     }
+    /** Conversation id → when the processes of its (stopped) tasks end; absent: nothing is alive. */
+    readonly processExits = new Map<string, Promise<boolean>>();
+    waitForConversationProcesses(id: string): Promise<boolean> | undefined {
+        return this.processExits.get(id);
+    }
     delete(id: string): boolean {
         const existed = this.conversations.delete(id);
         this.deletedIds.push(id);
