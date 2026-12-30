@@ -202,7 +202,10 @@ preload_tenant_image_before_switch() {
     echo '[qaap-vps-update] seeding tenant image into rootless Docker before switching the control plane'
     if ! preload_tenant_image "$running" "${QAAP_TENANT_DOCKER_IMAGE:-}"; then
         echo '[qaap-vps-update] pre-switch tenant image seed failed; retrying after the switch' >&2
+        return 0
     fi
+    # Before the switch: the users who are connected wake their backend on the new image right after it.
+    warm_tenant_image "$running" "${QAAP_TENANT_DOCKER_IMAGE:-}"
 }
 
 # Joins the background prefetch started next to the host pull (if any) and shows its output.

@@ -174,6 +174,10 @@ History: #112, #113 (Sep 25, 2026), #121, #122, #124, #125 (Sep 26, 2026). All w
   registry pull only downloads the layers that changed.
 - **Symptoms if broken:** deploy logs show `loading host build of … into rootless Docker` on every
   pinned deploy (slow but correct); or tenants fail with "No such image" if the tag is not applied.
+- **Warm-up:** once seeded and before the switch, `warm_tenant_image` boots that image once in a throwaway
+  container of the rootless daemon, so the first tenant boot after the deploy does not read ~3,800 files from a
+  cold disk. It must stay isolated (no network, mounts, `com.qaap.*` labels or tenant environment), boot the same
+  entry and plugins as `tenantBackendEntry()`, and never fail the deploy. `QAAP_TENANT_IMAGE_WARM=0` skips it.
 - **Guard:** `scripts/qaap-vps-tenant-image.test.sh` (fake Docker) runs in the required
   `qaap-guards` job.
 
