@@ -1619,6 +1619,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     const now = this.store.get(conversationId);
                     const kept = now && this.isQuiescent(now)
                         ? await this.baseMerger.bringIn(conv.cwd, pr.headSha, head, resolution.settled).catch(() => resolution.settled) : resolution.settled;
+                    this.recordSettled(conversationId, head, resolution.settled.filter(file => !kept.includes(file)));
                     return { kind: 'pushed', kept };
                 };
                 const result = await outcome();
@@ -1626,6 +1627,13 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 return result;
             });
         });
+    }
+
+    protected recordSettled(conversationId: string, head: string, files: readonly string[]): void {
+        const pr = this.store.get(conversationId)?.taskPullRequest;
+        if (files.length > 0 && pr?.baseMerge?.headSha === head) {
+            this.record(conversationId, { ...pr, baseMerge: { ...pr.baseMerge, settled: [...new Set([...(pr.baseMerge.settled ?? []), ...files])] } }, {});
+        }
     }
 
     protected async baseMergeContext(conversationId: string): Promise<QaapBaseMergeContext> {
@@ -1655,6 +1663,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 headSha: head, baseSha, at,
                 ...(latest.lastUserMessageId ? { lastUserMessageId: latest.lastUserMessageId } : {}),
                 ...(latest.ownCommits ? { ownCommits: latest.ownCommits } : {}),
+                ...(latest.baseMerge?.settled ? { settled: latest.baseMerge.settled } : {}),
             },
         }, {});
         return head;
@@ -1808,10 +1817,19 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             published = merged.kind === 'merged' ? await commitOf(merged.tree, published) : published;
         }
         const branchBase = pr.baseMerge?.baseSha ?? pr.baseSha;
+        // What a settled conflict wrote to the checkout came from the pull request. A later push of own commits has it already.
+        const settled = pr.baseMerge?.settled && pr.baseMerge.ownCommits?.sha === own?.sha ? { ...pr.baseMerge, files: pr.baseMerge.settled } : undefined;
+        const withSettled = async (tree: string): Promise<string> =>
+            settled ? commitOf(await this.treeMerger.withFilesOf(cwd, tree, await normalized(settled.headSha), settled.files), tree) : tree;
+        if (settled && !turns.some(turn => turn.userMessage.id === settled.lastUserMessageId)) {
+            published = await withSettled(published);
+        }
         for (const turn of turns) {
             const before = await normalized(turn.pre.commit);
             const after = await normalized(turn.post.commit);
+            const last = turn.userMessage.id === settled?.lastUserMessageId;
             if (await this.sameTree(cwd, before, after)) {
+                published = last ? await withSettled(published) : published;
                 continue;
             }
             let merged = await this.treeMerger.merge(cwd, before, published, after);
@@ -1825,6 +1843,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 return { tip, conflict: this.conflictSummary(merged.conflicts) };
             }
             published = await commitOf(merged.tree, published);
+            published = last ? await withSettled(published) : published;
         }
         const result = await this.treeMerger.merge(cwd, published, tip, await normalized(checkoutHead));
         return result.kind === 'conflict' ? { tip, conflict: this.conflictSummary(result.conflicts) } : { tip: await commitOf(result.tree, tip) };

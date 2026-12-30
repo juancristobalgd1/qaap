@@ -37,6 +37,8 @@ export interface QaapTaskPullRequest {
         readonly lastUserMessageId?: string;
         /** {@link ownCommits} when it was made: a branch rebuilt from this merge has them. */
         readonly ownCommits?: QaapTaskPullRequestOwnCommits;
+        /** Files whose settled text was also written to the checkout, by this merge or an earlier one. */
+        readonly settled?: readonly string[];
     };
     /** The checkout's HEAD whose commits the user pushed to the pull request last, and the last turn it had then. */
     readonly ownCommits?: QaapTaskPullRequestOwnCommits;

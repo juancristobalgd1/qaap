@@ -1722,6 +1722,22 @@ describe('QaapTaskPullRequestService', function (): void {
             expect(fake.records.at(-1)!.pr.lastError).to.equal(undefined);
         });
 
+        it('takes an own commit on the line it settled', async () => {
+            fake.conv = { ...fake.conv, worktreeBranch: 'qaap/worktree/x', parallelBaseCwd: path.join(work, 'main-checkout') };
+            await settled();
+            const commit = (message: string): void => {
+                git(repo, ['add', '-A']);
+                git(repo, ['commit', '-qm', message]);
+            };
+            commit('agent work');
+            fs.writeFileSync(path.join(repo, 'README.md'), 'navy and red\n');
+            commit('mine');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(true);
+            await service.pushOwnCommits('c1');
+            expect(branch('README.md') + branch('theirs.ts')).to.equal('navy and red\ntheirs\n');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+        });
+
         it('undoes a later turn on top of the merge, and an older one without it', async () => {
             await settled();
             turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'README.md'), 'navy and red\n'));
