@@ -30,7 +30,7 @@
  * `--network=none` and tmpfs mounts for /tmp, /workspace and HOME (see the Dockerfile), so nothing else reaches the layer.
  */
 import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -151,6 +151,25 @@ async function runWorker() {
 
 // ----- driver -----------------------------------------------------------------------------------------------------------
 
+/** The folder Node reads for a clean environment, computed by a Node process started the same way the worker is. */
+function runtimeFolderName() {
+    const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-cache-key-'));
+    try {
+        const probe = spawnSync(process.execPath, ['-e',
+            "const d = process.argv[1]; require('node:module').enableCompileCache(d); console.log(require('node:fs').readdirSync(d).find(n => n.startsWith('v')) || '')",
+            probeDir], { env: { PATH: process.env.PATH ?? '', LANG: process.env.LANG ?? 'C.UTF-8' }, encoding: 'utf8', timeout: 60000 });
+        return probe.stdout.trim();
+    } finally {
+        fs.rmSync(probeDir, { recursive: true, force: true });
+    }
+}
+
+/** True when the built folder is the one a clean runtime Node reads (a folder built with other flags is never used). */
+function builtFolderMatchesRuntime() {
+    const expected = runtimeFolderName();
+    return expected !== '' && listFiles(cacheDir).some(file => path.relative(cacheDir, file).split(path.sep)[0] === expected);
+}
+
 function runDriver() {
     removeCache();
     if (!fs.existsSync(entry)) {
@@ -160,8 +179,9 @@ function runDriver() {
     // NODE_OPTIONS is removed for the worker. Node keys the cache folder on the V8 flags it was started with: the image
     // stage that builds this step sets `--max_old_space_size=4096`, which would give a folder the tenant never reads.
     // The tenant backend runs with none, or with `--disable-warning=UNDICI-EHPA` (same key), so none is the right key.
-    const workerEnv = { ...process.env, QAAP_BROWSER_ROOT: browserRoot, QAAP_COMPILE_CACHE_TIMEOUT_MS: String(totalTimeoutMs) };
-    delete workerEnv.NODE_OPTIONS;
+    // The worker starts from a clean environment (PATH and LANG only), like the runtime key does not depend on the build's variables.
+    const workerEnv = { PATH: process.env.PATH ?? '', LANG: process.env.LANG ?? 'C.UTF-8',
+        QAAP_BROWSER_ROOT: browserRoot, QAAP_COMPILE_CACHE_TIMEOUT_MS: String(totalTimeoutMs) };
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--worker'], {
         detached: true, // own process group, so the timeout kills the whole tree
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -194,6 +214,9 @@ function runDriver() {
         } else if (code !== 0 || !fs.existsSync(cacheDir) || listFiles(cacheDir).length === 0) {
             removeCache();
             warn(lastLine || `the worker exited with code ${code}`);
+        } else if (!builtFolderMatchesRuntime()) {
+            removeCache();
+            warn('the cache was built for another Node cache key than a clean run on this Node uses; it would never be read');
         } else {
             makeReadOnlyTree(cacheDir);
             const files = listFiles(cacheDir);
