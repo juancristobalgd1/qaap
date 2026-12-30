@@ -72,7 +72,6 @@ describe('persistExtracted write ordering, coalescing and failure handling', () 
             return {
                 upsertedTasks: ctx.tasks.size,
                 deletedTasks: 0,
-                prunedTasks: 0,
                 metaWritten: false,
                 bytesWritten: 0,
             };

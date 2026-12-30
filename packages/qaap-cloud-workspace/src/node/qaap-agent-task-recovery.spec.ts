@@ -55,7 +55,7 @@ describe('Qaap task storage recovery gate', () => {
         Object.assign(runner, { tasks: new Map(), queuedCreateRequests: new Map(), recoveryState: 'ready' });
         const flush = sinon.stub(taskStore, 'flushTaskStoreDelta');
         flush.onFirstCall().throws(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
-        flush.onSecondCall().returns({ upsertedTasks: 0, deletedTasks: 0, prunedTasks: 0, metaWritten: false, bytesWritten: 0 });
+        flush.onSecondCall().returns({ upsertedTasks: 0, deletedTasks: 0, metaWritten: false, bytesWritten: 0 });
         sinon.stub(console, 'warn');
         const count = sinon.stub(runner as unknown as { countRunningTasks(): number }, 'countRunningTasks').returns(0);
         Object.assign(runner, { maxConcurrentAgents: () => 1 });
@@ -74,7 +74,7 @@ describe('Qaap task storage recovery gate', () => {
         Object.assign(runner, { tasks: new Map(), queuedCreateRequests: new Map(), recoveryState: 'ready' });
         const flush = sinon.stub(taskStore, 'flushTaskStoreDelta');
         flush.onFirstCall().throws(Object.assign(new Error('temp exists'), { code: 'EEXIST' }));
-        flush.onSecondCall().returns({ upsertedTasks: 0, deletedTasks: 0, prunedTasks: 0, metaWritten: false, bytesWritten: 0 });
+        flush.onSecondCall().returns({ upsertedTasks: 0, deletedTasks: 0, metaWritten: false, bytesWritten: 0 });
         const warn = sinon.stub(console, 'warn');
         sinon.stub(runner as unknown as { countRunningTasks(): number }, 'countRunningTasks').returns(0);
         Object.assign(runner, { maxConcurrentAgents: () => 1 });

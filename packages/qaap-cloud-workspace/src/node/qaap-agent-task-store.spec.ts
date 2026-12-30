@@ -12,11 +12,9 @@ import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/q
 import type { QaapAgentTask, QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import { restorePersistedIndexExtracted } from './qaap-agent-task-runner-render2';
-import { appendAndFireOutputExtracted, pendingTaskLogWriteCount } from './qaap-agent-task-runner-tool-pills2';
 import {
     QaapAgentTaskSqliteStore,
     flushTaskStoreDelta,
-    pruneTerminalTasks,
     resetTaskPersistState,
     restoreTaskStoreFromDisk,
 } from './qaap-agent-task-store';
@@ -69,7 +67,7 @@ describe('QaapAgentTaskSqliteStore incremental persistence, migration and prunin
 
     it('writes only the single dirty task row on update with 500 tasks', () => {
         const ctx = makeRunnerCtx();
-        const options = { databasePath: dbPath, legacyIndexPath, maxTerminalTasks: 1000 };
+        const options = { databasePath: dbPath, legacyIndexPath };
         for (let i = 0; i < 500; i++) {
             const id = `t-${i}`;
             ctx.tasks.set(id, makeTask(id, 1000 + i));
@@ -130,7 +128,7 @@ describe('QaapAgentTaskSqliteStore incremental persistence, migration and prunin
         };
         fs.writeFileSync(legacyIndexPath, JSON.stringify(legacyPayload), 'utf8');
 
-        const options = { databasePath: dbPath, legacyIndexPath, maxTerminalTasks: 500 };
+        const options = { databasePath: dbPath, legacyIndexPath };
         const ctx1 = makeRunnerCtx();
         const firstLoad = await restoreTaskStoreFromDisk(ctx1, options);
         expect(firstLoad.source).to.equal('legacy');
@@ -179,70 +177,9 @@ describe('QaapAgentTaskSqliteStore incremental persistence, migration and prunin
         expect(store.countTaskRows()).to.equal(0);
     });
 
-    it('prunes oldest terminal tasks beyond 500 while keeping all 5 active tasks and 500 newest terminal tasks', () => {
-        const ctx = makeRunnerCtx();
-        const options = { databasePath: dbPath, legacyIndexPath, maxTerminalTasks: 500 };
-
-        for (let i = 0; i < 800; i++) {
-            const id = `term-${String(i).padStart(4, '0')}`;
-            ctx.tasks.set(id, makeTask(id, 1000 + i * 10, {
-                state: i % 3 === 0 ? 'failed' : i % 3 === 1 ? 'cancelled' : 'completed',
-                finishedAt: 2000 + i * 10,
-            }));
-        }
-        for (let i = 0; i < 5; i++) {
-            const id = `active-${i}`;
-            ctx.tasks.set(id, makeTask(id, 100 + i, {
-                state: i < 3 ? 'running' : 'queued',
-                finishedAt: undefined,
-            }));
-        }
-
-        const stats = flushTaskStoreDelta(ctx, options);
-        expect(stats.prunedTasks).to.equal(300);
-        expect(ctx.tasks.size).to.equal(505);
-
-        for (let i = 0; i < 5; i++) {
-            expect(ctx.tasks.has(`active-${i}`)).to.equal(true);
-        }
-        for (let i = 0; i < 300; i++) {
-            expect(ctx.tasks.has(`term-${String(i).padStart(4, '0')}`)).to.equal(false);
-        }
-        for (let i = 300; i < 800; i++) {
-            expect(ctx.tasks.has(`term-${String(i).padStart(4, '0')}`)).to.equal(true);
-        }
-
-        const store = new QaapAgentTaskSqliteStore(options);
-        expect(store.countTaskRows()).to.equal(505);
-    });
-
-    it('never prunes active tasks, their ancestors, or their descendants (even with cycles)', () => {
-        const ctx = makeRunnerCtx();
-        // Oldest terminal tasks linked to an active task.
-        ctx.tasks.set('old-parent', makeTask('old-parent', 1, { finishedAt: 1 }));
-        ctx.tasks.set('active-mid', makeTask('active-mid', 2, { state: 'running', finishedAt: undefined, parentId: 'old-parent' }));
-        ctx.tasks.set('old-child', makeTask('old-child', 3, { finishedAt: 3, parentId: 'active-mid' }));
-        ctx.tasks.set('old-grandchild', makeTask('old-grandchild', 4, { finishedAt: 4, parentId: 'old-child' }));
-        // Cyclic unrelated terminal tasks.
-        ctx.tasks.set('cycle-a', makeTask('cycle-a', 5, { finishedAt: 5, parentId: 'cycle-b' }));
-        ctx.tasks.set('cycle-b', makeTask('cycle-b', 6, { finishedAt: 6, parentId: 'cycle-a' }));
-        // Newer unrelated terminal tasks.
-        ctx.tasks.set('recent-1', makeTask('recent-1', 100, { finishedAt: 100 }));
-        ctx.tasks.set('recent-2', makeTask('recent-2', 200, { finishedAt: 200 }));
-
-        const pruned = pruneTerminalTasks(ctx, 4);
-        // Total terminal = 7; limit = 4 -> prune 3 oldest unprotected (cycle-a, cycle-b, recent-1).
-        expect(pruned).to.deep.equal(['cycle-a', 'cycle-b', 'recent-1']);
-        expect(ctx.tasks.has('old-parent')).to.equal(true);
-        expect(ctx.tasks.has('active-mid')).to.equal(true);
-        expect(ctx.tasks.has('old-child')).to.equal(true);
-        expect(ctx.tasks.has('old-grandchild')).to.equal(true);
-        expect(ctx.tasks.has('recent-2')).to.equal(true);
-    });
-
     it('keeps dirty delta intact when a flush fails so the retry persists it', () => {
         const ctx = makeRunnerCtx();
-        const options = { databasePath: dbPath, legacyIndexPath, maxTerminalTasks: 500 };
+        const options = { databasePath: dbPath, legacyIndexPath };
         ctx.tasks.set('t-1', makeTask('t-1', 1000, { title: 'initial' }));
         flushTaskStoreDelta(ctx, options);
 
@@ -260,78 +197,44 @@ describe('QaapAgentTaskSqliteStore incremental persistence, migration and prunin
         resetTaskPersistState(ctx);
     });
 
-    it('protects terminal siblings of an active leaf even when leaf is visited before active root', () => {
-        const ctx = makeRunnerCtx();
-        // Adverse insertion order: active leaf BEFORE active root.
-        // Upward walk from active-leaf visits completed-intermediate and running-root first;
-        // downward walk from running-root must still descend through completed-intermediate
-        // to protect completed-sibling.
-        ctx.tasks.set('active-leaf', makeTask('active-leaf', 10, { state: 'running', finishedAt: undefined, parentId: 'completed-intermediate' }));
-        ctx.tasks.set('completed-sibling', makeTask('completed-sibling', 1, { finishedAt: 1, parentId: 'completed-intermediate' }));
-        ctx.tasks.set('completed-intermediate', makeTask('completed-intermediate', 2, { finishedAt: 2, parentId: 'running-root' }));
-        ctx.tasks.set('running-root', makeTask('running-root', 3, { state: 'running', finishedAt: undefined }));
-        ctx.tasks.set('unrelated-old', makeTask('unrelated-old', 4, { finishedAt: 4 }));
-        ctx.tasks.set('unrelated-new', makeTask('unrelated-new', 100, { finishedAt: 100 }));
-
-        const pruned = pruneTerminalTasks(ctx, 2);
-        // Total terminal = 4; protected = completed-intermediate + completed-sibling;
-        // eligible = unrelated-old (ts=4), unrelated-new (ts=100) -> prune both unrelated tasks.
-        expect(pruned).to.deep.equal(['unrelated-old', 'unrelated-new']);
-        expect(ctx.tasks.has('completed-sibling')).to.equal(true);
-        expect(ctx.tasks.has('completed-intermediate')).to.equal(true);
-        expect(ctx.tasks.has('active-leaf')).to.equal(true);
-        expect(ctx.tasks.has('running-root')).to.equal(true);
-    });
-
-    it('deletes log files of pruned tasks and retains log files of kept tasks after commit', async () => {
+    it('keeps all 1200 finished tasks and their logs across legacy import, restart and flush', async () => {
         const logsDir = path.join(dir, 'logs');
         fs.mkdirSync(logsDir, { recursive: true });
         const ctx = makeRunnerCtx();
         ctx.logPath = (id: string, ownerLogin?: string): string => path.join(logsDir, `${ownerLogin ?? 'shared'}-${id}.log`);
 
-        ctx.tasks.set('old-1', makeTask('old-1', 100, { finishedAt: 100, ownerLogin: 'alice' }));
-        ctx.tasks.set('old-2', makeTask('old-2', 200, { finishedAt: 200, ownerLogin: 'bob' }));
-        ctx.tasks.set('keep-1', makeTask('keep-1', 300, { finishedAt: 300, ownerLogin: 'alice' }));
-        ctx.tasks.set('active-1', makeTask('active-1', 50, { state: 'running', finishedAt: undefined, ownerLogin: 'bob' }));
-
-        for (const task of ctx.tasks.values()) {
+        const tasks: QaapAgentTask[] = [];
+        for (let i = 0; i < 1200; i++) {
+            const id = `finished-${String(i).padStart(4, '0')}`;
+            tasks.push(makeTask(id, 1000 + i, { state: i % 2 === 0 ? 'completed' : 'failed', finishedAt: 2000 + i, ownerLogin: 'alice' }));
+        }
+        fs.writeFileSync(legacyIndexPath, JSON.stringify({ version: 2, tasks, queuedRequests: {} }), 'utf8');
+        for (const task of tasks) {
             fs.writeFileSync(ctx.logPath(task.id, task.ownerLogin), `log for ${task.id}`, 'utf8');
         }
 
-        const options = { databasePath: dbPath, legacyIndexPath, maxTerminalTasks: 1 };
-        const stats = flushTaskStoreDelta(ctx, options);
-        expect(stats.prunedTasks).to.equal(2);
+        const options = { databasePath: dbPath, legacyIndexPath };
+        const firstLoad = await restoreTaskStoreFromDisk(ctx, options);
+        expect(firstLoad.source).to.equal('legacy');
+        expect(firstLoad.taskCount).to.equal(1200);
+        flushTaskStoreDelta(ctx, options);
 
-        // Wait briefly for best-effort async unlink calls to finish.
+        // Restart: a fresh runner context must read all 1200 rows back from SQLite and flush them again.
+        const restarted = makeRunnerCtx();
+        restarted.logPath = ctx.logPath;
+        const secondLoad = await restoreTaskStoreFromDisk(restarted, options);
+        expect(secondLoad.source).to.equal('sqlite');
+        expect(secondLoad.taskCount).to.equal(1200);
+        const restartFlush = flushTaskStoreDelta(restarted, options);
+        expect(restartFlush.deletedTasks).to.equal(0);
+
+        // Let any best-effort file work settle before checking the disk.
         await new Promise<void>(resolve => { setTimeout(resolve, 50); });
 
-        expect(fs.existsSync(ctx.logPath('old-1', 'alice'))).to.equal(false);
-        expect(fs.existsSync(ctx.logPath('old-2', 'bob'))).to.equal(false);
-        expect(fs.existsSync(ctx.logPath('keep-1', 'alice'))).to.equal(true);
-        expect(fs.existsSync(ctx.logPath('active-1', 'bob'))).to.equal(true);
-    });
-
-    it('does not recreate a pruned task log while its log write is still pending', async () => {
-        const logsDir = path.join(dir, 'logs');
-        fs.mkdirSync(logsDir, { recursive: true });
-        const ctx = makeRunnerCtx();
-        ctx.logPath = (id: string, ownerLogin?: string): string => path.join(logsDir, `${ownerLogin ?? 'shared'}-${id}.log`);
-        ctx.fireOutput = (): void => undefined;
-
-        ctx.tasks.set('old-pending', makeTask('old-pending', 100, { finishedAt: 100, ownerLogin: 'alice' }));
-        ctx.tasks.set('keep-pending', makeTask('keep-pending', 300, { finishedAt: 300, ownerLogin: 'alice' }));
-
-        // Queue a log chunk that has not reached disk yet, then prune the task it belongs to.
-        appendAndFireOutputExtracted(ctx, 'old-pending', 'queued-chunk', 'alice');
-
-        const options = { databasePath: dbPath, legacyIndexPath, maxTerminalTasks: 1 };
-        const stats = flushTaskStoreDelta(ctx, options);
-        expect(stats.prunedTasks).to.equal(1);
-
-        // Let the queued write and the best-effort unlink settle.
-        await new Promise<void>(resolve => { setTimeout(resolve, 50); });
-
-        expect(fs.existsSync(ctx.logPath('old-pending', 'alice'))).to.equal(false);
-        expect(pendingTaskLogWriteCount()).to.equal(0);
+        const store = new QaapAgentTaskSqliteStore(options);
+        expect(store.countTaskRows()).to.equal(1200);
+        for (const task of tasks) {
+            expect(fs.existsSync(ctx.logPath(task.id, task.ownerLogin))).to.equal(true);
+        }
     });
 });
