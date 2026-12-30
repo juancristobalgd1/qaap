@@ -27,10 +27,20 @@ const MIN_SECRET_LENGTH = 32;
 
 export type QaapTaskSandboxBrokerOp = 'create' | 'destroy' | 'list' | 'prepare';
 
-/** Container name shared by the broker and its tenant backend for one worktree root. */
-export function qaapTaskSandboxBrokerContainerName(tenant: string, root: string): string {
+/** Namespace-free task container identity shared by the broker and tenant backend. */
+export function qaapTaskSandboxBrokerContainerKey(tenant: string, root: string): string {
     const hash = crypto.createHash('sha256').update(`task-sandbox\u0000${tenant}\u0000${root}`).digest('hex').slice(0, 12);
-    return qaapDockerName(`qaap-task-${hash}`);
+    return `qaap-task-${hash}`;
+}
+
+/** Canonicalize a broker-returned task name without assuming the tenant has the control plane namespace. */
+export function qaapTaskSandboxBrokerNameKey(name: string): string {
+    return /(?:^|-)qaap-task-[a-f0-9]{12}$/.exec(name)?.[0].replace(/^-/, '') ?? name;
+}
+
+/** Container name shared by the broker and its tenant backend for one worktree root. */
+export function qaapTaskSandboxBrokerContainerName(tenant: string, root: string, env: NodeJS.ProcessEnv = process.env): string {
+    return qaapDockerName(qaapTaskSandboxBrokerContainerKey(tenant, root), env);
 }
 
 /** Fields of the repo's devcontainer that the broker honours (read by the tenant backend, validated by the broker). */

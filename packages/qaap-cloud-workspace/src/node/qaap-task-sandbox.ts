@@ -17,7 +17,9 @@ import { normalizeQaapForwardedPortOwner, type QaapDevPreviewForwardedPorts } fr
 import { QaapDevcontainerResolver, type QaapTaskSandboxImagePlan } from './qaap-devcontainer-config';
 import { qaapDockerName, qaapDockerNamespaceLabels } from './qaap-docker-namespace';
 import { QaapTaskSandboxBrokerClient } from './qaap-task-sandbox-broker-client';
-import { qaapTaskSandboxBrokerContainerName, type QaapTaskSandboxBrokerSandbox } from './qaap-task-sandbox-broker-protocol';
+import {
+    qaapTaskSandboxBrokerContainerKey, qaapTaskSandboxBrokerNameKey, type QaapTaskSandboxBrokerSandbox,
+} from './qaap-task-sandbox-broker-protocol';
 import type { QaapSandboxExecClientRequest } from './qaap-task-sandbox-exec-client-main';
 import { isQaapRunscConfigured } from './qaap-tenant-runtime';
 import { isQaapSandboxDirectExecEnabled, QaapSandboxDirectExec } from './qaap-task-sandbox-direct-exec';
@@ -228,6 +230,8 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
     protected readonly ending = new Map<string, Promise<void>>();
     /** Reaper and end barriers by container name, including containers whose listed root is stale or missing. */
     protected readonly endingByName = new Map<string, Promise<void>>();
+    /** Ref-counted live names let the orphan sweep check each candidate in O(1), including broker namespaced by another process. */
+    protected readonly liveSandboxNameCounts = new Map<string, number>();
     /** Tasks whose acquire() has not resolved yet, and those of them released meanwhile. */
     protected readonly acquiring = new Set<string>();
     protected readonly releasedWhileAcquiring = new Set<string>();
@@ -342,7 +346,11 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         }
         let pending = this.pending.get(root);
         if (!pending) {
-            pending = this.createEntry(root, options).finally(() => this.pending.delete(root));
+            this.addLiveSandboxName(this.sandboxNameForRoot(root));
+            pending = this.createEntry(root, options).finally(() => {
+                this.pending.delete(root);
+                this.removeLiveSandboxName(this.sandboxNameForRoot(root));
+            });
             this.pending.set(root, pending);
         }
         return pending;
@@ -406,6 +414,7 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
             return this.ending.get(root) ?? Promise.resolve();
         }
         this.entries.delete(root);
+        this.removeLiveSandboxName(entry.sandbox.name);
         if (entry.teardownTimer) {
             clearTimeout(entry.teardownTimer);
         }
@@ -430,12 +439,13 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
             if (this.ending.get(root) === job) {
                 this.ending.delete(root);
             }
-            if (this.endingByName.get(entry.sandbox.name) === job) {
-                this.endingByName.delete(entry.sandbox.name);
+            const nameKey = this.sandboxNameKey(entry.sandbox.name);
+            if (this.endingByName.get(nameKey) === job) {
+                this.endingByName.delete(nameKey);
             }
         });
         this.ending.set(root, job);
-        this.endingByName.set(entry.sandbox.name, job);
+        this.endingByName.set(this.sandboxNameKey(entry.sandbox.name), job);
         return job;
     }
 
@@ -872,27 +882,8 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
      * sandboxes are never touched; archives of any owner expire by the time in their name.
      */
     async reapOrphans(now: number = Date.now()): Promise<number> {
-        // Check at each deletion boundary. In broker mode the tenant-qualified name differs from the
-        // direct Docker name, so compare roots where available and use the exact broker name as fallback.
-        const isLive = (name: string, root?: string): boolean => {
-            if (root) {
-                const entry = this.entries.get(root);
-                if (entry?.sandbox.name === name || this.pending.has(root)) {
-                    return true;
-                }
-            }
-            for (const entry of this.entries.values()) {
-                if (entry.sandbox.name === name) {
-                    return true;
-                }
-            }
-            for (const pendingRoot of this.pending.keys()) {
-                if (this.sandboxNameForRoot(pendingRoot) === name) {
-                    return true;
-                }
-            }
-            return false;
-        };
+        // The ref-counted index is updated as creates and ends settle, so every candidate gets an O(1) current check.
+        const isLive = (name: string): boolean => (this.liveSandboxNameCounts.get(this.sandboxNameKey(name)) ?? 0) > 0;
         if (this.mode() === 'broker') {
             const broker = this.requireBroker();
             let reaped = 0;
@@ -901,8 +892,7 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                 if (sandbox.archived && !sandbox.running && !(now - archivedAt > this.archiveTtlMs())) {
                     continue;
                 }
-                const root = sandbox.archived ? undefined : sandbox.root || undefined;
-                if (isLive(sandbox.name, root)) {
+                if (isLive(sandbox.name)) {
                     continue;
                 }
                 // New acquires wait on this name even if list() returned a stale or empty root (e.g. a spare adopted after restart).
@@ -914,20 +904,19 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         }
         const listed = await this.docker([
             'ps', '-a', '--filter', `label=${QAAP_TASK_SANDBOX_LABEL}=true`,
-            '--format', `{{.Names}}\t{{.State}}\t{{.Label "${QAAP_TASK_SANDBOX_OWNER_LABEL}"}}\t{{.Label "${QAAP_TASK_SANDBOX_WORKTREE_LABEL}"}}`,
+            '--format', `{{.Names}}\t{{.State}}\t{{.Label "${QAAP_TASK_SANDBOX_OWNER_LABEL}"}}`,
         ]).catch(() => '');
         const prefix = qaapDockerName('qaap-task-');
         const owner = this.ownerId();
         let removed = 0;
         for (const line of listed.split('\n').filter(Boolean)) {
-            const [name, state, labelOwner, root] = line.split('\t');
+            const [name, state, labelOwner] = line.split('\t');
             if (!name.startsWith(prefix)) {
                 continue;
             }
             const archivedAt = ARCHIVED_NAME.exec(name);
             const expired = archivedAt ? state !== 'running' && now - Number(archivedAt[1]) > this.archiveTtlMs() : labelOwner === owner;
-            const worktreeRoot = archivedAt ? undefined : root || undefined;
-            if (!expired || isLive(name, worktreeRoot)) {
+            if (!expired || isLive(name)) {
                 continue;
             }
             if (await this.removeOrphan(name, () => this.docker(['rm', '-f', name]))) {
@@ -939,19 +928,20 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
 
     /** A task that starts after removal begins waits for it, then creates or adopts a safe container. */
     protected async removeOrphan(name: string, remove: () => Promise<unknown>): Promise<boolean> {
-        if (this.endingByName.has(name)) {
+        const key = this.sandboxNameKey(name);
+        if (this.endingByName.has(key)) {
             return false;
         }
         const removal = Promise.resolve().then(async () => { await remove(); });
-        this.endingByName.set(name, removal);
+        this.endingByName.set(key, removal);
         try {
             await removal;
             return true;
         } catch {
             return false;
         } finally {
-            if (this.endingByName.get(name) === removal) {
-                this.endingByName.delete(name);
+            if (this.endingByName.get(key) === removal) {
+                this.endingByName.delete(key);
             }
         }
     }
@@ -1024,6 +1014,7 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
             + `(image ${plan.image}, ${plan.kind}) in ${startupMs} ms${postCreateMs !== undefined ? `, postCreate ${postCreateMs} ms` : ''}`);
         const entry = this.newEntry(sandbox, options.ownerLogin);
         this.entries.set(root, entry);
+        this.addLiveSandboxName(sandbox.name);
         await this.seedPortBaseline(entry);
         return entry;
     }
@@ -1068,6 +1059,7 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         };
         const entry = this.newEntry(sandbox, options.ownerLogin);
         this.entries.set(root, entry);
+        this.addLiveSandboxName(sandbox.name);
         await this.seedPortBaseline(entry);
         if (created.created && devcontainer?.postCreateCommand) {
             const marker = await this.postCreateMarker(root);
@@ -1562,8 +1554,27 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
     protected sandboxNameForRoot(root: string): string {
         const tenant = normalizeQaapForwardedPortOwner(process.env[QAAP_TENANT_LOGIN_ENV]);
         return this.mode() === 'broker' && tenant
-            ? qaapTaskSandboxBrokerContainerName(tenant, root)
-            : this.containerName(root);
+            ? qaapTaskSandboxBrokerContainerKey(tenant, root)
+            : this.sandboxNameKey(this.containerName(root));
+    }
+
+    protected sandboxNameKey(name: string): string {
+        return this.mode() === 'broker' ? qaapTaskSandboxBrokerNameKey(name) : name;
+    }
+
+    protected addLiveSandboxName(name: string): void {
+        const key = this.sandboxNameKey(name);
+        this.liveSandboxNameCounts.set(key, (this.liveSandboxNameCounts.get(key) ?? 0) + 1);
+    }
+
+    protected removeLiveSandboxName(name: string): void {
+        const key = this.sandboxNameKey(name);
+        const count = this.liveSandboxNameCounts.get(key) ?? 0;
+        if (count <= 1) {
+            this.liveSandboxNameCounts.delete(key);
+        } else {
+            this.liveSandboxNameCounts.set(key, count - 1);
+        }
     }
 
     protected containerPath(): string {
