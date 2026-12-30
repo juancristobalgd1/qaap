@@ -13,7 +13,7 @@ import { QaapAgentBackgroundJobError, QaapAgentBackgroundJobService } from './qa
 import type { QaapStartPullRequestWatchBody } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import { QaapTaskPlanError, QaapTaskPlanFanOutService } from './qaap-task-plan-fanout-service';
 import type { QaapTaskPlanEditRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
-import type { QaapTaskPullRequestConsentRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
+import type { QaapTaskPullRequestCommitsResponse, QaapTaskPullRequestConsentRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { nls } from '@theia/core/lib/common/nls';
 import { resolveAgentBrand } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
@@ -517,6 +517,17 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 return;
             }
             await this.handleTaskPullRequestConsent(req, res);
+        }));
+        app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/task-pull-request/commits`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
+            if (this.getConversationIfOwned(req, res, req.params.id)) {
+                const pending = await this.taskPullRequests?.hasUnpublishedCommits(req.params.id) ?? false;
+                res.json({ pending } satisfies QaapTaskPullRequestCommitsResponse);
+            }
+        }));
+        app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/task-pull-request/commits`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
+            if (this.getConversationIfOwned(req, res, req.params.id)) {
+                await this.handlePushOwnCommits(req, res);
+            }
         }));
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/pull-request-watch`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
@@ -1899,6 +1910,20 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.json(conv);
         } catch (error) {
             res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+        }
+    }
+
+    /** "Push to #12": the user's own commits of the task's worktree, to the pull request the task opened by itself. */
+    protected async handlePushOwnCommits(req: Request, res: Response): Promise<void> {
+        if (!this.taskPullRequests) {
+            res.status(503).json({ error: 'Task pull requests are not available on this server.' });
+            return;
+        }
+        try {
+            const { owner, repo, branch, number, url } = await this.taskPullRequests.pushOwnCommits(req.params.id);
+            res.json({ owner, repo, branch, number, url: url ?? `https://github.com/${owner}/${repo}/pull/${number}` });
+        } catch (error) {
+            res.status(409).json({ error: error instanceof Error ? error.message : String(error) });
         }
     }
 

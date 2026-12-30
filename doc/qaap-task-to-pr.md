@@ -76,6 +76,10 @@ suscrito a los eventos del store de conversaciones:
 - **Divergencia.** Antes de cada push se mira la cabeza remota (`ls-remote` sellado). Si otra persona subió
   algo encima de lo nuestro, se trae (bundle sellado) y se construye encima. Si no se puede, se sigue en
   `qaap/task/<conv>-2` con un PR nuevo que dice a cuál sustituye. Se anota en `taskPullRequest.divergence`.
+- **Commits propios.** La PR solo lleva lo que cambia cada turno, así que un commit hecho en el IDE o la terminal entre
+  turnos no llega a ella por sí solo. «Push to #N» (`POST /agent-conversations/:id/task-pull-request/commits`; el `GET` dice si hay
+  algo pendiente) lo sube como un commit encima de la rama, sin force. Solo en tareas con worktree propio, con todo confirmado y sin
+  turnos por publicar. Queda anotado en `taskPullRequest.ownCommits`; si un undo reconstruye la rama, se vuelve a ofrecer.
 - **Rewind / restore.** Si el último turno empujado desaparece o hay un restore posterior, la rama se
   reconstruye desde la base sin los turnos deshechos y se sube con force-push. El cuerpo lo indica.
 - **Fugas.** El asunto del commit es el título solo si el usuario lo puso; si el título sale del primer

@@ -9,7 +9,7 @@ import type { QaapLinkedPullRequest } from '@theia/qaap-adapters/lib/common/qaap
 import type { QaapConversationHandoffState } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { applyQaapRemoteLiveStatus } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 import type { QaapRemoteControlMarkerView } from './qaap-remote-control-ui-model';
-import type { QaapTaskPullRequest } from './qaap-task-pull-request';
+import type { QaapTaskPullRequest, QaapTaskPullRequestCommitsResponse } from './qaap-task-pull-request';
 import {
     summarizePullRequestWatch,
     type QaapPullRequestWatch,
@@ -1557,6 +1557,16 @@ export async function updateConversation(
         throw await QaapUserFacingErrors.fromResponse(response);
     }
     return response.json() as Promise<QaapAgentConversationDTO>;
+}
+
+/** Whether the user committed work that the pull request the task opened by itself does not have; `false` when it cannot be read. */
+export async function hasPendingTaskPullRequestCommits(id: string): Promise<boolean> {
+    try {
+        const response = await fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(id)}/task-pull-request/commits`, { credentials: 'include' });
+        return response.ok && (await response.json() as QaapTaskPullRequestCommitsResponse).pending;
+    } catch {
+        return false;
+    }
 }
 
 /** The composer passes the displayed repository for a task-only grant. The repository menu explicitly grants ongoing access. */

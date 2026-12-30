@@ -8,10 +8,11 @@ import { qaapPreviewNewVersionNotices } from '@theia/qaap-transcript/lib/browser
 import { nls } from '@theia/core/lib/common/nls';
 import { evaluateVerifyCommitReadiness, invalidateVerifyWorkspaceSnapshots } from '@theia/qaap-diff-review/lib/common/qaap-verify-commit-readiness';
 import { confirmVerifyCommitReadiness } from '@theia/qaap-diff-review/lib/browser/qaap-verify-commit-confirm';
-import { pushAndCreateQaapPullRequest, type QaapPublishCommittedWork } from '@theia/qaap-diff-review/lib/browser/qaap-git-push-pull-request';
+import { pushAndCreateQaapPullRequest, pushToQaapTaskPullRequest, type QaapPublishCommittedWork } from '@theia/qaap-diff-review/lib/browser/qaap-git-push-pull-request';
 import { ensureTranscriptDevPreview } from '@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap';
 import { ConfirmDialog } from '@theia/core/lib/browser';
 import {
+    hasPendingTaskPullRequestCommits,
     isLastTurnCancelled,
     type QaapAgentConversationDTO,
     type QaapAgentConversationSummaryDTO,
@@ -35,6 +36,7 @@ import {
     isStickyComposerPushCreatePrOffered,
     isStickyComposerPushCreatePrStateStale,
     readStickyComposerPushCreatePrState,
+    type StickyComposerPushCreatePrState,
 } from './qaap-sticky-composer-push-create-pr';
 import { resolveTranscriptComposerCloudMoveExtracted, resolveTranscriptTaskPrConsentExtracted } from './mobile-projects-transcript-sticky-composer-ui-timeline';
 import {
@@ -325,12 +327,17 @@ export function resolveComposerPushCreatePrHandlerExtracted(ctx: MobileProjectsT
 
 /**
  * What publishes the task's committed work, or `undefined` where there is nothing to publish: a running turn, a local
- * project, a branch without new commits, or a pull request of the task that publishes through its own flow. With the
- * branch's pull request open, only commits GitHub does not have yet are offered. Shared by the composer row and Changes.
+ * project, or a branch without new commits. With a pull request open, only commits it does not have yet are offered: for one
+ * the task opened by itself, what the user committed between turns. Shared by the composer row and Changes.
  */
 export function resolvePublishCommittedWorkExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO, agentWorking: boolean, readiness: Pick<QaapGitPrReadiness, 'canCreatePr' | 'pushed'>,): QaapPublishCommittedWork | undefined {
-    if (agentWorking || !isStickyComposerPushCreatePrOffered(!!project.github, { clean: true, canCreatePr: readiness.canCreatePr }) || summary.taskPullRequest?.number
+    const taskPullNumber = summary.taskPullRequest?.number;
+    if (!agentWorking && project.github && taskPullNumber && !isTaskPullRequestFinished(summary.taskPullRequest)) {
+        return ctx.composerPushCreatePrStateByConversationId.get(summary.id)?.taskCommitsPending ? publishCommittedWork(ctx, summary.id,
+            nls.localize('qaap/mobileProjects/pushToPullRequest', 'Push to #{0}', String(taskPullNumber)), () => pushToQaapTaskPullRequest(summary.id, taskPullNumber)) : undefined;
+    }
+    if (agentWorking || !isStickyComposerPushCreatePrOffered(!!project.github, { clean: true, canCreatePr: readiness.canCreatePr }) || taskPullNumber
         || (summary.taskPullRequestEnabled !== false && summary.taskPullRequest?.state === 'awaiting-consent')) {
         return undefined;
     }
@@ -340,16 +347,20 @@ export function resolvePublishCommittedWorkExtracted(ctx: MobileProjectsTranscri
         return undefined;
     }
     const cwd = ctx.resolveComposerWorkspaceRoot(project, summary);
-    return cwd ? {
-        label: open ? nls.localize('qaap/mobileProjects/pushToPullRequest', 'Push to #{0}', String(open.number))
-            : nls.localize('qaap/mobileProjects/createPullRequest', 'Create PR'),
+    return cwd ? publishCommittedWork(ctx, summary.id, open ? nls.localize('qaap/mobileProjects/pushToPullRequest', 'Push to #{0}', String(open.number))
+        : nls.localize('qaap/mobileProjects/createPullRequest', 'Create PR'), () => pushAndCreateQaapPullRequest(cwd, summary.id)) : undefined;
+}
+
+function publishCommittedWork(ctx: MobileProjectsTranscriptStickyComposerUiContext, conversationId: string, label: string, push: () => Promise<unknown>): QaapPublishCommittedWork {
+    return {
+        label,
         run: async () => {
-            await pushAndCreateQaapPullRequest(cwd, summary.id);
+            await push();
             // What was read before the push would keep offering it for a minute.
-            ctx.composerPushCreatePrStateByConversationId.delete(summary.id);
+            ctx.composerPushCreatePrStateByConversationId.delete(conversationId);
             ctx.refreshComposerActivityStack();
         },
-    } : undefined;
+    };
 }
 
 /**
@@ -377,12 +388,20 @@ export async function refreshComposerPushCreatePrStateIfNeededExtracted(ctx: Mob
             `${QAAP_GIT_REVIEW_API_PATH}/changes?root=${encodeURIComponent(cwd)}`,
             { credentials: 'include' },
         );
-        const state = response.ok
+        let state: StickyComposerPushCreatePrState = response.ok
             ? readStickyComposerPushCreatePrState(await response.json() as QaapGitChangesResponse, now)
             : { clean: false, canCreatePr: false, readAt: now };
+        const taskPullRequest = (ctx.host.conversations?.findSummaryById(summary.id) ?? summary).taskPullRequest;
+        if (state.clean && taskPullRequest?.number && !isTaskPullRequestFinished(taskPullRequest)) {
+            state = { ...state, taskCommitsPending: await hasPendingTaskPullRequestCommits(summary.id) };
+        }
         ctx.composerPushCreatePrStateByConversationId.set(summary.id, state);
         if (ctx.host.transcriptComposerSummary?.id === summary.id) {
             ctx.refreshComposerActivityStack();
+            if (state.taskCommitsPending) {
+                // The Changes panel offers it too, and read its own list before this answer.
+                ctx.host.diffReviewWidget?.update();
+            }
         }
     } catch {
         ctx.composerPushCreatePrStateByConversationId.set(summary.id, { clean: false, canCreatePr: false, readAt: now });

@@ -6,6 +6,7 @@
 import { nls } from '@theia/core/lib/common/nls';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
+import { QAAP_AGENT_CONVERSATION_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import {
     QAAP_GIT_PUSH_PULL_REQUEST_API_PATH,
     type QaapGitPushPullRequestResponse,
@@ -23,22 +24,35 @@ export interface QaapPublishCommittedWork {
  * server) and opens a pull request into the default branch, recorded on the conversation. A loading toast runs
  * while it works, then the pull request with an "Open PR" action, or the server's message. Never throws.
  */
-export async function pushAndCreateQaapPullRequest(
+export function pushAndCreateQaapPullRequest(
     root: string,
     conversationId: string | undefined,
-    openExternal: (url: string) => void = url => { window.open(url, '_blank', 'noopener,noreferrer'); },
+    openExternal?: (url: string) => void,
 ): Promise<QaapGitPushPullRequestResponse | undefined> {
-    MobileSnackbar.show(
-        nls.localize('qaap/mobileProjects/pushCreatePrRunning', 'Pushing and creating the pull request…'),
-        { kind: 'loading', duration: 0 },
-    );
+    return publish(nls.localize('qaap/mobileProjects/pushCreatePrRunning', 'Pushing and creating the pull request…'), () => fetch(QAAP_GIT_PUSH_PULL_REQUEST_API_PATH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ root, ...(conversationId ? { conversationId } : {}) }),
+    }), openExternal);
+}
+
+/** "Push to #12" for a pull request the task opened by itself: the user's own commits go on top of its branch. */
+export function pushToQaapTaskPullRequest(conversationId: string, pullNumber: number): Promise<QaapGitPushPullRequestResponse | undefined> {
+    return publish(nls.localize('qaap/mobileProjects/pushToPullRequestRunning', 'Pushing to pull request #{0}…', String(pullNumber)),
+        () => fetch(`${QAAP_AGENT_CONVERSATION_API_PATH}/${encodeURIComponent(conversationId)}/task-pull-request/commits`, { method: 'POST', credentials: 'include' }),
+        undefined, result => nls.localize('qaap/mobileProjects/pushedToPullRequest', 'Pushed to pull request #{0}', String(result.number)));
+}
+
+async function publish(
+    running: string,
+    request: () => Promise<Response>,
+    openExternal: (url: string) => void = url => { window.open(url, '_blank', 'noopener,noreferrer'); },
+    done?: (result: QaapGitPushPullRequestResponse) => string,
+): Promise<QaapGitPushPullRequestResponse | undefined> {
+    MobileSnackbar.show(running, { kind: 'loading', duration: 0 });
     try {
-        const response = await fetch(QAAP_GIT_PUSH_PULL_REQUEST_API_PATH, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ root, ...(conversationId ? { conversationId } : {}) }),
-        });
+        const response = await request();
         if (!response.ok) {
             throw await QaapUserFacingErrors.fromResponse(response, `push and create pull request failed (${response.status})`);
         }
@@ -47,7 +61,7 @@ export async function pushAndCreateQaapPullRequest(
             throw new Error(nls.localize('qaap/mobileProjects/pushCreatePrNoUrl', 'GitHub did not return the pull request.'));
         }
         MobileSnackbar.show(
-            result.existing
+            done ? done(result) : result.existing
                 ? nls.localize('qaap/mobileProjects/pushCreatePrExisting', 'Pushed {0}. Pull request #{1} was already open', result.branch, result.number)
                 : nls.localize('qaap/mobileProjects/pushCreatePrDone', 'Pull request #{0} opened on {1}', result.number, `${result.owner}/${result.repo}`),
             {

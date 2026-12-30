@@ -1377,6 +1377,151 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(fake.records.at(-1)!.pr.restoreSeenAt).to.equal(undo.capturedAt);
     });
 
+    describe('commits the user made between turns', () => {
+
+        const write = (file: string, content: string): void => fs.writeFileSync(path.join(repo, file), content);
+        const branch = (file: string): string => git(remote, ['show', `refs/heads/qaap/task/c1:${file}`]);
+        const failure = (): Promise<string | undefined> => service.pushOwnCommits('c1').then(() => undefined, (error: Error) => error.message);
+        const commit = (message: string): string => {
+            git(repo, ['add', '-A']);
+            git(repo, ['commit', '-qm', message]);
+            return git(repo, ['rev-parse', 'HEAD']).trim();
+        };
+
+        beforeEach(async () => {
+            fake.conv = { ...fake.conv, worktreeBranch: 'qaap/worktree/x', parallelBaseCwd: path.join(work, 'main-checkout') };
+            fake.tasks = [task('t1'), task('t2'), task('t3')];
+            turn('u1', 't1', () => write('feature.ts', 'one\ntwo\nthree\n'));
+            await service.sync('c1');
+        });
+
+        it('pushes them as one commit on top of the pull request, once', async () => {
+            commit('agent work');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            const before = headCommit();
+            // Also the lines the agent wrote.
+            write('feature.ts', 'one\nTWO\nthree\n');
+            write('mine.ts', 'mine\n');
+            const own = commit('My own fix');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(true);
+
+            const pushed = await service.pushOwnCommits('c1');
+
+            expect(branch('feature.ts') + branch('mine.ts')).to.equal('one\nTWO\nthree\nmine\n');
+            expect(git(remote, ['rev-parse', `${headCommit()}^`]).trim()).to.equal(before);
+            expect(git(remote, ['log', '-1', '--format=%s', headCommit()]).trim()).to.equal('My own fix');
+            expect(pushed).to.include({ number: 7, headSha: headCommit(), lastUserMessageId: 'u1' });
+            expect(pushed.ownCommits).to.deep.equal({ sha: own, lastUserMessageId: 'u1' });
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            expect(await failure()).to.contain('no new commits');
+        });
+
+        it('includes commits a later turn already started from, and a turn after the push goes on top', async () => {
+            write('between.ts', 'between\n');
+            commit('between turns');
+            turn('u2', 't2', () => write('second.ts', 'second\n'));
+            await service.sync('c1');
+            // The pull request only gets what the turn changed.
+            expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts', 'second.ts']);
+            commit('agent work');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(true);
+            await service.pushOwnCommits('c1');
+            expect(branchFiles()).to.deep.equal(['README.md', 'between.ts', 'feature.ts', 'second.ts']);
+            turn('u3', 't3', () => write('between.ts', 'changed by the agent\n'));
+            await service.sync('c1');
+            expect(branch('between.ts')).to.equal('changed by the agent\n');
+            expect(fake.records.at(-1)!.pr.lastError).to.equal(undefined);
+        });
+
+        it('offers nothing with uncommitted work, in a shared checkout, before a turn is published, or for a finished pull request', async () => {
+            write('mine.ts', 'mine\n');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            commit('mine');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(true);
+            // Qaap's own files do not count as uncommitted work.
+            fs.mkdirSync(path.join(repo, '.qaap'), { recursive: true });
+            write('.qaap/preview.json', '{}\n');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(true);
+            const conv = fake.conv;
+            fake.conv = { ...conv, worktreeBranch: undefined, parallelBaseCwd: undefined };
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            fake.conv = { ...conv, taskPullRequest: { ...conv.taskPullRequest!, state: 'merged' } };
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            fake.conv = conv;
+            turn('u2', 't2', () => write('second.ts', 'second\n'));
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+        });
+
+        it('builds on a push of someone else, and pushes nothing on a conflict with it', async () => {
+            const other = path.join(work, 'other');
+            git(work, ['clone', '-q', '-b', 'qaap/task/c1', remote, other]);
+            const theirs = (content: string): string => {
+                fs.writeFileSync(path.join(other, 'feature.ts'), content);
+                git(other, ['commit', '-qam', 'theirs']);
+                git(other, ['push', '-q', 'origin', 'HEAD']);
+                return git(other, ['rev-parse', 'HEAD']).trim();
+            };
+            const foreign = theirs('one\ntwo\nthree\nfour\n');
+            write('mine.ts', 'mine\n');
+            commit('mine');
+            await service.pushOwnCommits('c1');
+            expect(git(remote, ['rev-parse', `${headCommit()}^`]).trim()).to.equal(foreign);
+            expect(branch('feature.ts') + branch('mine.ts')).to.equal('one\ntwo\nthree\nfour\nmine\n');
+
+            git(other, ['pull', '-q', 'origin', 'qaap/task/c1']);
+            const latest = theirs('ONE\ntwo\nthree\nfour\n');
+            write('feature.ts', 'uno\ntwo\nthree\n');
+            commit('conflicting');
+            expect(await failure()).to.contain('feature.ts');
+            expect(headCommit()).to.equal(latest);
+        });
+
+        it('keeps the base the user merged out of the change', async () => {
+            const seed = path.join(work, 'seed');
+            fs.writeFileSync(path.join(seed, 'theirs.ts'), 'theirs\n');
+            git(seed, ['add', '-A']);
+            git(seed, ['commit', '-qm', 'on main']);
+            git(seed, ['push', '-q', remote, 'main']);
+            commit('agent work');
+            git(repo, ['fetch', '-q', 'origin']);
+            git(repo, ['merge', '-q', '--no-edit', 'origin/main']);
+            await service.pushOwnCommits('c1');
+            expect(git(remote, ['diff', '--name-only', 'main...qaap/task/c1']).trim()).to.equal('feature.ts');
+            expect(branch('theirs.ts')).to.equal('theirs\n');
+        });
+
+        it('offers them again when an undo rebuilt the branch without them', async () => {
+            turn('u2', 't2', () => write('second.ts', 'second\n'));
+            await service.sync('c1');
+            commit('agent work');
+            write('mine.ts', 'mine\n');
+            commit('mine');
+            await service.pushOwnCommits('c1');
+            const target = fake.conv.checkpoints!.find(checkpoint => checkpoint.id === 'u1-post')!;
+            fs.rmSync(path.join(repo, 'second.ts'));
+            fake.conv = { ...fake.conv, checkpoints: [...fake.conv.checkpoints!, { ...snapshot(repo, 'undo', 'u2'), restoredFrom: target.commit }] };
+            await service.sync('c1');
+            expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts']);
+            commit('undone');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(true);
+            await service.pushOwnCommits('c1');
+            expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts', 'mine.ts']);
+        });
+
+        it('pushes nothing to a pull request merged on GitHub, or without a sign-in', async () => {
+            write('mine.ts', 'mine\n');
+            commit('mine');
+            const before = headCommit();
+            const { token } = service;
+            service.token = undefined;
+            expect(await failure()).to.match(/sign in/i);
+            service.token = token;
+            github.observed = { state: 'closed', merged: true };
+            expect(await failure()).to.contain('already merged or closed');
+            expect(headCommit()).to.equal(before);
+        });
+    });
+
     describe('settling a conflict with the base branch', () => {
 
         const waiting = (): string => path.join(repo, '.qaap/merge/7/README.md');

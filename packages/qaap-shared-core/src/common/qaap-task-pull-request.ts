@@ -31,6 +31,8 @@ export interface QaapTaskPullRequest {
     readonly headSha?: string;
     /** The last merge of the base branch Qaap pushed: its commit, the base's, and what of the task it already had. */
     readonly baseMerge?: { readonly headSha: string; readonly baseSha: string; readonly at: number; readonly lastUserMessageId?: string };
+    /** The checkout's HEAD whose commits the user pushed to the pull request last, and the last turn it had then. */
+    readonly ownCommits?: { readonly sha: string; readonly lastUserMessageId?: string };
     /**
      * - `open`: the PR is green and up to date.
      * - `draft-needs-attention`: red verification/review, blocked turn or conflict; lands in "Needs you".
@@ -81,6 +83,11 @@ export interface QaapTaskPullRequestDivergence {
      * closed. Absent for a divergence (someone else pushed to the branch).
      */
     readonly previousState?: 'merged' | 'closed';
+}
+
+/** GET `/agent-conversations/:id/task-pull-request/commits`: whether the user committed work the pull request lacks. */
+export interface QaapTaskPullRequestCommitsResponse {
+    readonly pending: boolean;
 }
 
 /** POST body of `/agent-conversations/:id/task-pull-request/consent`. */
