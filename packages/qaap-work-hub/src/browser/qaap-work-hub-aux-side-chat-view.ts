@@ -526,6 +526,7 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
                     ...(selection.agentId ? { agent: selection.agentId } : {}),
                     ...(selection.agentModel ? { agentModel: selection.agentModel } : {}),
                     ...(attachments ? { attachments } : {}),
+                    replyTail: true,
                 });
             } else if (parent) {
                 const preamble = await this.loadPreamble(parent);

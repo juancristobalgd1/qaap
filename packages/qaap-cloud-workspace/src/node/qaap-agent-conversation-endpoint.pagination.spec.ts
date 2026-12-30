@@ -95,8 +95,12 @@ describe('QaapAgentConversationEndpoint pagination, ETag, and read-only getExtra
             });
             return body as Record<string, unknown>;
         };
-        expect(read({ limit: '30', compact: '1', trim: '1' }).devPreviewRequested).to.equal(true);
-        expect(read({})).to.not.have.property('devPreviewRequested');
+        const paged = read({ limit: '30', compact: '1', trim: '1' });
+        expect(paged.devPreviewRequested).to.equal(true);
+        expect((paged.summary as { messageCount?: number } | undefined)?.messageCount).to.equal(50);
+        const full = read({});
+        expect(full).to.not.have.property('devPreviewRequested');
+        expect(full).to.not.have.property('summary');
     });
 
     it('marks the full document with secretRequestPending while a secret request waits, and its ETag changes with the flag', () => {

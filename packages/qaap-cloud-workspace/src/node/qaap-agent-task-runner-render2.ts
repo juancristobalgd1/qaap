@@ -1,5 +1,5 @@
 import {
-    AGENT_CANDIDATES, CUSTOM_AGENTS_ENV, DEFAULT_AGENT_PREFERENCE, ENV_AGENT_ID, HELPER_BIN_DIR, HELPER_BIN_PATH, HELPER_CLI_SOURCE, INDEX_PATH,
+    AGENT_CANDIDATES, CUSTOM_AGENTS_ENV, DEFAULT_AGENT_PREFERENCE, ENV_AGENT_ID, HELPER_BIN_DIR, HELPER_BIN_PATH, HELPER_CLI_SOURCE,
     QAIQ_AGENT_ID, SHELL_AGENT_ID, TOKEN_PATH, TOKENS_PATH, type AgentCandidate, type PersistedAgentTaskIndex,
 } from './qaap-agent-task-runner-constants';
 import { formatTaskStartLog } from './qaap-agent-conversation-persist-policy';
@@ -10,8 +10,8 @@ import { QAAP_BUILTIN_AGENT_IDS } from '@theia/qaap-shared-core/lib/common/qaap-
 import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
-import * as fsp from 'fs/promises';
-import { sweepOrphanedTempFiles, writeJsonAtomicSync } from './qaap-write-json-atomic';
+import { writeJsonAtomicSync } from './qaap-write-json-atomic';
+import { restoreTaskStoreFromDisk } from './qaap-agent-task-store';
 import * as path from 'path';
 import {
     type QaapQaiqModelOption,
@@ -402,22 +402,14 @@ export function readCustomAgentsExtracted(ctx: QaapAgentTaskRunnerContext): Agen
 
 export async function restoreFromDiskExtracted(ctx: QaapAgentTaskRunnerContext): Promise<void> {
         ctx.recoveryState = 'loading';
-        // Remove temp files a previous boot (possibly with this same pid) left behind before the
-        // first write, so a stale temp can never block index persistence.
-        await sweepOrphanedTempFiles(INDEX_PATH);
         try {
-            const raw = await fsp.readFile(INDEX_PATH, 'utf8');
-            ctx.restorePersistedIndex(JSON.parse(raw));
+            await restoreTaskStoreFromDisk(ctx);
             ctx.recoveryState = 'ready';
             await ctx.persist();
             ctx.drainQueuedTasks();
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-                ctx.recoveryState = 'ready';
-            } else {
-                ctx.recoveryState = 'failed';
-                console.warn('[qaap-agent-tasks] recovery failed; task creation and index writes are blocked.');
-            }
+        } catch {
+            ctx.recoveryState = 'failed';
+            console.warn('[qaap-agent-tasks] recovery failed; task creation and index writes are blocked.');
         }
 }
 
@@ -453,7 +445,10 @@ export function restorePersistedIndexExtracted(ctx: QaapAgentTaskRunnerContext, 
             const state = task.state === 'running' || (task.state === 'queued' && !queuedRequest)
                 ? 'interrupted' as const
                 : task.state;
-            ctx.tasks.set(task.id, { ...task, state, ...(state === 'interrupted' && task.state !== 'interrupted' ? { finishedAt: Date.now() } : {}) });
+            const restoredTask = state === task.state
+                ? task
+                : { ...task, state, ...(state === 'interrupted' ? { finishedAt: Date.now() } : {}) };
+            ctx.tasks.set(task.id, restoredTask);
             if (task.clientRequestId) {
                 ctx.clientRequestTaskIds ??= new Map();
                 ctx.clientRequestTaskIds.set(`${task.ownerLogin?.trim() || '_'}:${task.clientRequestId}`, task.id);

@@ -367,6 +367,8 @@ export interface QaapAgentConversationDTO {
     /** Transient create response only when the shared checkout switched branches. */
     readonly startedFrom?: string;
     readonly id: string;
+    /** With `limit` (or `replyTail`): summary computed over every message; absent on older backends. */
+    readonly summary?: QaapAgentConversationSummaryDTO;
     /** Live-feed cursor of the GET that produced this document (`GET /:id`); absent on older backends. */
     readonly epoch?: string;
     readonly seq?: number;

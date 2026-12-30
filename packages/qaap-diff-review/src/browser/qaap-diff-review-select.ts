@@ -5,6 +5,41 @@
 
 import type { QaapGitChangedFile } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 
+/** Maximum number of files expanded together by the Agent Changes expansion budget. */
+export const MAX_AUTO_EXPANDED_FILES = 10;
+
+/** Maximum cumulative changed lines (`adds + dels`) expanded together by the budget. */
+export const MAX_AUTO_EXPANDED_LINES = 600;
+
+export interface QaapReviewExpansionBudget {
+    maxFiles?: number;
+    maxLines?: number;
+}
+
+/**
+ * Selects files in order until adding the next file would exceed `maxFiles` or `maxLines`
+ * (`adds + dels`). Always includes at least the first file so a single large file can still
+ * be opened immediately.
+ */
+export function selectFilesWithinExpansionBudget(
+    files: readonly QaapGitChangedFile[],
+    budget?: QaapReviewExpansionBudget,
+): string[] {
+    const maxFiles = Math.max(1, budget?.maxFiles ?? MAX_AUTO_EXPANDED_FILES);
+    const maxLines = Math.max(1, budget?.maxLines ?? MAX_AUTO_EXPANDED_LINES);
+    const selected: string[] = [];
+    let totalLines = 0;
+    for (const file of files) {
+        const fileLines = Math.max(0, file.adds) + Math.max(0, file.dels);
+        if (selected.length > 0 && (selected.length >= maxFiles || totalLines + fileLines > maxLines)) {
+            break;
+        }
+        selected.push(file.path);
+        totalLines += fileLines;
+    }
+    return selected;
+}
+
 /**
  * Decide which file to (re)load after a refresh. Always returns the currently selected
  * file when it is still in the changes list so the diff is reloaded — not just when the

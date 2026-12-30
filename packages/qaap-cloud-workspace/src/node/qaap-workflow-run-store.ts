@@ -24,6 +24,13 @@ import { appendQaapWorkflowTrace, QaapWorkflowTraceEntry } from '../common/qaap-
 
 const STORE_MODE = 0o700;
 const MAX_RUNS_PER_OWNER = 200;
+const LEGACY_INDEX_KEY = 'index';
+const WORKFLOW_RUN_ROW_PREFIX = 'run:';
+const RESTORE_PAGE_SIZE = 200;
+
+function runRowKey(runId: string): string {
+    return `${WORKFLOW_RUN_ROW_PREFIX}${runId}`;
+}
 /**
  * Hard cap per stored artifact. Producers already cap at what a prompt can carry; this is the
  * store's own guarantee that one enormous change cannot grow the shared run index without bound.
@@ -684,43 +691,103 @@ export class QaapWorkflowRunStore {
         return record;
     }
 
-    protected async persist(records: readonly QaapPersistedWorkflowRun[]): Promise<void> {
-        const index: PersistedWorkflowRunIndex = { version: 1, runs: records };
-        this.getSqliteStore().replace([['index', index]]);
+    protected async persist(
+        records: readonly QaapPersistedWorkflowRun[],
+        delta?: { readonly upserts: readonly QaapPersistedWorkflowRun[]; readonly deletes: readonly string[] },
+    ): Promise<void> {
+        if (delta) {
+            if (delta.upserts.length === 0 && delta.deletes.length === 0) {
+                return;
+            }
+            this.getSqliteStore().applyBatch(
+                delta.upserts.map(record => [runRowKey(record.run.id), record] as const),
+                delta.deletes.map(runId => runRowKey(runId)),
+            );
+            return;
+        }
+        const upserts = records.map(record => [runRowKey(record.run.id), record] as const);
+        const nextKeys = new Set(upserts.map(([key]) => key));
+        const deletes = [...this.records.keys()]
+            .map(runId => runRowKey(runId))
+            .filter(key => !nextKeys.has(key));
+        this.getSqliteStore().applyBatch(upserts, deletes);
+    }
+
+    protected normalizePersistedRecord(record: Partial<QaapPersistedWorkflowRun> | undefined): QaapPersistedWorkflowRun | undefined {
+        if (!record?.run?.id || !record.def) {
+            return undefined;
+        }
+        // `dispatched`, `cwd` and `inputs` were added after the first runs were written;
+        // default them rather than dropping otherwise valid rows.
+        return {
+            ...record,
+            run: record.run,
+            def: record.def,
+            ownerLogin: record.ownerLogin ?? '',
+            createdAt: record.createdAt ?? 0,
+            updatedAt: record.updatedAt ?? 0,
+            dispatched: record.dispatched ?? {},
+            dispatchClaims: record.dispatchClaims ?? {},
+            cwd: record.cwd ?? '',
+            inputs: record.inputs ?? {},
+            artifacts: record.artifacts ?? {},
+            routedAgents: record.routedAgents ?? {},
+            trace: record.trace ?? [],
+        };
     }
 
     protected restoreFromDisk(): void {
         try {
             const store = this.getSqliteStore();
             try {
-                store.migrateLegacy<PersistedWorkflowRunIndex>(raw => [['index', JSON.parse(raw) as PersistedWorkflowRunIndex]]);
+                store.migrateLegacy<PersistedWorkflowRunIndex>(raw => [[LEGACY_INDEX_KEY, JSON.parse(raw) as PersistedWorkflowRunIndex]]);
             } catch {
                 // A malformed legacy file must not hide valid SQLite state.
             }
-            const parsed = store.get<Partial<PersistedWorkflowRunIndex>>('index');
-            if (!parsed) {
-                return;
-            }
-            if (parsed?.version !== 1 || !Array.isArray(parsed.runs)) {
-                console.warn('[qaap-workflow-runs] ignoring unreadable run index.');
+            const legacy = store.get<Partial<PersistedWorkflowRunIndex>>(LEGACY_INDEX_KEY);
+            if (legacy) {
+                if (legacy.version !== 1 || !Array.isArray(legacy.runs)) {
+                    console.warn('[qaap-workflow-runs] ignoring unreadable run index.');
+                    return;
+                }
+                const migrated: QaapPersistedWorkflowRun[] = [];
+                for (const rawRecord of legacy.runs) {
+                    const normalized = this.normalizePersistedRecord(rawRecord);
+                    if (normalized) {
+                        migrated.push(normalized);
+                    }
+                }
+                store.applyBatch(
+                    migrated.map(record => [runRowKey(record.run.id), record] as const),
+                    [LEGACY_INDEX_KEY],
+                );
+                this.records.clear();
+                for (const record of migrated) {
+                    this.records.set(record.run.id, record);
+                }
                 return;
             }
             this.records.clear();
-            for (const record of parsed.runs) {
-                if (record?.run?.id && record.def) {
-                    // `dispatched`, `cwd` and `inputs` were added after the first runs were written;
-                    // default them rather than dropping otherwise valid rows.
-                    this.records.set(record.run.id, {
-                        ...record,
-                        dispatched: record.dispatched ?? {},
-                        dispatchClaims: record.dispatchClaims ?? {},
-                        cwd: record.cwd ?? '',
-                        inputs: record.inputs ?? {},
-                        artifacts: record.artifacts ?? {},
-                        routedAgents: record.routedAgents ?? {},
-                        trace: record.trace ?? [],
-                    });
+            let afterKey: string | undefined;
+            for (;;) {
+                const page = store.listRawPage(WORKFLOW_RUN_ROW_PREFIX, afterKey, RESTORE_PAGE_SIZE);
+                for (const [, raw] of page) {
+                    let parsed: Partial<QaapPersistedWorkflowRun> | undefined;
+                    try {
+                        parsed = JSON.parse(raw) as Partial<QaapPersistedWorkflowRun>;
+                    } catch {
+                        console.warn('[qaap-workflow-runs] ignoring unreadable run row.');
+                        continue;
+                    }
+                    const normalized = this.normalizePersistedRecord(parsed);
+                    if (normalized) {
+                        this.records.set(normalized.run.id, normalized);
+                    }
                 }
+                if (page.length < RESTORE_PAGE_SIZE) {
+                    break;
+                }
+                afterKey = page[page.length - 1][0];
             }
         } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -735,10 +802,29 @@ export class QaapWorkflowRunStore {
     ): Promise<T> {
         const run = this.mutationChain.then(async () => {
             const { records, result } = apply([...this.records.values()]);
-            await this.persist(records);
-            this.records.clear();
+            const upserts: QaapPersistedWorkflowRun[] = [];
+            const nextIds = new Set<string>();
             for (const record of records) {
-                this.records.set(record.run.id, record);
+                const runId = record.run.id;
+                nextIds.add(runId);
+                if (this.records.get(runId) !== record) {
+                    upserts.push(record);
+                }
+            }
+            const deletes: string[] = [];
+            for (const runId of this.records.keys()) {
+                if (!nextIds.has(runId)) {
+                    deletes.push(runId);
+                }
+            }
+            if (upserts.length > 0 || deletes.length > 0) {
+                await this.persist(records, { upserts, deletes });
+                for (const runId of deletes) {
+                    this.records.delete(runId);
+                }
+                for (const record of upserts) {
+                    this.records.set(record.run.id, record);
+                }
             }
             return result;
         });

@@ -195,6 +195,43 @@ describe('QaapAgentBgEndpoint', () => {
         expect(out.statusCode).to.equal(403);
     });
 
+    it('gzip-compresses large POST /logs responses when Accept-Encoding includes gzip', async () => {
+        const zlib = await import('zlib');
+        const h = createHarness();
+        const bigLog = Array.from({ length: 200 }, (_, i) => `INFO line ${i}: compiled module-${i}.ts`).join('\n');
+        Object.assign((h.endpoint as unknown as { jobs: { readLog: () => string } }).jobs, { readLog: () => bigLog });
+
+        const headers: Record<string, string | string[]> = {};
+        let ended: Buffer | undefined;
+        let finish!: () => void;
+        const done = new Promise<void>(resolve => { finish = resolve; });
+        const res = {
+            headersSent: false,
+            getHeader: (name: string) => headers[name.toLowerCase()],
+            setHeader: (name: string, value: string | string[]) => { headers[name.toLowerCase()] = value; return res; },
+            status() { return res; },
+            json() { finish(); return res; },
+            end(chunk: Buffer | string) {
+                ended = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8');
+                finish();
+                return res;
+            },
+        } as unknown as Response;
+        const req = {
+            body: { id: 'bg-1' },
+            headers: { 'accept-encoding': 'gzip' },
+            header: (name: string) => name.toLowerCase() === QAAP_AGENT_BG_TOKEN_HEADER ? h.bgToken : undefined,
+        } as unknown as Request;
+
+        await h.endpoint.call('logs', req, res);
+        await done;
+        expect(headers['content-encoding']).to.equal('gzip');
+        expect(headers['vary']).to.equal('Accept-Encoding');
+        const parsed = JSON.parse(zlib.gunzipSync(ended!).toString('utf8')) as { id: string; log: string };
+        expect(parsed.id).to.equal('bg-1');
+        expect(parsed.log).to.equal(bigLog);
+    });
+
     it('validates job ids and command bodies', async () => {
         const h = createHarness();
         const badId = makeRes();
