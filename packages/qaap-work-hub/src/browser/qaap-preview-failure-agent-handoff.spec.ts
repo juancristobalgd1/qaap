@@ -19,6 +19,7 @@ import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-js
 disableImportJSDOM();
 
 const REPO = '/workspace/repos/users/me/me/vyyq';
+const WORKTREE = '/tmp/qaap-worktrees/me/abc';
 
 const summary = (id: string, cwd: string, status: QaapAgentConversationSummaryDTO['status'] = 'idle'): QaapAgentConversationSummaryDTO => ({
     id, cwd, status, agentId: 'opencode', title: id, createdAt: 0, updatedAt: 0, messageCount: 2,
@@ -102,5 +103,42 @@ describe('attachQaapPreviewFailureAgentHandoff', () => {
         } finally {
             setQaapPreviewConfigForTests(undefined);
         }
+    });
+
+    it('a worktree chat does not get the failure of the main checkout it was branched from', async () => {
+        const emitter = new Emitter<QaapBootstrapStateChange>();
+        const bootstrap = { onStateChange: emitter.event } as unknown as QaapProjectBootstrapService;
+        const worktreeChat = { ...summary('wt-main', WORKTREE), parallelBaseCwd: REPO, worktreeBranch: 'task' };
+        const attached = attachQaapPreviewFailureAgentHandoff(bootstrap, () => worktreeChat);
+        emitter.fire(failed('run-main-checkout'));
+        await flush();
+        expect(posted).to.deep.equal([]);
+        attached.dispose();
+    });
+
+    it('a worktree chat gets the failure of its own worktree', async () => {
+        const emitter = new Emitter<QaapBootstrapStateChange>();
+        const bootstrap = { onStateChange: emitter.event } as unknown as QaapProjectBootstrapService;
+        const worktreeChat = { ...summary('wt-own', WORKTREE), parallelBaseCwd: REPO, worktreeBranch: 'task' };
+        const attached = attachQaapPreviewFailureAgentHandoff(bootstrap, () => worktreeChat);
+        const ownFailure: QaapBootstrapStateChange = {
+            ...failed('run-own-worktree'),
+            descriptor: { rootUri: URI.fromFilePath(WORKTREE), devCommand: 'npm exec -- next dev' } as QaapBootstrapStateChange['descriptor'],
+        };
+        emitter.fire(ownFailure);
+        await flush();
+        expect(posted).to.have.length(1);
+        expect(posted[0].url).to.contain('/wt-own/messages');
+        attached.dispose();
+    });
+
+    it('never hands a preview-reservation failure to the agent', async () => {
+        const emitter = new Emitter<QaapBootstrapStateChange>();
+        const bootstrap = { onStateChange: emitter.event } as unknown as QaapProjectBootstrapService;
+        const attached = attachQaapPreviewFailureAgentHandoff(bootstrap, () => summary('c-reserve', REPO));
+        emitter.fire(failed('run-reserve', 'preview-reservation'));
+        await flush();
+        expect(posted, 'Qaap retries or reports the reservation itself').to.deep.equal([]);
+        attached.dispose();
     });
 });

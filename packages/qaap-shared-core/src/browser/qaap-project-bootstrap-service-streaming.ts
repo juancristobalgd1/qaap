@@ -18,10 +18,13 @@ import {
     pickNextDevPort,
     wrapCommandForDevNodeEnv,
 } from './qaap-project-bootstrap-port';
+import { resolvePreviewClaimWorkspaceRoot } from './qaap-project-bootstrap-helpers';
+import type { QaapPreviewPortClaimResult } from '@theia/qaap-adapters/lib/browser/qaap-preview-port-claim-service';
 import {
     describeDevProcessExit,
     extractTerminalFailureLine,
     formatQaapPreviewBuildRequiredMessage,
+    QaapBootstrapFailureKind,
     terminalOutputNeedsInstall,
 } from './qaap-project-bootstrap-dev-errors';
 import { normalizePersistedBootstrapPhase } from '../common/qaap-project-bootstrap-phase';
@@ -219,6 +222,7 @@ async function launchDevServer(ctx: QaapProjectBootstrapServiceContext,
         ctx._portConflictDetected = false;
         ctx._portConflictPort = undefined;
         ctx._error = undefined;
+        ctx._reservationFailure = undefined;
         ctx._needsInstall = false;
         ctx._previewReadiness = 'starting';
         ctx._previewWaitTimedOut = false;
@@ -270,7 +274,7 @@ async function launchDevServer(ctx: QaapProjectBootstrapServiceContext,
         ctx.ensurePreviewProcessIdForConversation(ctx.activePreviewConversationId);
         if (spawnPlan.targetPort !== undefined) {
             ctx.attemptedDevPorts.add(spawnPlan.targetPort);
-            const reservation = await ctx.reserveActivePreview(spawnPlan.targetPort, plan.cwd);
+            const reservation = await reserveActivePreviewWithRetryExtracted(ctx, spawnPlan.targetPort, plan.cwd, runId);
             if (runId !== ctx.devRunGeneration) {
                 if (reservation.kind === 'claimed' && reservation.previewId) {
                     void ctx.previewPortClaimService.release?.(reservation.previewId);
@@ -287,13 +291,17 @@ async function launchDevServer(ctx: QaapProjectBootstrapServiceContext,
                     && await recoverPreviewPortClaimConflictExtracted(ctx, plan, descriptor, spawnPlan.targetPort)) {
                     return;
                 }
-                ctx._error = reservation.kind === 'conflict'
+                const error = reservation.kind === 'conflict'
                     ? nls.localize(
                         'qaap/projectBootstrap/previewPortConflict',
                         'Port {0} is already in use, and Qaap could not reserve an alternate preview port.',
                         String(spawnPlan.targetPort),
                     )
                     : nls.localize('qaap/projectBootstrap/previewReservationFailed', 'Qaap could not reserve an isolated preview port.');
+                // A host failure: the agent must not be asked to fix a port the backend refused.
+                const kind: QaapBootstrapFailureKind = reservation.kind === 'conflict' ? 'port-conflict' : 'preview-reservation';
+                ctx._error = error;
+                ctx._reservationFailure = { error, kind };
                 ctx.setPhase('run-failed');
                 return;
             }
@@ -423,6 +431,44 @@ async function launchDevServer(ctx: QaapProjectBootstrapServiceContext,
             const raw = e instanceof Error ? e.message : String(e);
             await ctx.failDevRun(ctx.toUserFacingDevError(raw), plan, runId);
         }
+}
+
+/** Waits before the second and third try of a reservation that failed on a transient backend error. */
+export const PREVIEW_RESERVATION_RETRY_DELAYS_MS: readonly number[] = [1000, 3000];
+
+/**
+ * No answer from the backend (network failure) or a 5xx. Conflict, 401, 403 and 429 are decisions, not transient.
+ * The bare error of a run with no id or root is excluded by `canRequest` in the caller.
+ */
+function isTransientReservationError(reservation: QaapPreviewPortClaimResult): boolean {
+    return reservation.kind === 'error' && (reservation.status === undefined || reservation.status >= 500);
+}
+
+/**
+ * Reserves a preview port, retrying transient backend errors. A run superseded during a wait stops retrying and
+ * returns the last result; the caller then drops it (releasing it when it was claimed), as for any superseded run.
+ */
+export async function reserveActivePreviewWithRetryExtracted(
+    ctx: QaapProjectBootstrapServiceContext,
+    port: number,
+    cwd: URI,
+    runId: number,
+    retryDelaysMs: readonly number[] = PREVIEW_RESERVATION_RETRY_DELAYS_MS,
+): Promise<QaapPreviewPortClaimResult> {
+    // Same precondition as reserveActivePreviewExtracted: without a run id or root it sends nothing, so nothing to retry.
+    const canRequest = !!ctx.activePreviewRunId && !!resolvePreviewClaimWorkspaceRoot(ctx, cwd);
+    let reservation = await ctx.reserveActivePreview(port, cwd);
+    for (const delayMs of retryDelaysMs) {
+        if (!canRequest || !isTransientReservationError(reservation)) {
+            break;
+        }
+        await ctx.delay(delayMs);
+        if (runId !== ctx.devRunGeneration) {
+            break;
+        }
+        reservation = await ctx.reserveActivePreview(port, cwd);
+    }
+    return reservation;
 }
 
 /** A backend claim can detect an occupied port before a terminal exists to emit the usual Vite error. */

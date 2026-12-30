@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { resolveThreadPreviewWorktree } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
+
 /**
  * Preview failures the project itself causes, so the agent can fix them in code: a compile or CSS error, a broken
  * config, a dev command that exits. Host problems (port taken, out of memory, permissions, runtime, a stale Next lock)
@@ -35,8 +37,13 @@ export interface QaapPreviewFailureConversation {
     readonly cwd: string;
     readonly status: string;
     readonly source?: string;
-    /** Source clone of a task worktree; a preview of the source belongs to its worktree chats too. */
+    /**
+     * Source clone of a task worktree. Only a conversation without its own worktree (see
+     * resolveThreadPreviewWorktree) takes a failure of the source clone; a worktree chat owns just its own tree.
+     */
     readonly parallelBaseCwd?: string;
+    /** Branch of the task worktree; set on worktree chats, which preview their own worktree (`cwd`). */
+    readonly worktreeBranch?: string;
 }
 
 /** What has already been handed off: run keys, and the hand-off times per conversation. */
@@ -68,7 +75,11 @@ export function decideQaapPreviewFailureHandoff(
         return undefined;
     }
     const projectPath = normalizePath(state.projectPath);
-    if (!projectPath || (normalizePath(conversation.cwd) !== projectPath && normalizePath(conversation.parallelBaseCwd) !== projectPath)) {
+    // A worktree chat previews its own tree, so a failure of the source clone is not its failure.
+    const ownsWorktree = resolveThreadPreviewWorktree(conversation) !== undefined;
+    const matchesProject = normalizePath(conversation.cwd) === projectPath
+        || (!ownsWorktree && normalizePath(conversation.parallelBaseCwd) === projectPath);
+    if (!projectPath || !matchesProject) {
         return undefined;
     }
     if (!state.error?.trim() && !state.previewLogTail?.trim()) {

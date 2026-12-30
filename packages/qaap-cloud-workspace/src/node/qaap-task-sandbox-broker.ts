@@ -770,6 +770,9 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
             Cmd: [],
             Env: [
                 ...Object.entries(containerEnv).map(([key, value]) => `${key}=${value}`),
+                // The image sets NODE_ENV=production, which makes a plain `npm ci` skip devDependencies. Empty (not
+                // `development`, which would break `next build`) returns the sandbox to a normal computer's default.
+                ...(containerEnv.NODE_ENV === undefined ? ['NODE_ENV='] : []),
                 ...Object.entries(placement.egressEnv).map(([key, value]) => `${key}=${value}`),
                 `HOME=${SANDBOX_HOME}`,
                 `PATH=${TOOLCHAIN_MOUNT}/${TOOLCHAIN_VERSION}/bin:${DEFAULT_PATH}`,

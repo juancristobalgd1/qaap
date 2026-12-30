@@ -97,7 +97,9 @@ describe('qaap-transcript-scroll-to-bottom deferred snap', () => {
         return { mount, scroller, top: () => scrollTop };
     }
 
-    it('cancels the deferred snap-to-end once the reader scrolls away', async () => {
+    it('cancels the deferred snap-to-end once the reader scrolls away', async function (): Promise<void> {
+        // Waits for the real ~480 ms follow-up timer; the timeout only leaves room for a loaded runner.
+        this.timeout(20_000);
         // A jump-to-latest schedules follow-up snaps (rAF, scrollend, ~480ms timeout). They used
         // to fire unconditionally, so scrolling shortly after the jump dragged the viewport back
         // to the tail — a full-transcript jump the reader never asked for.
@@ -124,7 +126,9 @@ describe('qaap-transcript-scroll-to-bottom deferred snap', () => {
         mount.remove();
     });
 
-    it('still completes the jump when the reader stays at the live edge', async () => {
+    it('still completes the jump when the reader stays at the live edge', async function (): Promise<void> {
+        // Waits for the real ~480 ms follow-up timer; the timeout only leaves room for a loaded runner.
+        this.timeout(20_000);
         const { mount, scroller, top } = buildHost();
         const dispose = attachTranscriptScrollToBottomButton(mount);
         const controller = ensureTranscriptScrollController(scroller);

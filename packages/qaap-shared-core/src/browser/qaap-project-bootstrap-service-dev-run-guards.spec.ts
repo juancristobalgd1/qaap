@@ -287,6 +287,142 @@ describe('QaapProjectBootstrapService dev run guards', () => {
         });
     });
 
+    describe('preview port reservation failures', () => {
+        const DESCRIPTOR = { name: 'app' } as unknown as import('./qaap-project-bootstrap-types').QaapProjectDescriptor;
+        type Reservation = import('@theia/qaap-adapters/lib/browser/qaap-preview-port-claim-service').QaapPreviewPortClaimResult;
+        const CLAIMED: Reservation = { kind: 'claimed', previewId: 'preview-1', previewUrl: 'http://localhost:5173/', port: 5173 };
+        const RESERVATION_FAILED = 'Qaap could not reserve an isolated preview port.';
+
+        /** Replies to the reservations in order; the spawn is a sentinel that ends the run once the reservation passed. */
+        const makeCtx = (reservations: Reservation[], supersedeDuringWait = false): {
+            ctx: QaapProjectBootstrapServiceContext; reserved: number[]; delays: number[]; spawns: { count: number }; failures: string[];
+        } => {
+            const reserved: number[] = [];
+            const delays: number[] = [];
+            const failures: string[] = [];
+            const spawns = { count: 0 };
+            const spawn = async (): Promise<never> => {
+                spawns.count++;
+                throw new Error('spawn reached');
+            };
+            const ctx = {
+                _selectedApp: undefined,
+                _error: undefined,
+                _reservationFailure: undefined,
+                _phase: 'ready-to-run',
+                devOutputTail: '',
+                devRunGeneration: 0,
+                activePreviewRunId: 'run-1',
+                automaticPortRecoveryAttempts: 99,
+                devTerminal: undefined,
+                attemptedDevPorts: new Set<number>(),
+                previewClaimByConversation: new Map(),
+                activePreviewConversationId: 'c1',
+                activeProjectId: 'project-1',
+                hubProjects: { recordProjectSession: async (): Promise<void> => undefined },
+                beginDevRun: (): void => undefined,
+                clearForwardedPorts: (): void => undefined,
+                readOomKillCount: (): number => 0,
+                setPhase(phase: string): void {
+                    this._phase = phase;
+                },
+                buildDevSpawnPlan: () => ({ command: 'npm run dev', targetPort: 5173 }),
+                rememberActivePreviewClaim: (): void => undefined,
+                tryAttachToExistingServer: async (): Promise<boolean> => false,
+                reconcileRestoredPreviewTerminals: async (): Promise<void> => undefined,
+                disposeRestoredPreviewTerminals: async (): Promise<void> => undefined,
+                ensurePreviewProcessIdForConversation: (): void => undefined,
+                toUserFacingDevError: (raw: string): string => raw,
+                reserveActivePreview: async (port: number): Promise<Reservation> => {
+                    reserved.push(port);
+                    return reservations[reserved.length - 1];
+                },
+                delay: async (ms: number): Promise<void> => {
+                    delays.push(ms);
+                    if (supersedeDuringWait) {
+                        ctx.devRunGeneration++;
+                    }
+                },
+                spawnCommand: spawn,
+                spawnCommandWithRetry: spawn,
+                failDevRun: async (message: string): Promise<void> => {
+                    failures.push(message);
+                },
+            };
+            return {
+                ctx: ctx as unknown as QaapProjectBootstrapServiceContext,
+                reserved,
+                delays,
+                spawns,
+                failures,
+            };
+        };
+
+        it('retries a network error after 1 s and starts the app on the next try', async () => {
+            const { ctx, reserved, delays, failures, spawns } = makeCtx([{ kind: 'error' }, CLAIMED]);
+            await streaming.startDevServerExtracted(ctx, PLAN, DESCRIPTOR);
+            expect(reserved).to.deep.equal([5173, 5173]);
+            expect(delays).to.deep.equal([1000]);
+            expect(spawns.count).to.equal(1);
+            expect(failures).to.deep.equal(['spawn reached']);
+            expect(ctx._error).to.equal(undefined);
+        });
+
+        it('retries a 5xx twice, after 1 s and then 3 s, before failing with a host kind', async () => {
+            const { ctx, reserved, delays, spawns } = makeCtx([{ kind: 'error', status: 503 }, { kind: 'error', status: 502 }, { kind: 'error', status: 500 }]);
+            await streaming.startDevServerExtracted(ctx, PLAN, DESCRIPTOR);
+            expect(reserved).to.have.length(3);
+            expect(delays).to.deep.equal([1000, 3000]);
+            expect(spawns.count).to.equal(0);
+            expect(ctx._error).to.equal(RESERVATION_FAILED);
+            expect(toolPills.buildStateChangeExtracted(ctx, 'run-failed').failureKind).to.equal('preview-reservation');
+        });
+
+        for (const status of [401, 403, 429]) {
+            it(`fails at once on ${status} without waiting or retrying`, async () => {
+                const { ctx, reserved, delays } = makeCtx([{ kind: 'error', status }, CLAIMED]);
+                await streaming.startDevServerExtracted(ctx, PLAN, DESCRIPTOR);
+                expect(reserved).to.have.length(1);
+                expect(delays).to.deep.equal([]);
+                expect(ctx._error).to.equal(RESERVATION_FAILED);
+            });
+        }
+
+        it('never retries a port conflict and reports it as a port conflict', async () => {
+            const { ctx, reserved, delays } = makeCtx([{ kind: 'conflict' }, CLAIMED]);
+            await streaming.startDevServerExtracted(ctx, PLAN, DESCRIPTOR);
+            expect(reserved).to.have.length(1);
+            expect(delays).to.deep.equal([]);
+            expect(toolPills.buildStateChangeExtracted(ctx, 'run-failed').failureKind).to.equal('port-conflict');
+        });
+
+        it('stops retrying when the run is superseded during the wait', async () => {
+            const { ctx, reserved, delays, spawns, failures } = makeCtx([{ kind: 'error' }, CLAIMED], true);
+            await streaming.startDevServerExtracted(ctx, PLAN, DESCRIPTOR);
+            expect(delays).to.deep.equal([1000]);
+            expect(reserved).to.deep.equal([5173]);
+            expect(spawns.count).to.equal(0);
+            expect(failures).to.deep.equal([]);
+            expect(ctx._error).to.equal(undefined);
+        });
+
+        it('never hands a reservation failure to the agent, and does not let a later real failure keep its kind', async () => {
+            const { ctx } = makeCtx([{ kind: 'error', status: 403 }]);
+            await streaming.startDevServerExtracted(ctx, PLAN, DESCRIPTOR);
+            expect(toolPills.buildStateChangeExtracted(ctx, 'run-failed').failureKind).to.equal('preview-reservation');
+            (ctx as unknown as { _error: string })._error = 'Dev server exited with code 1.';
+            expect(toolPills.buildStateChangeExtracted(ctx, 'run-failed').failureKind).to.not.equal('preview-reservation');
+        });
+
+        it('clears the reservation kind when a new run starts', async () => {
+            const { ctx } = makeCtx([{ kind: 'error', status: 403 }, CLAIMED]);
+            await streaming.startDevServerExtracted(ctx, PLAN, DESCRIPTOR);
+            expect((ctx as unknown as { _reservationFailure: unknown })._reservationFailure).to.not.equal(undefined);
+            await streaming.startDevServerExtracted(ctx, PLAN, DESCRIPTOR);
+            expect((ctx as unknown as { _reservationFailure: unknown })._reservationFailure).to.equal(undefined);
+        });
+    });
+
     describe('failDevRun', () => {
         function failingRunContext(overrides: object = {}): { ctx: QaapProjectBootstrapServiceContext; attachCalls: () => number } {
             let attachCalls = 0;

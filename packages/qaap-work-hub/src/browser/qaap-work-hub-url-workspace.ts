@@ -3,6 +3,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isQaapTaskWorktreeCwd } from '@theia/qaap-shared-core/lib/common/qaap-worktree-workspace';
+import { toQaapWorkspaceUrlPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-url-path';
+
 /**
  * The workspace path in the URL fragment (`#/workspace/repos/…`) picks the Work Hub project.
  *
@@ -45,13 +48,23 @@ export function normalizeQaapWorkspacePath(path: string | undefined): string | u
     return normalized || '/';
 }
 
+/**
+ * Whether two workspace paths name the same folder. Compared in their login-independent form, so the short address of
+ * a hosted clone (`/{owner}/{repo}`) and its long one, or a long last-seen value stored before the short form, match.
+ */
+function isSameQaapWorkspacePath(first: string | undefined, second: string | undefined): boolean {
+    return first !== undefined && second !== undefined && toQaapWorkspaceUrlPath(first) === toQaapWorkspaceUrlPath(second);
+}
+
 /** True when `cwd` is `root` or lies inside it. */
 export function isQaapPathInsideWorkspace(root: string, cwd: string | undefined): boolean {
     const normalized = normalizeQaapWorkspacePath(cwd);
     if (!normalized) {
         return false;
     }
-    return normalized === root || normalized.startsWith(root === '/' ? '/' : `${root}/`);
+    const canonicalRoot = toQaapWorkspaceUrlPath(root);
+    const canonicalCwd = toQaapWorkspaceUrlPath(normalized);
+    return canonicalCwd === canonicalRoot || canonicalCwd.startsWith(canonicalRoot === '/' ? '/' : `${canonicalRoot}/`);
 }
 
 /**
@@ -59,16 +72,17 @@ export function isQaapPathInsideWorkspace(root: string, cwd: string | undefined)
  * fragment (a plain reload, where the restored tab strip keeps priority).
  */
 export function resolveQaapExplicitUrlWorkspacePath(fragmentPath: string | undefined, lastSeenPath: string | undefined): string | undefined {
-    return fragmentPath && fragmentPath !== lastSeenPath ? fragmentPath : undefined;
+    // A task worktree fragment is written by "Open IDE", not typed to pick a project: it has no card.
+    return fragmentPath && !isSameQaapWorkspacePath(fragmentPath, lastSeenPath) && !isQaapTaskWorktreeCwd(fragmentPath) ? fragmentPath : undefined;
 }
 
-/** The project whose folder is exactly `workspacePath`. */
+/** The project whose folder is exactly `workspacePath` (short or long address of the same folder). */
 export function findQaapProjectForUrlWorkspace<T>(
     projects: readonly T[],
     workspacePath: string,
     cwdOf: (project: T) => string | undefined,
 ): T | undefined {
-    return projects.find(project => normalizeQaapWorkspacePath(cwdOf(project)) === workspacePath);
+    return projects.find(project => isSameQaapWorkspacePath(normalizeQaapWorkspacePath(cwdOf(project)), workspacePath));
 }
 
 /**
@@ -84,7 +98,7 @@ export function shouldRestoreConversationForUrlWorkspace(explicitPath: string | 
  * name no workspace and the one WorkspaceService writes for the workspace already open.
  */
 export function shouldFollowQaapUrlWorkspaceChange(fragmentPath: string | undefined, currentWorkspacePath: string | undefined): fragmentPath is string {
-    return !!fragmentPath && fragmentPath !== normalizeQaapWorkspacePath(currentWorkspacePath);
+    return !!fragmentPath && !isQaapTaskWorktreeCwd(fragmentPath) && !isSameQaapWorkspacePath(fragmentPath, normalizeQaapWorkspacePath(currentWorkspacePath));
 }
 
 /** The tab's sessionStorage, or undefined where it is unavailable. */

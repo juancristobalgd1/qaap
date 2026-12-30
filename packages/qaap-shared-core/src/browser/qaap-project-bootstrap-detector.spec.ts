@@ -19,6 +19,7 @@ import { FileUri } from '@theia/core/lib/common/file-uri';
 import type { FileStat } from '@theia/filesystem/lib/common/files';
 import { QaapProjectBootstrapDetector } from './qaap-project-bootstrap-detector';
 import { staticEntryPathFromDevCommand } from './qaap-project-bootstrap-static';
+import { buildBootstrapInstallCommand } from './qaap-project-bootstrap-install';
 disableImportJSDOM();
 
 const VITE_PKG = JSON.stringify({
@@ -992,6 +993,142 @@ describe('QaapProjectBootstrapDetector package-manager workspaces', () => {
         const descriptor = await detector.detect(URI.fromFilePath('/ws'));
         expect(descriptor?.workspaceRootUri).to.equal(undefined);
         expect(descriptor?.devCommand).to.equal('npm run dev');
+    });
+});
+
+describe('QaapProjectBootstrapDetector native plans running Node tooling', () => {
+
+    const webPlan = (command: string, args: string[], cwd = '.'): string => JSON.stringify({
+        version: 1,
+        runtime: 'custom',
+        name: 'Web',
+        command,
+        args,
+        cwd,
+        port: 5173,
+    });
+    const webManifest = JSON.stringify({ scripts: { web: 'vite' }, devDependencies: { vite: '^5.0.0', typescript: '^5.0.0' } });
+
+    async function detectPlan(mock: MockFileService): Promise<ReturnType<QaapProjectBootstrapDetector['detect']>> {
+        const detector = new QaapProjectBootstrapDetector();
+        bindMockFileService(detector, mock);
+        return detectWithBackend(detector, 'posix');
+    }
+
+    it('installs a devDependencies-only project before `npm run web` runs', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addFile('/ws/package.json', webManifest);
+        mock.addFile('/ws/.qaap/preview.json', webPlan('npm', ['run', 'web']));
+
+        const descriptor = await detectPlan(mock);
+        expect(descriptor?.kind).to.equal('custom');
+        expect(descriptor?.packageManager).to.equal('npm');
+        expect(descriptor?.installCommand).to.equal(buildBootstrapInstallCommand('npm'));
+        expect(descriptor?.installCommand).to.include('--include=dev');
+        expect(descriptor?.devCommand).to.include('npm');
+        expect(descriptor?.nodeModulesPresent).to.equal(false);
+    });
+
+    it('reports the packages present once every declared package is installed', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addFile('/ws/package.json', webManifest);
+        mock.addFile('/ws/.qaap/preview.json', webPlan('npm', ['run', 'web']));
+        mock.addDir('/ws/node_modules');
+        mock.addDir('/ws/node_modules/vite');
+        mock.addDir('/ws/node_modules/typescript');
+
+        expect((await detectPlan(mock))?.nodeModulesPresent).to.equal(true);
+    });
+
+    it('reports the install incomplete when a devDependency is missing although node_modules exists', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addFile('/ws/package.json', webManifest);
+        mock.addFile('/ws/.qaap/preview.json', webPlan('npm', ['run', 'web']));
+        mock.addDir('/ws/node_modules');
+        mock.addDir('/ws/node_modules/vite');
+
+        expect((await detectPlan(mock))?.nodeModulesPresent).to.equal(false);
+    });
+
+    it('treats `bash -c "npm run build && ..."` like the npm command', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addFile('/ws/package.json', webManifest);
+        mock.addFile('/ws/.qaap/preview.json', webPlan('bash', ['-c', 'npm run build && npm run web']));
+
+        const descriptor = await detectPlan(mock);
+        expect(descriptor?.packageManager).to.equal('npm');
+        expect(descriptor?.installCommand).to.equal(buildBootstrapInstallCommand('npm'));
+        expect(descriptor?.nodeModulesPresent).to.equal(false);
+    });
+
+    it('keeps the native values for a python plan even when its folder has a package.json with dependencies', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addFile('/ws/package.json', webManifest);
+        mock.addFile('/ws/.qaap/preview.json', JSON.stringify({
+            version: 1, runtime: 'python', name: 'Py', command: 'python3', args: ['-m', 'http.server', '{{PORT}}'], port: 8000,
+        }));
+
+        const descriptor = await detectPlan(mock);
+        expect(descriptor?.packageManager).to.equal('native');
+        expect(descriptor?.installCommand).to.equal(buildBootstrapInstallCommand('native'));
+        expect(descriptor?.nodeModulesPresent).to.equal(true);
+    });
+
+    it('keeps the native values for `npm run web` when the package declares no dependencies', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addFile('/ws/package.json', JSON.stringify({ scripts: { web: 'node server.js' } }));
+        mock.addFile('/ws/.qaap/preview.json', webPlan('npm', ['run', 'web']));
+
+        const descriptor = await detectPlan(mock);
+        expect(descriptor?.packageManager).to.equal('native');
+        expect(descriptor?.installCommand).to.equal(buildBootstrapInstallCommand('native'));
+        expect(descriptor?.nodeModulesPresent).to.equal(true);
+    });
+
+    it('ignores optionalDependencies, which never gate the install', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addFile('/ws/package.json', JSON.stringify({ optionalDependencies: { fsevents: '^2.0.0' } }));
+        mock.addFile('/ws/.qaap/preview.json', webPlan('npm', ['run', 'web']));
+
+        const descriptor = await detectPlan(mock);
+        expect(descriptor?.packageManager).to.equal('native');
+        expect(descriptor?.nodeModulesPresent).to.equal(true);
+    });
+
+    it('installs in the plan folder, not at the workspace root, when the plan runs in a subfolder', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addDir('/ws/web');
+        mock.addFile('/ws/web/package.json', webManifest);
+        mock.addFile('/ws/.qaap/preview.json', webPlan('npm', ['run', 'web'], 'web'));
+
+        const descriptor = await detectPlan(mock);
+        expect(descriptor?.previewRootUri?.path.toString()).to.equal('/ws/web');
+        expect(descriptor?.workspaceRootUri?.path.toString()).to.equal('/ws/web');
+        expect(descriptor?.packageManager).to.equal('npm');
+        expect(descriptor?.nodeModulesPresent).to.equal(false);
+    });
+
+    it('finds subfolder packages hoisted into the workspace root', async () => {
+        const mock = new MockFileService();
+        mock.addDir('/ws');
+        mock.addDir('/ws/web');
+        mock.addFile('/ws/web/package.json', webManifest);
+        mock.addFile('/ws/.qaap/preview.json', webPlan('npm', ['run', 'web'], 'web'));
+        mock.addDir('/ws/node_modules');
+        mock.addDir('/ws/node_modules/vite');
+        mock.addDir('/ws/node_modules/typescript');
+
+        const descriptor = await detectPlan(mock);
+        expect(descriptor?.nodeModulesPresent).to.equal(true);
+        expect(descriptor?.devCommand).to.include('npm');
     });
 });
 

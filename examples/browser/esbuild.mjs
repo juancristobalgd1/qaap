@@ -5,6 +5,7 @@
 import { browserOptions, watch } from './gen-esbuild.browser.mjs';
 import { nodeOptions } from './gen-esbuild.node.mjs';
 import { exposeModulePlugin } from '@theia/bundle-plugin';
+import { createExternalOnigWasmPlugin } from '../../scripts/qaap-onig-wasm-plugin.mjs';
 import esbuild from 'esbuild';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -280,36 +281,10 @@ const vendorShimPlugin = {
 };
 
 /**
- * `vscode-oniguruma/release/onig.wasm` (462 KB binary / 631 KB base64) is fetched at runtime via
- * `fetch(onigasmPath, { method: 'GET' })` in `monaco-textmate-frontend-bindings.ts`. The default
- * `.wasm: 'dataurl'` loader inlines it as base64 inside a JS chunk. Emit it as a standalone static
- * asset in `lib/frontend/onig.wasm` (already covered by `copy-frontend-static.mjs` gzip compression)
- * and export its resolved URL via `import.meta.url` so base paths and subpath proxies continue to work.
+ * Emits `vscode-oniguruma/release/onig.wasm` as `lib/frontend/onig.wasm` and makes its `require()`
+ * return the URL. The plugin lives in `scripts/qaap-onig-wasm-plugin.mjs` so the test can bundle it.
  */
-const externalOnigWasmPlugin = {
-    name: 'qaap-external-onig-wasm',
-    setup(build) {
-        build.onLoad({ filter: /[\\/]vscode-oniguruma[\\/]release[\\/]onig\.wasm$/ }, async args => {
-            fs.mkdirSync(FRONTEND_OUT_DIR, { recursive: true });
-            const target = path.join(FRONTEND_OUT_DIR, 'onig.wasm');
-            const srcStat = await fs.promises.stat(args.path);
-            let needsCopy = true;
-            try {
-                const dstStat = await fs.promises.stat(target);
-                needsCopy = dstStat.size !== srcStat.size || dstStat.mtimeMs < srcStat.mtimeMs;
-            } catch {
-                needsCopy = true;
-            }
-            if (needsCopy) {
-                await fs.promises.copyFile(args.path, target);
-            }
-            return {
-                contents: "module.exports = new URL('./onig.wasm', import.meta.url).href;",
-                loader: 'js',
-            };
-        });
-    },
-};
+const externalOnigWasmPlugin = createExternalOnigWasmPlugin(FRONTEND_OUT_DIR);
 
 /**
  * Fonts are inlined as data: URLs (dataurl loader), so every format a vendor

@@ -233,7 +233,9 @@ describe('QaapAgentFileSection', () => {
         expect(code!.querySelectorAll('span')).to.have.length(0);
     });
 
-    it('paginates a 5,000-line unified diff and skips token highlighting', () => {
+    it('paginates a 5,000-line unified diff and skips token highlighting', function (): void {
+        // Checks counts, not speed: rendering 5,000 lines in jsdom is slow on a loaded runner.
+        this.timeout(20_000);
         const totalLines = 5000;
         const lines: QaapGitHunkLine[] = Array.from({ length: totalLines }, (_, i) => ({
             type: 'add',
@@ -279,7 +281,9 @@ describe('QaapAgentFileSection', () => {
         expect(host.querySelectorAll('.qaap-diff-review-line')).to.have.length(AGENT_DIFF_LINES_PER_STEP);
     });
 
-    it('paginates a 5,000-line split diff without losing paired lines', () => {
+    it('paginates a 5,000-line split diff without losing paired lines', function (): void {
+        // Checks counts, not speed: rendering 5,000 lines in jsdom is slow on a loaded runner.
+        this.timeout(20_000);
         const pairs = 2500;
         const lines: QaapGitHunkLine[] = [];
         for (let i = 0; i < pairs; i++) {

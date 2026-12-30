@@ -752,6 +752,7 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
                 return;
             }
             const currentWatch = fresh.pullRequestWatch;
+            this.syncLinkedDraft(fresh, watch, pull.draft);
             if (currentWatch.pausedForToken) {
                 // Supersedes the "paused until you sign in" note in the transcript, which would otherwise stay.
                 this.store.recordPullRequestWatch(conversationId, { ...currentWatch, pausedForToken: undefined }, {
@@ -1920,6 +1921,19 @@ export class QaapPullRequestWatchService implements BackendApplicationContributi
             throw new QaapPullRequestWatchError(400, 'Could not determine the GitHub repository for this conversation.');
         }
         return { owner, repo, number };
+    }
+
+    /**
+     * Keeps `linkedPullRequest.draft` (what the pill and "Needs you" read) in step with GitHub when the linked pull request is the
+     * one being watched. Writes nothing when the state is already the same, so an unchanged poll does not touch the conversation.
+     */
+    protected syncLinkedDraft(conv: QaapAgentConversation, watch: QaapPullRequestWatch, draft: boolean): void {
+        const linked = conv.linkedPullRequest;
+        if (!linked || linked.number !== watch.number || linked.owner.toLowerCase() !== watch.owner.toLowerCase()
+            || linked.repo.toLowerCase() !== watch.repo.toLowerCase() || (linked.draft ?? false) === draft) {
+            return;
+        }
+        this.store.update(conv.id, { linkedPullRequest: { ...linked, draft } });
     }
 
     protected async resolveRepository(conv: QaapAgentConversation): Promise<{ readonly owner: string; readonly repo: string } | undefined> {

@@ -14,14 +14,27 @@ import {
 import { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { resolveWorkHubDeepLinkProject } from './qaap-work-hub-deep-link-project';
 import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
-import { isDesktopIdeProjectAlreadyOpen, planDesktopIdeWorkspaceOpen, QaapDesktopIdeHubProject, sameDesktopIdeCwd } from '../common/qaap-desktop-ide-workspace-plan';
+import {
+    isDesktopIdeOtherWorktreeOpen,
+    isDesktopIdeProjectAlreadyOpen,
+    planDesktopIdeWorkspaceOpen,
+    QaapDesktopIdeHubProject,
+    QaapDesktopIdeWorktree,
+    resolveDesktopIdeWorktree,
+    sameDesktopIdeCwd
+} from '../common/qaap-desktop-ide-workspace-plan';
+import { FileUri } from '@theia/core/lib/common/file-uri';
+import { readQaapWorktreeOrigin, rememberQaapWorktreeOrigin } from '@theia/qaap-shared-core/lib/common/qaap-worktree-workspace';
+import type { QaapWorkspaceService } from '@theia/qaap-shared-core/lib/browser/qaap-workspace-service';
+import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { MobileAgentTaskComposer } from '@theia/qaap-composer/lib/browser/mobile-agent-task-composer';
 import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
 import { MobileWorkHubPanelProjectsSource } from './mobile-work-hub-projects-source';
 import type { MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
 import { environment } from '@theia/core/lib/common';
-import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
+import { planLabel } from './mobile-work-hub-billing-section';
+import { workHubSettingsSectionQuery } from '../common/qaap-work-hub-surface-redirects';
 import {
     markPreferAgentsSurface,
     markPreferDesktopIde,
@@ -289,10 +302,12 @@ export async function openDesktopIdeExtracted(ctx: MobileOneColumnShellContribut
     const selected: MobileProjectEntry | string | undefined = projectsPanel?.hubHeaderUi.resolveHeaderProject()
         ?? projectsPanel?.resolveShellProject()
         ?? projectsPanel?.getAgentsHubSelectedProjectId();
+    // Read before the surface switches: the chat is no longer on screen afterwards.
+    const conversation = projectsPanel?.resolveVisibleConversation();
     ctx.ideFallback.openDesktopIde();
     let reloading = false;
     try {
-        reloading = await ctx.prepareDesktopIdeWorkspaceFromHub(selected);
+        reloading = await ctx.prepareDesktopIdeWorkspaceFromHub(selected, conversation);
     } catch (error) {
         // The surface switch has already succeeded. Do not turn a project-list refresh failure
         // into an unhandled rejection that makes the control appear intermittent.
@@ -309,8 +324,21 @@ export async function openDesktopIdeExtracted(ctx: MobileOneColumnShellContribut
 export async function prepareDesktopIdeWorkspaceFromHubExtracted(
     ctx: MobileOneColumnShellContributionContext,
     selected?: string | MobileProjectEntry,
+    conversation?: QaapDesktopIdeConversation,
 ): Promise<boolean> {
     const shown = typeof selected === 'object' ? selected : undefined;
+    const worktree = shown && conversation ? resolveDesktopIdeWorktree(
+        { project: toDesktopIdeHubProject(ctx, conversation.project), summary: conversation.summary },
+        toDesktopIdeHubProject(ctx, shown),
+    ) : undefined;
+    if (shown && worktree) {
+        const reloading = await openDesktopIdeWorktreeExtracted(ctx, shown, worktree);
+        if (reloading !== undefined) {
+            return reloading;
+        }
+        // The worktree is gone: open the project, keeping the warning on screen.
+        return peekPreferDesktopIde() ? openDesktopIdeProjectExtracted(ctx, shown, true) : false;
+    }
     if (shown && (ctx.projectsService.getProjectCwd(shown) || shown.github)) {
         // The hub already knows what it shows; do not wait on a slow `/github/project-sessions`.
         return openDesktopIdeProjectExtracted(ctx, shown);
@@ -323,7 +351,10 @@ export async function prepareDesktopIdeWorkspaceFromHubExtracted(
     const plan = planDesktopIdeWorkspaceOpen(
         projects.map(project => toDesktopIdeHubProject(ctx, project)),
         // Without an open workspace the current cwd can only be the remembered one: not a real open folder.
-        ctx.workspaceService.opened ? ctx.projectsService.getCurrentWorkspaceCwd() : undefined,
+        // An open task worktree stands for its repository here.
+        ctx.workspaceService.opened
+            ? readQaapWorktreeOrigin(ctx.projectsService.getCurrentWorkspaceCwd()) ?? ctx.projectsService.getCurrentWorkspaceCwd()
+            : undefined,
         shown ? toDesktopIdeHubProject(ctx, shown) : selected,
     );
     if (plan.kind === 'reload-empty') {
@@ -354,14 +385,71 @@ function toDesktopIdeHubProject(ctx: MobileOneColumnShellContributionContext, pr
     };
 }
 
+/** The chat on screen when "Open IDE" was pressed. */
+export interface QaapDesktopIdeConversation {
+    readonly project: MobileProjectEntry;
+    readonly summary: QaapAgentConversationSummaryDTO;
+}
+
+/** Roots the IDE on a conversation's worktree. Resolves `true` when the page reloads, `undefined` when the folder is gone. */
+async function openDesktopIdeWorktreeExtracted(
+    ctx: MobileOneColumnShellContributionContext,
+    project: MobileProjectEntry,
+    worktree: QaapDesktopIdeWorktree,
+): Promise<boolean | undefined> {
+    const { worktreeCwd, originCwd } = worktree;
+    const isOpen = (): boolean => ctx.workspaceService.opened && sameDesktopIdeCwd(ctx.projectsService.getCurrentWorkspaceCwd(), worktreeCwd);
+    // Before opening: the hub repaints on the workspace change and must already know the repository.
+    rememberQaapWorktreeOrigin(worktreeCwd, originCwd);
+    if (isOpen()) {
+        return false;
+    }
+    const uri = FileUri.create(worktreeCwd);
+    const exists = await ctx.projectsService.fileService.resolve(uri).then(stat => stat.isDirectory, () => false);
+    if (!peekPreferDesktopIde()) {
+        return false;
+    }
+    if (!exists) {
+        MobileSnackbar.show(
+            nls.localize(
+                'qaap/mobile/openDesktopIdeWorktreeMissing',
+                'The worktree of this conversation no longer exists. Opening the project instead; it is on another branch.',
+            ),
+            { kind: 'warning', duration: 6000 },
+        );
+        return undefined;
+    }
+    const workspaceService = ctx.workspaceService as Partial<Pick<QaapWorkspaceService, 'openWithoutReload'>>;
+    if (!ctx.workspaceService.opened && await workspaceService.openWithoutReload?.(uri)) {
+        return false;
+    }
+    if (!peekPreferDesktopIde() || isOpen()) {
+        return false;
+    }
+    MobileSnackbar.show(
+        nls.localize('qaap/mobile/openDesktopIdeOpeningProject', 'Opening {0} in the IDE…', project.name || project.id),
+        { duration: 2800 },
+    );
+    markPreferDesktopIde();
+    return ctx.projectsService.openWorkspaceUri(uri);
+}
+
 /** Resolves `true` when the page reloads into the project's workspace (`false` when it opened in place). */
-async function openDesktopIdeProjectExtracted(ctx: MobileOneColumnShellContributionContext, project: MobileProjectEntry): Promise<boolean> {
+async function openDesktopIdeProjectExtracted(
+    ctx: MobileOneColumnShellContributionContext,
+    project: MobileProjectEntry,
+    quiet = false,
+): Promise<boolean> {
     // The Hub can show a cached GitHub entry while Theia has the same repository open under a
     // different workspace path. Keep the current workspace in that case: WorkspaceService.open
     // reloads the page even when the workspace is already inside the selected repository.
     // Only a workspace that is really open counts: the remembered one also "matches" the hub row
     // on a page at `/`, and returning here left the IDE with no folder (the status bar still showed it).
-    if (isDesktopIdeProjectAlreadyOpen(ctx.workspaceService.opened, ctx.projectsService.projectMatchesCurrentWorkspace(project))) {
+    const otherWorktreeOpen = isDesktopIdeOtherWorktreeOpen(
+        ctx.workspaceService.opened ? ctx.projectsService.getCurrentWorkspaceCwd() : undefined,
+        ctx.projectsService.getProjectCwd(project),
+    );
+    if (isDesktopIdeProjectAlreadyOpen(ctx.workspaceService.opened, ctx.projectsService.projectMatchesCurrentWorkspace(project), otherWorktreeOpen)) {
         return false;
     }
     // A hosted desktop hub runs at `/` with no workspace (prod 2026-10-06): open the project in
@@ -381,14 +469,16 @@ async function openDesktopIdeProjectExtracted(ctx: MobileOneColumnShellContribut
         return false;
     }
     if (!sameDesktopIdeCwd(ctx.workspaceService.opened ? ctx.projectsService.getCurrentWorkspaceCwd() : undefined, cwd)) {
-        MobileSnackbar.show(
-            nls.localize(
-                'qaap/mobile/openDesktopIdeOpeningProject',
-                'Opening {0} in the IDE…',
-                project.name || project.id,
-            ),
-            { duration: 2800 },
-        );
+        if (!quiet) {
+            MobileSnackbar.show(
+                nls.localize(
+                    'qaap/mobile/openDesktopIdeOpeningProject',
+                    'Opening {0} in the IDE…',
+                    project.name || project.id,
+                ),
+                { duration: 2800 },
+            );
+        }
         markPreferDesktopIde();
         return ctx.projectsService.openInCurrentWindowAsync(project);
     }
@@ -445,7 +535,6 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
             ctx.preferenceService,
             ctx.appearanceModeService,
             ctx.themeService,
-            () => ctx.openWorkHubBillingSheet(),
             () => {
                 const panel = ctx.projectsPanel;
                 if (!panel?.isVisible()) {
@@ -481,16 +570,23 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
     await ctx.workHubPreferencesSheet.show(query);
 }
 
-export async function openWorkHubBillingSheetExtracted(ctx: MobileOneColumnShellContributionContext, options?: { readonly afterCheckout?: boolean }): Promise<void> {
-    if (!ctx.workHubBillingSheet) {
-        ctx.workHubBillingSheet = new MobileWorkHubBillingSheet();
-        document.body.appendChild(ctx.workHubBillingSheet.node);
-        ctx.toDispose.push(Disposable.create(() => {
-            ctx.workHubBillingSheet?.dispose();
-            ctx.workHubBillingSheet = undefined;
-        }));
+/**
+ * Billing is one section of Settings: every entry (avatar menu, command, plan limits, checkout return) opens
+ * Settings at Billing. After a checkout the same view confirms the plan the account is now on.
+ */
+export async function openWorkHubBillingSheetExtracted(
+    ctx: MobileOneColumnShellContributionContext,
+    options?: { readonly afterCheckout?: boolean; readonly planId?: string },
+): Promise<void> {
+    await openWorkHubPreferencesSheetExtracted(ctx, workHubSettingsSectionQuery('plan-usage'));
+    if (options?.afterCheckout) {
+        MobileSnackbar.show(
+            options.planId
+                ? nls.localize('qaap/billing/paymentConfirmedOn', 'Payment confirmed. You are on {0}.', planLabel(options.planId))
+                : nls.localize('qaap/billing/paymentConfirmed', 'Payment confirmed.'),
+            { kind: 'success', duration: 3200 },
+        );
     }
-    await ctx.workHubBillingSheet.show(options);
 }
 
 export async function openWorkHubAiConfigurationSheetExtracted(ctx: MobileOneColumnShellContributionContext, _tabId?: string): Promise<void> {

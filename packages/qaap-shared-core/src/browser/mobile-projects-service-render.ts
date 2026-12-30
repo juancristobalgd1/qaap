@@ -338,7 +338,11 @@ export async function openGithubProjectExtracted(ctx: MobileProjectsServiceConte
             if (newWindow) {
                 MobileSnackbar.dismiss();
                 const url = new URL(window.location.href);
-                url.hash = encodeURI(ctx.workspacePathFromUri(uri));
+                // The new tab shortens its own address once its workspace is set; this one only uses the short form when
+                // the workspace service already knows it.
+                const workspaceService = ctx.workspaceService as Partial<{ workspaceUrlPath(workspacePath: string): string }>;
+                const workspacePath = ctx.workspacePathFromUri(uri);
+                url.hash = encodeURI(workspaceService.workspaceUrlPath?.(workspacePath) ?? workspacePath);
                 ctx.windowService.openNewWindow(url.toString());
                 return false;
             }

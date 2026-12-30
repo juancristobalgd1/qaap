@@ -46,6 +46,8 @@ interface TestHarness {
     readonly conversations: Map<string, QaapAgentConversation>;
     readonly posted: PostedWake[];
     readonly merges: string[];
+    /** Every `linkedPullRequest` the watch wrote through the store (a poll writes nothing when GitHub agrees). */
+    readonly linkedWrites: unknown[];
     readonly prComments: { readonly number: number; readonly body: string }[];
     readonly onDidChange: Emitter<QaapAgentConversationEvent>;
     token: string | undefined;
@@ -86,6 +88,7 @@ function createHarness(initial: QaapAgentConversation = makeConversation()): Tes
     const posted: PostedWake[] = [];
     const prComments: { number: number; body: string }[] = [];
     const merges: string[] = [];
+    const linkedWrites: unknown[] = [];
     const onDidChange = new Emitter<QaapAgentConversationEvent>();
     const activeTasks = new Set<string>();
     const state: {
@@ -134,10 +137,16 @@ function createHarness(initial: QaapAgentConversation = makeConversation()): Tes
         getActiveTaskIdsForConversation: (id: string) => activeTasks.has(id) ? ['task-1'] : [],
         recordPullRequestWatch: (id: string, watch: QaapPullRequestWatch, options?: QaapPullRequestWatchRecordOptions) =>
             recordPullRequestWatchExtracted(storeCtx, id, watch, options),
-        update: (id: string, patch: { taskPullRequestAutofix?: boolean }) => {
+        update: (id: string, patch: { taskPullRequestAutofix?: boolean; linkedPullRequest?: QaapAgentConversation['linkedPullRequest'] }) => {
             const conv = conversations.get(id);
             if (!conv) {
                 return undefined;
+            }
+            if (patch.linkedPullRequest !== undefined) {
+                linkedWrites.push(patch.linkedPullRequest);
+                const linked: QaapAgentConversation = { ...conv, linkedPullRequest: patch.linkedPullRequest };
+                conversations.set(id, linked);
+                return linked;
             }
             const next: QaapAgentConversation = { ...conv, taskPullRequestAutofix: patch.taskPullRequestAutofix ? undefined : false };
             conversations.set(id, next);
@@ -230,6 +239,7 @@ function createHarness(initial: QaapAgentConversation = makeConversation()): Tes
         posted,
         prComments,
         merges,
+        linkedWrites,
         onDidChange,
         activeTasks,
         get token(): string | undefined { return state.token; },
@@ -353,6 +363,28 @@ describe('QaapPullRequestWatchService', () => {
 
         expect(h.conversations.get('conv-1')!.taskPullRequest?.state).to.equal('merged');
         expect(h.conversations.get('conv-1')!.pullRequestWatch?.stopReason).to.equal('merged');
+    });
+
+    it('brings the linked pull request draft state in step with GitHub on a poll', async () => {
+        const h = createHarness();
+        await h.service.startWatch('conv-1');
+        // The user turned the pull request into a draft on GitHub; the linked record still says ready.
+        h.pull = { ...h.pull, draft: true };
+        await h.service.sweep(h.clock);
+
+        expect(h.linkedWrites).to.deep.equal([{ owner: 'acme', repo: 'demo', number: 42, draft: true }]);
+        expect(h.conversations.get('conv-1')!.linkedPullRequest).to.include({ number: 42, draft: true });
+    });
+
+    it('writes no linked pull request state on a poll when GitHub and the record agree', async () => {
+        const h = createHarness(makeConversation({ linkedPullRequest: { owner: 'acme', repo: 'demo', number: 42, draft: true } }));
+        await h.service.startWatch('conv-1');
+        h.pull = { ...h.pull, draft: true };
+        await h.service.sweep(h.clock);
+        h.clock += 60_000;
+        await h.service.sweep(h.clock);
+
+        expect(h.linkedWrites).to.deep.equal([]);
     });
 
     it('stops watching with a neutral transcript notice and no wake when the PR is merged', async () => {

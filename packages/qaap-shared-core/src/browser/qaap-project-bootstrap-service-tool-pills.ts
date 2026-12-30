@@ -17,6 +17,7 @@ import {
 import {
     diagnoseBootstrapFailure,
     extractDevOutputProbePorts,
+    QaapBootstrapFailureKind,
     terminalOutputNextDevLock,
 } from './qaap-project-bootstrap-dev-errors';
 import {
@@ -317,6 +318,15 @@ export function clearForwardedPortsExtracted(ctx: QaapProjectBootstrapServiceCon
         ctx.forwardedPortsEmitter.fire([]);
 }
 
+/**
+ * Host kind of the reservation failure behind the current error. Matching the error text keeps a later
+ * real failure (other text, or a run that has moved on) from inheriting the kind.
+ */
+function reservationFailureKind(ctx: QaapProjectBootstrapServiceContext, phase: QaapBootstrapPhase): QaapBootstrapFailureKind | undefined {
+    const failure = ctx._reservationFailure;
+    return phase === 'run-failed' && failure !== undefined && failure.error === ctx._error ? failure.kind : undefined;
+}
+
 export function buildStateChangeExtracted(ctx: QaapProjectBootstrapServiceContext, phase: QaapBootstrapPhase): QaapBootstrapStateChange {
         const portInUse = phase === 'run-failed'
             && (ctx._portConflictDetected
@@ -341,9 +351,11 @@ export function buildStateChangeExtracted(ctx: QaapProjectBootstrapServiceContex
             lastPort: ctx._lastPort,
             portInUse: portInUse || undefined,
             existingServerPort: portInUse ? existingServerPort : undefined,
+            // A reservation failure is host-classified and must not fall through to the output diagnosis.
             failureKind: terminalOutputNextDevLock(ctx.devOutputTail)
                 ? 'next-lock'
-                : portInUse ? 'port-conflict' : failure?.kind,
+                : portInUse ? 'port-conflict'
+                : reservationFailureKind(ctx, phase) ?? failure?.kind,
             activePort: ctx.activeDevPortHint,
             previewRunId: ctx.activePreviewRunId,
             portRecoveryFrom: ctx.portRecoveryFrom,

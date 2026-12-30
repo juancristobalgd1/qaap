@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
+import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { QAAP_DESKTOP_SETTINGS_DEFAULTS, type QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import type { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
@@ -28,6 +29,7 @@ import {
     readQaapAccountUser,
 } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import {
+    activateQaapBillingPlanDev,
     cancelQaapBillingSubscription,
     createQaapBillingCheckout,
     fetchQaapBilling,
@@ -95,6 +97,7 @@ import {
     WORK_HUB_SETTINGS_DEFAULT_SECTION_ID,
     isWorkHubSettingsSectionVisible,
     parseWorkHubSettingsSectionQuery,
+    workHubSettingsOpensContentFirst,
     resolveWorkHubSettingsSectionId,
 } from '../common/qaap-work-hub-surface-redirects';
 import { environment } from '@theia/core/lib/common';
@@ -409,7 +412,6 @@ export class MobileWorkHubPreferencesSheet {
         protected readonly preferenceService?: PreferenceService,
         protected readonly appearanceModeService?: QaapAppearanceModeService,
         protected readonly themeService?: ThemeService,
-        protected readonly openBilling?: () => Promise<void>,
         resolveWorkHubHost?: () => HTMLElement | undefined,
         resolveSettingsSidebar?: () => MobileWorkHubSessionsSidebar | undefined,
         protected readonly keybindingsPanel?: WorkHubKeybindingsPanelContract,
@@ -624,6 +626,8 @@ export class MobileWorkHubPreferencesSheet {
         workHubRoot?.classList.toggle('theia-mod-work-hub-settings-active', inline);
         this.node.classList.toggle('theia-mod-work-hub-inline', inline);
         this.node.setAttribute('aria-modal', inline ? 'false' : 'true');
+        // Phones: a section deep link (Billing, ...) starts with the navigation collapsed; desktop and plain queries keep it open.
+        const narrowSectionDeepLink = workHubSettingsOpensContentFirst(query, matchesMobileNarrowViewport());
         this.settingsSidebarCollapsed = false;
         this.settingsLayout.classList.remove('theia-mod-sidebar-collapsed');
         this.settingsSidebarOpenButton.hidden = true;
@@ -640,13 +644,23 @@ export class MobileWorkHubPreferencesSheet {
         this.node.setAttribute('aria-hidden', 'false');
         this.visible = true;
         this.refreshAuxPanelToggle();
-        this.settingsSidebarController?.showSettings(this.createSettingsSidebarOptions());
+        if (narrowSectionDeepLink) {
+            // A phone opened on a section (Billing, ...) shows the content first. The drawer is never shown, so there is no
+            // open-then-close flash; the open control shows it through the same path as before (showSettings).
+            this.setSettingsSidebarCollapsed(true);
+        } else {
+            this.settingsSidebarController?.showSettings(this.createSettingsSidebarOptions());
+        }
         const renderedSidebarWidth = this.settingsSidebar.getBoundingClientRect().width;
         if (renderedSidebarWidth > 0) {
             this.settingsSidebarWidth = renderedSidebarWidth;
         }
         this.applySettingsSidebarWidth(this.settingsSidebarWidth);
         document.addEventListener('keydown', this.onKeyDown, true);
+        // Settings can already be open (switching to Billing from another section): never stack a second resize listener.
+        if (this.windowResizeListener) {
+            window.removeEventListener('resize', this.windowResizeListener);
+        }
         this.windowResizeListener = () => {
             const activeWidget = this.embeddedSettingsWidget ?? this.preferencesWidget;
             if (activeWidget) {
@@ -1910,9 +1924,8 @@ export class MobileWorkHubPreferencesSheet {
     }
 
     /**
-     * Plan section: the plans side by side (stacked on phones), the current one marked,
-     * one clear action per plan that goes straight to Whop checkout, and "Manage subscription"
-     * for cancellation and the full details sheet.
+     * Plan picker: the plans side by side (stacked on phones), the current one marked and one clear
+     * action per plan that goes straight to Whop checkout. Cancellation lives in the Billing section.
      */
     protected renderPlanUsageData(panel: HTMLElement, data: QaapBillingApiResponse): void {
         const currentPlanId = data.entitlements.planId;
@@ -1958,17 +1971,6 @@ export class MobileWorkHubPreferencesSheet {
             'Secure monthly checkout by Whop · Cancel anytime',
         )));
         footer.append(secure);
-        if (this.openBilling) {
-            const manage = document.createElement('button');
-            manage.type = 'button';
-            manage.className = 'qaap-plan-picker-manage';
-            manage.textContent = nls.localize('qaap/workHubSettings/plans/manage', 'Manage subscription');
-            manage.addEventListener('click', () => {
-                this.hide();
-                void this.openBilling?.();
-            });
-            footer.append(manage);
-        }
         panel.append(footer);
     }
 
@@ -2059,21 +2061,28 @@ export class MobileWorkHubPreferencesSheet {
         return card;
     }
 
-    /** Straight to Whop hosted checkout; without checkout configured, the Billing sheet takes over. */
+    /**
+     * Straight to Whop hosted checkout. Without checkout configured, a local preview activates the plan without
+     * payment (when the server allows it), then the Billing section reloads on the new plan.
+     */
     protected async startPlanCheckout(planId: string, button: HTMLButtonElement, data: QaapBillingApiResponse, error: HTMLElement): Promise<void> {
         if (button.disabled) {
             return;
         }
         error.hidden = true;
-        if (!data.checkout?.checkoutEnabled || (planId !== 'starter' && planId !== 'pro')) {
-            this.hide();
-            void this.openBilling?.();
+        if (planId !== 'starter' && planId !== 'pro') {
             return;
         }
         const label = button.textContent ?? '';
         button.disabled = true;
-        button.textContent = nls.localize('qaap/workHubSettings/plans/opening', 'Opening checkout…');
         try {
+            if (!data.checkout?.checkoutEnabled) {
+                button.textContent = nls.localize('qaap/billing/ctaActivating', 'Activating…');
+                await activateQaapBillingPlanDev(planId);
+                await this.billingSection?.show();
+                return;
+            }
+            button.textContent = nls.localize('qaap/workHubSettings/plans/opening', 'Opening checkout…');
             const { url } = await createQaapBillingCheckout(planId);
             window.location.assign(url);
         } catch (err) {
