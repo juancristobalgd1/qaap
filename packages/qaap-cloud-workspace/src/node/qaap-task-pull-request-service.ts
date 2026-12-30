@@ -1783,9 +1783,9 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
 
     /**
      * `tip` with the net change of the checkout that the published turns do not explain. What the pull request already has of
-     * this checkout is rebuilt first (its state at the last push of own commits, or before the first turn, plus every turn
-     * published since); the difference from there to `checkoutHead` is what goes on top. A turn that undid something the user had
-     * committed before it stays undone, and what others pushed to the branch is not touched.
+     * this checkout is rebuilt first: its state at the last push of own commits, or before the first turn, with the base both
+     * sides have by now and every turn published since. The difference from there to `checkoutHead` is what goes on top. A turn
+     * that undid something the user had committed before it stays undone, and what others pushed to the branch is not touched.
      */
     protected async withOwnCommits(conv: QaapAgentConversation, pr: QaapTaskPullRequest, tip: string, checkoutHead: string): Promise<{ tip: string; conflict?: string }> {
         const cwd = conv.cwd;
@@ -1795,26 +1795,57 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         if (!start) {
             return { tip };
         }
-        let published = await this.withoutQaapChanges(conv, tip, start);
-        const apply = async (from: string, onto: string, to: string): Promise<{ commit: string } | { conflict: string }> => {
-            const before = await this.withoutQaapChanges(conv, tip, from);
-            const after = await this.withoutQaapChanges(conv, tip, to);
-            if (await this.sameTree(cwd, before, after)) {
-                return { commit: onto };
-            }
-            const merged = await this.treeMerger.merge(cwd, before, onto, after);
-            return merged.kind === 'conflict' ? { conflict: this.conflictSummary(merged.conflicts) }
-                : { commit: await this.sameTree(cwd, onto, merged.tree) ? onto : await this.commitTree(cwd, merged.tree, onto, 'Qaap own commits', conv.ownerLogin) };
-        };
-        for (const turn of turns) {
-            const applied = await apply(turn.pre.commit, published, turn.post.commit);
-            if ('conflict' in applied) {
-                return { tip, conflict: applied.conflict };
-            }
-            published = applied.commit;
+        const normalized = (commit: string): Promise<string> => this.withoutQaapChanges(conv, tip, commit);
+        const commitOf = async (tree: string, onto: string): Promise<string> =>
+            await this.sameTree(cwd, onto, tree) ? onto : this.commitTree(cwd, tree, onto, 'Qaap own commits', conv.ownerLogin);
+        let published = await normalized(start);
+        const base = await this.sharedBase(cwd, pr.baseBranch, own?.sha, tip, checkoutHead);
+        if (base) {
+            const merged = await this.treeMerger.merge(cwd, await normalized(base.from), published, await normalized(base.to));
+            published = merged.kind === 'merged' ? await commitOf(merged.tree, published) : published;
         }
-        const result = await apply(published, tip, checkoutHead);
-        return 'conflict' in result ? { tip, conflict: result.conflict } : { tip: result.commit };
+        for (const turn of turns) {
+            const before = await normalized(turn.pre.commit);
+            const after = await normalized(turn.post.commit);
+            if (await this.sameTree(cwd, before, after)) {
+                continue;
+            }
+            let merged = await this.treeMerger.merge(cwd, before, published, after);
+            if (merged.kind === 'conflict') {
+                // The turn is on the pull request, so these files do not conflict there: what it left in them is published.
+                const { conflicts } = merged;
+                const [from, onto] = await Promise.all([before, published].map(async side => this.commitTree(cwd, await this.treeMerger.withFilesOf(cwd, side, after, conflicts), [], 'Qaap turn')));
+                merged = await this.treeMerger.merge(cwd, from, onto, after);
+                if (merged.kind === 'conflict') {
+                    return { tip, conflict: this.conflictSummary(merged.conflicts) };
+                }
+            }
+            published = await commitOf(merged.tree, published);
+        }
+        const result = await this.treeMerger.merge(cwd, published, tip, await normalized(checkoutHead));
+        return result.kind === 'conflict' ? { tip, conflict: this.conflictSummary(result.conflicts) } : { tip: await commitOf(result.tree, tip) };
+    }
+
+    /**
+     * How far the base branch advanced on both sides since the checkout's `start` (a commit, or the point its branch was cut
+     * from): `undefined` when it did not, or when that cannot be told.
+     */
+    protected async sharedBase(cwd: string, baseBranch: string | undefined, start: string | undefined, tip: string, checkoutHead: string):
+        Promise<{ readonly from: string; readonly to: string } | undefined> {
+        if (!baseBranch) {
+            return undefined;
+        }
+        const read = async (args: string[]): Promise<string | undefined> => {
+            const result = await this.git(cwd, args);
+            return result.status === 0 ? result.stdout.trim().split('\n').pop() || undefined : undefined;
+        };
+        const base = `refs/remotes/origin/${baseBranch}`;
+        const [inCheckout, onBranch] = [await read(['merge-base', checkoutHead, base]), await read(['merge-base', tip, base])];
+        const to = inCheckout && onBranch && await read(['merge-base', inCheckout, onBranch]);
+        // Own commits follow the first parent; a merge of the base comes in as the second one.
+        const firstOwn = start ? undefined : await read(['rev-list', '--first-parent', checkoutHead, `^${base}`]);
+        const from = start ? await read(['merge-base', start, base]) : firstOwn && await read(['rev-parse', '--verify', '--quiet', `${firstOwn}^`]);
+        return from && to && from !== to && await this.isAncestor(cwd, from, to) ? { from, to } : undefined;
     }
 
     /**

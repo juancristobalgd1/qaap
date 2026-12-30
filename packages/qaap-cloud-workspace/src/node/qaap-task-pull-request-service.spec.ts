@@ -1515,6 +1515,67 @@ describe('QaapTaskPullRequestService', function (): void {
             expect(branch('theirs.ts')).to.equal('theirs\n');
         });
 
+        describe('when the base branch moves', () => {
+            const changeMain = (files: Record<string, string>): void => {
+                const seed = path.join(work, 'seed');
+                for (const [file, content] of Object.entries(files)) {
+                    fs.writeFileSync(path.join(seed, file), content);
+                }
+                git(seed, ['add', '-A']);
+                git(seed, ['commit', '-qm', 'on main']);
+                git(seed, ['push', '-q', remote, 'main']);
+            };
+            const mergeMain = (): void => {
+                git(repo, ['fetch', '-q', 'origin']);
+                git(repo, ['merge', '-q', '--no-edit', 'origin/main']);
+            };
+
+            it('counts a base both sides have as published, also when a turn edits its files', async () => {
+                commit('agent work');
+                changeMain({ 'theirs.ts': 'theirs\n' });
+                mergeMain();
+                expect(await service.prepareBaseMerge('c1', 'main')).to.deep.equal({ kind: 'pushed' });
+                turn('u2', 't2', () => write('theirs.ts', 'edited by the agent\n'));
+                await service.sync('c1');
+                expect(branch('theirs.ts')).to.equal('edited by the agent\n');
+                commit('agent work');
+                expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+                write('theirs.ts', 'edited by me\n');
+                commit('mine');
+                await service.pushOwnCommits('c1');
+                expect(branch('theirs.ts')).to.equal('edited by me\n');
+            });
+
+            it('takes a newer base from the checkout than the one on the pull request', async () => {
+                commit('agent work');
+                changeMain({ 'README.md': 'second\n' });
+                expect(await service.prepareBaseMerge('c1', 'main')).to.deep.equal({ kind: 'pushed' });
+                changeMain({ 'README.md': 'third\n' });
+                mergeMain();
+                write('mine.ts', 'mine\n');
+                commit('mine');
+                await service.pushOwnCommits('c1');
+                expect(branch('README.md') + branch('mine.ts')).to.equal('third\nmine\n');
+                expect(git(remote, ['diff', '--name-only', 'main...qaap/task/c1']).trim().split('\n')).to.deep.equal(['feature.ts', 'mine.ts']);
+            });
+
+            it('keeps working when a turn edited what the pull request got some other way', async () => {
+                commit('agent work');
+                changeMain({ 'theirs.ts': 'theirs\n' });
+                expect(await service.prepareBaseMerge('c1', 'main')).to.deep.equal({ kind: 'pushed' });
+                // The same file in the checkout, without the merge that brought it.
+                write('theirs.ts', 'theirs\n');
+                commit('copied by hand');
+                turn('u2', 't2', () => write('theirs.ts', 'edited by the agent\n'));
+                await service.sync('c1');
+                commit('agent work');
+                write('theirs.ts', 'edited by me\n');
+                commit('mine');
+                await service.pushOwnCommits('c1');
+                expect(branch('theirs.ts')).to.equal('edited by me\n');
+            });
+        });
+
         it('offers them again when an undo rebuilt the branch without them', async () => {
             turn('u2', 't2', () => write('second.ts', 'second\n'));
             await service.sync('c1');
