@@ -275,6 +275,14 @@ export async function flushTaskLog(logPath: string): Promise<void> {
         const current = state.activeFlush ?? startTaskLogFlush(logPath, state);
         await current;
     }
+    if (state.chunks.length === 0 && !state.activeFlush && !state.scheduled && pendingTaskLogWrites.get(logPath) === state) {
+        pendingTaskLogWrites.delete(logPath);
+    }
+}
+
+/** Number of log paths currently holding queued or in-flight async writes (test/diagnostic seam). */
+export function pendingTaskLogWriteCount(): number {
+    return pendingTaskLogWrites.size;
 }
 
 export function appendAndFireOutputExtracted(ctx: QaapAgentTaskRunnerContext, taskId: string, chunk: string, ownerLogin?: string): void {
@@ -283,14 +291,15 @@ export function appendAndFireOutputExtracted(ctx: QaapAgentTaskRunnerContext, ta
         }
         try {
             const logPath = ctx.logPath(taskId, ownerLogin);
-            let state = pendingTaskLogWrites.get(logPath);
-            if (!state) {
-                state = { ctx, taskId, chunks: [], bufferedBytes: 0, scheduled: false, activeFlush: undefined };
-                pendingTaskLogWrites.set(logPath, state);
-            }
+            const existingState = pendingTaskLogWrites.get(logPath);
             const knownDiskBytes = trackedTaskLogBytes.get(logPath) ?? 0;
-            const remainingBytes = Math.max(0, MAX_LOG_BYTES - knownDiskBytes - state.bufferedBytes);
+            const remainingBytes = Math.max(0, MAX_LOG_BYTES - knownDiskBytes - (existingState?.bufferedBytes ?? 0));
             if (remainingBytes > 0) {
+                let state = existingState;
+                if (!state) {
+                    state = { ctx, taskId, chunks: [], bufferedBytes: 0, scheduled: false, activeFlush: undefined };
+                    pendingTaskLogWrites.set(logPath, state);
+                }
                 const encoded = Buffer.from(chunk, 'utf8');
                 const toWrite = encoded.length <= remainingBytes ? encoded : encoded.subarray(0, remainingBytes);
                 state.chunks.push(toWrite);

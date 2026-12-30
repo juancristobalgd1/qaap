@@ -9,7 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { MAX_LOG_BYTES } from './qaap-agent-task-runner-constants';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
-import { appendAndFireOutputExtracted, flushTaskLog, readLogExtracted } from './qaap-agent-task-runner-tool-pills2';
+import { appendAndFireOutputExtracted, flushTaskLog, pendingTaskLogWriteCount, readLogExtracted } from './qaap-agent-task-runner-tool-pills2';
 
 describe('appendAndFireOutputExtracted (async batched log writer)', () => {
     let dir: string;
@@ -67,5 +67,18 @@ describe('appendAndFireOutputExtracted (async batched log writer)', () => {
         deleted.add('task-del');
         await flushTaskLog(logPath('task-del'));
         expect(fs.existsSync(logPath('task-del'))).to.equal(false);
+    });
+
+    it('does not leak pendingTaskLogWrites entries after MAX_LOG_BYTES is reached', async () => {
+        const { ctx, logPath, fired } = createCtx();
+        appendAndFireOutputExtracted(ctx, 'task-full', 'a'.repeat(MAX_LOG_BYTES));
+        await flushTaskLog(logPath('task-full'));
+        expect(pendingTaskLogWriteCount()).to.equal(0);
+
+        appendAndFireOutputExtracted(ctx, 'task-full', 'extra-after-cap-1');
+        appendAndFireOutputExtracted(ctx, 'task-full', 'extra-after-cap-2');
+        expect(pendingTaskLogWriteCount()).to.equal(0);
+        expect(fired).to.have.length(3);
+        expect(fs.statSync(logPath('task-full')).size).to.equal(MAX_LOG_BYTES);
     });
 });
