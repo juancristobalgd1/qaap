@@ -1,6 +1,6 @@
 import {
-    HELPER_BIN_DIR, STORE_DIR, INDEX_PATH, MAX_LOG_BYTES, AGENT_ENV_PREFS, QAAP_AGENT_VERIFY_OUTPUT_TAIL_CHARS, STORE_DIR_MODE, STORE_FILE_MODE,
-    type PersistedAgentTaskIndex, type QaapGenericCommandResult,
+    HELPER_BIN_DIR, MAX_LOG_BYTES, AGENT_ENV_PREFS, QAAP_AGENT_VERIFY_OUTPUT_TAIL_CHARS, STORE_DIR_MODE, STORE_FILE_MODE,
+    type QaapGenericCommandResult,
 } from './qaap-agent-task-runner-constants';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import type { QaapAgentTaskPauseCause } from './qaap-agent-task-runner-streaming2';
@@ -13,7 +13,7 @@ import { OLLAMA_DEFAULT_HOST } from '@theia/qaap-shared-core/lib/common/qaap-qai
 import { ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as fsp from 'fs/promises';
-import { writeJsonAtomic } from './qaap-write-json-atomic';
+import { flushTaskStoreDelta } from './qaap-agent-task-store';
 import * as path from 'path';
 import { findQaapRepositoryFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
 import {
@@ -30,7 +30,6 @@ import {
     type QaapAgentTask,
     type QaapAgentTaskKind,
     type QaapAgentTaskState,
-    type QaapCreateAgentTaskRequest,
 } from '../common/qaap-agent-task';
 import { buildAgentClosingReport, type QaapAgentClosingDiffSummary, type QaapAgentClosingReport } from '../common/qaap-agent-closing-report';
 import { agentUsesSettingsModelCatalog } from '../common/qaap-agent-native-model-catalog';
@@ -672,25 +671,12 @@ export async function readLogExtracted(ctx: QaapAgentTaskRunnerContext, id: stri
  */
 const queuedPersistFlushes = new WeakMap<QaapAgentTaskRunnerContext, Promise<void>>();
 
-function buildPersistedAgentTaskIndex(ctx: QaapAgentTaskRunnerContext): PersistedAgentTaskIndex {
-    const queuedRequests: Record<string, QaapCreateAgentTaskRequest> = {};
-    for (const [taskId, request] of ctx.queuedCreateRequests) {
-        if (ctx.tasks.get(taskId)?.state === 'queued') {
-            queuedRequests[taskId] = request;
-        }
-    }
-    return {
-        version: 2,
-        tasks: [...ctx.tasks.values()],
-        queuedRequests,
-    };
-}
-
 /**
- * Writes the whole index. Every call is chained on `ctx.persistChain`, so writes never overlap. While a
- * flush is still queued, later calls join it instead of queueing another, so a burst costs at most two
- * writes: the one already running and one queued flush. A queued flush builds its index when it starts,
- * so the promise a caller gets always resolves after a write that includes the state at the time of the call.
+ * Persists only dirty/deleted task rows (and `meta` when changed) to SQLite. Every call is chained
+ * on `ctx.persistChain`, so flushes never overlap. While a flush is still queued, later calls join
+ * it instead of queueing another, so a burst costs at most two flushes: the one already running and
+ * one queued flush. A queued flush computes its delta when it starts, so the promise a caller gets
+ * always resolves after a write that includes the state at the time of the call.
  */
 export function persistExtracted(ctx: QaapAgentTaskRunnerContext): Promise<void> {
     if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
@@ -717,10 +703,7 @@ async function runPersistedIndexFlush(ctx: QaapAgentTaskRunnerContext): Promise<
         if (ctx.recoveryState === 'loading' || ctx.recoveryState === 'failed') {
             return;
         }
-        const index = buildPersistedAgentTaskIndex(ctx);
-        await fsp.mkdir(STORE_DIR, { recursive: true, mode: STORE_DIR_MODE });
-        await fsp.chmod(STORE_DIR, STORE_DIR_MODE).catch(() => undefined);
-        await writeJsonAtomic(INDEX_PATH, index, { mode: STORE_FILE_MODE, space: 0 });
+        flushTaskStoreDelta(ctx);
         const wasFailed = ctx.storageWriteFailed;
         ctx.storageWriteFailed = false;
         if (wasFailed) {
