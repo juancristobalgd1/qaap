@@ -60,7 +60,10 @@ import type { MobileProjectsHubView } from '@theia/qaap-shared-core/lib/browser/
 import { MobileWorkHubInboxStream } from './mobile-work-hub-inbox-stream';
 import { MobileProjectChatViewWidgetFactory } from '@theia/qaap-composer/lib/browser/mobile-project-ai-chat-input-widget';
 import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
-import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
+import type { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
+import { deferredPreferencesSheet } from './qaap-work-hub-deferred-views';
+import { QaapWorkHubDeferredViewNotice } from './qaap-work-hub-deferred-view-notice';
+import { QaapDeferredViewGate } from '@theia/qaap-shared-core/lib/browser/qaap-deferred-view-gate';
 import { MobileWorkHubPanelProjectsSource } from './mobile-work-hub-projects-source';
 import type { MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
 import { environment } from '@theia/core/lib/common';
@@ -201,6 +204,8 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     protected workHubPanelFactory: MobileProjectsPanelFactory | undefined;
     protected workHubHost: LuminoWidget | undefined;
     protected preferencesSheet: MobileWorkHubPreferencesSheet | undefined;
+    /** Latest Settings-sheet open; an earlier open whose chunk loads late must not build a second sheet. */
+    protected readonly preferencesSheetGate = new QaapDeferredViewGate();
     protected billingSheet: MobileWorkHubBillingSheet | undefined;
     protected toolbarMenuButton: HTMLButtonElement | undefined;
     protected toolbarMenu: HTMLElement | undefined;
@@ -407,7 +412,21 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
         this.workHubPanel?.closeAutomationsPage?.();
         this.workHubPanel?.closeIssuesPage?.();
         this.workHubPanel?.closePullRequestDetail?.();
+        const panel = this.workHubPanel;
+        const panelTicket = panel?.beginCenterPageRequest();
+        const ticket = this.preferencesSheetGate.begin();
         if (!this.preferencesSheet) {
+            // The Settings sheet is a large module: its chunk loads on the first open. A failed load shows a visible notice.
+            const sheetModule = await deferredPreferencesSheet.get().catch(() => {
+                QaapWorkHubDeferredViewNotice.showLoadFailure();
+                return undefined;
+            });
+            const superseded = !this.preferencesSheetGate.isCurrent(ticket)
+                || (panel !== undefined && panelTicket !== undefined && !panel.isCenterPageRequestCurrent(panelTicket));
+            if (!sheetModule || superseded) {
+                return;
+            }
+            const { MobileWorkHubPreferencesSheet } = sheetModule;
             this.preferencesSheet = new MobileWorkHubPreferencesSheet(
                 this.widgetManager,
                 this.preferences,

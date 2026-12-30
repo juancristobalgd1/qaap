@@ -17,7 +17,9 @@ import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qa
 import { isDesktopIdeProjectAlreadyOpen, planDesktopIdeWorkspaceOpen, QaapDesktopIdeHubProject, sameDesktopIdeCwd } from '../common/qaap-desktop-ide-workspace-plan';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { MobileAgentTaskComposer } from '@theia/qaap-composer/lib/browser/mobile-agent-task-composer';
-import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
+import { deferredPreferencesSheet } from './qaap-work-hub-deferred-views';
+import { QaapWorkHubDeferredViewNotice } from './qaap-work-hub-deferred-view-notice';
+import { QaapDeferredViewGate } from '@theia/qaap-shared-core/lib/browser/qaap-deferred-view-gate';
 import { MobileWorkHubPanelProjectsSource } from './mobile-work-hub-projects-source';
 import type { MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
 import { environment } from '@theia/core/lib/common';
@@ -433,13 +435,30 @@ export async function openAgentTaskComposerExtracted(ctx: MobileOneColumnShellCo
     await ctx.agentTaskComposer.show(project, cwd);
 }
 
+/** Latest Settings-sheet open; an earlier open whose chunk loads late must not build a second sheet. */
+const workHubPreferencesSheetGate = new QaapDeferredViewGate();
+
 export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnShellContributionContext, query?: string): Promise<void> {
     // Dismiss any center-column page (Automations, Plugins, Issues, PR detail) so Settings renders cleanly
     // regardless of the entry point (sidebar footer, Avatar menu, Harnesses, Command Palette, Cmd+,).
     ctx.projectsPanel?.closeAutomationsPage?.();
     ctx.projectsPanel?.closeIssuesPage?.();
     ctx.projectsPanel?.closePullRequestDetail?.();
+    const panel = ctx.projectsPanel;
+    const panelTicket = panel?.beginCenterPageRequest();
+    const ticket = workHubPreferencesSheetGate.begin();
     if (!ctx.workHubPreferencesSheet) {
+        // The Settings sheet is a large module: its chunk loads on the first open. A failed load shows a visible notice.
+        const sheetModule = await deferredPreferencesSheet.get().catch(() => {
+            QaapWorkHubDeferredViewNotice.showLoadFailure();
+            return undefined;
+        });
+        const superseded = !workHubPreferencesSheetGate.isCurrent(ticket)
+            || (panel !== undefined && panelTicket !== undefined && !panel.isCenterPageRequestCurrent(panelTicket));
+        if (!sheetModule || superseded) {
+            return;
+        }
+        const { MobileWorkHubPreferencesSheet } = sheetModule;
         ctx.workHubPreferencesSheet = new MobileWorkHubPreferencesSheet(
             ctx.widgetManager,
             ctx.preferenceService,

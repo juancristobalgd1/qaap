@@ -78,7 +78,7 @@ import type { QaapGithubPullRequestSummary } from '@theia/qaap-adapters/lib/comm
 import { QaapPreviewSurfaceRegistry } from '@theia/qaap-adapters/lib/browser/qaap-preview-surface-registry';
 import { ElementInspectorService } from '@theia/qaap-element-inspector/lib/browser/element-inspector-service';
 import { MobileAgentTaskComposer } from '@theia/qaap-composer/lib/browser/mobile-agent-task-composer';
-import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
+import type { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
 import { QaapWorkHubKeybindingsPanel } from './qaap-work-hub-keybindings-panel';
 import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';

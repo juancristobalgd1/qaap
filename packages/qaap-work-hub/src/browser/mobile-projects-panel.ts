@@ -139,13 +139,15 @@ import { resolveWorkHubDeepLinkProject } from './qaap-work-hub-deep-link-project
 import {
     QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS,
     QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS,
-    QaapWorkHubAutomationsPage,
-    type QaapWorkHubAutomationsProject,
-} from './qaap-work-hub-automations-page';
+} from './qaap-work-hub-automations-classes';
+import type { QaapWorkHubAutomationsPage, QaapWorkHubAutomationsProject } from './qaap-work-hub-automations-page';
+import { deferredAutomationsPage, deferredIssuesPage } from './qaap-work-hub-deferred-views';
+import { QaapWorkHubDeferredViewNotice } from './qaap-work-hub-deferred-view-notice';
+import { QaapDeferredViewGate } from '@theia/qaap-shared-core/lib/browser/qaap-deferred-view-gate';
 import { QAAP_PLUGINS_OPEN_MARKETPLACE_COMMAND_ID } from '@theia/qaap-plugins/lib/common/qaap-plugins-marketplace-command';
 import type { QaapPluginComposerSelection } from '@theia/qaap-plugins/lib/common/qaap-plugin-types';
 import { addQaapPluginsPageHost, getQaapPluginsPageController, type QaapPluginsPageHost } from '@theia/qaap-plugins/lib/browser/qaap-plugins-page-host';
-import { QaapWorkHubIssuesPage, type QaapWorkHubIssuesProject } from './qaap-work-hub-issues-page';
+import type { QaapWorkHubIssuesPage, QaapWorkHubIssuesProject } from './qaap-work-hub-issues-page';
 import type { QaapGithubIssueSummary } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
 import {
     MobileProjectsProjectRowsUi,
@@ -502,6 +504,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     public sessionsSidebar: MobileWorkHubSessionsSidebar | undefined;
     protected automationsPage: QaapWorkHubAutomationsPage | undefined;
     protected issuesPage: QaapWorkHubIssuesPage | undefined;
+    /** Latest request for a center page (Automations, Issues, PR detail, Settings sheet); a load that finishes after it was superseded or closed opens nothing. */
+    protected readonly centerPageGate = new QaapDeferredViewGate();
     /** Project session groups expanded in the sessions sidebar accordion. */
     protected readonly sessionsSidebarExpandedProjectIds = new Set<string>();
     /** Per-project visible session count in the sidebar (undefined → default collapsed limit). */
@@ -1706,6 +1710,7 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     closePullRequestDetail(): void {
+        this.centerPageGate.cancel();
         if (!this.pullRequestDetail) {
             if (this.visible) {
                 this.render();
@@ -2069,7 +2074,16 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         return openConversationSummaryExtracted(this, project, summary);
     }
 
-    /** Shows Automations (scheduled tasks) in the center column, over the chat. */
+    /** Ticket for a center-column view that opens after an async load (the Settings sheet); see {@link isCenterPageRequestCurrent}. */
+    beginCenterPageRequest(): number {
+        return this.centerPageGate.begin();
+    }
+
+    isCenterPageRequestCurrent(ticket: number): boolean {
+        return this.centerPageGate.isCurrent(ticket);
+    }
+
+    /** Shows Automations (scheduled tasks) in the center column, over the chat. The first open waits for its chunk. */
     openAutomationsPage(): void {
         if (this.root.classList.contains(QAAP_WORK_HUB_CHAT_VIEW_PANEL_CLASS)) {
             // The shared sessions sidebar can belong to the chat view's panel (the IDE side chat): Automations always
@@ -2077,8 +2091,33 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             void this.commands.executeCommand(QAAP_WORK_HUB_OPEN_AUTOMATIONS_COMMAND);
             return;
         }
+        const ticket = this.centerPageGate.begin();
+        const loaded = deferredAutomationsPage.peek();
+        if (!loaded) {
+            this.loadAutomationsPageThen(ticket);
+            return;
+        }
+        this.showAutomationsPage(loaded.QaapWorkHubAutomationsPage);
+    }
+
+    protected loadAutomationsPageThen(ticket: number): void {
+        void deferredAutomationsPage.get().then(
+            module => {
+                if (this.centerPageGate.isCurrent(ticket)) {
+                    this.showAutomationsPage(module.QaapWorkHubAutomationsPage);
+                }
+            },
+            () => {
+                if (this.centerPageGate.isCurrent(ticket)) {
+                    QaapWorkHubDeferredViewNotice.showLoadFailure();
+                }
+            },
+        );
+    }
+
+    protected showAutomationsPage(pageClass: typeof QaapWorkHubAutomationsPage): void {
         if (!this.automationsPage) {
-            this.automationsPage = new QaapWorkHubAutomationsPage({
+            this.automationsPage = new pageClass({
                 resolveHost: () => this.isVisible()
                     ? this.node.querySelector<HTMLElement>(':scope > .theia-mobile-projects-scroll') ?? undefined
                     : undefined,
@@ -2104,8 +2143,29 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
             void this.commands.executeCommand(QAAP_WORK_HUB_OPEN_ISSUES_COMMAND);
             return;
         }
+        const ticket = this.centerPageGate.begin();
+        const loaded = deferredIssuesPage.peek();
+        if (!loaded) {
+            void deferredIssuesPage.get().then(
+                module => {
+                    if (this.centerPageGate.isCurrent(ticket)) {
+                        this.showIssuesPage(module.QaapWorkHubIssuesPage);
+                    }
+                },
+                () => {
+                    if (this.centerPageGate.isCurrent(ticket)) {
+                        QaapWorkHubDeferredViewNotice.showLoadFailure();
+                    }
+                },
+            );
+            return;
+        }
+        this.showIssuesPage(loaded.QaapWorkHubIssuesPage);
+    }
+
+    protected showIssuesPage(pageClass: typeof QaapWorkHubIssuesPage): void {
         if (!this.issuesPage) {
-            this.issuesPage = new QaapWorkHubIssuesPage({
+            this.issuesPage = new pageClass({
                 resolveHost: () => this.isVisible()
                     ? this.node.querySelector<HTMLElement>(':scope > .theia-mobile-projects-scroll') ?? undefined
                     : undefined,
@@ -2121,7 +2181,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     closeIssuesPage(): void {
-        QaapWorkHubIssuesPage.hideAll();
+        this.centerPageGate.cancel();
+        deferredIssuesPage.peek()?.QaapWorkHubIssuesPage.hideAll();
     }
 
     isIssuesPageVisible(): boolean {
@@ -2194,13 +2255,20 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     }
 
     closeAutomationsPage(): void {
-        QaapWorkHubAutomationsPage.hideAll();
+        this.centerPageGate.cancel();
+        this.hideAutomationsPageInstances();
         this.closePluginsPage();
+    }
+
+    /** Hides Automations if its module has loaded. Before the first load there is no page to hide. */
+    protected hideAutomationsPageInstances(): void {
+        deferredAutomationsPage.peek()?.QaapWorkHubAutomationsPage.hideAll();
     }
 
     /** Shows the plugin marketplace page in the center column, over the chat. The page mounts through its host. */
     openPluginsPage(): void {
-        QaapWorkHubAutomationsPage.hideAll();
+        this.centerPageGate.cancel();
+        this.hideAutomationsPageInstances();
         this.closeIssuesPage();
         this.closePullRequestDetail();
         void this.commands.executeCommand(QAAP_PLUGINS_OPEN_MARKETPLACE_COMMAND_ID, { view: 'browse' });
@@ -2236,7 +2304,8 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
     protected onPluginsPageVisibilityChanged(visible: boolean): void {
         if (visible) {
             // The command can open the page from anywhere (composer, launcher): the other center pages step aside first.
-            QaapWorkHubAutomationsPage.hideAll();
+            this.centerPageGate.cancel();
+            this.hideAutomationsPageInstances();
             this.closeIssuesPage();
             this.closePullRequestDetail();
         }

@@ -87,9 +87,8 @@ interface AutomationDraft {
 /** Filter tabs over the created tasks, by the state of their last run. */
 type QaapAutomationsTaskFilter = 'all' | 'running' | 'completed' | 'failed';
 
-export const QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS = 'theia-mod-has-work-hub-automations';
-/** On the Work Hub root while Automations is open: the chat composer steps aside (the tab bar stays). */
-export const QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS = 'theia-mod-work-hub-automations-active';
+export { QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS, QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS } from './qaap-work-hub-automations-classes';
+import { QAAP_WORK_HUB_AUTOMATIONS_ACTIVE_CLASS, QAAP_WORK_HUB_AUTOMATIONS_HOST_CLASS } from './qaap-work-hub-automations-classes';
 const CUSTOM_FREQUENCY = 'custom';
 
 /**

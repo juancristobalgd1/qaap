@@ -211,6 +211,31 @@ const restoreLazyDynamicImportsPlugin = {
 };
 
 /**
+ * Work Hub views loaded on first open (`qaap-work-hub-deferred-views.ts`). TypeScript compiles each `import()` in
+ * that module to `Promise.resolve().then(() => require(...))`, which esbuild would bundle into the startup graph, so
+ * the real dynamic import is restored here. A module that TS compiled to CJS yields `default` = its `module.exports`;
+ * `__esModule` tells that shape apart, so the TS exports object is returned.
+ */
+const DEFERRED_VIEW_SPECIFIERS = ['./mobile-work-hub-preferences-sheet', './qaap-work-hub-automations-page', './qaap-work-hub-issues-page'];
+const DEFERRED_VIEWS_MODULE = '@theia/qaap-work-hub/lib/browser/qaap-work-hub-deferred-views';
+const deferredViewsPlugin = {
+    name: 'qaap-deferred-views',
+    setup(build) {
+        build.onLoad({ filter: /[\\/]packages[\\/]qaap-work-hub[\\/]lib[\\/]browser[\\/]qaap-work-hub-deferred-views\.js$/ }, async args => {
+            let source = await fs.promises.readFile(args.path, 'utf8');
+            for (const specifier of DEFERRED_VIEW_SPECIFIERS) {
+                const target = `Promise.resolve().then(() => require('${specifier}'))`;
+                if (!source.includes(target)) {
+                    return { errors: [{ text: `[qaap] expected deferred view require not found in ${args.path}: ${target}` }] };
+                }
+                source = source.replace(target, `import('${specifier}').then(m => (m && m.default && m.default.__esModule ? m.default : m))`);
+            }
+            return { contents: source + theiaExposeSuffix(DEFERRED_VIEWS_MODULE), loader: 'js', resolveDir: path.dirname(args.path) };
+        });
+    },
+};
+
+/**
  * English-only NLS metadata optimization (launch audit L1).
  * When `QaapSupportedLocales.isLocalizationEnabled()` is false (only `'en'` ships), no VS Code
  * language pack translations are ever loaded in the browser, yet `nls.js` still bundles the
@@ -672,7 +697,7 @@ const mainOptions = {
     banner: { ...browserOptions.banner, js: [browserOptions.banner?.js, CHUNK_HASH_EPOCH].filter(Boolean).join('\n') },
     // Interop plugin FIRST: esbuild gives the file to the first onLoad that
     // returns contents, and exposeModulePlugin also intercepts .js files.
-    plugins: [esmDiInteropPlugin, restoreLazyDynamicImportsPlugin, englishOnlyNlsMetadataPlugin, vendorShimPlugin, externalOnigWasmPlugin, dedupeCodiconFontPlugin, woff2OnlyFontsPlugin, lazyCssPlugin, ...browserOptions.plugins, modulePreloadPlugin, dropStaleCompressedPlugin, pruneStaleChunksPlugin, writeMetafilePlugin],
+    plugins: [esmDiInteropPlugin, restoreLazyDynamicImportsPlugin, deferredViewsPlugin, englishOnlyNlsMetadataPlugin, vendorShimPlugin, externalOnigWasmPlugin, dedupeCodiconFontPlugin, woff2OnlyFontsPlugin, lazyCssPlugin, ...browserOptions.plugins, modulePreloadPlugin, dropStaleCompressedPlugin, pruneStaleChunksPlugin, writeMetafilePlugin],
 };
 /**
  * The transcript markdown worker (`new Worker('./qaap-transcript-markdown-worker.js')`)
