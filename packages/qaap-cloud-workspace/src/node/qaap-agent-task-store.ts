@@ -55,6 +55,11 @@ export interface QaapAgentTaskLoadResult {
     readonly prunedCount: number;
 }
 
+interface PrunedTaskRef {
+    readonly id: string;
+    readonly ownerLogin?: string;
+}
+
 interface TaskPersistState {
     store: QaapAgentTaskSqliteStore | undefined;
     storeDatabasePath: string | undefined;
@@ -64,6 +69,7 @@ interface TaskPersistState {
     lastPersistedQueuedRequests: Map<string, QaapCreateAgentTaskRequest>;
     lastPersistedRecoveryState: 'loading' | 'ready' | 'failed' | undefined;
     lastMetaJson: string | undefined;
+    pendingPrunedLogs: PrunedTaskRef[];
 }
 
 const taskPersistStates = new WeakMap<QaapAgentTaskRunnerContext, TaskPersistState>();
@@ -80,6 +86,7 @@ function getTaskPersistState(ctx: QaapAgentTaskRunnerContext): TaskPersistState 
             lastPersistedQueuedRequests: new Map(),
             lastPersistedRecoveryState: undefined,
             lastMetaJson: undefined,
+            pendingPrunedLogs: [],
         };
         taskPersistStates.set(ctx, state);
     }
@@ -110,18 +117,13 @@ function compareTasksOldestFirst(a: QaapAgentTask, b: QaapAgentTask): number {
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
-/**
- * Removes the oldest terminal tasks beyond `maxTerminalTasks` from `ctx.tasks`.
- * Active tasks (`queued`, `running`, `starting`, or in `stoppingTaskIds`) and any
- * ancestor or descendant connected via `parentId` to an active task are never pruned.
- */
-export function pruneTerminalTasks(
+function pruneTerminalTaskRefs(
     ctx: Pick<QaapAgentTaskRunnerContext, 'tasks' | 'queuedCreateRequests'> & {
         clientRequestTaskIds?: Map<string, string>;
         stoppingTaskIds?: Set<string>;
     },
     maxTerminalTasks: number = resolveMaxPersistedTerminalTasks(),
-): string[] {
+): PrunedTaskRef[] {
     if (!Number.isFinite(maxTerminalTasks) || maxTerminalTasks < 0) {
         return [];
     }
@@ -151,27 +153,38 @@ export function pruneTerminalTasks(
     }
 
     // Protect active tasks, all their ancestors, and all their descendants (cycle-safe).
+    // Keep visitedDescendants separate from protectedIds so an upward walk from an active
+    // descendant cannot cause a later downward walk from an active ancestor to skip siblings.
     const protectedIds = new Set<string>();
+    const visitedAncestors = new Set<string>();
+    const visitedDescendants = new Set<string>();
     for (const activeId of activeIds) {
         // Walk ancestors upward.
         let currentId: string | undefined = activeId;
-        while (currentId !== undefined && !protectedIds.has(currentId)) {
+        while (currentId !== undefined && !visitedAncestors.has(currentId)) {
+            visitedAncestors.add(currentId);
             protectedIds.add(currentId);
             const current = ctx.tasks.get(currentId);
             currentId = current?.parentId;
         }
         // Walk descendants downward.
+        if (visitedDescendants.has(activeId)) {
+            continue;
+        }
+        visitedDescendants.add(activeId);
+        protectedIds.add(activeId);
         const stack = childrenByParent.get(activeId) ? [...childrenByParent.get(activeId)!] : [];
         while (stack.length > 0) {
             const childId = stack.pop()!;
-            if (protectedIds.has(childId)) {
+            if (visitedDescendants.has(childId)) {
                 continue;
             }
+            visitedDescendants.add(childId);
             protectedIds.add(childId);
             const grandChildren = childrenByParent.get(childId);
             if (grandChildren) {
                 for (const grandChildId of grandChildren) {
-                    if (!protectedIds.has(grandChildId)) {
+                    if (!visitedDescendants.has(grandChildId)) {
                         stack.push(grandChildId);
                     }
                 }
@@ -192,7 +205,7 @@ export function pruneTerminalTasks(
     }
 
     eligible.sort(compareTasksOldestFirst);
-    const prunedIds: string[] = [];
+    const pruned: PrunedTaskRef[] = [];
     for (let i = 0; i < pruneCount; i++) {
         const victim = eligible[i];
         ctx.tasks.delete(victim.id);
@@ -203,9 +216,33 @@ export function pruneTerminalTasks(
                 ctx.clientRequestTaskIds.delete(key);
             }
         }
-        prunedIds.push(victim.id);
+        pruned.push({ id: victim.id, ownerLogin: victim.ownerLogin });
     }
-    return prunedIds;
+    return pruned;
+}
+
+function unlinkPrunedTaskLogs(ctx: QaapAgentTaskRunnerContext, pruned: readonly PrunedTaskRef[]): void {
+    if (pruned.length === 0 || typeof ctx.logPath !== 'function') {
+        return;
+    }
+    for (const { id, ownerLogin } of pruned) {
+        void fsp.unlink(ctx.logPath(id, ownerLogin)).catch(() => undefined);
+    }
+}
+
+/**
+ * Removes the oldest terminal tasks beyond `maxTerminalTasks` from `ctx.tasks`.
+ * Active tasks (`queued`, `running`, `starting`, or in `stoppingTaskIds`) and any
+ * ancestor or descendant connected via `parentId` to an active task are never pruned.
+ */
+export function pruneTerminalTasks(
+    ctx: Pick<QaapAgentTaskRunnerContext, 'tasks' | 'queuedCreateRequests'> & {
+        clientRequestTaskIds?: Map<string, string>;
+        stoppingTaskIds?: Set<string>;
+    },
+    maxTerminalTasks: number = resolveMaxPersistedTerminalTasks(),
+): string[] {
+    return pruneTerminalTaskRefs(ctx, maxTerminalTasks).map(ref => ref.id);
 }
 
 function buildQueuedRequestsRecord(
@@ -399,7 +436,10 @@ export function flushTaskStoreDelta(
 ): QaapAgentTaskFlushStats {
     const state = getTaskPersistState(ctx);
     const maxTerminal = options.maxTerminalTasks ?? resolveMaxPersistedTerminalTasks();
-    const prunedIds = pruneTerminalTasks(ctx, maxTerminal);
+    const prunedRefs = pruneTerminalTaskRefs(ctx, maxTerminal);
+    if (prunedRefs.length > 0) {
+        state.pendingPrunedLogs.push(...prunedRefs);
+    }
     const store = resolveRunnerTaskStore(ctx, options);
 
     const upserts: QaapSqliteRawEntry[] = [];
@@ -439,18 +479,23 @@ export function flushTaskStoreDelta(
 
     store.applyDelta(upserts, deletes, metaJsonToWrite);
 
-    // Commit in-memory delta tracking ONLY after the SQLite transaction succeeds.
+    // Commit in-memory delta tracking and delete pruned log files ONLY after the SQLite transaction succeeds.
     state.lastPersistedTasks = new Map(ctx.tasks);
     if (metaJsonToWrite !== undefined || !queuedUnchanged || !recoveryUnchanged) {
         state.lastPersistedQueuedRequests = snapshotActiveQueuedRequests(ctx.queuedCreateRequests, ctx.tasks);
         state.lastPersistedRecoveryState = recoveryState;
         state.lastMetaJson = candidateMetaJson;
     }
+    if (state.pendingPrunedLogs.length > 0) {
+        const toDelete = state.pendingPrunedLogs;
+        state.pendingPrunedLogs = [];
+        unlinkPrunedTaskLogs(ctx, toDelete);
+    }
 
     return {
         upsertedTasks: upserts.length,
         deletedTasks: deletes.length,
-        prunedTasks: prunedIds.length,
+        prunedTasks: prunedRefs.length,
         metaWritten: metaJsonToWrite !== undefined,
         bytesWritten,
     };
@@ -491,7 +536,10 @@ export async function restoreTaskStoreFromDisk(
             tasks: loaded.tasks,
             queuedRequests: loaded.meta.queuedRequests,
         });
-        const sqlitePruned = pruneTerminalTasks(ctx, maxTerminal);
+        const sqlitePruned = pruneTerminalTaskRefs(ctx, maxTerminal);
+        if (sqlitePruned.length > 0) {
+            state.pendingPrunedLogs.push(...sqlitePruned);
+        }
         return {
             source: 'sqlite',
             taskCount: ctx.tasks.size,
@@ -515,7 +563,7 @@ export async function restoreTaskStoreFromDisk(
 
     const parsed = JSON.parse(raw) as unknown;
     ctx.restorePersistedIndex(parsed);
-    const pruned = pruneTerminalTasks(ctx, maxTerminal);
+    const pruned = pruneTerminalTaskRefs(ctx, maxTerminal);
 
     const meta: PersistedAgentTaskMeta = {
         version: TASK_INDEX_VERSION,
@@ -528,6 +576,7 @@ export async function restoreTaskStoreFromDisk(
     state.lastPersistedQueuedRequests = snapshotActiveQueuedRequests(ctx.queuedCreateRequests, ctx.tasks);
     state.lastPersistedRecoveryState = 'ready';
     state.lastMetaJson = JSON.stringify(meta);
+    unlinkPrunedTaskLogs(ctx, pruned);
 
     return {
         source: 'legacy',

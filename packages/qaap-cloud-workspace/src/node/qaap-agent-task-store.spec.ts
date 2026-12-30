@@ -258,4 +258,55 @@ describe('QaapAgentTaskSqliteStore incremental persistence, migration and prunin
 
         resetTaskPersistState(ctx);
     });
+
+    it('protects terminal siblings of an active leaf even when leaf is visited before active root', () => {
+        const ctx = makeRunnerCtx();
+        // Adverse insertion order: active leaf BEFORE active root.
+        // Upward walk from active-leaf visits completed-intermediate and running-root first;
+        // downward walk from running-root must still descend through completed-intermediate
+        // to protect completed-sibling.
+        ctx.tasks.set('active-leaf', makeTask('active-leaf', 10, { state: 'running', finishedAt: undefined, parentId: 'completed-intermediate' }));
+        ctx.tasks.set('completed-sibling', makeTask('completed-sibling', 1, { finishedAt: 1, parentId: 'completed-intermediate' }));
+        ctx.tasks.set('completed-intermediate', makeTask('completed-intermediate', 2, { finishedAt: 2, parentId: 'running-root' }));
+        ctx.tasks.set('running-root', makeTask('running-root', 3, { state: 'running', finishedAt: undefined }));
+        ctx.tasks.set('unrelated-old', makeTask('unrelated-old', 4, { finishedAt: 4 }));
+        ctx.tasks.set('unrelated-new', makeTask('unrelated-new', 100, { finishedAt: 100 }));
+
+        const pruned = pruneTerminalTasks(ctx, 2);
+        // Total terminal = 4; protected = completed-intermediate + completed-sibling;
+        // eligible = unrelated-old (ts=4), unrelated-new (ts=100) -> prune both unrelated tasks.
+        expect(pruned).to.deep.equal(['unrelated-old', 'unrelated-new']);
+        expect(ctx.tasks.has('completed-sibling')).to.equal(true);
+        expect(ctx.tasks.has('completed-intermediate')).to.equal(true);
+        expect(ctx.tasks.has('active-leaf')).to.equal(true);
+        expect(ctx.tasks.has('running-root')).to.equal(true);
+    });
+
+    it('deletes log files of pruned tasks and retains log files of kept tasks after commit', async () => {
+        const logsDir = path.join(dir, 'logs');
+        fs.mkdirSync(logsDir, { recursive: true });
+        const ctx = makeRunnerCtx();
+        ctx.logPath = (id: string, ownerLogin?: string): string => path.join(logsDir, `${ownerLogin ?? 'shared'}-${id}.log`);
+
+        ctx.tasks.set('old-1', makeTask('old-1', 100, { finishedAt: 100, ownerLogin: 'alice' }));
+        ctx.tasks.set('old-2', makeTask('old-2', 200, { finishedAt: 200, ownerLogin: 'bob' }));
+        ctx.tasks.set('keep-1', makeTask('keep-1', 300, { finishedAt: 300, ownerLogin: 'alice' }));
+        ctx.tasks.set('active-1', makeTask('active-1', 50, { state: 'running', finishedAt: undefined, ownerLogin: 'bob' }));
+
+        for (const task of ctx.tasks.values()) {
+            fs.writeFileSync(ctx.logPath(task.id, task.ownerLogin), `log for ${task.id}`, 'utf8');
+        }
+
+        const options = { databasePath: dbPath, legacyIndexPath, maxTerminalTasks: 1 };
+        const stats = flushTaskStoreDelta(ctx, options);
+        expect(stats.prunedTasks).to.equal(2);
+
+        // Wait briefly for best-effort async unlink calls to finish.
+        await new Promise<void>(resolve => { setTimeout(resolve, 50); });
+
+        expect(fs.existsSync(ctx.logPath('old-1', 'alice'))).to.equal(false);
+        expect(fs.existsSync(ctx.logPath('old-2', 'bob'))).to.equal(false);
+        expect(fs.existsSync(ctx.logPath('keep-1', 'alice'))).to.equal(true);
+        expect(fs.existsSync(ctx.logPath('active-1', 'bob'))).to.equal(true);
+    });
 });
