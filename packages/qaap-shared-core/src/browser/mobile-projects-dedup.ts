@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import URI from '@theia/core/lib/common/uri';
-import { parseGithubFullNameFromWorkspacePath } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import { parseGithubFullNameFromWorkspacePath, parseQaapWorkspaceRepoRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import type { MobileProjectEntry } from './mobile-projects-types';
 import { qaapProjectRemovalIdentity } from '../common/qaap-project-removal-identity';
 
@@ -50,6 +50,31 @@ export function deduplicateMobileProjectEntries(
         kept.push(project);
     }
     return kept;
+}
+
+/**
+ * Gives each card without `github` the identity of the GitHub card of the same managed clone. A repository opened in the
+ * IDE is listed as a `recent:`/`ws:` card that wins over its `github:` one, and without the identity Work Hub treats
+ * it as a local project (no "Create PR"). Only for a card whose own path is the per-user clone: opening a card with
+ * `github` opens that clone, so a legacy `repos/{owner}/{repo}` checkout keeps opening by its path.
+ */
+export function inheritGithubIdentity(
+    entries: readonly MobileProjectEntry[],
+    githubCards: readonly MobileProjectEntry[],
+    cwdFromUri: (uri: URI | undefined) => string | undefined,
+): MobileProjectEntry[] {
+    return entries.map(entry => {
+        const cwd = entry.github ? undefined : cwdFromUri(entry.uri);
+        const clone = cwd ? parseQaapWorkspaceRepoRoot(cwd) : undefined;
+        if (!clone?.login) {
+            return entry;
+        }
+        const fullName = `${clone.owner}/${clone.repo}`;
+        const matches = githubCards.filter(card => card.github?.fullName.toLowerCase() === fullName.toLowerCase());
+        // Session keys can be lower-cased; prefer the card spelled like the folder.
+        const github = (matches.find(card => card.github?.fullName === fullName) ?? matches[0])?.github;
+        return github ? { ...entry, github } : entry;
+    });
 }
 
 function compareProjectEntryPrecedence(

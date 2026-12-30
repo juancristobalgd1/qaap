@@ -87,6 +87,31 @@ describe('QaapTaskHoverCard', () => {
         expect(trigger.hasAttribute('aria-describedby')).to.equal(false);
     });
 
+    it('replaces the stored branch of a worktree task with the one git reports', async () => {
+        const originalFetch = globalThis.fetch;
+        const urls: string[] = [];
+        globalThis.fetch = (async (url: string) => {
+            urls.push(url);
+            return new Response(JSON.stringify({ current: 'feat/renamed', branches: [] }), { status: 200 });
+        }) as unknown as typeof fetch;
+        try {
+            const worktreeCwd = '/tmp/qaap-worktrees/ana/hover-card';
+            card.attach(row, trigger, () => ({ title: 't', lines: [{ kind: 'branch', iconClass: 'codicon-git-branch', text: 'qaap/worktree/x', worktreeCwd }] }));
+            row.dispatchEvent(pointer('pointerenter'));
+            clock.tick(QAAP_TASK_HOVER_CARD_DELAY_MS);
+            const text = (): string | null | undefined => shownCard()?.querySelector('.theia-qaap-task-hover-card-text')?.textContent;
+            expect(text()).to.equal('qaap/worktree/x');
+            for (let i = 0; i < 20 && text() !== 'feat/renamed'; i++) {
+                await new Promise(resolve => setImmediate(resolve));
+            }
+            expect(text()).to.equal('feat/renamed');
+            expect(urls).to.have.length(1);
+            expect(urls[0]).to.contain(encodeURIComponent(worktreeCwd));
+        } finally {
+            globalThis.fetch = originalFetch;
+        }
+    });
+
     it('never arms on touch pointers or hover-less devices', () => {
         card.attach(row, trigger, () => MODEL);
         row.dispatchEvent(pointer('pointerenter', 'touch'));

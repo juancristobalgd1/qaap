@@ -167,6 +167,41 @@ describe('qaap-sticky-composer-push-create-pr', () => {
             expect(streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, false)).to.equal(undefined);
         });
 
+        it('reads the current project card, not the one the composer was mounted with', () => {
+            const ctx = createCtx();
+            const uri = { toString: () => 'file:///repos/o/r' };
+            const mounted = { id: 'ws:file:///repos/o/r', name: 'r', uri } as unknown as MobileProjectEntry;
+            const listed = { ...github, id: 'recent:file:///repos/o/r', uri } as unknown as MobileProjectEntry;
+            expect(streaming.resolveLatestComposerProject(ctx, mounted)).to.equal(mounted);
+            (ctx.host as unknown as { projects: MobileProjectEntry[] }).projects = [localProject, listed];
+            expect(streaming.resolveLatestComposerProject(ctx, mounted)).to.equal(listed);
+        });
+
+        it('has nothing to publish while a turn runs, for a local project, or once a pull request is open', () => {
+            const ctx = createCtx();
+            const publish = (project: MobileProjectEntry, extra: object = {}, working = false) =>
+                streaming.resolvePublishCommittedWorkExtracted(ctx, project, { ...summary, ...extra } as QaapAgentConversationSummaryDTO, working);
+            expect(publish(github)).to.be.a('function');
+            // A task that only knows its branch has no pull request yet.
+            expect(publish(github, { linkedPullRequest: { owner: 'o', repo: 'r', branch: 'task' } })).to.be.a('function');
+            expect(publish(github, {}, true)).to.equal(undefined);
+            expect(publish(localProject)).to.equal(undefined);
+            expect(publish(github, { linkedPullRequest: { number: 1, state: 'open' } })).to.equal(undefined);
+            expect(publish(github, { taskPullRequest: { state: 'awaiting-consent' } })).to.equal(undefined);
+        });
+
+        it('keeps Create PR out of the Changes panel until the turn has finalized', () => {
+            const { MobileProjectsTranscriptStickyComposerUi } = require('./mobile-projects-transcript-sticky-composer-ui') as typeof import('./mobile-projects-transcript-sticky-composer-ui');
+            const publish = (status: string, working = false): unknown => {
+                const ui = Object.assign(Object.create(MobileProjectsTranscriptStickyComposerUi.prototype), createCtx(), { isTranscriptStickyComposerAgentWorking: () => working });
+                return ui.resolvePublishCommittedWork(github, { ...summary, status });
+            };
+            expect(publish('idle')).to.be.a('function');
+            expect(publish('streaming')).to.equal(undefined);
+            expect(publish('settled')).to.equal(undefined);
+            expect(publish('idle', true)).to.equal(undefined);
+        });
+
         it('calls pushAndCreateQaapPullRequest with the task root and conversation id', async () => {
             const ctx = createCtx();
             ctx.composerPushCreatePrStateByConversationId.set('conv-1', clean);

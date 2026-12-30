@@ -39,6 +39,7 @@ import { QaapCommitMessageAi } from './qaap-commit-message-ai';
 import { QaapAsyncConcurrencyLimiter } from '@theia/qaap-shared-core/lib/browser/qaap-async-concurrency-limiter';
 import { recordConversationGitAction } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { buildRecordableGitCommitAction, type QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
+import { QaapLiveTaskBranch } from '@theia/qaap-shared-core/lib/browser/qaap-live-task-branch';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
 import {
     evaluateVerifyCommitReadiness,
@@ -155,6 +156,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
 
     protected commitReadinessProvider: (() => EvaluateVerifyCommitReadinessInput) | undefined;
     protected commitReadinessOnCommitted: (() => void) | undefined;
+    protected createPullRequestProvider: (() => (() => Promise<unknown>) | undefined) | undefined;
 
     protected rootUri: string | undefined;
     protected rootFsPath: string | undefined;
@@ -404,6 +406,34 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.update();
     }
 
+    /** The Work Hub's "Create PR" for the reviewed task, or `undefined` while it has nothing to open. */
+    setCreatePullRequestProvider(provider?: () => (() => Promise<unknown>) | undefined): void {
+        this.createPullRequestProvider = provider;
+        this.update();
+    }
+
+    /** "Create PR" once all the work is committed on a branch ahead of the default one; uncommitted work keeps the commit menu. */
+    protected resolveCreatePullRequest(): (() => Promise<unknown>) | undefined {
+        return this.files.length > 0 && this.uncommittedTaskFileCount === 0 && this.prReadiness?.canCreatePr
+            ? this.createPullRequestProvider?.()
+            : undefined;
+    }
+
+    protected readonly onCreatePullRequest = async (): Promise<void> => {
+        const create = this.resolveCreatePullRequest();
+        if (!create || this.runningBulkAction) {
+            return;
+        }
+        this.runningBulkAction = true;
+        this.update();
+        try {
+            await create();
+        } finally {
+            this.runningBulkAction = false;
+            this.update();
+        }
+    };
+
     protected readCommitReadiness(): VerifyCommitReadiness | undefined {
         if (!this.commitReadinessProvider) {
             return undefined;
@@ -610,6 +640,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 QaapLiveTaskDiff.publish(taskBaseCommit, QaapLiveTaskDiff.sum(this.files));
             }
             this.branchName = body.branch;
+            QaapLiveTaskBranch.publish(requestRoot, body.branch);
             this.prReadiness = body.prReadiness;
             this.gitIdentity = body.gitIdentity;
             this.error = undefined;
@@ -1314,6 +1345,21 @@ export class QaapDiffReviewWidget extends ReactWidget {
     }
 
     protected renderAgentCommitControls(disabled: boolean): React.ReactNode {
+        if (this.resolveCreatePullRequest()) {
+            return (
+                <div className='qaap-agent-changes-commit-group'>
+                    <button
+                        type='button'
+                        className='qaap-agent-changes-commit-btn qaap-mod-create-pr'
+                        disabled={this.runningBulkAction}
+                        title={this.commitButtonTitle()}
+                        onClick={this.onCreatePullRequest}
+                    >
+                        {nls.localize('qaap/mobileProjects/createPullRequest', 'Create PR')}
+                    </button>
+                </div>
+            );
+        }
         const open = this.openMenu === 'commit';
         return (
             <div className='qaap-agent-changes-commit-group'>
@@ -1639,7 +1685,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     );
                 }
                 if (action === 'commit-create-pr') {
-                    await this.openCreatePullRequest();
+                    await this.openCreatePullRequest(root, conversationId);
                 }
             }
             this.commitReadinessOnCommitted?.();
@@ -1653,12 +1699,9 @@ export class QaapDiffReviewWidget extends ReactWidget {
         }
     }
 
-    protected async openCreatePullRequest(): Promise<void> {
-        const repoPath = this.rootFsPath;
-        if (!repoPath) {
-            return;
-        }
-        await pushAndCreateQaapPullRequest(repoPath, undefined);
+    /** Recorded on the conversation, so its pull request shows there and is not offered again. */
+    protected async openCreatePullRequest(repoPath: string, conversationId: string | undefined): Promise<void> {
+        await pushAndCreateQaapPullRequest(repoPath, conversationId);
     }
 
     protected renderAgentBulkActions(disabled: boolean): React.ReactNode {
