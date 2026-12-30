@@ -49,6 +49,11 @@ class HubWorkspaceService extends QaapWorkspaceService {
         await this.setWorkspace(await this.toFileStat(await this.getDefaultWorkspaceUri()));
     }
 
+    /** No session server in this unit test: the login stays unknown (the long address), without a network wait. */
+    protected override fetchSignedInLogin(): Promise<string | undefined> {
+        return Promise.resolve(undefined);
+    }
+
     protected override updateTitle(): void { }
 
     protected override watchRoots(): Promise<void> {

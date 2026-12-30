@@ -134,4 +134,60 @@ describe('Work Hub URL workspace selection', () => {
         expect(shouldFollowQaapUrlWorkspaceChange(sandbox, `${sandbox}/`)).to.equal(false, 'WorkspaceService writing the open workspace');
         expect(shouldFollowQaapUrlWorkspaceChange(undefined, sandbox)).to.equal(false);
     });
+
+    describe('short project addresses (/{owner}/{repo})', () => {
+        const shortSandbox = '/me/qaaq-tasks-sandbox';
+
+        it('reads the short address like any workspace path', () => {
+            expect(parseQaapUrlWorkspacePath(`#${shortSandbox}`)).to.equal(shortSandbox);
+        });
+
+        it('F5 on the short address after a long last-seen value is a plain reload', () => {
+            const storage = new MemoryStorage();
+            storage.setItem(QAAP_WORK_HUB_LAST_URL_WORKSPACE_KEY, sandbox);
+            expect(captureQaapExplicitUrlWorkspacePath(fakeWindow(`#${shortSandbox}`, storage))).to.equal(undefined);
+        });
+
+        it('a long address after a short last-seen value is a plain reload too', () => {
+            expect(resolveQaapExplicitUrlWorkspacePath(sandbox, shortSandbox)).to.equal(undefined);
+        });
+
+        it('a short address of another folder is still an explicit navigation', () => {
+            expect(resolveQaapExplicitUrlWorkspacePath(shortSandbox, '/me/qa-local-access-4')).to.equal(shortSandbox);
+        });
+
+        it('hash change long to short, or short to long, of the open workspace is remembered', () => {
+            expect(resolveQaapUrlWorkspaceHashChange({
+                fragmentPath: shortSandbox,
+                currentWorkspacePath: sandbox,
+                projectFound: true,
+                shownProjectId: 'a',
+                targetProjectId: 'b',
+                panelShowing: true,
+            })).to.equal('remember');
+            expect(resolveQaapUrlWorkspaceHashChange({
+                fragmentPath: sandbox,
+                currentWorkspacePath: shortSandbox,
+                projectFound: true,
+                shownProjectId: 'a',
+                targetProjectId: 'b',
+                panelShowing: true,
+            })).to.equal('remember');
+        });
+
+        it('finds the project from a short address, long or short cwd alike', () => {
+            const projects = [
+                { id: 'a', cwd: '/workspace/repos/users/me/me/qa-local-access-4' },
+                { id: 'b', cwd: sandbox },
+            ];
+            expect(findQaapProjectForUrlWorkspace(projects, shortSandbox, p => p.cwd)?.id).to.equal('b');
+            expect(findQaapProjectForUrlWorkspace([{ id: 'c', cwd: shortSandbox }], sandbox, p => p.cwd)?.id).to.equal('c');
+        });
+
+        it('restores the conversations of a short address\'s folder', () => {
+            expect(shouldRestoreConversationForUrlWorkspace(shortSandbox, sandbox)).to.equal(true);
+            expect(shouldRestoreConversationForUrlWorkspace(shortSandbox, `${sandbox}-copy`)).to.equal(false);
+            expect(shouldRestoreConversationForUrlWorkspace(shortSandbox, '/workspace/repos/users/me/me/qa-local-access-4')).to.equal(false);
+        });
+    });
 });

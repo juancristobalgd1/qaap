@@ -27,6 +27,7 @@ import { UsageDialog } from './usage-dialog';
 import type { QaapSidebarNoticeService } from '@theia/qaap-shared-core/lib/browser/qaap-sidebar-notice-service';
 import { QaapSidebarNoticeButton } from './qaap-sidebar-notice-button';
 import { isQaapPluginsMarketplaceEnabled } from '@theia/qaap-composer/lib/common/qaap-plugins-marketplace-entry';
+import { toQaapWorkspaceUrlPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-url-path';
 
 export const QAAP_MOBILE_SESSIONS_SIDEBAR_BODY_CLASS = 'theia-mobile-mod-sessions-sidebar-open';
 
@@ -1690,5 +1691,6 @@ function workspaceScopeFromLocation(): string | undefined {
         return undefined;
     }
     const hash = decodeURIComponent(window.location.hash.replace(/^#/, '').trim());
-    return hash.length > 0 && hash !== '/' ? hash : undefined;
+    // The short and long address of one hosted clone share their sidebar state.
+    return hash.length > 0 && hash !== '/' ? toQaapWorkspaceUrlPath(hash) : undefined;
 }
