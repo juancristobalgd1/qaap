@@ -159,14 +159,15 @@ the Dec 13 staging failure has no cause on this image; the uid-1001 read-only ca
   - Not checked: a real Electron build and a remote host run (no runs here).
   - `require.main` is read by yargs only for the usage name; with the stub it is the stub path (cosmetic).
 - **The desktop SSH setup copies `lib/backend/main.js` by name in one spec only.**
-- **Terminal through the real backend service: not reached (stuck at the Socket.IO handshake).** The client is the one the
-  Node test helper uses (`messagingFrontendModule`, `ServiceConnectionProvider`, `IShellTerminalServer` on
-  `/services/shell-terminal`, channel `/services/terminals/<attachId>`), with the tenant assertion header. In a disposable
-  container with the staging image, as uid 0, the polling handshake `GET /socket.io/?EIO=4&transport=polling` returns
-  **403 `{"code":4,"message":"Forbidden"}`** for `src-gen` and for `lib` alike, so neither entry gets to a terminal. The
-  refusal comes from Socket.IO's `allowRequest` chain (`WsRequestValidator`); the validator that decides was not identified.
-  The same assertion passes the HTTP API. Next step: run the validator contributions one by one inside the container with
-  a request copied from the probe.
+- **Terminal through the real backend service: works in both entries (uid 0, disposable containers, staging image).**
+  The client sends what the control plane's tenant proxy sends: the signed assertion, the tenant's connection token
+  from its health response `Set-Cookie`, and `Origin` equal to the internal `Host`. Without the cookie the Socket.IO
+  handshake gets 403 (`BrowserConnectionTokenBackendContribution` refuses upgrades without `theia-connection-token`).
+  Results, same probe, `src-gen` and `lib` alike: prompt seen; `echo QAAP_$((40+2))` prints `QAAP_42`; after a resize to
+  120x40, `stty size` prints `40 120`; `exit` closes the channel. The shell runs as `setpriv --reuid 1001`. The December 13
+  staging failure is not reproduced by this probe (uid 0 only; the tenant's full secrets env and the runsc runtime were
+  not used).
+  A probe with `isPseudo: true` creates a PseudoPty with no process (pid -1, no output): use `isPseudo: false`.
 - **Changes since December 13 in the terminal, tenant spawn, package-file and process code: none** (checked with `git log`:
   `packages/terminal/src`, `packages/process/src`, `qaap-tenant-spawn-service.ts`, `qaap-docker-orchestrator.ts`,
   `qaap-package-file.ts`, `qaap-authenticated-ws-request-validator.ts`). The bundler and the native plugin
