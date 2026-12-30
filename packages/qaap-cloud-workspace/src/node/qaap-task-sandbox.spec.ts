@@ -11,6 +11,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { QaapDevcontainerResolver } from './qaap-devcontainer-config';
+import { QaapTaskSandboxBroker } from './qaap-task-sandbox-broker';
 import { QaapTaskSandbox, QaapTaskSandboxService } from './qaap-task-sandbox';
 import type { QaapTaskSandboxBrokerClient } from './qaap-task-sandbox-broker-client';
 import type { QaapTaskSandboxBrokerListed, QaapTaskSandboxBrokerSandbox } from './qaap-task-sandbox-broker-protocol';
@@ -72,6 +73,14 @@ class FakeDockerSandboxService extends QaapTaskSandboxService {
     callsOf(command: string): string[][] {
         return this.calls.filter(call => call[0] === command);
     }
+
+    nameForRoot(root: string): string {
+        return this.containerName(root);
+    }
+
+    hasPendingRoot(root: string): boolean {
+        return this.pending.has(root);
+    }
 }
 
 /** A promise plus its resolver, to hold a fake docker command until the spec releases it. */
@@ -91,22 +100,22 @@ const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-C
 type TestReapBroker = Pick<QaapTaskSandboxBrokerClient, 'create' | 'destroy' | 'list'>;
 
 class BrokerReapSandboxService extends QaapTaskSandboxService {
-    constructor(broker: TestReapBroker, private readonly root: string) {
+    constructor(broker: TestReapBroker) {
         super();
         Object.defineProperty(this, 'broker', { value: broker });
         Object.defineProperty(this, 'devcontainers', { value: { plan: () => ({ kind: 'base' }) } });
     }
 
-    override async resolveWorktreeRoot(): Promise<string> {
-        return this.root;
+    override async resolveWorktreeRoot(cwd: string): Promise<string> {
+        return cwd;
     }
 
     override async listPorts(): Promise<number[]> {
         return [];
     }
 
-    nameFor(root: string): string {
-        return this.containerName(root);
+    brokerNameFor(root: string): string {
+        return new QaapTaskSandboxBroker().containerName('alice', root);
     }
 }
 
@@ -453,8 +462,35 @@ describe('QaapTaskSandboxService', function (): void {
         await service.end(live.root);
     });
 
+    it('waits for a direct rm already in flight before creating a resumed sandbox', async () => {
+        setEnv({ QAAP_TASK_SANDBOX: '1', QAAP_TENANT_BACKEND_MODE: undefined, QAAP_TASK_SANDBOX_OWNER: 'backend-a' });
+        const service = new FakeDockerSandboxService();
+        service.resolveWorktreeRoot = async cwd => cwd;
+        const removal = gate();
+        service.gates.set('rm', removal.promise);
+        const root = worktreeA;
+        const name = service.nameForRoot(root);
+        service.psOutput = `${name}\trunning\tbackend-a\t${root}`;
+
+        const reaping = service.reapOrphans();
+        await new Promise(resolve => setImmediate(resolve));
+        expect(service.callsOf('rm')).to.have.length(1);
+        const acquiring = service.acquire({ taskId: 'resumed-direct', cwd: root });
+        for (let attempt = 0; attempt < 20 && !service.hasPendingRoot(root); attempt++) {
+            await new Promise(resolve => setImmediate(resolve));
+        }
+        expect(service.callsOf('run')).to.have.length(0);
+        expect(service.hasPendingRoot(root)).to.equal(false);
+        removal.open();
+
+        expect(await reaping).to.equal(1);
+        expect((await acquiring).name).to.equal(name);
+        expect(service.callsOf('run')).to.have.length(1);
+        await service.end(root);
+    });
+
     it('does not destroy a resumed sandbox acquired while the broker list is pending', async () => {
-        setEnv({ QAAP_TENANT_BACKEND_MODE: '1' });
+        setEnv({ QAAP_TENANT_BACKEND_MODE: '1', QAAP_TENANT_LOGIN: 'alice' });
         let listStarted!: () => void;
         let finishList!: (sandboxes: QaapTaskSandboxBrokerListed[]) => void;
         const listingStarted = new Promise<void>(resolve => { listStarted = resolve; });
@@ -469,9 +505,9 @@ describe('QaapTaskSandboxService', function (): void {
                 listStarted();
                 return listing;
             },
-        } as TestReapBroker, worktreeA);
+        } as TestReapBroker);
         sandbox = {
-            name: service.nameFor(worktreeA), root: worktreeA, image: 'qaap-base', imageKind: 'base', created: false,
+            name: service.brokerNameFor(worktreeA), root: worktreeA, image: 'qaap-base', imageKind: 'base', created: false,
             startupMs: 0, host: '127.0.0.1', port: 4321, token: 'test-token',
         };
 
@@ -488,7 +524,7 @@ describe('QaapTaskSandboxService', function (): void {
     });
 
     it('keeps an acquisition already pending before the broker list starts', async () => {
-        setEnv({ QAAP_TENANT_BACKEND_MODE: '1' });
+        setEnv({ QAAP_TENANT_BACKEND_MODE: '1', QAAP_TENANT_LOGIN: 'alice' });
         const create = gate();
         let createStarted!: () => void;
         const creationStarted = new Promise<void>(resolve => { createStarted = resolve; });
@@ -502,10 +538,11 @@ describe('QaapTaskSandboxService', function (): void {
                 return sandbox;
             },
             destroy: async ({ name }) => { destroyed.push(name); },
-            list: async () => [{ name: sandbox.name, root: worktreeA, running: true, archived: false }],
-        } as TestReapBroker, worktreeA);
+            // After a broker restart, an adopted spare may still advertise its placeholder root.
+            list: async () => [{ name: sandbox.name, root: worktreeB, running: true, archived: false }],
+        } as TestReapBroker);
         sandbox = {
-            name: service.nameFor(worktreeA), root: worktreeA, image: 'qaap-base', imageKind: 'base', created: false,
+            name: service.brokerNameFor(worktreeA), root: worktreeA, image: 'qaap-base', imageKind: 'base', created: false,
             startupMs: 0, host: '127.0.0.1', port: 4321, token: 'test-token',
         };
 
@@ -519,7 +556,7 @@ describe('QaapTaskSandboxService', function (): void {
     });
 
     it('rechecks liveness after an earlier orphan removal yields', async () => {
-        setEnv({ QAAP_TENANT_BACKEND_MODE: '1' });
+        setEnv({ QAAP_TENANT_BACKEND_MODE: '1', QAAP_TENANT_LOGIN: 'alice' });
         const orphan = 'qaap-task-first-orphan';
         let sandbox!: QaapTaskSandboxBrokerSandbox;
         const removal = gate();
@@ -540,9 +577,9 @@ describe('QaapTaskSandboxService', function (): void {
                 { name: orphan, root: worktreeB, running: true, archived: false },
                 { name: sandbox.name, root: worktreeA, running: true, archived: false },
             ],
-        } as TestReapBroker, worktreeA);
+        } as TestReapBroker);
         sandbox = {
-            name: service.nameFor(worktreeA), root: worktreeA, image: 'qaap-base', imageKind: 'base', created: false,
+            name: service.brokerNameFor(worktreeA), root: worktreeA, image: 'qaap-base', imageKind: 'base', created: false,
             startupMs: 0, host: '127.0.0.1', port: 4321, token: 'test-token',
         };
 
@@ -557,47 +594,58 @@ describe('QaapTaskSandboxService', function (): void {
     });
 
     it('waits for an in-flight orphan destroy before starting a resumed acquisition', async () => {
-        setEnv({ QAAP_TENANT_BACKEND_MODE: '1' });
+        setEnv({ QAAP_TENANT_BACKEND_MODE: '1', QAAP_TENANT_LOGIN: 'alice' });
         let sandbox!: QaapTaskSandboxBrokerSandbox;
+        let unrelatedSandbox!: QaapTaskSandboxBrokerSandbox;
         const removal = gate();
         let removalStarted!: () => void;
         const removalHasStarted = new Promise<void>(resolve => { removalStarted = resolve; });
         let removed = false;
-        let creates = 0;
+        const createdRoots: string[] = [];
         const service = new BrokerReapSandboxService({
             isEnabled: () => true,
-            create: async () => {
-                expect(removed).to.equal(true);
-                creates++;
-                return sandbox;
+            create: async ({ root }) => {
+                createdRoots.push(root);
+                if (root === worktreeA) {
+                    expect(removed).to.equal(true);
+                    return sandbox;
+                }
+                return unrelatedSandbox;
             },
             destroy: async () => {
                 removalStarted();
                 await removal.promise;
                 removed = true;
             },
-            list: async () => [{ name: sandbox.name, root: worktreeA, running: true, archived: false }],
-        } as TestReapBroker, worktreeA);
+            // An empty root has the same fallback behavior as stale placeholder metadata.
+            list: async () => [{ name: sandbox.name, root: '', running: true, archived: false }],
+        } as TestReapBroker);
         sandbox = {
-            name: service.nameFor(worktreeA), root: worktreeA, image: 'qaap-base', imageKind: 'base', created: false,
+            name: service.brokerNameFor(worktreeA), root: worktreeA, image: 'qaap-base', imageKind: 'base', created: false,
             startupMs: 0, host: '127.0.0.1', port: 4321, token: 'test-token',
+        };
+        unrelatedSandbox = {
+            name: service.brokerNameFor(worktreeB), root: worktreeB, image: 'qaap-base', imageKind: 'base', created: false,
+            startupMs: 0, host: '127.0.0.1', port: 4322, token: 'other-token',
         };
 
         const reaping = service.reapOrphans();
         await removalHasStarted;
+        expect((await service.acquire({ taskId: 'independent', cwd: worktreeB })).name).to.equal(unrelatedSandbox.name);
         const acquiring = service.acquire({ taskId: 'resumed', cwd: worktreeA });
         await new Promise(resolve => setImmediate(resolve));
-        expect(creates).to.equal(0);
+        expect(createdRoots).to.deep.equal([worktreeB]);
         removal.open();
 
         expect(await reaping).to.equal(1);
         expect((await acquiring).name).to.equal(sandbox.name);
-        expect(creates).to.equal(1);
+        expect(createdRoots).to.deep.equal([worktreeB, worktreeA]);
+        await service.end(worktreeB);
         await service.end(worktreeA);
     });
 
     it('reaps a genuine orphan after a failed acquisition clears its pending entry', async () => {
-        setEnv({ QAAP_TENANT_BACKEND_MODE: '1' });
+        setEnv({ QAAP_TENANT_BACKEND_MODE: '1', QAAP_TENANT_LOGIN: 'alice' });
         const orphan = 'qaap-task-orphan';
         const destroyed: string[] = [];
         const service = new BrokerReapSandboxService({
@@ -605,7 +653,7 @@ describe('QaapTaskSandboxService', function (): void {
             create: async () => { throw new Error('broker create failed'); },
             destroy: async ({ name }) => { destroyed.push(name); },
             list: async () => [{ name: orphan, root: worktreeB, running: true, archived: false }],
-        } as TestReapBroker, worktreeA);
+        } as TestReapBroker);
 
         await service.acquire({ taskId: 'failed', cwd: worktreeA }).then(
             () => expect.fail('acquisition should fail'),
@@ -613,6 +661,28 @@ describe('QaapTaskSandboxService', function (): void {
         );
         expect(await service.reapOrphans()).to.equal(1);
         expect(destroyed).to.deep.equal([orphan]);
+    });
+
+    it('does not count a failed destroy and retries the remaining orphan later', async () => {
+        setEnv({ QAAP_TENANT_BACKEND_MODE: '1', QAAP_TENANT_LOGIN: 'alice' });
+        let fail = true;
+        let destroys = 0;
+        const service = new BrokerReapSandboxService({
+            isEnabled: () => true,
+            create: async () => { throw new Error('not used'); },
+            destroy: async () => {
+                destroys++;
+                if (fail) {
+                    throw new Error('broker destroy failed');
+                }
+            },
+            list: async () => [{ name: 'qaap-task-orphan', root: '', running: true, archived: false }],
+        } as TestReapBroker);
+
+        expect(await service.reapOrphans()).to.equal(0);
+        fail = false;
+        expect(await service.reapOrphans()).to.equal(1);
+        expect(destroys).to.equal(2);
     });
 
     it('never registers a task released while its sandbox was still starting, and ends the sandbox', async () => {

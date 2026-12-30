@@ -17,7 +17,7 @@ import { normalizeQaapForwardedPortOwner, type QaapDevPreviewForwardedPorts } fr
 import { QaapDevcontainerResolver, type QaapTaskSandboxImagePlan } from './qaap-devcontainer-config';
 import { qaapDockerName, qaapDockerNamespaceLabels } from './qaap-docker-namespace';
 import { QaapTaskSandboxBrokerClient } from './qaap-task-sandbox-broker-client';
-import type { QaapTaskSandboxBrokerSandbox } from './qaap-task-sandbox-broker-protocol';
+import { qaapTaskSandboxBrokerContainerName, type QaapTaskSandboxBrokerSandbox } from './qaap-task-sandbox-broker-protocol';
 import type { QaapSandboxExecClientRequest } from './qaap-task-sandbox-exec-client-main';
 import { isQaapRunscConfigured } from './qaap-tenant-runtime';
 import { isQaapSandboxDirectExecEnabled, QaapSandboxDirectExec } from './qaap-task-sandbox-direct-exec';
@@ -226,6 +226,8 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
     protected readonly taskRoots = new Map<string, string>();
     /** Ends in flight, per worktree root: an acquire waits for them instead of reusing a dying container. */
     protected readonly ending = new Map<string, Promise<void>>();
+    /** Reaper and end barriers by container name, including containers whose listed root is stale or missing. */
+    protected readonly endingByName = new Map<string, Promise<void>>();
     /** Tasks whose acquire() has not resolved yet, and those of them released meanwhile. */
     protected readonly acquiring = new Set<string>();
     protected readonly releasedWhileAcquiring = new Set<string>();
@@ -332,7 +334,7 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
             if (live) {
                 return live;
             }
-            const ending = this.ending.get(root);
+            const ending = this.ending.get(root) ?? this.endingByName.get(this.sandboxNameForRoot(root));
             if (!ending) {
                 break;
             }
@@ -428,8 +430,12 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
             if (this.ending.get(root) === job) {
                 this.ending.delete(root);
             }
+            if (this.endingByName.get(entry.sandbox.name) === job) {
+                this.endingByName.delete(entry.sandbox.name);
+            }
         });
         this.ending.set(root, job);
+        this.endingByName.set(entry.sandbox.name, job);
         return job;
     }
 
@@ -866,10 +872,27 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
      * sandboxes are never touched; archives of any owner expire by the time in their name.
      */
     async reapOrphans(now: number = Date.now()): Promise<number> {
-        // Check at each deletion boundary: a task can resume while the backend is awaiting the listing
-        // or a previous removal. Pending acquisitions count as live before their broker create resolves.
-        const isLive = (name: string): boolean => [...this.entries.values()].some(entry => entry.sandbox.name === name)
-            || [...this.pending.keys()].some(root => this.containerName(root) === name);
+        // Check at each deletion boundary. In broker mode the tenant-qualified name differs from the
+        // direct Docker name, so compare roots where available and use the exact broker name as fallback.
+        const isLive = (name: string, root?: string): boolean => {
+            if (root) {
+                const entry = this.entries.get(root);
+                if (entry?.sandbox.name === name || this.pending.has(root)) {
+                    return true;
+                }
+            }
+            for (const entry of this.entries.values()) {
+                if (entry.sandbox.name === name) {
+                    return true;
+                }
+            }
+            for (const pendingRoot of this.pending.keys()) {
+                if (this.sandboxNameForRoot(pendingRoot) === name) {
+                    return true;
+                }
+            }
+            return false;
+        };
         if (this.mode() === 'broker') {
             const broker = this.requireBroker();
             let reaped = 0;
@@ -878,55 +901,59 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
                 if (sandbox.archived && !sandbox.running && !(now - archivedAt > this.archiveTtlMs())) {
                     continue;
                 }
-                // Listing and prior destroys await the broker and leave time for a task to resume.
-                if (isLive(sandbox.name)) {
+                const root = sandbox.archived ? undefined : sandbox.root || undefined;
+                if (isLive(sandbox.name, root)) {
                     continue;
                 }
-                const root = sandbox.archived ? undefined : sandbox.root;
-                if (root && this.ending.has(root)) {
-                    continue;
+                // New acquires wait on this name even if list() returned a stale or empty root (e.g. a spare adopted after restart).
+                if (await this.removeOrphan(sandbox.name, () => broker.destroy({ name: sandbox.name }))) {
+                    reaped++;
                 }
-                const removal = broker.destroy({ name: sandbox.name }).catch(() => undefined);
-                if (root) {
-                    // Acquires that start after this point wait until the destroy is settled, then create/reuse safely.
-                    this.ending.set(root, removal);
-                }
-                try {
-                    await removal;
-                } finally {
-                    if (root && this.ending.get(root) === removal) {
-                        this.ending.delete(root);
-                    }
-                }
-                reaped++;
             }
             return reaped;
         }
         const listed = await this.docker([
             'ps', '-a', '--filter', `label=${QAAP_TASK_SANDBOX_LABEL}=true`,
-            '--format', `{{.Names}}\t{{.State}}\t{{.Label "${QAAP_TASK_SANDBOX_OWNER_LABEL}"}}`,
+            '--format', `{{.Names}}\t{{.State}}\t{{.Label "${QAAP_TASK_SANDBOX_OWNER_LABEL}"}}\t{{.Label "${QAAP_TASK_SANDBOX_WORKTREE_LABEL}"}}`,
         ]).catch(() => '');
         const prefix = qaapDockerName('qaap-task-');
         const owner = this.ownerId();
         let removed = 0;
         for (const line of listed.split('\n').filter(Boolean)) {
-            const [name, state, labelOwner] = line.split('\t');
+            const [name, state, labelOwner, root] = line.split('\t');
             if (!name.startsWith(prefix)) {
                 continue;
             }
             const archivedAt = ARCHIVED_NAME.exec(name);
             const expired = archivedAt ? state !== 'running' && now - Number(archivedAt[1]) > this.archiveTtlMs() : labelOwner === owner;
-            if (!expired) {
+            const worktreeRoot = archivedAt ? undefined : root || undefined;
+            if (!expired || isLive(name, worktreeRoot)) {
                 continue;
             }
-            // Earlier removals await Docker and leave time for another task to resume.
-            if (isLive(name)) {
-                continue;
+            if (await this.removeOrphan(name, () => this.docker(['rm', '-f', name]))) {
+                removed++;
             }
-            await this.docker(['rm', '-f', name]).catch(() => undefined);
-            removed++;
         }
         return removed;
+    }
+
+    /** A task that starts after removal begins waits for it, then creates or adopts a safe container. */
+    protected async removeOrphan(name: string, remove: () => Promise<unknown>): Promise<boolean> {
+        if (this.endingByName.has(name)) {
+            return false;
+        }
+        const removal = Promise.resolve().then(async () => { await remove(); });
+        this.endingByName.set(name, removal);
+        try {
+            await removal;
+            return true;
+        } catch {
+            return false;
+        } finally {
+            if (this.endingByName.get(name) === removal) {
+                this.endingByName.delete(name);
+            }
+        }
     }
 
     /**
@@ -1530,6 +1557,13 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
     protected containerName(root: string): string {
         const hash = crypto.createHash('sha256').update(`task-sandbox\u0000${root}`).digest('hex').slice(0, 12);
         return qaapDockerName(`qaap-task-${hash}`);
+    }
+
+    protected sandboxNameForRoot(root: string): string {
+        const tenant = normalizeQaapForwardedPortOwner(process.env[QAAP_TENANT_LOGIN_ENV]);
+        return this.mode() === 'broker' && tenant
+            ? qaapTaskSandboxBrokerContainerName(tenant, root)
+            : this.containerName(root);
     }
 
     protected containerPath(): string {
