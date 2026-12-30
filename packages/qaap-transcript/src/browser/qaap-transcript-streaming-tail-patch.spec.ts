@@ -235,6 +235,20 @@ describe('patchTranscriptStreamingTailHtml', () => {
         tail.remove();
     });
 
+    it('falls back safely for a <ul> containing a nested <ol> above 512 chars when the nested item updates', () => {
+        const tail = createTail();
+        const pad = Array.from({ length: 10 }, (_, i) => `- Outer item ${i + 1} with extra streaming text to cross the threshold.`).join('\n');
+        const first = `${pad}\n  1. Nested first\n  2. Nested second`;
+        const second = `${pad}\n  1. Nested first\n  2. Nested second updated`;
+        const firstHtml = md.render(first);
+        const secondHtml = md.render(second);
+        expect(firstHtml.length).to.be.greaterThan(512);
+        patchTranscriptStreamingTailHtml(tail, firstHtml);
+        patchTranscriptStreamingTailHtml(tail, secondHtml);
+        expect(normalize(tail.innerHTML)).to.equal(normalize(secondHtml));
+        tail.remove();
+    });
+
     it('handles sibling blockquotes where the diff falls inside a closing </blockquote> tag', () => {
         const tail = createTail();
         const base = Array.from({ length: 8 }, (_, i) => `> Quoted paragraph ${i + 1} with extra streaming text to stay above threshold.`).join('\n\n');

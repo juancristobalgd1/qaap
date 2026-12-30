@@ -261,6 +261,23 @@ describe('qaap-transcript-markdown-worker-stream', () => {
             expect(nestRes.lastTailHtml).to.equal(renderSanitized(nestedQuote));
             expect(nestRes.finalSettled).to.equal(true);
             expect(nestRes.host.querySelectorAll('blockquote').length).to.be.greaterThan(1);
+
+            const intro = Array.from({ length: 5 }, (_, i) => `> Intro paragraph ${i + 1} with extra words so the tail exceeds 256 bytes.`).join('\n>\n');
+            const firstState = `${intro}\n>\n> - first`;
+            const secondState = `${firstState}\n>\n> - second`;
+            expect(firstState.length).to.be.greaterThan(256);
+            const p1 = computeTranscriptStreamingMarkdownPatch(firstState, -1, -1, renderSanitized);
+            const p2 = computeTranscriptStreamingMarkdownPatch(
+                secondState,
+                p1!.stableLength,
+                p1!.totalLength,
+                renderSanitized,
+                p1!.nextFrozenCache,
+            );
+            expect(p2!.tailHtml).to.equal(renderSanitized(secondState));
+            const checkHost = document.createElement('div');
+            checkHost.innerHTML = p2!.tailHtml;
+            expect(checkHost.querySelectorAll('blockquote > ul')).to.have.length(1);
         });
 
         it('streams long ```ts and ~~~python code fences and closes cleanly at turn end', () => {

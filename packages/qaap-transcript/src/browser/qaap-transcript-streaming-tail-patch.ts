@@ -112,7 +112,8 @@ function tryFastPatchSingleWrapperBlock(
             return undefined;
         }
         bodyOpen = prevHtml.startsWith('<ul>\n') && nextHtml.startsWith('<ul>\n') ? '<ul>\n' : '<ul>';
-        if (prevHtml.indexOf('<ul', bodyOpen.length) !== -1 || nextHtml.indexOf('<ul', bodyOpen.length) !== -1) {
+        if (prevHtml.indexOf('<ul', bodyOpen.length) !== -1 || nextHtml.indexOf('<ul', bodyOpen.length) !== -1
+            || prevHtml.indexOf('<ol', bodyOpen.length) !== -1 || nextHtml.indexOf('<ol', bodyOpen.length) !== -1) {
             return undefined;
         }
         closeTag = suffix;
@@ -132,7 +133,8 @@ function tryFastPatchSingleWrapperBlock(
         }
         const openTag = prevHtml.slice(0, prevOpenEnd + 1);
         bodyOpen = prevHtml.startsWith(`${openTag}\n`) && nextHtml.startsWith(`${openTag}\n`) ? `${openTag}\n` : openTag;
-        if (prevHtml.indexOf('<ol', bodyOpen.length) !== -1 || nextHtml.indexOf('<ol', bodyOpen.length) !== -1) {
+        if (prevHtml.indexOf('<ol', bodyOpen.length) !== -1 || nextHtml.indexOf('<ol', bodyOpen.length) !== -1
+            || prevHtml.indexOf('<ul', bodyOpen.length) !== -1 || nextHtml.indexOf('<ul', bodyOpen.length) !== -1) {
             return undefined;
         }
         closeTag = suffix;

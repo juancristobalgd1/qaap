@@ -440,6 +440,8 @@ function tryRenderIncrementalList(
     };
 }
 
+const NESTED_BLOCKQUOTE_CONSTRUCT_RE = /^(?:>|(?:[-*+]|\d+[.)])\s|(?:`{3,}|~{3,})|\||\s{4})/;
+
 function analyzeSimpleBlockquote(tail: string): { committedLength: number; multiBlock: boolean } | undefined {
     if (!BLOCKQUOTE_LINE_RE.test(tail)) {
         return undefined;
@@ -453,9 +455,14 @@ function analyzeSimpleBlockquote(tail: string): { committedLength: number; multi
         const line = lines[i];
         const lineEnd = offset + line.length + 1;
         if (BLOCKQUOTE_LINE_RE.test(line)) {
-            if (line.replace(/^>\s*/, '').trim() === '' && i < lines.length - 1) {
-                lastBlankEnd = lineEnd;
-                hasQuoteBlankLine = true;
+            const inner = line.replace(/^>\s?/, '');
+            if (inner.trim() === '') {
+                if (i < lines.length - 1) {
+                    lastBlankEnd = lineEnd;
+                    hasQuoteBlankLine = true;
+                }
+            } else if (NESTED_BLOCKQUOTE_CONSTRUCT_RE.test(inner)) {
+                return undefined;
             }
         } else if (line.trim() === '') {
             if (i < lines.length - 1) {
