@@ -240,6 +240,7 @@ function AgentFileDiff(props: QaapAgentFileSectionProps & { diff: QaapGitFileDif
     );
     const paginated = React.useMemo(() => {
         const hunks: Array<{ hunkIndex: number; groups: HunkGroup[] }> = [];
+        const deferredCollapsed: Array<{ hunkIndex: number; group: HunkGroupCollapsed }> = [];
         let totalVisibleLines = 0;
         let shownLines = 0;
         let remaining = visibleLineLimit;
@@ -277,6 +278,8 @@ function AgentFileDiff(props: QaapAgentFileSectionProps & { diff: QaapGitFileDif
                         }
                     } else if (remaining > 0) {
                         groups.push(group);
+                    } else {
+                        deferredCollapsed.push({ hunkIndex, group });
                     }
                 }
             }
@@ -284,7 +287,18 @@ function AgentFileDiff(props: QaapAgentFileSectionProps & { diff: QaapGitFileDif
                 hunks.push({ hunkIndex, groups });
             }
         }
-        return { hunks, totalVisibleLines, shownLines, remainingLines: totalVisibleLines - shownLines };
+        const remainingLines = totalVisibleLines - shownLines;
+        if (remainingLines === 0 && deferredCollapsed.length > 0) {
+            for (const entry of deferredCollapsed) {
+                const existing = hunks.find(h => h.hunkIndex === entry.hunkIndex);
+                if (existing) {
+                    existing.groups.push(entry.group);
+                } else {
+                    hunks.push({ hunkIndex: entry.hunkIndex, groups: [entry.group] });
+                }
+            }
+        }
+        return { hunks, totalVisibleLines, shownLines, remainingLines };
     }, [hunkGroups, expandedContextBlocks, visibleLineLimit]);
     const onShowMore = React.useCallback((): void => {
         setVisibleLineLimit(prev => prev + AGENT_DIFF_LINES_PER_STEP);

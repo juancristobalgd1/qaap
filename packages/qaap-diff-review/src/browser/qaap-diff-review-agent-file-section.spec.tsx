@@ -308,4 +308,51 @@ describe('QaapAgentFileSection', () => {
         expect(host.textContent).to.contain(`const old_${pairs - 1} = ${pairs - 1};`);
         expect(host.textContent).to.contain(`const new_${pairs - 1} = ${pairs - 1};`);
     });
+
+    it('keeps a trailing collapsed context bar visible and expandable after exactly 500 visible lines', () => {
+        const visibleLines: QaapGitHunkLine[] = Array.from({ length: AGENT_DIFF_LINES_PER_STEP }, (_, i) => ({
+            type: 'add',
+            newNumber: i + 1,
+            text: `const line_${i} = ${i};`,
+        }));
+        const trailingCtx: QaapGitHunkLine[] = [1, 2, 3, 4, 5].map(offset => ({
+            type: 'ctx',
+            oldNumber: offset,
+            newNumber: AGENT_DIFF_LINES_PER_STEP + offset,
+            text: `trailing context ${offset}`,
+        }));
+        const diff = {
+            path: 'src/boundary.ts',
+            binary: false,
+            hunks: [{ header: `@@ -1,5 +1,${AGENT_DIFF_LINES_PER_STEP + 5} @@`, lines: [...visibleLines, ...trailingCtx] }],
+        } as unknown as QaapGitFileDiffResponse;
+        const file = {
+            path: 'src/boundary.ts',
+            status: 'M',
+            adds: AGENT_DIFF_LINES_PER_STEP,
+            dels: 0,
+            staged: false,
+        } as QaapAgentFileSectionProps['file'];
+
+        render({ file, diff });
+        expect(host.querySelectorAll('.qaap-diff-review-line')).to.have.length(AGENT_DIFF_LINES_PER_STEP);
+        expect(host.querySelector('.qaap-diff-review-pagination')).to.equal(null);
+        const collapsedBar = host.querySelector('.qaap-diff-review-collapsed');
+        expect(collapsedBar).to.not.equal(null);
+        expect(collapsedBar!.textContent).to.contain('5 unmodified lines');
+
+        click('.qaap-diff-review-collapsed');
+        expect(calls).to.deep.equal(['ctx:src/boundary.ts:0:500']);
+
+        // Re-render with that context block expanded; pagination offers the newly visible context lines.
+        render({ file, diff, expandedContextBlocks: new Set(['0:500']) });
+        const moreBtn = host.querySelector('.qaap-diff-review-more-lines');
+        expect(moreBtn).to.not.equal(null);
+        expect(moreBtn!.textContent).to.equal('Show 5 more lines');
+
+        click('.qaap-diff-review-more-lines');
+        expect(host.querySelectorAll('.qaap-diff-review-line')).to.have.length(AGENT_DIFF_LINES_PER_STEP + 5);
+        expect(host.textContent).to.contain('trailing context 5');
+        expect(host.querySelector('.qaap-diff-review-pagination')).to.equal(null);
+    });
 });
