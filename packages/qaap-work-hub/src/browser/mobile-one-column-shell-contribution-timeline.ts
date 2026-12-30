@@ -33,7 +33,8 @@ import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-she
 import { MobileWorkHubPanelProjectsSource } from './mobile-work-hub-projects-source';
 import type { MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
 import { environment } from '@theia/core/lib/common';
-import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
+import { planLabel } from './mobile-work-hub-billing-section';
+import { workHubSettingsSectionQuery } from '../common/qaap-work-hub-surface-redirects';
 import {
     markPreferAgentsSurface,
     markPreferDesktopIde,
@@ -534,7 +535,6 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
             ctx.preferenceService,
             ctx.appearanceModeService,
             ctx.themeService,
-            () => ctx.openWorkHubBillingSheet(),
             () => {
                 const panel = ctx.projectsPanel;
                 if (!panel?.isVisible()) {
@@ -570,16 +570,23 @@ export async function openWorkHubPreferencesSheetExtracted(ctx: MobileOneColumnS
     await ctx.workHubPreferencesSheet.show(query);
 }
 
-export async function openWorkHubBillingSheetExtracted(ctx: MobileOneColumnShellContributionContext, options?: { readonly afterCheckout?: boolean }): Promise<void> {
-    if (!ctx.workHubBillingSheet) {
-        ctx.workHubBillingSheet = new MobileWorkHubBillingSheet();
-        document.body.appendChild(ctx.workHubBillingSheet.node);
-        ctx.toDispose.push(Disposable.create(() => {
-            ctx.workHubBillingSheet?.dispose();
-            ctx.workHubBillingSheet = undefined;
-        }));
+/**
+ * Billing is one section of Settings: every entry (avatar menu, command, plan limits, checkout return) opens
+ * Settings at Billing. After a checkout the same view confirms the plan the account is now on.
+ */
+export async function openWorkHubBillingSheetExtracted(
+    ctx: MobileOneColumnShellContributionContext,
+    options?: { readonly afterCheckout?: boolean; readonly planId?: string },
+): Promise<void> {
+    await openWorkHubPreferencesSheetExtracted(ctx, workHubSettingsSectionQuery('plan-usage'));
+    if (options?.afterCheckout) {
+        MobileSnackbar.show(
+            options.planId
+                ? nls.localize('qaap/billing/paymentConfirmedOn', 'Payment confirmed. You are on {0}.', planLabel(options.planId))
+                : nls.localize('qaap/billing/paymentConfirmed', 'Payment confirmed.'),
+            { kind: 'success', duration: 3200 },
+        );
     }
-    await ctx.workHubBillingSheet.show(options);
 }
 
 export async function openWorkHubAiConfigurationSheetExtracted(ctx: MobileOneColumnShellContributionContext, _tabId?: string): Promise<void> {

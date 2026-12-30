@@ -59,7 +59,7 @@ import { matchesMobileOneColumnLayout } from '@theia/core/lib/browser/shell/mobi
 import type { MobileProjectsHubView } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileWorkHubInboxStream } from './mobile-work-hub-inbox-stream';
 import { MobileProjectChatViewWidgetFactory } from '@theia/qaap-composer/lib/browser/mobile-project-ai-chat-input-widget';
-import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
+import { workHubSettingsSectionQuery } from '../common/qaap-work-hub-surface-redirects';
 import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
 import { MobileWorkHubPanelProjectsSource } from './mobile-work-hub-projects-source';
 import type { MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
@@ -201,7 +201,6 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     protected workHubPanelFactory: MobileProjectsPanelFactory | undefined;
     protected workHubHost: LuminoWidget | undefined;
     protected preferencesSheet: MobileWorkHubPreferencesSheet | undefined;
-    protected billingSheet: MobileWorkHubBillingSheet | undefined;
     protected toolbarMenuButton: HTMLButtonElement | undefined;
     protected toolbarMenu: HTMLElement | undefined;
     protected toolbarMenuDismiss: Disposable = Disposable.NULL;
@@ -413,7 +412,6 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 this.preferences,
                 this.appearanceModeService,
                 this.themeService,
-                () => this.openWorkHubBillingSheet(),
                 // In the classic IDE this chat view is the right side panel: Settings opens
                 // inside it (settings nav in the panel's own sessions sidebar) instead of as a
                 // full-window overlay over the editors. Elsewhere it keeps the overlay.
@@ -449,17 +447,9 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
         return panel?.node.isConnected && document.body.classList.contains('theia-mobile-mod-desktop-ide') ? panel : undefined;
     }
 
+    /** Billing is a Settings section: the chat view opens the same Settings sheet at Billing. */
     protected async openWorkHubBillingSheet(): Promise<void> {
-        if (!this.billingSheet) {
-            this.billingSheet = new MobileWorkHubBillingSheet();
-            document.body.appendChild(this.billingSheet.node);
-            this.toDispose.push(Disposable.create(() => {
-                this.billingSheet?.dispose();
-                this.billingSheet?.node.parentElement?.removeChild(this.billingSheet.node);
-                this.billingSheet = undefined;
-            }));
-        }
-        await this.billingSheet.show();
+        await this.openWorkHubPreferencesSheet(workHubSettingsSectionQuery('plan-usage'));
     }
 
     protected async openWorkHubAiConfigurationSheet(_tabId?: string): Promise<void> {

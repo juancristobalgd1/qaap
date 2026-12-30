@@ -459,7 +459,7 @@ export function onStartExtracted(ctx: MobileOneColumnShellContributionContext, _
             const { handleQaapBillingReturn } = await import('./qaap-billing-return');
             const billingReturn = await handleQaapBillingReturn();
             if (billingReturn.openBilling) {
-                await ctx.openWorkHubBillingSheet({ afterCheckout: true });
+                await ctx.openWorkHubBillingSheet({ afterCheckout: true, planId: billingReturn.planId });
             }
         } catch (error) {
             console.warn('[qaap-billing] return handler failed', error);
