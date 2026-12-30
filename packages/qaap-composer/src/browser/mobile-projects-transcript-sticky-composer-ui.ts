@@ -504,7 +504,10 @@ export class MobileProjectsTranscriptStickyComposerUi {
     public resolvePublishCommittedWork(project: MobileProjectEntry, summary: QaapAgentConversationSummaryDTO): (() => Promise<unknown>) | undefined {
         const latestProject = resolveLatestComposerProject(this, project);
         const latest = this.host.conversations?.findSummaryById(summary.id) ?? summary;
-        return resolvePublishCommittedWorkExtracted(this, latestProject, latest, latest.status === 'streaming');
+        // `settled` is still finalizing; the composer also knows of a run that the summary does not show yet.
+        const agentWorking = latest.status === 'streaming' || latest.status === 'settled'
+            || (this.host.transcriptComposerSummary?.id === summary.id && this.isTranscriptStickyComposerAgentWorking());
+        return resolvePublishCommittedWorkExtracted(this, latestProject, latest, agentWorking);
     }
 
     /** @internal Used by the extracted mobile-projects-transcript-sticky-composer-ui-* modules. */

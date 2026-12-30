@@ -190,6 +190,18 @@ describe('qaap-sticky-composer-push-create-pr', () => {
             expect(publish(github, { taskPullRequest: { state: 'awaiting-consent' } })).to.equal(undefined);
         });
 
+        it('keeps Create PR out of the Changes panel until the turn has finalized', () => {
+            const { MobileProjectsTranscriptStickyComposerUi } = require('./mobile-projects-transcript-sticky-composer-ui') as typeof import('./mobile-projects-transcript-sticky-composer-ui');
+            const publish = (status: string, working = false): unknown => {
+                const ui = Object.assign(Object.create(MobileProjectsTranscriptStickyComposerUi.prototype), createCtx(), { isTranscriptStickyComposerAgentWorking: () => working });
+                return ui.resolvePublishCommittedWork(github, { ...summary, status });
+            };
+            expect(publish('idle')).to.be.a('function');
+            expect(publish('streaming')).to.equal(undefined);
+            expect(publish('settled')).to.equal(undefined);
+            expect(publish('idle', true)).to.equal(undefined);
+        });
+
         it('calls pushAndCreateQaapPullRequest with the task root and conversation id', async () => {
             const ctx = createCtx();
             ctx.composerPushCreatePrStateByConversationId.set('conv-1', clean);

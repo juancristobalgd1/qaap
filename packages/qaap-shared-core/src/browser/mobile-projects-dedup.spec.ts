@@ -271,8 +271,9 @@ describe('mobile-projects-dedup', () => {
             expect(inheritGithubIdentity([card], [github('acme/shop')], ctx.cwdFromUri)[0].github?.fullName).to.equal('acme/shop');
         });
 
-        it('leaves other folders alone: another repository, a plain local folder and a folder inside the clone', () => {
-            const cards = [recent('/workspace/repos/users/ana/acme/other'), recent('/Users/ana/shop'), recent('/workspace/repos/users/ana/acme/shop/packages/web')];
+        it('leaves other folders alone: another repository, a legacy checkout, a plain local folder and a folder inside the clone', () => {
+            const cards = [recent('/workspace/repos/users/ana/acme/other'), recent('/workspace/repos/acme/shop'),
+                recent('/Users/ana/shop'), recent('/workspace/repos/users/ana/acme/shop/packages/web')];
             expect(inheritGithubIdentity(cards, [github('acme/shop')], ctx.cwdFromUri)).to.deep.equal(cards);
         });
     });

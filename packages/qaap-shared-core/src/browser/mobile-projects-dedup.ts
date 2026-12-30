@@ -55,8 +55,8 @@ export function deduplicateMobileProjectEntries(
 /**
  * Gives each card without `github` the identity of the GitHub card of the same managed clone. A repository opened in the
  * IDE is listed as a `recent:`/`ws:` card that wins over its `github:` one, and without the identity Work Hub treats
- * it as a local project (no "Create PR"). Only for a card whose own path is that clone: opening a card with `github`
- * opens the managed clone, which must be the same folder.
+ * it as a local project (no "Create PR"). Only for a card whose own path is the per-user clone: opening a card with
+ * `github` opens that clone, so a legacy `repos/{owner}/{repo}` checkout keeps opening by its path.
  */
 export function inheritGithubIdentity(
     entries: readonly MobileProjectEntry[],
@@ -66,7 +66,7 @@ export function inheritGithubIdentity(
     return entries.map(entry => {
         const cwd = entry.github ? undefined : cwdFromUri(entry.uri);
         const clone = cwd ? parseQaapWorkspaceRepoRoot(cwd) : undefined;
-        if (!clone) {
+        if (!clone?.login) {
             return entry;
         }
         const fullName = `${clone.owner}/${clone.repo}`;
