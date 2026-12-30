@@ -1048,7 +1048,8 @@ export class QaapDiffReviewWidget extends ReactWidget {
             ? nls.localize('qaap/diff/vsTaskStartTitle', 'Compared with the snapshot taken when this task started ({0})', QaapDiffReviewScope.shortCommit(base))
             : nls.localize('qaap/diff/vsHeadTitle', 'Compared with the last commit (HEAD)');
         const allExpanded = this.files.length > 0 && this.files.every(file => this.expandedAgentFiles.has(file.path));
-        const expandLabel = allExpanded
+        const shouldCollapseAll = allExpanded || (this.agentExpandAllCapped && this.expandedAgentFiles.size > 0);
+        const expandLabel = shouldCollapseAll
             ? nls.localize('qaap/diff/collapseAll', 'Collapse all files')
             : nls.localize('qaap/diff/expandAll', 'Expand all files');
         const totalsLabel = nls.localizeByDefault('{0} lines added, {1} lines removed', String(totals.adds), String(totals.dels));
@@ -1081,9 +1082,9 @@ export class QaapDiffReviewWidget extends ReactWidget {
                         className='qaap-diff-review-icon-btn'
                         title={expandLabel}
                         aria-label={expandLabel}
-                        onClick={allExpanded ? this.onCollapseAllFiles : this.onExpandAllFiles}
+                        onClick={shouldCollapseAll ? this.onCollapseAllFiles : this.onExpandAllFiles}
                     >
-                        <i className={codicon(allExpanded ? 'collapse-all' : 'expand-all')} aria-hidden='true' />
+                        <i className={codicon(shouldCollapseAll ? 'collapse-all' : 'expand-all')} aria-hidden='true' />
                     </button>
                     <span
                         className='qaap-agent-changes-segmented qaap-agent-changes-wide-only'

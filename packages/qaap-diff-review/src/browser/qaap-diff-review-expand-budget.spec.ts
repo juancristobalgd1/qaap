@@ -3,14 +3,18 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
-const disableJSDOM = enableJSDOM();
+import { enableJSDOM, enableReactActEnvironment } from '@theia/core/lib/browser/test/jsdom';
+let disableJSDOM = enableJSDOM();
+let disableAct = enableReactActEnvironment();
 
 import { expect } from 'chai';
+import * as React from '@theia/core/shared/react';
+import { createRoot } from '@theia/core/shared/react-dom/client';
 import type { QaapGitChangedFile, QaapGitFileDiffResponse } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { QaapDiffReviewWidget } from './qaap-diff-review-widget';
 import { MAX_AUTO_EXPANDED_LINES } from './qaap-diff-review-select';
 
+disableAct();
 disableJSDOM();
 
 interface ExpandProbe {
@@ -30,6 +34,7 @@ interface ExpandProbe {
     fetchFileDiff: (path: string) => Promise<QaapGitFileDiffResponse | undefined>;
     update: () => void;
     scheduleCoalescedUpdate: () => void;
+    renderAgentHeaderRow: (totals: { adds: number; dels: number }) => React.ReactNode;
     dispose: () => void;
 }
 
@@ -125,6 +130,48 @@ describe('QaapDiffReviewWidget expansion budget', () => {
             expect(fetched).to.deep.equal(['src/file-0.ts']);
         } finally {
             probe.dispose();
+        }
+    });
+
+    it('switches the toolbar button to Collapse all after a capped Expand all and collapses opened files', async () => {
+        disableJSDOM = enableJSDOM();
+        disableAct = enableReactActEnvironment();
+        const host = document.createElement('div');
+        document.body.appendChild(host);
+        const root = createRoot(host);
+        const { probe } = createProbe(makeFiles(200, 100));
+        const expectedCount = Math.floor(MAX_AUTO_EXPANDED_LINES / 100);
+        const renderHeader = (): void => {
+            React.act(() => {
+                root.render(probe.renderAgentHeaderRow({ adds: 20_000, dels: 0 }));
+            });
+        };
+        probe.update = renderHeader;
+        try {
+            probe.seedAgentFileAccordionDefaults();
+            renderHeader();
+
+            const expandBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Expand all files"]');
+            expect(expandBtn).to.not.equal(null);
+            React.act(() => { expandBtn!.click(); });
+            await flushMicrotasks();
+            expect(probe.agentExpandAllCapped).to.equal(true);
+            expect(probe.expandedAgentFiles.size).to.equal(expectedCount);
+
+            const collapseBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Collapse all files"]');
+            expect(collapseBtn).to.not.equal(null);
+            expect(collapseBtn!.querySelector('i')?.className).to.contain('collapse-all');
+
+            React.act(() => { collapseBtn!.click(); });
+            expect(probe.agentExpandAllCapped).to.equal(false);
+            expect(probe.expandedAgentFiles.size).to.equal(0);
+            expect(host.querySelector<HTMLButtonElement>('button[aria-label="Expand all files"]')).to.not.equal(null);
+        } finally {
+            React.act(() => root.unmount());
+            host.remove();
+            probe.dispose();
+            disableAct();
+            disableJSDOM();
         }
     });
 });
