@@ -101,6 +101,8 @@ describe('Qaap login gate on a slow connection (bundle still downloading)', () =
         expect(message?.textContent).to.equal(NOTICE_TEXT);
         expect(message?.getAttribute('role')).to.equal('status');
         expect(message?.getAttribute('aria-live')).to.equal('polite');
+        // On the page itself, not inside the splash: the phone boot skeleton covers the splash.
+        expect(message?.parentElement).to.equal(run.document.body);
         expect(bundleError(run)).to.equal(null);
         expect(retry(run)).to.equal(null);
     });

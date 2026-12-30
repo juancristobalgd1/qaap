@@ -640,7 +640,7 @@
         if (document.getElementById('qaap-login-host')) {
             return;
         }
-        var message = showStartupWait(BUNDLE_SLOW_NOTICE);
+        var message = showStartupWait(BUNDLE_SLOW_NOTICE, true);
         if (!message || !stalled || document.getElementById('qaap-bundle-retry')) {
             return;
         }
@@ -1412,8 +1412,11 @@
         showStartupError('startup');
     }
 
-    /** The small waiting line over the splash; returns it (existing or new), or undefined without a splash. */
-    function showStartupWait(text) {
+    /**
+     * The small waiting line; returns it (existing or new), or undefined without a splash. `floating` puts
+     * it on the page itself: the phone boot skeleton covers the splash, so a line inside it stays hidden.
+     */
+    function showStartupWait(text, floating) {
         var preload = document.querySelector('.theia-preload');
         var existing = document.getElementById('qaap-startup-wait');
         if (!preload || existing) { return existing || undefined; }
@@ -1423,6 +1426,8 @@
             style.textContent =
                 '#qaap-startup-wait{position:absolute;left:0;right:0;bottom:22%;text-align:center;' +
                 'font:500 14px/1.4 system-ui,-apple-system,sans-serif;color:#666}' +
+                '#qaap-startup-wait.qaap-startup-wait-floating{position:fixed;bottom:auto;top:56%;z-index:2147483000;' +
+                'padding:0 16px;box-sizing:border-box}' +
                 '@media(prefers-color-scheme:dark){#qaap-startup-wait{color:#a0a0a0}}' +
                 '.qaap-startup-wait-retry{margin-left:10px;min-height:32px;padding:4px 14px;border:1px solid currentColor;' +
                 'border-radius:999px;background:transparent;color:inherit;font:inherit;cursor:pointer}';
@@ -1433,7 +1438,12 @@
         message.setAttribute('role', 'status');
         message.setAttribute('aria-live', 'polite');
         message.textContent = text || 'Starting your workspace\u2026';
-        preload.appendChild(message);
+        if (floating) {
+            message.className = 'qaap-startup-wait-floating';
+            document.body.appendChild(message);
+        } else {
+            preload.appendChild(message);
+        }
         return message;
     }
 
