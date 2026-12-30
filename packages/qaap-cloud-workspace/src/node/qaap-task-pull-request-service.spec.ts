@@ -1581,6 +1581,21 @@ describe('QaapTaskPullRequestService', function (): void {
                 expect(git(remote, ['diff', '--name-only', 'main...qaap/task/c1']).trim().split('\n')).to.deep.equal(['feature.ts', 'mine.ts']);
             });
 
+            it('does not leave out an edit made before a turn in a file the base brought to the pull request', async () => {
+                commit('agent work');
+                changeMain({ 'theirs.ts': 'one\ntwo\nthree\nfour\nfive\nsix\nseven\n' });
+                expect(await service.prepareBaseMerge('c1', 'main')).to.deep.equal({ kind: 'pushed' });
+                write('theirs.ts', 'MINE\ntwo\nthree\nfour\nfive\nsix\nseven\n');
+                commit('copied by hand and edited');
+                turn('u2', 't2', () => write('theirs.ts', 'MINE\ntwo\nthree\nfour\nfive\nsix\nAGENT\n'));
+                await service.sync('c1');
+                expect(branch('theirs.ts')).to.equal('one\ntwo\nthree\nfour\nfive\nsix\nAGENT\n');
+                commit('agent work');
+                expect(await service.hasUnpublishedCommits('c1')).to.equal(true);
+                await service.pushOwnCommits('c1');
+                expect(branch('theirs.ts')).to.equal('MINE\ntwo\nthree\nfour\nfive\nsix\nAGENT\n');
+            });
+
             it('keeps working when a turn edited what the pull request got some other way', async () => {
                 commit('agent work');
                 changeMain({ 'theirs.ts': 'theirs\n' });

@@ -1807,6 +1807,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             const merged = await this.treeMerger.merge(cwd, await normalized(base.from), published, await normalized(base.to));
             published = merged.kind === 'merged' ? await commitOf(merged.tree, published) : published;
         }
+        const branchBase = pr.baseMerge?.baseSha ?? pr.baseSha;
         for (const turn of turns) {
             const before = await normalized(turn.pre.commit);
             const after = await normalized(turn.post.commit);
@@ -1814,14 +1815,14 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 continue;
             }
             let merged = await this.treeMerger.merge(cwd, before, published, after);
+            if (merged.kind === 'conflict' && branchBase) {
+                // The turn did apply on the pull request, which had these files from a merge of the base: replay it on those.
+                const onto = await this.treeMerger.withFilesOf(cwd, published, await normalized(branchBase), merged.conflicts);
+                merged = await this.treeMerger.merge(cwd, before, await commitOf(onto, published), after);
+            }
             if (merged.kind === 'conflict') {
-                // The turn is on the pull request, so these files do not conflict there: what it left in them is published.
-                const { conflicts } = merged;
-                const [from, onto] = await Promise.all([before, published].map(async side => this.commitTree(cwd, await this.treeMerger.withFilesOf(cwd, side, after, conflicts), [], 'Qaap turn')));
-                merged = await this.treeMerger.merge(cwd, from, onto, after);
-                if (merged.kind === 'conflict') {
-                    return { tip, conflict: this.conflictSummary(merged.conflicts) };
-                }
+                // Never guess here: work left out without a word is worse than a push that names the files.
+                return { tip, conflict: this.conflictSummary(merged.conflicts) };
             }
             published = await commitOf(merged.tree, published);
         }
