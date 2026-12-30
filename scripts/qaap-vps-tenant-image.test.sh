@@ -98,6 +98,7 @@ case "$1" in
         [[ "$payload" == image-tar:* ]] || exit 1
         printf '%s|%s\n' "$FAKE_TENANT_IMAGE" "${payload#image-tar:}" >> "$dir/images"
         ;;
+    run) exit "${FAKE_RUN_STATUS:-0}" ;;
     *) exit 2 ;;
 esac
 MOCK
@@ -329,6 +330,57 @@ grep -Fxq 'source "$REPO_DIR/scripts/qaap-vps-tenant-image.sh"' "$UPDATE" \
 grep -q 'prefetch_tenant_image_digest .* &$' "$UPDATE" \
     && awk '/prefetch_tenant_image_digest .* &$/ { p = NR } /^    docker compose pull theia$/ { if (p && NR > p) ok = 1 } END { exit !ok }' "$UPDATE" \
     && pass 'qaap-vps-update.sh prefetches the tenant image beside the host pull' || fail 'tenant prefetch no longer runs beside the host pull'
+
+# 11) Warm-up boot of the seeded image: one isolated throwaway container, never fatal, can be turned off.
+warm() {
+    (
+        set -euo pipefail
+        # shellcheck source=/dev/null
+        source "$TEST_ROOT/qaap-vps-tenant-image.sh"
+        "${WARM_SETUP:-true}"
+        warm_tenant_image "$@"
+    ) > "$FAKE_STATE/output" 2>&1
+}
+setup warm
+if warm theia "$TAG_REF" && [[ "$(grep -c '^rootless run ' "$FAKE_STATE/calls")" == 1 ]]; then
+    run_call="$(grep '^rootless run ' "$FAKE_STATE/calls")"
+    missing=''
+    for flag in '--rm' '--pull never' '--network none' '--read-only' '--cap-drop ALL' 'no-new-privileges:true' '--memory ' \
+        '--cpus ' '--pids-limit ' "--entrypoint sh $TAG_REF -c"; do
+        [[ "$run_call" == *"$flag"* ]] || missing+=" $flag"
+    done
+    [[ -z "$missing" ]] && pass 'the warm-up boots the tenant image once, isolated' || fail "warm-up lacks:$missing"
+    grep -Eq -- ' (-v|--volume|--mount|--label|--privileged|--env-file)|com\.qaap|SECRET|TOKEN' "$FAKE_STATE/calls" \
+        && fail 'the warm-up container got a mount, a label or a secret' || pass 'the warm-up has no mounts, labels or secrets'
+    # Another entry or plugin directory would warm the wrong files.
+    ORCHESTRATOR="$ROOT/packages/qaap-cloud-workspace/src/node/qaap-docker-orchestrator.ts"
+    grep -Fq "'src-gen/backend/main.js'" "$ORCHESTRATOR" && grep -Fq "'--plugins=local-dir:/app/plugins'" "$ORCHESTRATOR" \
+        && grep -Fq "WorkingDir: '/app/examples/browser'" "$ORCHESTRATOR" \
+        && grep -Fq 'node src-gen/backend/main.js ' "$FAKE_STATE/calls" && grep -Fq -- '--plugins=local-dir:/app/plugins' "$FAKE_STATE/calls" \
+        && pass 'the warm-up boots the same entry and plugins as a tenant backend' || fail 'warm-up entry differs from the tenant backend'
+else
+    fail "warm-up: $(cat "$FAKE_STATE/output" "$FAKE_STATE/calls")"
+fi
+setup warm-default-image
+warm theia && grep -Fq -- "--entrypoint sh $TAG_REF -c" "$FAKE_STATE/calls" \
+    && pass 'the warm-up defaults to the serving container tenant image' || fail 'warm-up default image'
+setup warm-fails
+if FAKE_RUN_STATUS=1 warm theia "$TAG_REF" && grep -q 'warm-up failed (status 1, ignored)' "$FAKE_STATE/output"; then
+    pass 'a failed warm-up never fails the deploy'
+else
+    fail "failed warm-up: $(cat "$FAKE_STATE/output")"
+fi
+setup warm-off
+from_env_file() { qaap_env_value() { [[ "$1" == QAAP_TENANT_IMAGE_WARM ]] && printf 0; }; }
+if QAAP_TENANT_IMAGE_WARM=0 warm theia "$TAG_REF" && WARM_SETUP=from_env_file warm theia "$TAG_REF" \
+    && ! grep -q ' run ' "$FAKE_STATE/calls"; then
+    pass 'QAAP_TENANT_IMAGE_WARM=0 (environment or .env) skips the warm-up'
+else
+    fail 'the warm-up kill switch is ignored'
+fi
+awk '/^preload_tenant_image_before_switch\(\)/ { f = 1 } f && /preload_tenant_image "\$running"/ { p = NR }
+    f && /warm_tenant_image "\$running"/ { if (p && NR > p) ok = 1 } f && /^}/ { exit } END { exit !ok }' "$UPDATE" \
+    && pass 'qaap-vps-update.sh warms the seeded image before the switch' || fail 'the warm-up is not wired before the switch'
 
 if (( failures > 0 )); then
     echo "$failures failure(s)" >&2

@@ -255,6 +255,9 @@ digest verification ~2 min, then the SSH step: host pull ~2.5 min, rootless tena
 drain + switch + health ~1.5 min. The tenant seed now starts in the background next to the host
 pull (`prefetch_tenant_image_digest`) and retries a dropped registry connection before falling
 back to `docker save | docker load`, which once took 8.5 min after a single IPv6 reset.
+After the seed and before the switch, `warm_tenant_image` boots the new tenant image once in an isolated
+throwaway container (at most 60 s, never fatal), so its files are in the page cache when the connected users
+wake their backends. Set `QAAP_TENANT_IMAGE_WARM=0` in `.env` to skip it.
 
 Remote update from your machine:
 
