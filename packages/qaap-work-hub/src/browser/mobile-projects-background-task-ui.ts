@@ -51,6 +51,7 @@ import { reconcileAgentApprovalPolicyId, type QaapAgentApprovalPolicyId } from '
 import { reconcileAgentToolApprovalRules } from '@theia/qaap-shared-core/lib/common/qaap-agent-tool-approval-rules';
 import { resolveAgentDisplayLabel } from '@theia/qaap-agents-ui/lib/browser/qaap-agent-ui';
 import { confirmPaidModelSend, resolveSendAgentModel, sendModelBelongsToAgent, warnBlockedSend, warnChooseSendModel } from '@theia/qaap-composer/lib/browser/qaap-paid-model-send-confirm';
+import { holdUnsentProjectComposerDraft } from '@theia/qaap-composer/lib/common/qaap-project-composer-draft';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { MobileProjectsService } from '@theia/qaap-shared-core/lib/browser/mobile-projects-service';
 import type { MobileProjectsConversations } from '@theia/qaap-shared-core/lib/browser/mobile-projects-conversations';
@@ -528,6 +529,8 @@ export class MobileProjectsBackgroundTaskUi {
             if (!(error instanceof QaapDirtyWorkspaceError)) {
                 throw error;
             }
+            // Until the task exists, the message lives only in this page: keep it so a reload gives it back.
+            const releaseDraft = holdUnsentProjectComposerDraft(project.id, draft);
             const retried = await retryAfterDirtyWorkspace(
                 error,
                 async retryOptions => {
@@ -542,7 +545,7 @@ export class MobileProjectsBackgroundTaskUi {
                 },
                 (files, total, branchChoice) => this.askDirtyWorkspaceChoice(files, total, branchChoice),
                 cwd,
-            );
+            ).finally(releaseDraft);
             if (!retried) {
                 // The server refused the create and the user cancelled (or stopped): the pre-create optimistic paint goes.
                 this.host.rollbackTranscriptOptimisticSubmit?.();

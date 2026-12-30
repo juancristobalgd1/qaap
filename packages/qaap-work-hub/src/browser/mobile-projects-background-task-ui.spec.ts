@@ -649,6 +649,30 @@ describe('MobileProjectsBackgroundTaskUi', () => {
             expect(isTurnUserDecisionPending()).to.equal(false);
         });
 
+        it('keeps the message for a reload while the dialog is open, and drops it once the user decided', async () => {
+            const key = 'qaap.composerUnsentDraft.p';
+            for (const choice of ['startClean', 'continueHere', undefined] as const) {
+                const ui = withAgentSnapshot({ agents: [], agentConfigured: false, qaiqInstalled: false, qaiqModels: [] });
+                let heldWhileAsking: string | null | undefined;
+                (ui as unknown as { askDirtyWorkspaceChoice: () => Promise<typeof choice> }).askDirtyWorkspaceChoice = async () => {
+                    heldWhileAsking = window.sessionStorage.getItem(key);
+                    return choice;
+                };
+                let calls = 0;
+                const originalFetch = globalThis.fetch;
+                globalThis.fetch = (async () => ++calls === 1 ? dirtyResponse()
+                    : { ok: true, status: 201, json: async () => ({ id: 'conv-1', cwd: '/repo', status: 'streaming', messages: [], createdAt: 1, updatedAt: 1 }) }
+                ) as unknown as typeof globalThis.fetch;
+                try {
+                    await ui.createWithDirtyWorkspaceDecision({ id: 'p', name: 'repo' } as MobileProjectEntry, `/repo/held-${choice}`, 'fix it', { selectedAgentId: '@shell' });
+                } finally {
+                    globalThis.fetch = originalFetch;
+                }
+                expect(heldWhileAsking, String(choice)).to.equal('fix it');
+                expect(window.sessionStorage.getItem(key), String(choice)).to.equal(null);
+            }
+        });
+
         it('does not leave the watchdog held after Cancel', async () => {
             const { result } = await submitOnDirtyTree(undefined);
             expect(result).to.equal(undefined);
