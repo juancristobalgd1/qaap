@@ -91,59 +91,8 @@ describe('Qaap login gate', () => {
             );
         }
 
-        it('reports a bundle that has not loaded after 30 s', async () => {
-            const run = startWithClock('http://localhost:3000/');
-            await run.bundleAppended;
-            bundleClock!.tick(31_000);
-            expect(run.document.getElementById('qaap-startup-error')).to.not.equal(null);
-        });
-
-        it('keeps waiting while app chunks are still arriving on a slow link, and reports once they stop', async () => {
-            const loaded: { name: string }[] = [];
-            const run = start(
-                pathname => pathname === CONFIG ? { ok: true, body: { skipAuth: true } } : undefined,
-                'http://localhost:3000/',
-                {
-                    beforeRun: window => {
-                        bundleClock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout'] });
-                        window.performance.getEntriesByType = ((type: string) => type === 'resource' ? loaded.slice() : []) as Performance['getEntriesByType'];
-                    },
-                },
-            );
-            await run.bundleAppended;
-            loaded.push({ name: 'http://localhost:3000/bundle.js?qaap-build=x' }, { name: 'http://localhost:3000/chunk-A.js' });
-            bundleClock!.tick(31_000);
-            expect(run.document.getElementById('qaap-startup-error'), 'still downloading at 30 s').to.equal(null);
-            loaded.push({ name: 'http://localhost:3000/chunk-B.css' });
-            bundleClock!.tick(15_000);
-            expect(run.document.getElementById('qaap-startup-error'), 'still downloading at 45 s').to.equal(null);
-            // Nothing new for a whole re-check: the download stalled.
-            bundleClock!.tick(15_000);
-            expect(run.document.getElementById('qaap-startup-error')).to.not.equal(null);
-        });
-
-        it('gives up on a download that keeps trickling after the 180 s cap', async () => {
-            const loaded: { name: string }[] = [];
-            const run = start(
-                pathname => pathname === CONFIG ? { ok: true, body: { skipAuth: true } } : undefined,
-                'http://localhost:3000/',
-                {
-                    beforeRun: window => {
-                        bundleClock = withGlobal(window).install({ toFake: ['setTimeout', 'clearTimeout'] });
-                        window.performance.getEntriesByType = ((type: string) => type === 'resource' ? loaded.slice() : []) as Performance['getEntriesByType'];
-                    },
-                },
-            );
-            await run.bundleAppended;
-            for (let elapsed = 0; elapsed < 175_000; elapsed += 5_000) {
-                loaded.push({ name: `http://localhost:3000/chunk-${elapsed}.js` });
-                bundleClock!.tick(5_000);
-            }
-            expect(run.document.getElementById('qaap-startup-error'), 'still waiting just before the cap').to.equal(null);
-            loaded.push({ name: 'http://localhost:3000/chunk-last.js' });
-            bundleClock!.tick(5_000);
-            expect(run.document.getElementById('qaap-startup-error')).to.not.equal(null);
-        });
+        // Slow-link behaviour (notice, quiet Retry, 240 s cap, end-of-download notice removal) is in
+        // qaap-login-gate-slow-network.spec.ts. Here: only the SSH window, which keeps its own timing.
 
         it('gives a window opened on an SSH server (localPort) minutes, since its bundle comes through the tunnel', async () => {
             const run = startWithClock('http://localhost:51473/?port=51473&localPort=51318');
@@ -1053,10 +1002,10 @@ describe('Qaap login gate', () => {
             });
         }
 
-        it('shows the bundle retry screen when bundle.js never finishes loading', async () => {
+        it('shows the bundle retry screen only at the 240 s cap when bundle.js never finishes loading', async () => {
             const run = startWithFakeTimers();
             await run.bundleAppended;
-            clock!.tick(29_999);
+            clock!.tick(239_999);
             expect(run.document.getElementById('qaap-startup-error')).to.equal(null);
             clock!.tick(1);
             expect(run.document.getElementById('qaap-startup-error')?.textContent).to.contain('The application bundle could not load.');
@@ -1077,6 +1026,8 @@ describe('Qaap login gate', () => {
             clock!.tick(30_000);
             expect(run.document.getElementById('qaap-login-host')).to.not.equal(null);
             expect(run.document.getElementById('qaap-startup-error')).to.equal(null);
+            // The slow-connection notice is never drawn over the sign-in screen.
+            expect(run.document.getElementById('qaap-startup-wait')).to.equal(null);
         });
 
         it('qaap-startup-ready removes a shown retry screen', async () => {
