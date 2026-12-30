@@ -234,8 +234,7 @@ export class QaapTaskHoverCard {
             text.textContent = line.text;
             if (line.worktreeCwd) {
                 // The stored branch shows at once; the real one replaces it when git answers.
-                QaapLiveTaskBranch.bind(text, line.worktreeCwd, branch => { text.textContent = branch; });
-                void QaapLiveTaskBranch.refresh(line.worktreeCwd);
+                void QaapLiveTaskBranch.refresh(line.worktreeCwd).then(branch => { text.textContent = branch ?? line.text; });
             }
         }
         item.append(icon, text);
