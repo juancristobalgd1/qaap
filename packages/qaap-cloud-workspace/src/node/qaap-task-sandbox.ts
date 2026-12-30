@@ -520,6 +520,15 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
         return child;
     }
 
+    /** From now on forward the ports that commands in the sandbox bind, when the same host port is free. */
+    watchPorts(sandbox: QaapTaskSandbox): void {
+        const entry = this.entries.get(sandbox.root);
+        if (entry) {
+            entry.watchAll = true;
+            this.ensurePortWatcher(entry);
+        }
+    }
+
     /**
      * Run a short command in the sandbox over this process's own connection to its exec server, without the local client
      * process {@link spawnInSandbox} starts. Same request in every respect. `undefined` when that is not possible (direct
@@ -557,11 +566,7 @@ export class QaapTaskSandboxService implements BackendApplicationContribution, Q
      * shell gets. Broker mode runs it under a pseudo-terminal in the sandbox (`script`).
      */
     wrapInteractive(sandbox: QaapTaskSandbox, cwd: string, file: string, args: readonly string[], environment?: NodeJS.ProcessEnv): { file: string; args: string[] } {
-        const entry = this.entries.get(sandbox.root);
-        if (entry) {
-            entry.watchAll = true;
-            this.ensurePortWatcher(entry);
-        }
+        this.watchPorts(sandbox);
         const previewPort = /(?:^|[\s'"])QAAP_PREVIEW_PORT=['"]?(\d{2,5})/.exec(args.join(' '));
         if (previewPort) {
             this.expectPreviewPort(sandbox, Number(previewPort[1]));

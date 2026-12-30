@@ -1402,13 +1402,15 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             if (parent && !await this.ensureConversationWorkspaceReady(ctx, parent, res)) {
                 return;
             }
+            const turnStartGit = parent && await this.store.readTurnStartGit?.(parent.cwd);
             if (this.rejectUnavailableHarness(res, agent, content, !!parent?.delegation)) {
                 return;
             }
             // Cache warm-up only: the turn's access check does not read billing, and the turn path
             // creates the same account in the background anyway, so the message need not wait for it.
             void this.warmBilling(this.auth.resolveUserLogin(ctx) ?? parent?.ownerLogin).catch(() => undefined);
-            const conv = this.store.postUserMessage(
+            const withTurnStartGit = turnStartGit ?? (post => post());
+            const conv = withTurnStartGit(() => this.store.postUserMessage(
                 req.params.id,
                 content,
                 agent || undefined,
@@ -1428,7 +1430,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 },
                 deliveryMode,
                 QaapAgentEffort.parse(body.effort),
-            );
+            ));
             this.sendPostedConversation(req, res, conv);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);

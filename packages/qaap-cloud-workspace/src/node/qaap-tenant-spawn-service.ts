@@ -34,6 +34,7 @@ import {
 import { QaapTenantUidRegistry, resolveDefaultTenantUidRegistryPath } from './qaap-tenant-uid-registry';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { QaapTaskSandbox, QaapTaskSandboxService } from './qaap-task-sandbox';
+import { isQaapSandboxDirectExecEnabled } from './qaap-task-sandbox-direct-exec';
 import { QaapTenantAgentStorageEnv } from './qaap-tenant-agent-storage-env';
 import { QAAP_TENANT_AGENT_ACCESS_ENV, QAAP_TENANT_AGENT_ACCESS_GROUP } from './qaap-tenant-runtime';
 import { QAAP_TENANT_BACKEND_HOME, QaapTenantPersistentHome, type QaapTenantPersistentHomeAccessGrant, type QaapTenantPersistentHomeOwner } from './qaap-tenant-persistent-home';
@@ -41,6 +42,11 @@ import { findExecutableOnPath, readEnvPath, resolveTrustedExecutable, resolveTru
 import { childProcessEnv } from './qaap-child-process-env';
 import { withSelfEnforcedDeadline } from './qaap-exec-file-group';
 import { isQaapDesktopRuntime } from '@theia/qaap-adapters/lib/common/qaap-desktop-runtime';
+
+/** A command running over the backend's connection to a sandbox, or how to run it there when that was not possible. */
+export type QaapSandboxDirectStart =
+    | { readonly child: ChildProcess; readonly wrapped?: undefined }
+    | { readonly child?: undefined; readonly wrapped: { readonly file: string; readonly args: string[] } };
 
 /** How the spawned process's stdio streams are wired. */
 export type QaapSpawnStdio = ('pipe' | 'ignore')[];
@@ -1597,6 +1603,47 @@ export class QaapTenantSpawnService {
     }
 
     /**
+     * Starts a short command of the backend itself (git, `cp`, `rm`) in the broker-mode task sandbox that owns `cwd`, over
+     * the backend's own connection: the same request {@link wrapShellForTenant} hands to an exec client, without starting
+     * that Node process. `undefined`, decided at once, when no such sandbox owns `cwd` or direct exec is off: use
+     * {@link wrapShellForTenant} or {@link wrapGitForTenant} then. When the sandbox cannot be reached nothing was sent and the
+     * answer is the exec client invocation for that same sandbox, so the command never runs outside the one chosen here.
+     */
+    startInSandboxDirectly(cwd: string, file: string, args: readonly string[], environment?: NodeJS.ProcessEnv, withInput = false):
+        Promise<QaapSandboxDirectStart> | undefined {
+        cwd = this.canonicalizeCwd(cwd);
+        const sandbox = this.directExecSandboxFor(cwd);
+        if (!sandbox) {
+            return undefined;
+        }
+        this.enforceIsolationPolicy();
+        // As wrapInteractive does, on which these commands ran before.
+        this.taskSandbox!.watchPorts(sandbox);
+        return this.taskSandbox!.execInSandboxDirectly(sandbox, file, args, { cwd, env: environment ?? {}, stdio: [withInput ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
+            .then(child => child ? { child } : { wrapped: this.taskSandbox!.wrapInteractive(sandbox, cwd, file, args, environment) });
+    }
+
+    /** Whether {@link startInSandboxDirectly} would run a command at `cwd` now. */
+    runsShortCommandsDirectly(cwd: string): boolean {
+        return this.directExecSandboxFor(this.canonicalizeCwd(cwd)) !== undefined;
+    }
+
+    protected directExecSandboxFor(cwd: string): QaapTaskSandbox | undefined {
+        const sandbox = isQaapSandboxDirectExecEnabled() ? this.taskSandboxFor(cwd) : undefined;
+        return sandbox?.exec ? sandbox : undefined;
+    }
+
+    /** {@link startInSandboxDirectly} for the git invocation of {@link wrapGitForTenant}. */
+    startGitInSandboxDirectly(cwd: string, gitArgs: readonly string[], environment?: NodeJS.ProcessEnv): Promise<QaapSandboxDirectStart> | undefined {
+        cwd = this.canonicalizeCwd(cwd);
+        return this.startInSandboxDirectly(cwd, 'git', this.tenantGitArgs(cwd, gitArgs), environment);
+    }
+
+    protected tenantGitArgs(cwd: string, gitArgs: readonly string[]): string[] {
+        return this.withDroppedGitTrust(cwd, 'git', ['-c', 'core.hooksPath=/dev/null', '-C', cwd, ...gitArgs]);
+    }
+
+    /**
      * Return the validated argv wrapper without launching it. Synchronous read-only helpers such as
      * repository search/fingerprinting use this seam so they cannot accidentally execute against the
      * host filesystem in Docker mode. The caller must still collect output with strict bounds.
@@ -1905,7 +1952,7 @@ export class QaapTenantSpawnService {
                 environment,
             );
         }
-        return this.wrapShellForTenant(cwd, 'git', this.withDroppedGitTrust(cwd, 'git', ['-c', 'core.hooksPath=/dev/null', '-C', cwd, ...gitArgs]), environment);
+        return this.wrapShellForTenant(cwd, 'git', this.tenantGitArgs(cwd, gitArgs), environment);
     }
 
     /**

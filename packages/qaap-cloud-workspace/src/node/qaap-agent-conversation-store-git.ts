@@ -11,6 +11,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { parseGitNumstat } from './qaap-agent-conversation-store-constants';
 import { childProcessEnv, qaapGitReadEnv } from './qaap-child-process-env';
+import type { QaapSandboxDirectStart } from './qaap-tenant-spawn-service';
+import { collectQaapShortCommand } from './qaap-tenant-short-command';
 
 const SAFE_GIT_CONFIG = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] as const;
 
@@ -41,6 +43,8 @@ export interface QaapRunGitAsyncOptions {
     readonly maxBuffer?: number;
     /** Written to the process stdin, then closed (e.g. a patch for `git apply -`). A Buffer is written byte for byte. */
     readonly input?: string | Buffer;
+    /** The same command, being started in the task sandbox without a local process; `file` and `args` only name it then. */
+    readonly direct?: Promise<QaapSandboxDirectStart>;
 }
 
 /** Result of a git run whose stdout is kept as raw bytes, for patches that may hold non-UTF-8 text (see {@link runGitBufferAsync}). */
@@ -69,6 +73,9 @@ interface QaapGitProcessResult {
  * timeout or buffer overflow yield `status: null`.
  */
 function spawnGit(file: string, args: readonly string[], options: QaapRunGitAsyncOptions, encoding: 'utf8' | 'buffer'): Promise<QaapGitProcessResult> {
+    if (options.direct) {
+        return spawnGitDirectly(file, args, options, options.direct, encoding);
+    }
     return new Promise<QaapGitProcessResult>(resolve => {
         try {
             const child = execFile(file, [...args], {
@@ -89,10 +96,7 @@ function spawnGit(file: string, args: readonly string[], options: QaapRunGitAsyn
                     resolve({ status: 0, stdout: out, stderr: err });
                     return;
                 }
-                const failure = error as Error & { code?: number | string; killed?: boolean; signal?: NodeJS.Signals | null };
-                const timedOut = failure.killed === true && failure.signal === 'SIGKILL';
-                const status = typeof failure.code === 'number' && !timedOut ? failure.code : null;
-                resolve({ status, stdout: out, stderr: err || failure.message, timedOut: timedOut || undefined });
+                resolve(failedGit(error, out, err));
             });
             if (options.input !== undefined) {
                 // A child that exits before reading its stdin raises EPIPE; the exit status already reports it.
@@ -103,6 +107,31 @@ function spawnGit(file: string, args: readonly string[], options: QaapRunGitAsyn
             resolve({ status: null, stdout: encoding === 'buffer' ? Buffer.alloc(0) : '', stderr: error instanceof Error ? error.message : String(error) });
         }
     });
+}
+
+function failedGit(failure: Error & { code?: unknown; killed?: boolean; signal?: string | null }, stdout: string | Buffer, stderr: string): QaapGitProcessResult {
+    const timedOut = failure.killed === true && failure.signal === 'SIGKILL';
+    const status = typeof failure.code === 'number' && !timedOut ? failure.code : null;
+    return { status, stdout, stderr: stderr || failure.message, timedOut: timedOut || undefined };
+}
+
+/** {@link spawnGit} for a command that the backend already started, or tried to, in the task sandbox. */
+async function spawnGitDirectly(file: string, args: readonly string[], options: QaapRunGitAsyncOptions, direct: Promise<QaapSandboxDirectStart>,
+    encoding: 'utf8' | 'buffer'): Promise<QaapGitProcessResult> {
+    try {
+        const { child, wrapped } = await direct;
+        if (!child) {
+            return await spawnGit(wrapped.file, wrapped.args, { ...options, direct: undefined }, encoding);
+        }
+        const { error, stdout, stderr } = await collectQaapShortCommand(child, [file, ...args].join(' '), {
+            timeoutMs: options.timeoutMs, killSignal: 'SIGKILL', maxBuffer: options.maxBuffer ?? 64 * 1024 * 1024, input: options.input,
+        });
+        const out = encoding === 'buffer' ? stdout : stdout.toString('utf8');
+        const err = stderr.toString('utf8');
+        return error ? failedGit(error, out, err) : { status: 0, stdout: out, stderr: err };
+    } catch (error) {
+        return { status: null, stdout: encoding === 'buffer' ? Buffer.alloc(0) : '', stderr: error instanceof Error ? error.message : String(error) };
+    }
 }
 
 /**
@@ -175,12 +204,18 @@ export function parseGithubRepoFromRemoteUrl(url: string): { owner: string; name
     return undefined;
 }
 
+const GIT_ORIGIN_URL_ARGS: readonly string[] = ['remote', 'get-url', 'origin'];
+const GIT_BRANCH_ARGS: readonly string[] = ['rev-parse', '--abbrev-ref', 'HEAD'];
+const GIT_HEAD_ARGS: readonly string[] = ['rev-parse', 'HEAD'];
+/** What a posted message reads synchronously: the pull request link and the commit the turn starts from. */
+export const QAAP_TURN_START_GIT_ARGS: readonly (readonly string[])[] = [GIT_ORIGIN_URL_ARGS, GIT_BRANCH_ARGS, GIT_HEAD_ARGS];
+
 export function parseGithubRepoFromCwd(cwd: string, gitRead: QaapGitReadSync = localGitReadSync): { owner: string; name: string } | undefined {
     if (!cwdIsGitRepository(cwd)) {
         return undefined;
     }
     try {
-        const result = gitRead(cwd, ['remote', 'get-url', 'origin']);
+        const result = gitRead(cwd, GIT_ORIGIN_URL_ARGS);
         if (result.status !== 0) {
             return undefined;
         }
@@ -191,7 +226,7 @@ export function parseGithubRepoFromCwd(cwd: string, gitRead: QaapGitReadSync = l
 
 export function readGitBranch(cwd: string, gitRead: QaapGitReadSync = localGitReadSync): string | undefined {
     try {
-        const result = gitRead(cwd, ['rev-parse', '--abbrev-ref', 'HEAD']);
+        const result = gitRead(cwd, GIT_BRANCH_ARGS);
         if (result.status === 0) {
             const branch = result.stdout.trim();
             return branch && branch !== 'HEAD' ? branch : undefined;
@@ -202,7 +237,7 @@ export function readGitBranch(cwd: string, gitRead: QaapGitReadSync = localGitRe
 
 export function captureGitSha(cwd: string, gitRead: QaapGitReadSync = localGitReadSync): string | undefined {
     try {
-        const result = gitRead(cwd, ['rev-parse', 'HEAD']);
+        const result = gitRead(cwd, GIT_HEAD_ARGS);
         if (result.status === 0) {
             return result.stdout.trim();
         }

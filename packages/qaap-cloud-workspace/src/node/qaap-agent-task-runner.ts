@@ -23,6 +23,8 @@ import {
     takePrefetchedOr,
     turnContextPrefetchCache,
     turnPrefetchKey,
+    TURN_GIT_BASELINE_CHANGES_ARGS,
+    TURN_GIT_BASELINE_HEAD_ARGS,
     TURN_PREFETCH_EXEC_TIMEOUT_MS,
     TURN_PREFETCH_GIT_MAX_BUFFER,
     TURN_PREFETCH_RG_MAX_BUFFER,
@@ -56,7 +58,8 @@ import type { QaapTurnLatencyMark } from '@theia/qaap-shared-core/lib/common/qaa
 import { QaapDevPreviewPortRegistry } from '@theia/qaap-shared-core/lib/node/qaap-dev-preview-port-registry';
 import { type QaapQaiqInteractionFlagOptions } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-interaction-flags';
 import type { QaapPreferenceReader } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-byok-provider-registry';
-import { QaapTenantSpawnService } from './qaap-tenant-spawn-service';
+import { QaapTenantSpawnService, type QaapSandboxDirectStart } from './qaap-tenant-spawn-service';
+import { collectQaapShortCommand } from './qaap-tenant-short-command';
 import { QaapTaskSandbox, QaapTaskSandboxService } from './qaap-task-sandbox';
 import {
     canExposeAgentCliBinToChild,
@@ -2154,7 +2157,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         if (!fs.existsSync(path.join(cwd, '.git'))) {
             return undefined;
         }
-        const result = this.readGitSync(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
+        const result = this.readGitSync(cwd, TURN_GIT_BASELINE_HEAD_ARGS);
         const sha = result.status === 0 && typeof result.stdout === 'string' ? result.stdout.trim() : '';
         return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha) ? sha : undefined;
     }
@@ -2267,7 +2270,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         if (!fs.existsSync(path.join(cwd, '.git'))) {
             return undefined;
         }
-        const result = this.readGitSync(cwd, ['status', '--porcelain', '-z', '--untracked-files=all']);
+        const result = this.readGitSync(cwd, TURN_GIT_BASELINE_CHANGES_ARGS);
         if (result.status !== 0 || result.error || typeof result.stdout !== 'string') {
             return undefined;
         }
@@ -2519,12 +2522,33 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * Async twin of {@link readGitSync} / {@link readProcessSync} for the turn-context prefetch: the same
      * tenant wrapping, environment (git only), timeout and buffer limit. Never rejects.
      */
-    protected runPrefetchCall(call: TurnPrefetchCall): Promise<TurnPrefetchResult> {
+    protected async runPrefetchCall(call: TurnPrefetchCall): Promise<TurnPrefetchResult> {
+        // Searches do not run in the task sandbox (see wrapArgvForTenant), git does.
+        const direct = call.kind === 'git' ? this.tenantSpawn.startGitInSandboxDirectly?.(call.cwd, call.args) : undefined;
+        return direct ? this.runPrefetchGitDirectly(call, direct) : this.runPrefetchProcess(call);
+    }
+
+    /** {@link runPrefetchProcess} for a git call being started in the task sandbox without a local process. */
+    protected async runPrefetchGitDirectly(call: TurnPrefetchCall, direct: Promise<QaapSandboxDirectStart>): Promise<TurnPrefetchResult> {
+        const { child, wrapped } = await direct;
+        if (!child) {
+            return this.runPrefetchProcess(call, wrapped);
+        }
+        const { error, stdout, stderr } = await collectQaapShortCommand(child, ['git', ...call.args].join(' '), {
+            timeoutMs: TURN_PREFETCH_EXEC_TIMEOUT_MS, maxBuffer: call.maxBuffer,
+        });
+        return {
+            status: error ? typeof error.code === 'number' ? error.code : null : 0,
+            stdout: stdout.toString('utf8'), stderr: stderr.toString('utf8'), ...(error ? { error } : {}),
+        };
+    }
+
+    protected runPrefetchProcess(call: TurnPrefetchCall, invocation?: { readonly file: string; readonly args: string[] }): Promise<TurnPrefetchResult> {
         return new Promise<TurnPrefetchResult>(resolve => {
             const isGit = call.kind === 'git';
-            const wrapped = isGit
+            const wrapped = invocation ?? (isGit
                 ? this.tenantSpawn.wrapGitForTenant(call.cwd, call.args)
-                : this.tenantSpawn.wrapArgvForTenant(call.cwd, call.file, call.args);
+                : this.tenantSpawn.wrapArgvForTenant(call.cwd, call.file, call.args));
             const options: ExecFileOptionsWithStringEncoding = {
                 cwd: call.cwd,
                 encoding: 'utf8',

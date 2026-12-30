@@ -41,6 +41,10 @@ export const TURN_GIT_FINGERPRINT_DIFF_ARGS: readonly string[] =
 export const TURN_GIT_FINGERPRINT_PATCH_ARGS: readonly string[] = ['diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--'];
 export const TURN_GIT_FINGERPRINT_UNTRACKED_ARGS: readonly string[] = ['ls-files', '--others', '--exclude-standard', '-z'];
 
+/** `captureWorktreeBaseline`: the changed paths and the commit the turn starts from. */
+export const TURN_GIT_BASELINE_CHANGES_ARGS: readonly string[] = ['status', '--porcelain', '-z', '--untracked-files=all'];
+export const TURN_GIT_BASELINE_HEAD_ARGS: readonly string[] = ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'];
+
 // ─── Calls, keys and results ─────────────────────────────────────────────────
 
 /** One process the synchronous readers would run. `kind` says how it is wrapped for the tenant. */
@@ -87,6 +91,8 @@ export function buildTurnGitPrefetchCalls(
         git(TURN_GIT_FINGERPRINT_HEAD_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
         git(TURN_GIT_FINGERPRINT_DIFF_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
         git(TURN_GIT_FINGERPRINT_UNTRACKED_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
+        git(TURN_GIT_BASELINE_CHANGES_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
+        git(TURN_GIT_BASELINE_HEAD_ARGS, TURN_PREFETCH_GIT_MAX_BUFFER),
     );
     return calls;
 }
