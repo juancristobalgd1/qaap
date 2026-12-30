@@ -91,6 +91,7 @@ jobs:
               scripts/qaap-mobile-required-ci.test.js \
               scripts/qaap-post-deploy-agent-smoke.test.mjs \
               scripts/qaap-mobile-bundle-guard.test.js \
+              scripts/qaap-esbuild-shims.test.mjs \
               scripts/qaap-preview-bench.test.mjs \
               scripts/qaap-start-browser.test.mjs \
               scripts/qaap-wait.test.mjs
