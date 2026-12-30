@@ -351,9 +351,16 @@ function renderListItemsHtml(
         return rendered.slice(start, listClose);
     }
     const rendered = renderHtml(chunk);
-    const openTag = `<${kind}>`;
-    return extractBetween(rendered, openTag + '\n', closeTag)
-        ?? extractBetween(rendered, openTag, closeTag);
+    if (!rendered.startsWith(`<${kind}>`) && !rendered.startsWith(`<${kind} `)) {
+        return undefined;
+    }
+    const openEnd = rendered.indexOf('>');
+    const listClose = rendered.lastIndexOf(closeTag);
+    if (openEnd === -1 || listClose <= openEnd) {
+        return undefined;
+    }
+    const start = rendered[openEnd + 1] === '\n' ? openEnd + 2 : openEnd + 1;
+    return rendered.slice(start, listClose);
 }
 
 function tryRenderIncrementalList(
@@ -368,7 +375,6 @@ function tryRenderIncrementalList(
     }
     const { kind, marker, loose, itemOffsets } = info;
     const committedLength = itemOffsets[itemOffsets.length - 1];
-    const openTag = `<${kind}>`;
     const closeTag = `</${kind}>`;
 
     if (prev && prev.kind === kind
@@ -398,7 +404,7 @@ function tryRenderIncrementalList(
     }
 
     const full = renderHtml(tail);
-    if (!full.startsWith(openTag)) {
+    if (!full.startsWith(`<${kind}>`) && !full.startsWith(`<${kind} `)) {
         return undefined;
     }
     const openEnd = full.indexOf('>');

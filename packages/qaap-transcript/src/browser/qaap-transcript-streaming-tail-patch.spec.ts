@@ -223,6 +223,31 @@ describe('patchTranscriptStreamingTailHtml', () => {
         expect(tail.querySelector(`.${TRANSCRIPT_CODE_BLOCK_CARD_CLASS}`)).to.equal(null);
         tail.remove();
     });
+
+    it('falls back safely for blockquotes containing <pre> or <ul> so <p matching never corrupts markup', () => {
+        const tail = createTail();
+        const pad = Array.from({ length: 8 }, (_, i) => `> Paragraph ${i + 1} with enough content to exceed the fast path threshold.`).join('\n>\n');
+        const first = `${pad}\n>\n> \`\`\`ts\n> const a = 1;\n> \`\`\`\n>\n> - item one`;
+        const second = `${pad}\n>\n> \`\`\`ts\n> const a = 1;\n> const b = 2;\n> \`\`\`\n>\n> - item one\n> - item two`;
+        patchTranscriptStreamingTailHtml(tail, md.render(first));
+        patchTranscriptStreamingTailHtml(tail, md.render(second));
+        expect(normalize(tail.innerHTML)).to.equal(normalize(md.render(second)));
+        tail.remove();
+    });
+
+    it('handles sibling blockquotes where the diff falls inside a closing </blockquote> tag', () => {
+        const tail = createTail();
+        const base = Array.from({ length: 8 }, (_, i) => `> Quoted paragraph ${i + 1} with extra streaming text to stay above threshold.`).join('\n\n');
+        const html1 = `${md.render(base)}<blockquote>\n<p>tail one</p>\n</blockquote>\n`;
+        // Simulate a diff occurring inside the final </blockquote> tag (e.g. closing tag edited/replaced).
+        const html2 = `${md.render(base)}<blockquote>\n<p>tail one</p>\n</blockquote-x>\n`;
+        patchTranscriptStreamingTailHtml(tail, html1);
+        patchTranscriptStreamingTailHtml(tail, html2);
+        const expected = document.createElement('div');
+        expected.innerHTML = html2;
+        expect(normalize(tail.innerHTML)).to.equal(normalize(expected.innerHTML));
+        tail.remove();
+    });
 });
 
 describe('patchTranscriptMarkdownCodeBlockCard', () => {

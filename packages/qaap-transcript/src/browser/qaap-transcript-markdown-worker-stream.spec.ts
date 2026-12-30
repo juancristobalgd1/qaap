@@ -174,6 +174,69 @@ describe('qaap-transcript-markdown-worker-stream', () => {
             expect(res.host.querySelectorAll('li')).to.have.length(30);
         });
 
+        it('keeps tight ordered lists and <ol start="5"> on the incremental ol tailCache path', () => {
+            const tight100 = Array.from({ length: 100 }, (_, i) => `${i + 1}. Tight step ${i + 1} with \`code_${i}\`.\n`).join('');
+            let prevStable = -1;
+            let prevTotal = -1;
+            let cache: TranscriptStreamingFrozenCache | undefined;
+            let sawIncrementalOl = false;
+            const host = document.createElement('div');
+            for (let end = 120; end <= tight100.length; end += 120) {
+                const patch = computeTranscriptStreamingMarkdownPatch(
+                    tight100.slice(0, end), prevStable, prevTotal, renderSanitized, cache,
+                );
+                if (patch) {
+                    cache = patch.nextFrozenCache ?? cache;
+                    if (cache?.tailCache?.kind === 'ol') {
+                        sawIncrementalOl = true;
+                    }
+                    prevStable = patch.stableLength;
+                    prevTotal = patch.totalLength;
+                    applyStreamingMarkdownHtmlPatch(host, patch, patchTranscriptStreamingTailHtml);
+                }
+            }
+            const finalPatch = computeTranscriptStreamingMarkdownPatch(tight100, prevStable, prevTotal, renderSanitized, cache);
+            if (finalPatch) {
+                cache = finalPatch.nextFrozenCache ?? cache;
+                applyStreamingMarkdownHtmlPatch(host, finalPatch, patchTranscriptStreamingTailHtml);
+            }
+            expect(sawIncrementalOl).to.equal(true);
+            expect(cache?.tailCache?.kind).to.equal('ol');
+            expect(finalPatch?.tailHtml ?? '').to.equal(renderSanitized(tight100));
+            expect(settleStreamingMarkdownBlocks(host, renderSanitized(tight100))).to.equal(true);
+
+            const start5Tight = Array.from({ length: 40 }, (_, i) => `${i + 5}. Start5 step ${i + 5} item.\n`).join('');
+            prevStable = -1;
+            prevTotal = -1;
+            cache = undefined;
+            sawIncrementalOl = false;
+            const host2 = document.createElement('div');
+            for (let end = 100; end <= start5Tight.length; end += 100) {
+                const patch = computeTranscriptStreamingMarkdownPatch(
+                    start5Tight.slice(0, end), prevStable, prevTotal, renderSanitized, cache,
+                );
+                if (patch) {
+                    cache = patch.nextFrozenCache ?? cache;
+                    if (cache?.tailCache?.kind === 'ol') {
+                        sawIncrementalOl = true;
+                    }
+                    prevStable = patch.stableLength;
+                    prevTotal = patch.totalLength;
+                    applyStreamingMarkdownHtmlPatch(host2, patch, patchTranscriptStreamingTailHtml);
+                }
+            }
+            const finalPatch2 = computeTranscriptStreamingMarkdownPatch(start5Tight, prevStable, prevTotal, renderSanitized, cache);
+            if (finalPatch2) {
+                cache = finalPatch2.nextFrozenCache ?? cache;
+                applyStreamingMarkdownHtmlPatch(host2, finalPatch2, patchTranscriptStreamingTailHtml);
+            }
+            expect(sawIncrementalOl).to.equal(true);
+            expect(cache?.tailCache?.kind).to.equal('ol');
+            expect(host2.querySelector('ol')?.getAttribute('start')).to.equal('5');
+            expect(finalPatch2?.tailHtml ?? '').to.equal(renderSanitized(start5Tight));
+            expect(settleStreamingMarkdownBlocks(host2, renderSanitized(start5Tight))).to.equal(true);
+        });
+
         it('streams a 300-row table in a single <table><thead>/<tbody> matching full render', () => {
             const header = '| ID | Module | Time |\n| --- | --- | --- |\n';
             const rows = Array.from({ length: 300 }, (_, i) => `| ${i} | \`mod-${i}.ts\` | ${(i * 1.1).toFixed(1)} |\n`).join('');

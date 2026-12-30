@@ -38,6 +38,27 @@ function commonPrefixLength(a: string, b: string, start = 0): number {
     return i;
 }
 
+/**
+ * Finds the last opening tag matching `tagPrefix` (e.g. `<p`, `<li`, `<tr`) at or before `maxPos`
+ * and strictly after `minPos`, requiring a tag boundary (`>` or `' '`) so `<p` never matches `<pre`
+ * or `<picture`, `<li` never matches `<link`, and `<tr` never matches `<track`.
+ */
+function lastIndexOfTagOpen(html: string, tagPrefix: string, minPos: number, maxPos: number): number {
+    let searchFrom = maxPos;
+    while (searchFrom > minPos) {
+        const idx = html.lastIndexOf(tagPrefix, searchFrom);
+        if (idx <= minPos) {
+            return -1;
+        }
+        const after = html[idx + tagPrefix.length];
+        if (after === '>' || after === ' ') {
+            return idx;
+        }
+        searchFrom = idx - 1;
+    }
+    return -1;
+}
+
 /** Last decoded code text per enhanced code-block card (WeakMap so we never add data-* attrs that break isEqualNode). */
 const codeBlockTextCache = new WeakMap<Element, string>();
 
@@ -127,6 +148,11 @@ function tryFastPatchSingleWrapperBlock(
         bodyOpen = '<blockquote>\n';
         if (prevHtml.indexOf('<blockquote', bodyOpen.length) !== -1 || nextHtml.indexOf('<blockquote', bodyOpen.length) !== -1) {
             return undefined;
+        }
+        for (const nested of ['<ul', '<ol', '<pre', '<table']) {
+            if (prevHtml.indexOf(nested, bodyOpen.length) !== -1 || nextHtml.indexOf(nested, bodyOpen.length) !== -1) {
+                return undefined;
+            }
         }
         closeTag = suffix;
         childMarker = '<p';
@@ -247,7 +273,7 @@ function tryFastPatchSingleWrapperBlock(
 
     const prefixEnd = commonPrefixLength(prevHtml, nextHtml, bodyStart);
     const maxSafe = Math.min(prefixEnd, prevBodyEnd, nextBodyEnd);
-    const cutPos = prevHtml.lastIndexOf(childMarker, maxSafe);
+    const cutPos = lastIndexOfTagOpen(prevHtml, childMarker, bodyStart, maxSafe);
     if (cutPos <= bodyStart) {
         return undefined;
     }
@@ -376,13 +402,20 @@ function tryFastPatchSiblingBlockquotes(
     }
     const prefixEnd = commonPrefixLength(prevHtml, nextHtml, 0);
     const closeMarker = '</blockquote>';
-    const lastClosed = prevHtml.lastIndexOf(closeMarker, Math.min(prefixEnd, prevHtml.length));
-    if (lastClosed <= 0) {
+    const searchFrom = Math.min(prefixEnd, prevHtml.length) - closeMarker.length;
+    if (searchFrom < 0) {
+        return undefined;
+    }
+    const lastClosed = prevHtml.lastIndexOf(closeMarker, searchFrom);
+    if (lastClosed < 0) {
         return undefined;
     }
     // Cut right after the last identical `</blockquote>`, keeping any trailing `\n` inside the
     // replaced slice so inter-block whitespace text nodes stay exact for settle isEqualNode checks.
     const cutPos = lastClosed + closeMarker.length;
+    if (cutPos > prefixEnd) {
+        return undefined;
+    }
     const oldTailSlice = prevHtml.slice(cutPos);
     const newTailSlice = nextHtml.slice(cutPos);
     if (oldTailSlice.length > prevHtml.length * 0.5 && newTailSlice.length > nextHtml.length * 0.5) {
