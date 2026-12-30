@@ -91,7 +91,6 @@ jobs:
               scripts/qaap-mobile-required-ci.test.js \
               scripts/qaap-post-deploy-agent-smoke.test.mjs \
               scripts/qaap-mobile-bundle-guard.test.js \
-              scripts/qaap-esbuild-shims.test.mjs \
               scripts/qaap-preview-bench.test.mjs \
               scripts/qaap-start-browser.test.mjs \
               scripts/qaap-wait.test.mjs
@@ -230,6 +229,13 @@ jobs:
         run: |
           node scripts/qaap-frontend-graph-report.js
           node scripts/qaap-mobile-bundle-guard.js
+
+      # Needs esbuild and the build of this commit: checks the emitted chunks for an ESM-wrapped
+      # module.exports (the onig.wasm bug). QAAP_REQUIRE_FRONTEND_BUILD makes a missing metafile fail.
+      - name: Esbuild shim tests (emitted chunks)
+        env:
+          QAAP_REQUIRE_FRONTEND_BUILD: '1'
+        run: node --test scripts/qaap-esbuild-shims.test.mjs
 
       - name: Cache Playwright browsers
         id: playwright-cache

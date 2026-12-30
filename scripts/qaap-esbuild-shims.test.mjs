@@ -85,12 +85,17 @@ test('require() of vscode-oniguruma/release/onig.wasm returns its URL when bundl
     }
 });
 
-test('the emitted frontend chunks do not assign module.exports inside an ESM-wrapped module', () => {
-    // lib/ is a build output (gitignored): CI runs this before a build, so the check applies only when it exists.
-    // The esbuild metafile lists the chunks of the current build; older chunks left in lib/frontend are not served.
+test('the emitted frontend chunks do not assign module.exports inside an ESM-wrapped module', t => {
+    // lib/ is a build output (gitignored). The esbuild metafile lists the chunks of the current build;
+    // older chunks left in lib/frontend are not served. CI sets QAAP_REQUIRE_FRONTEND_BUILD=1 after the
+    // browser build, so a missing metafile fails there instead of skipping. QAAP_FRONTEND_METAFILE overrides the path.
     const browserDir = path.join(repoRoot, 'examples', 'browser');
-    const metafilePath = path.join(browserDir, 'lib', '.qaap-frontend-metafile.json');
+    const metafilePath = process.env.QAAP_FRONTEND_METAFILE || path.join(browserDir, 'lib', '.qaap-frontend-metafile.json');
     if (!fs.existsSync(metafilePath)) {
+        if (process.env.QAAP_REQUIRE_FRONTEND_BUILD === '1') {
+            assert.fail(`QAAP_REQUIRE_FRONTEND_BUILD=1 but no frontend metafile at ${metafilePath}: run the browser build first`);
+        }
+        t.skip(`no frontend metafile at ${metafilePath}; run npm run build:browser to check the emitted chunks`);
         return;
     }
     const outputs = Object.keys(JSON.parse(fs.readFileSync(metafilePath, 'utf8')).outputs)
