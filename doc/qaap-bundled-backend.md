@@ -25,6 +25,59 @@ Before re-enabling the bundle, fix and prove on staging:
 
 Boots on the VPS, for reference: warm 4.1-4.5 s vs 5.1 s, cold 5.7-10.4 s vs 11-13.5 s (not worth the breakage).
 
+## Round 8 (Dec 30): what is proven and what is not
+
+Still disabled. Nothing here changes the image `CMD` or `QAAP_TENANT_BACKEND_ENTRY`.
+
+Proven, with the evidence:
+
+1. **Native copies were not awaited (fixed).** `@theia/bundle-plugin` `onEnd` called the copies of `trash`, `ripgrep` and
+   `pty` without awaiting them, so a failed copy was an unhandled rejection after esbuild had reported success. Now they are
+   awaited. Probe with esbuild 0.28.1: an async `onEnd` that throws makes `build()` reject ("Build failed with 1 error").
+   `dev-packages/bundle-plugin/src/esbuild-plugin.spec.ts` fails on the old code (`Missing expected rejection`) and passes on
+   the fix. This does not explain the Dec 13 failure: nothing shows a copy failing there.
+2. **The image check now proves the bundle's natives (`scripts/qaap-image-runtime-check.js`).** It asserts
+   `lib/backend/main.js` exists, `lib/prebuilds/linux-x64/pty.node` exists and `require`s, and `lib/backend/native/rg` is
+   executable and `rg --version` exits 0, each with a message that names the file. The block was run on this Mac against the
+   production bundle (paths and platform adapted to darwin-arm64): PASS. With a missing bundle folder it fails with
+   `The bundled backend is missing ... did not produce it`. It has NOT run in the Linux image.
+3. **The path is the one node-pty uses inside the bundle.** The bundled `loadNativeModule` (node-pty 1.2.0-beta.12) tries
+   `["build/Release", "build/Debug", "prebuilds/<platform>-<arch>"]` relative to `..` and `.`. From `lib/backend` that is
+   `lib/prebuilds/linux-x64/pty.node`, which is where the esbuild plugin copies it.
+4. **`resolveQaapLegalPagesDir` fallback was wrong in the bundle (fixed).** Its `path.resolve(__dirname, '../../resources/legal')`
+   resolves to `examples/browser/resources/legal` from `lib/backend`, which does not exist. It only mattered when
+   `lib/frontend/legal/terms.html` was absent (the copy is skipped without `@theia/qaap-product`). It now walks up to the
+   installed package with `findQaapPackageFile`. The existing spec covers the unbundled lookup; the bundle branch is not
+   tested directly. `resolveQaapProductStaticDir` has the same `__dirname` sibling fallback, reached only after the packaged
+   walk-up fails. Left as is.
+
+Not proven: the **Git/SCM** cause. Checked by reading and not reproduced:
+
+- Tenant git goes through `QaapTenantSpawnService.spawnArgvPreparedAsync` / `wrapGitForTenant`, and the sandbox exec client and
+  exec server are located with `resolveQaapPackageFile` (walk-up included). No bundle-only path was found.
+- `packages/process/src/node/process.ts` uses `__dirname` only as the default terminal cwd.
+- This repo has no `packages/git`; the git paths are in `qaap-diff-review` and `qaap-cloud-workspace` and call `git` from `PATH`.
+- A container run was not done: the bundle needs Linux native modules, and this Mac's `node_modules` holds darwin binaries.
+  Needed: on a Linux tenant (or a Linux container with its own install and the bundle), run `git status`, diff and commit through
+  the Work Hub and the IDE SCM view, with the bundled and the unbundled entry, and compare the traces.
+
+Boot timing, macOS (Apple silicon), production bundle (`npm run build:production`) vs `src-gen/backend/main.js`, same tree:
+5 alternated rounds per entry, medians, isolated HOME and XDG dirs, a free port, image `CMD` flags (`--no-cluster`,
+`--hostname`, `--port`, `--plugins`, `--ovsx-router-config`). "loaded" is the `modules loaded` log line; "serving" is the
+first HTTP response on `/qaap/api/health`; RSS is read with `ps` at serving time.
+
+| Entry | loaded | serving | RSS |
+|---|---|---|---|
+| `src-gen/backend/main.js` | 779 ms | 847 ms | 220 MB |
+| `lib/backend/main.js` (bundle) | 611 ms | 688 ms | 345 MB |
+
+The bundle boots about 0.15 s sooner here but uses about 57% more RSS. Staging checklist item 11 requires RSS not higher, so
+this blocks re-enabling until it is measured on the VPS. These numbers are macOS, not the VPS (the older VPS figures above are
+from a different run).
+
+Still open before re-enabling: the Git/SCM cause or a fix for it, staging checklist items 2 to 11 on a tenant booted with
+`QAAP_TENANT_BACKEND_ENTRY=bundle`, and the RSS measurement on the VPS.
+
 ## Original design (bundle, currently opt-in)
 
 The root `Dockerfile` `CMD` and per-tenant backends (`qaap-docker-orchestrator.ts`, `tenantBackendEntry()`)

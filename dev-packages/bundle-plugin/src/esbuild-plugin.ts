@@ -222,15 +222,17 @@ class PluginImpl implements Plugin {
             contents = 'const __nativePtyRequire = require;\n' + contents.replace(/\brequire\(/g, '__nativePtyRequire(');
             return { contents, loader: 'js' };
         });
-        build.onEnd(() => {
+        build.onEnd(async () => {
+            // Awaited so that a failed copy fails the build. Unawaited, the copy ran after esbuild had
+            // reported success: a missing or truncated pty.node/rg was then an unhandled rejection.
             if (this.options.trash) {
-                copyTrashHelper(outdir);
+                await copyTrashHelper(outdir);
             }
             if (this.options.ripgrep) {
-                copyRipgrep(outdir);
+                await copyRipgrep(outdir);
             }
             if (this.options.pty) {
-                copyNodePtySpawnHelper(outdir);
+                await copyNodePtySpawnHelper(outdir);
             }
         });
         this.setupNodeRequires(build);

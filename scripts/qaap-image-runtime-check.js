@@ -12,6 +12,30 @@ assert.equal(process.platform, 'linux');
 assert.equal(process.getuid(), 0);
 // Compilation cannot detect a native terminal binary built for the wrong Node ABI.
 require(require.resolve('node-pty', { paths: ['/app/packages/process'] }));
+// The bundled backend (lib/backend/main.js, built by the Dockerfile's build:production) does not load natives from
+// node_modules. node-pty's loadNativeModule tries `../prebuilds/<platform>-<arch>/pty.node` relative to lib/backend,
+// and the bundle's ripgrep path is `lib/backend/native/rg`. Prove both exist and work there, not only the unbundled copy.
+const bundleBackend = '/app/examples/browser/lib/backend';
+assert.ok(fs.existsSync(path.join(bundleBackend, 'main.js')),
+    `The bundled backend is missing (${path.join(bundleBackend, 'main.js')}): the image build (npm run build:production) did not produce it.`);
+const bundlePty = path.resolve(bundleBackend, '..', 'prebuilds', 'linux-x64', 'pty.node');
+assert.ok(fs.existsSync(bundlePty),
+    `The bundled node-pty binary is missing (${bundlePty}): terminals in the bundle cannot start. A partial or stale bundle build.`);
+try {
+    require(bundlePty);
+} catch (error) {
+    throw new Error(`The bundled node-pty binary does not load (${bundlePty}): ${error.message}`);
+}
+const bundleRg = path.join(bundleBackend, 'native', 'rg');
+assert.ok(fs.existsSync(bundleRg), `The bundled ripgrep is missing (${bundleRg}): file search in the bundle cannot run.`);
+try {
+    fs.accessSync(bundleRg, fs.constants.X_OK);
+} catch {
+    throw new Error(`The bundled ripgrep is not executable (${bundleRg}): the tenant user cannot run file search.`);
+}
+const bundleRgVersion = spawnSync(bundleRg, ['--version'], { encoding: 'utf8', timeout: 10000 });
+assert.equal(bundleRgVersion.status, 0, `The bundled ripgrep does not run (${bundleRg}): ${bundleRgVersion.stderr || bundleRgVersion.error}`);
+console.log('PASS: bundled backend natives load from lib/prebuilds and lib/backend/native (pty.node, rg)');
 const requiredHarnesses = ['qaiq', 'openclaude', 'codex', 'claude', 'copilot', 'opencode', 'antigravity'];
 for (const harness of requiredHarnesses) {
     const result = spawnSync('sh', ['-lc', `command -v ${harness}`], { encoding: 'utf8', timeout: 10000 });
