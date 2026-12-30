@@ -2701,6 +2701,17 @@ export class MobileProjectsPanel implements WorkHubTranscriptBridge {
         return this.agentsHubSelectedProjectId;
     }
 
+    /** The conversation on screen: a closed chat, the idle shell or a page covering it do not count. */
+    resolveVisibleConversation(): { project: MobileProjectEntry; summary: QaapAgentConversationSummaryDTO } | undefined {
+        const { transcriptOpenProject: project, transcriptOpenSummary: summary, transcriptSheet } = this.transcriptOverlayHost;
+        if (!project || !summary || isAgentsHubIdleConversationSummary(summary)
+            || !(this.agentsHubInlineActive || transcriptSheet)
+            || this.automationsPage?.isVisible() || this.issuesPage?.isVisible() || this.pullRequestDetail) {
+            return undefined;
+        }
+        return { project, summary };
+    }
+
     resolveShellProject(): MobileProjectEntry | undefined {
         return this.resolveAgentsHubShellProject();
     }

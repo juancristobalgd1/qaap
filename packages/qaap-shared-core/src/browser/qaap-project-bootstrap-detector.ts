@@ -151,6 +151,21 @@ const EXPLICIT_SCRIPT_PORT_REGEX = /(?:\bPORT\s*=\s*|--port(?:\s+|=)|(?:^|\s)-p\
 
 const NATIVE_INSTALL_COMMAND = buildBootstrapInstallCommand('native');
 
+/** Commands that run Node tooling, so a launch plan running them needs the project's packages installed. */
+const NODE_TOOLING_COMMANDS: ReadonlySet<string> = new Set(['npm', 'npx', 'pnpm', 'pnpx', 'yarn', 'bun', 'bunx', 'node']);
+/** Shells whose `-c` / `-lc` script may run Node tooling (`bash -c "npm run build && ..."`). */
+const SHELL_COMMANDS: ReadonlySet<string> = new Set(['bash', 'sh']);
+const NODE_TOOLING_WORD_RE = /(?:^|[\s;&|(])(?:npm|npx|pnpm|pnpx|yarn|bunx?|node)(?=\s|$)/;
+/** Declared packages checked for `node_modules/<name>` per plan: one parallel batch, few round trips. */
+const MAX_NODE_DEPENDENCY_CHECKS = 12;
+
+/** Install facts of a launch plan that runs Node tooling in a folder with declared packages. */
+interface NodeToolingPlanFacts {
+    readonly packageManager: QaapPackageManager;
+    readonly installCommand: string;
+    readonly nodeModulesPresent: boolean;
+}
+
 @injectable()
 export class QaapProjectBootstrapDetector {
 
@@ -467,7 +482,7 @@ export class QaapProjectBootstrapDetector {
             if (!parsed.ok) {
                 return undefined;
             }
-            return this.descriptorForNativePlan(rootUri, parsed.plan, this.kindForConfiguredRuntime(parsed.plan));
+            return await this.descriptorForNativePlan(rootUri, parsed.plan, this.kindForConfiguredRuntime(parsed.plan));
         } catch {
             return undefined;
         }
@@ -652,27 +667,93 @@ export class QaapProjectBootstrapDetector {
         }
     }
 
-    protected descriptorForNativePlan(
+    /**
+     * Descriptor for an explicit or native launch plan. A plan that runs Node tooling in a folder whose
+     * `package.json` declares packages gets the real package manager, install and `nodeModulesPresent`;
+     * every other plan keeps the no-op native values, since nothing installs for it.
+     */
+    protected async descriptorForNativePlan(
         workspaceRoot: URI,
         plan: QaapPreviewLaunchPlan,
         kind: QaapProjectKind,
-    ): QaapProjectDescriptor {
+    ): Promise<QaapProjectDescriptor> {
         const previewRootUri = plan.cwd === '.' ? workspaceRoot : workspaceRoot.resolve(plan.cwd);
+        const node = await this.nodeToolingForPlan(workspaceRoot, previewRootUri, plan);
         return {
             rootUri: workspaceRoot,
             previewRootUri,
             name: plan.name ?? workspaceRoot.path.base ?? 'app',
             kind,
-            packageManager: 'native',
-            installCommand: NATIVE_INSTALL_COMMAND,
+            packageManager: node?.packageManager ?? 'native',
+            installCommand: node?.installCommand ?? NATIVE_INSTALL_COMMAND,
             devCommand: renderQaapPreviewLaunchCommand(plan, OS.backend.isWindows ? 'win32' : 'posix'),
             devCommandLabel: [plan.command, ...plan.args].join(' '),
             expectedPort: plan.port,
             readyTimeoutMs: plan.readyTimeoutMs,
-            nodeModulesPresent: true,
+            nodeModulesPresent: node?.nodeModulesPresent ?? true,
+            // Install runs at the workspace root unless this is set: a plan in a subfolder installs where its package.json is.
+            ...(node && plan.cwd !== '.' ? { workspaceRootUri: previewRootUri } : {}),
             apps: [],
             scaffoldRelativePath: plan.cwd === '.' ? undefined : plan.cwd,
         };
+    }
+
+    /**
+     * Install facts for a plan that runs Node tooling (see {@link runsNodeTooling}) in a folder with a `package.json`
+     * declaring dependencies or devDependencies. Undefined for every other plan, which keeps the native values.
+     */
+    protected async nodeToolingForPlan(
+        workspaceRoot: URI,
+        previewRootUri: URI,
+        plan: QaapPreviewLaunchPlan,
+    ): Promise<NodeToolingPlanFacts | undefined> {
+        if (!this.runsNodeTooling(plan) || !await this.fileService.exists(previewRootUri.resolve('package.json'))) {
+            return undefined;
+        }
+        const pkg = await this.readPackageJson(previewRootUri);
+        const names = this.declaredRuntimePackageNames(pkg);
+        if (names.length === 0) {
+            return undefined;
+        }
+        const packageManager = await this.detectPackageManager(previewRootUri, pkg);
+        const installCommand = buildBootstrapInstallCommand(packageManager, { npmLockfile: await this.hasNpmLockfile(previewRootUri) });
+        const installed = await Promise.all(names.map(name => this.isPackageInstalled(previewRootUri, workspaceRoot, name)));
+        return { packageManager, installCommand, nodeModulesPresent: installed.every(present => present) };
+    }
+
+    /** Whether the plan's command is Node tooling, or a `bash -c` / `sh -c` script that runs it. */
+    protected runsNodeTooling(plan: QaapPreviewLaunchPlan): boolean {
+        const command = (plan.command.trim().split(/[\\/]/).pop() ?? '').toLowerCase().replace(/\.(?:cmd|exe)$/, '');
+        if (NODE_TOOLING_COMMANDS.has(command)) {
+            return true;
+        }
+        if (!SHELL_COMMANDS.has(command)) {
+            return false;
+        }
+        const flagIndex = plan.args.findIndex(arg => arg === '-c' || arg === '-lc');
+        const script = flagIndex >= 0 ? plan.args[flagIndex + 1] : undefined;
+        return typeof script === 'string' && NODE_TOOLING_WORD_RE.test(script);
+    }
+
+    /** devDependencies first, then dependencies (optional and peer dependencies never install by default). */
+    protected declaredRuntimePackageNames(pkg: PackageJsonShape): string[] {
+        const names = new Set<string>();
+        for (const group of [pkg.devDependencies, pkg.dependencies]) {
+            if (group && typeof group === 'object') {
+                Object.keys(group).forEach(name => names.add(name));
+            }
+        }
+        return [...names].slice(0, MAX_NODE_DEPENDENCY_CHECKS);
+    }
+
+    /** A package is installed when its folder exists in the plan's folder or, hoisted, in the workspace root. */
+    protected async isPackageInstalled(previewRootUri: URI, workspaceRoot: URI, name: string): Promise<boolean> {
+        const modulePath = `node_modules/${name}`;
+        const [local, hoisted] = await Promise.all([
+            this.fileService.exists(previewRootUri.resolve(modulePath)),
+            this.fileService.exists(workspaceRoot.resolve(modulePath)),
+        ]);
+        return local || hoisted;
     }
 
     protected kindForConfiguredRuntime(plan: QaapPreviewLaunchPlan): QaapProjectKind {

@@ -16,6 +16,7 @@ import {
     mobileProjectColorForName,
 } from './mobile-projects-types';
 import { isUserRepositoryFilesystemPath, isValidHubUserRepositoryProjectCandidate } from '../common/qaap-hub-project-eligibility';
+import { isQaapTaskWorktreeCwd } from '../common/qaap-worktree-workspace';
 import {
     readLocalProjectSessions,
     readLocalRemovedProjects,
@@ -422,6 +423,10 @@ export async function loadProjectsExtracted(ctx: MobileProjectsServiceContext): 
                     continue;
                 }
                 const recentCwd = ctx.cwdFromFileUri(uri);
+                // Also when it is the folder the backend was started on: a task worktree is never a card.
+                if (isQaapTaskWorktreeCwd(recentCwd)) {
+                    continue;
+                }
                 if (recentCwd && isUserRepositoryFilesystemPath(recentCwd)
                     && ctx.fileService && !(await ctx.fileService.exists(uri))) {
                     await ctx.workspaceService.removeRecentWorkspace(key);

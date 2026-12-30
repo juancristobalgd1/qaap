@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { isQaapTaskWorktreeCwd } from '@theia/qaap-shared-core/lib/common/qaap-worktree-workspace';
+
 /**
  * The workspace path in the URL fragment (`#/workspace/repos/…`) picks the Work Hub project.
  *
@@ -59,7 +61,8 @@ export function isQaapPathInsideWorkspace(root: string, cwd: string | undefined)
  * fragment (a plain reload, where the restored tab strip keeps priority).
  */
 export function resolveQaapExplicitUrlWorkspacePath(fragmentPath: string | undefined, lastSeenPath: string | undefined): string | undefined {
-    return fragmentPath && fragmentPath !== lastSeenPath ? fragmentPath : undefined;
+    // A task worktree fragment is written by "Open IDE", not typed to pick a project: it has no card.
+    return fragmentPath && fragmentPath !== lastSeenPath && !isQaapTaskWorktreeCwd(fragmentPath) ? fragmentPath : undefined;
 }
 
 /** The project whose folder is exactly `workspacePath`. */
@@ -84,7 +87,7 @@ export function shouldRestoreConversationForUrlWorkspace(explicitPath: string | 
  * name no workspace and the one WorkspaceService writes for the workspace already open.
  */
 export function shouldFollowQaapUrlWorkspaceChange(fragmentPath: string | undefined, currentWorkspacePath: string | undefined): fragmentPath is string {
-    return !!fragmentPath && fragmentPath !== normalizeQaapWorkspacePath(currentWorkspacePath);
+    return !!fragmentPath && !isQaapTaskWorktreeCwd(fragmentPath) && fragmentPath !== normalizeQaapWorkspacePath(currentWorkspacePath);
 }
 
 /** The tab's sessionStorage, or undefined where it is unavailable. */

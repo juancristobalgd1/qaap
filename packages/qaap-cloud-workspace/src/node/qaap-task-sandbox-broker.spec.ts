@@ -656,6 +656,15 @@ describe('QaapTaskSandboxBroker (control plane)', () => {
         expect(others.every(entry => entry.HostConfig.Runtime === undefined)).to.equal(true);
     });
 
+    it('keeps a NODE_ENV the devcontainer sets, instead of the empty default', async () => {
+        const sandbox = await broker.create('alice', {
+            root: '/tmp/qaap-worktrees/alice/repo-1',
+            devcontainer: { containerEnv: { NODE_ENV: 'test' } },
+        });
+        const config = docker.created.find(entry => entry.name === sandbox.name) as { Env: string[] };
+        expect(config.Env.filter(entry => entry.startsWith('NODE_ENV='))).to.deep.equal(['NODE_ENV=test']);
+    });
+
     it('creates a hardened sandbox on the tenant network that binds only the fixed tenant roots', async () => {
         const args: QaapTaskSandboxBrokerCreateArgs = {
             root: '/tmp/qaap-worktrees/alice/repo-1',
@@ -692,6 +701,8 @@ describe('QaapTaskSandboxBroker (control plane)', () => {
         expect(docker.connected).to.deep.equal([`qaap-tenant-egress-alice:${sandbox.name}`]);
         expect(config.Labels).to.include({ 'com.qaap.task-sandbox.broker': 'true', 'com.qaap.tenant-login': 'alice', 'com.qaap.task-sandbox.worktree': args.root });
         expect(config.Env).to.include('APP_MODE=dev');
+        // The image's NODE_ENV=production is overridden with an empty value, so devDependencies install.
+        expect(config.Env.filter(entry => entry.startsWith('NODE_ENV='))).to.deep.equal(['NODE_ENV=']);
         // The token never reaches Env (it would sit in /proc/<pid>/environ and docker inspect): it goes in on stdin.
         expect(config.Env.some(entry => entry.includes(sandbox.token) || entry.startsWith('QAAP_SANDBOX_EXEC_TOKEN'))).to.equal(false);
         expect(config).to.include({ OpenStdin: true, StdinOnce: true });

@@ -14,7 +14,7 @@ import URI from '@theia/core/lib/common/uri';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { clearPreferDesktopIde, markPreferDesktopIde } from '@theia/qaap-shared-core/lib/browser/mobile-projects-open';
 import type { MobileOneColumnShellContributionContext } from './mobile-one-column-shell-contribution-context';
-import { onProjectsPanelOpenInIdeExtracted, openDesktopIdeExtracted, prepareDesktopIdeWorkspaceFromHubExtracted } from './mobile-one-column-shell-contribution-timeline';
+import { onProjectsPanelOpenInIdeExtracted, openDesktopIdeExtracted, prepareDesktopIdeWorkspaceFromHubExtracted, type QaapDesktopIdeConversation } from './mobile-one-column-shell-contribution-timeline';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 
 disableImportJSDOM();
@@ -57,6 +57,10 @@ interface HarnessOptions {
     readonly currentProjectMatches?: boolean;
     /** `QaapWorkspaceService` can open a project in this page (only while no workspace is open). */
     readonly inPlace?: boolean;
+    /** The chat on screen when the IDE tab is clicked. */
+    readonly conversation?: QaapDesktopIdeConversation;
+    /** The conversation's worktree folder was removed. */
+    readonly worktreeGone?: boolean;
 }
 
 function harness(options: HarnessOptions = {}): Harness {
@@ -89,8 +93,17 @@ function harness(options: HarnessOptions = {}): Harness {
             hubHeaderUi: { resolveHeaderProject: (): MobileProjectEntry | undefined => options.shown },
             resolveShellProject: (): MobileProjectEntry | undefined => options.shown,
             getAgentsHubSelectedProjectId: (): string | undefined => undefined,
+            resolveVisibleConversation: (): QaapDesktopIdeConversation | undefined => options.conversation,
         },
         projectsService: {
+            fileService: {
+                resolve: async (): Promise<{ isDirectory: boolean }> => ({ isDirectory: !options.worktreeGone }),
+            },
+            openWorkspaceUri: async (uri: URI): Promise<boolean> => {
+                result.events.push(`open ${uri.path.toString()}`);
+                result.opened.push(uri.path.toString());
+                return true;
+            },
             loadProjects: (): Promise<MobileProjectEntry[]> => pendingProjects,
             getProjectCwd: cwdOf,
             getCurrentWorkspaceCwd: (): string | undefined => options.currentCwd,
@@ -118,11 +131,16 @@ function harness(options: HarnessOptions = {}): Harness {
         workspaceService: {
             opened: !!options.currentCwd,
             close: async (): Promise<void> => { result.closed++; },
+            openWithoutReload: async (uri: URI): Promise<boolean> => {
+                result.events.push(`in place ${uri.path.toString()}`);
+                result.openedInPlace.push(uri.path.toString());
+                return true;
+            },
         },
         scheduleSnapAndUiRefresh: (): void => undefined,
         pluginStartGate: { release: (): void => { result.pluginStarts++; } },
-        prepareDesktopIdeWorkspaceFromHub: (selected?: string | MobileProjectEntry): Promise<boolean> =>
-            prepareDesktopIdeWorkspaceFromHubExtracted(ctx, selected),
+        prepareDesktopIdeWorkspaceFromHub: (selected?: string | MobileProjectEntry, conversation?: QaapDesktopIdeConversation): Promise<boolean> =>
+            prepareDesktopIdeWorkspaceFromHubExtracted(ctx, selected, conversation),
     } as unknown as MobileOneColumnShellContributionContext;
     return Object.assign(result, { ctx });
 }
@@ -283,5 +301,52 @@ describe('openDesktopIdeExtracted', () => {
         } finally {
             window.matchMedia = matchMedia;
         }
+    });
+
+    describe('with a worktree conversation', () => {
+
+        const WORKTREE = '/tmp/qaap-worktrees/alice/1a2b3c4d';
+        const web = githubProject('web');
+        const conversation = {
+            project: web,
+            summary: { id: 'c1', cwd: WORKTREE, parallelBaseCwd: `${REPOS}/web`, worktreeBranch: 'qaap/worktree/1a2b3c4d' },
+        } as QaapDesktopIdeConversation;
+
+        afterEach(() => window.sessionStorage.clear());
+
+        it('opens the worktree in this page when nothing is open', async () => {
+            const h = harness({ shown: web, conversation });
+            await openDesktopIdeExtracted(h.ctx);
+            expect(h.openedInPlace).to.deep.equal([WORKTREE]);
+            expect(h.opened).to.deep.equal([]);
+            expect(h.pluginStarts).to.equal(1);
+        });
+
+        it('reloads into the worktree when the main checkout is open, even though it is "current"', async () => {
+            const h = harness({ shown: web, conversation, currentCwd: `${REPOS}/web`, currentProjectMatches: true });
+            await openDesktopIdeExtracted(h.ctx);
+            expect(h.opened).to.deep.equal([WORKTREE]);
+            expect(h.pluginStarts).to.equal(0);
+        });
+
+        it('does not reload when the worktree is already open', async () => {
+            const h = harness({ shown: web, conversation, currentCwd: WORKTREE });
+            await openDesktopIdeExtracted(h.ctx);
+            expect(h.opened).to.deep.equal([]);
+            expect(h.openedInPlace).to.deep.equal([]);
+            expect(h.pluginStarts).to.equal(1);
+        });
+
+        it('falls back to the project when the worktree folder is gone', async () => {
+            const h = harness({ shown: web, conversation, worktreeGone: true });
+            await openDesktopIdeExtracted(h.ctx);
+            expect(h.opened).to.deep.equal([`${REPOS}/web`]);
+        });
+
+        it('returns to the main checkout from an open worktree when no chat is on screen', async () => {
+            const h = harness({ shown: web, currentCwd: WORKTREE, currentProjectMatches: true });
+            await openDesktopIdeExtracted(h.ctx);
+            expect(h.opened).to.deep.equal([`${REPOS}/web`]);
+        });
     });
 });

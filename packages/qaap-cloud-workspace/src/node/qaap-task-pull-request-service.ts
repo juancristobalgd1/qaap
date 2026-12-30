@@ -651,7 +651,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             };
             const red = isTaskPullRequestRed(bodyInput);
             const draft = isQaapGitDraftPullRequest(red, this.gitPreferences?.get(conv.ownerLogin).pullRequestMode);
-            current = await this.upsertPullRequest(conv, current, token, bodyInput, red, observed !== 'unknown', draft);
+            const upserted = await this.upsertPullRequest(conv, current, token, bodyInput, red, observed !== 'unknown', draft);
+            current = upserted.pr;
             current = { ...current, state: red ? 'draft-needs-attention' : 'open', lastError: conflictReason, restoreSeenAt: restoreAt, updatedAt: Date.now() };
             this.record(conversationId, current, {
                 ...(current.number ? {
@@ -662,7 +663,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                         branch: current.branch,
                         title: buildTaskPullRequestTitle(this.pullRequestTitle(conv), red),
                         state: 'open' as const,
-                        draft,
+                        // What GitHub has now, not what this sync asked for: a user's draft or ready choice may differ.
+                        draft: upserted.draft,
                     },
                 } : {}),
                 ...(conflictReason ? { traceNote: nls.localize('qaap/taskPullRequest/traceFailed', 'Task pull request was not updated: {0}', conflictReason) } : {}),
@@ -673,15 +675,6 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 // The push failed: the turns of this run are still to propose. Keep the last pushed turn so the next
                 // sync replays them, instead of finding "no new turns" and reporting the change as no change.
                 current = { ...current, lastUserMessageId: state?.lastUserMessageId };
-            }
-            if (error instanceof GithubApiError && error.status === 401) {
-                this.forgetOwnerToken(conv.ownerLogin, token);
-                this.recordBlocked(conversationId, state, { ...current, state: 'needs-sign-in', lastError: this.signInMessage() }, this.signInMessage());
-                return;
-            }
-            const reason = this.describeError(error);
-            if (state?.lastError === reason) {
-                return;
             }
             // A PR created in this run is already persisted (upsertPullRequest): keep its number when the failure came after it.
             // Only a live PR stored for this very branch is adopted: a finished predecessor's number belongs to another branch.
@@ -695,6 +688,16 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     ...(created.authorLogin ? { authorLogin: created.authorLogin } : {}),
                 }
                 : {};
+            // A rejected credential (REST 401 or a git push refused for its login) asks for a sign-in; a 403 keeps its own message.
+            if (this.isRejectedCredential(error)) {
+                this.forgetOwnerToken(conv.ownerLogin, token);
+                this.recordBlocked(conversationId, state, { ...current, ...keepCreated, state: 'needs-sign-in', lastError: this.signInMessage() }, this.signInMessage());
+                return;
+            }
+            const reason = this.describeError(error);
+            if (state?.lastError === reason) {
+                return;
+            }
             this.record(conversationId, { ...current, ...keepCreated, lastError: reason, updatedAt: Date.now() }, {
                 traceNote: nls.localize('qaap/taskPullRequest/traceFailed', 'Task pull request was not updated: {0}', reason),
             });
@@ -708,6 +711,19 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
 
     protected signInMessage(): string {
         return nls.localize('qaap/taskPullRequest/noToken', 'no GitHub token: sign in again');
+    }
+
+    /**
+     * A credential GitHub rejected: a REST 401, or a git push that answered "Invalid username or token", "Authentication failed",
+     * "could not read Username" or HTTP 401 (the hosted push throws git's stderr). A 403 is not one: the user is signed in but
+     * may not write, and signing in again would not help.
+     */
+    protected isRejectedCredential(error: unknown): boolean {
+        if (error instanceof GithubApiError) {
+            return error.status === 401;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        return /Invalid username or token|Authentication failed|could not read Username|returned error: 401|HTTP 401/i.test(message);
     }
 
     /** Records a state that blocks the push (consent, sign-in) once; the same state again writes nothing. */
@@ -1235,19 +1251,22 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         labelsAndDraftAllowed: boolean,
         /** Whether the pull request is a draft: `red`, or always under the user's `draft` pull request mode. */
         draft: boolean,
-    ): Promise<QaapTaskPullRequest> {
+    ): Promise<{ readonly pr: QaapTaskPullRequest; readonly draft: boolean | undefined }> {
         const section = buildTaskPullRequestEvidenceSection(bodyInput);
         let title = buildTaskPullRequestTitle(this.pullRequestTitle(conv), red);
         let publishedTitle = title;
         if (!state.headSha || !state.baseBranch) {
-            return state;
+            return { pr: state, draft: undefined };
         }
+        /** The draft state GitHub has after this call (undefined when nothing was read or written). */
+        let resultingDraft: boolean | undefined;
         const baseBranch = state.baseBranch;
         let record: QaapGithubPullRequestRecord;
         if (!state.number) {
             record = await this.withRetry(() => this.github.createPull(token, {
                 owner: state.owner, repo: state.repo, title, head: state.branch, base: baseBranch, body: section, draft,
             }));
+            resultingDraft = record.draft;
             // Persist the number before labelling: when the label fails, the retry must update this PR, not open another.
             this.record(conv.id, {
                 ...state,
@@ -1272,6 +1291,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             record = await this.withRetry(() => this.github.updatePull(token, {
                 owner: state.owner, repo: state.repo, number: pullNumber, title, body: mergeTaskPullRequestBody(existing.body, section),
             }));
+            // The draft state GitHub has before any change below; the user may have set it on GitHub.
+            resultingDraft = existing.draft;
             if (labelsAndDraftAllowed) {
                 if (red) {
                     await this.withRetry(() => this.github.addLabel(token, state.owner, state.repo, pullNumber, QAAP_TASK_PR_ATTENTION_LABEL));
@@ -1279,19 +1300,25 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     await this.withRetry(() => this.github.removeLabel(token, state.owner, state.repo, pullNumber, QAAP_TASK_PR_ATTENTION_LABEL));
                 }
                 const nodeId = existing.nodeId ?? state.nodeId;
-                // Draft mode without a red verdict leaves the state alone: the user may have marked the pull request ready.
-                if (nodeId && existing.state === 'open' && existing.draft !== draft && (red || !draft)) {
-                    await this.withRetry(() => this.github.setDraft(token, nodeId, draft));
+                // Red makes it a draft. Ready again only when Qaap itself made it a draft for red and this turn is green (and the
+                // user does not want drafts); otherwise the draft state the user chose on GitHub stays as it is.
+                const wantedDraft = red || (state.state === 'draft-needs-attention' && !draft ? false : existing.draft);
+                if (nodeId && existing.state === 'open' && existing.draft !== wantedDraft) {
+                    await this.withRetry(() => this.github.setDraft(token, nodeId, wantedDraft));
+                    resultingDraft = wantedDraft;
                 }
             }
         }
         return {
-            ...state,
-            number: record.number,
-            url: record.url,
-            publishedTitle,
-            ...(record.nodeId ? { nodeId: record.nodeId } : {}),
-            ...(record.authorLogin ? { authorLogin: record.authorLogin } : {}),
+            pr: {
+                ...state,
+                number: record.number,
+                url: record.url,
+                publishedTitle,
+                ...(record.nodeId ? { nodeId: record.nodeId } : {}),
+                ...(record.authorLogin ? { authorLogin: record.authorLogin } : {}),
+            },
+            draft: resultingDraft,
         };
     }
 

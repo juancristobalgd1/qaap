@@ -23,6 +23,7 @@ export type QaapProjectBootstrapServiceContextMember =
     | '_phase'
     | '_portConflictDetected'
     | '_portConflictPort'
+    | '_reservationFailure'
     | '_previewReadiness'
     | '_previewUrl'
     | '_previewWaitTimedOut'

@@ -1,6 +1,7 @@
 import type { MobileProjectsServiceContext } from './mobile-projects-service-context';
 // Extracted from mobile-projects-service.ts
 
+import { isQaapTaskWorktreeCwd, readQaapWorktreeOrigin } from '../common/qaap-worktree-workspace';
 import URI from '@theia/core/lib/common/uri';
 import { nls } from '@theia/core/lib/common/nls';
 import {
@@ -178,7 +179,9 @@ export function projectMatchesCurrentWorkspaceExtracted(ctx: MobileProjectsServi
 }
 
 export function resolveCurrentWorkspaceProjectExtracted(ctx: MobileProjectsServiceContext, projects: readonly MobileProjectEntry[]): MobileProjectEntry | undefined {
-        const workspaceCwd = ctx.getCurrentWorkspaceCwd();
+        const openCwd = ctx.getCurrentWorkspaceCwd();
+        // With a task worktree open in the IDE, the hub still shows the repository it came from.
+        const workspaceCwd = readQaapWorktreeOrigin(openCwd) ?? openCwd;
         const matched = findProjectMatchingWorkspaceCwd(
             projects,
             workspaceCwd,
@@ -214,7 +217,7 @@ export function isProjectContainerWorkspaceExtracted(ctx: MobileProjectsServiceC
 
 export function buildEphemeralCurrentWorkspaceEntryExtracted(ctx: MobileProjectsServiceContext): MobileProjectEntry | undefined {
         const uri = ctx.currentWorkspaceUri();
-        if (!uri || uri.scheme !== 'file' || !ctx.cwdFromFileUri(uri)) {
+        if (!uri || uri.scheme !== 'file' || !ctx.cwdFromFileUri(uri) || isQaapTaskWorktreeCwd(ctx.cwdFromFileUri(uri))) {
             // No usable repository cwd (e.g. the open workspace is the container of every repo):
             // never surface it as a targetable project.
             return undefined;
