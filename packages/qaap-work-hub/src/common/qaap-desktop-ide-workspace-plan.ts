@@ -22,9 +22,10 @@ export interface QaapDesktopIdeHubProject {
     readonly pinned?: boolean;
 }
 
-/** Compares filesystem cwds regardless of separator style and trailing slashes. */
+/** Compares filesystem cwds regardless of separator style, trailing slashes and Windows drive-letter case (URIs lower-case it). */
 export function sameDesktopIdeCwd(a: string | undefined, b: string | undefined): boolean {
-    const normalize = (value: string | undefined): string => (value ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '');
+    const normalize = (value: string | undefined): string => (value ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '')
+        .replace(/^[a-z]:/i, drive => drive.toLowerCase());
     const left = normalize(a);
     return left !== '' && left === normalize(b);
 }

@@ -21,7 +21,7 @@ export function isQaapTaskWorktreeCwd(cwd: string | undefined): boolean {
 export function rememberQaapWorktreeOrigin(worktreeCwd: string, originCwd: string): void {
     try {
         const origins = readOrigins();
-        origins[trimSlashes(worktreeCwd)] = originCwd;
+        origins[originKey(worktreeCwd)] = originCwd;
         window.sessionStorage.setItem(QAAP_WORKTREE_ORIGINS_KEY, JSON.stringify(origins));
     } catch {
         // Storage unavailable: Work Hub falls back to its pinned or first project.
@@ -30,7 +30,7 @@ export function rememberQaapWorktreeOrigin(worktreeCwd: string, originCwd: strin
 
 /** Source repository folder of an opened worktree, or undefined when `cwd` is not one this tab opened. */
 export function readQaapWorktreeOrigin(cwd: string | undefined): string | undefined {
-    return cwd ? readOrigins()[trimSlashes(cwd)] : undefined;
+    return cwd ? readOrigins()[originKey(cwd)] : undefined;
 }
 
 function readOrigins(): Record<string, string> {
@@ -42,6 +42,7 @@ function readOrigins(): Record<string, string> {
     }
 }
 
-function trimSlashes(cwd: string): string {
-    return cwd.replace(/\\/g, '/').replace(/\/+$/, '');
+/** One key for a filesystem path (`C:\a`) and the path of its file URI (`/c:/a`). */
+function originKey(cwd: string): string {
+    return cwd.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^\/?([a-z]):/i, (_match, drive: string) => `${drive.toLowerCase()}:`);
 }

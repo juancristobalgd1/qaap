@@ -8,7 +8,8 @@ import {
     isDesktopIdeOtherWorktreeOpen,
     isDesktopIdeProjectAlreadyOpen,
     planDesktopIdeWorkspaceOpen,
-    resolveDesktopIdeWorktree
+    resolveDesktopIdeWorktree,
+    sameDesktopIdeCwd
 } from './qaap-desktop-ide-workspace-plan';
 
 describe('planDesktopIdeWorkspaceOpen', () => {
@@ -151,5 +152,12 @@ describe('resolveDesktopIdeWorktree', () => {
         expect(isDesktopIdeOtherWorktreeOpen(WORKTREE, web.cwd)).to.equal(true);
         expect(isDesktopIdeOtherWorktreeOpen(web.cwd, web.cwd)).to.equal(false);
         expect(isDesktopIdeProjectAlreadyOpen(true, true, true)).to.equal(false);
+    });
+});
+
+describe('sameDesktopIdeCwd', () => {
+    it('matches a Windows path with the lower-case drive of its URI', () => {
+        expect(sameDesktopIdeCwd('C:\\work\\app', 'c:/work/app/')).to.equal(true);
+        expect(sameDesktopIdeCwd('C:\\work\\app', 'd:/work/app')).to.equal(false);
     });
 });

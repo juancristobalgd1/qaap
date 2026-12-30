@@ -62,7 +62,7 @@ class TestableAgentGitEndpoint extends QaapAgentGitEndpoint {
     /** What GitHub reports for the conversation's task pull request. */
     taskPull: QaapGithubPullRequestRecord = {
         number: 7, url: 'https://github.com/octo/demo/pull/7', body: '', draft: false, state: 'open', merged: false,
-        title: 'Task title', headRef: 'qaap/task/conv-1', baseRef: 'main',
+        title: 'Task title', headRef: 'qaap/task/conv-1', headSha: 'b'.repeat(40), baseRef: 'main',
     };
 
     protected override async fetchPullRequestRecord(): Promise<QaapGithubPullRequestRecord> {
@@ -515,6 +515,18 @@ describe('QaapAgentGitEndpoint', () => {
                 });
                 expect(endpoint.pushed).to.have.length(0);
                 expect(endpoint.prs).to.have.length(0);
+            });
+
+            it('publishes as before when GitHub has a newer head than the recorded one', async () => {
+                const { endpoint } = userHarness();
+                endpoint.trees.set(endpoint.sha, 'tree-same');
+                endpoint.trees.set(taskHead, 'tree-same');
+                endpoint.taskPull = { ...endpoint.taskPull, headSha: 'c'.repeat(40) };
+                setTaskPullRequest(endpoint);
+                const response = makeRes();
+                await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
+                expect(endpoint.pushed).to.have.length(1);
+                expect(response.body).to.not.have.property('existing');
             });
 
             it('pushes and opens a pull request as before when the task pull request has another tree', async () => {

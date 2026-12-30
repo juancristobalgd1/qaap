@@ -392,7 +392,8 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
             return undefined;
         }
         const base = pull.baseRef ?? pr.baseBranch;
-        if (pull.merged || pull.state !== 'open' || pull.headRef !== pr.branch) {
+        // Someone may have pushed to it since Qaap recorded `headSha`: its content is then not the tree compared above.
+        if (pull.merged || pull.state !== 'open' || pull.headRef !== pr.branch || pull.headSha !== pr.headSha) {
             return undefined;
         }
         return { number: pr.number, url: pull.url, title: pull.title ?? '', branch: pr.branch, base };
