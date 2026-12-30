@@ -44,6 +44,7 @@ export type MobileProjectsTranscriptLiveUiContextMember =
     | 'pauseTranscriptBackgroundRenders'
     | 'peekCachedOpenTranscript'
     | 'pendingSseRenderConv'
+    | 'deferredStoreDocument'
     | 'readCachedTranscriptConversation'
     | 'readOpenTranscriptRollbackSnapshot'
     | 'reconcileConversationListSummary'

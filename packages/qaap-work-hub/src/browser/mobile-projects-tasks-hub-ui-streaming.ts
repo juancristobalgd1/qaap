@@ -348,7 +348,8 @@ export function isEmptyComposerQuickActionsSurfacePaintedExtracted(ctx: MobilePr
         }
         const scroll = ctx.host.scroll;
         if (scroll?.isConnected) {
-            return scroll.querySelector('.theia-mobile-agent-transcript-empty-welcome') !== null;
+            // A class collection: every refresh of a streamed token asks several times, and the browser keeps its answer.
+            return scroll.getElementsByClassName('theia-mobile-agent-transcript-empty-welcome').length > 0;
         }
         return false;
 }

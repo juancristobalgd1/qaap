@@ -302,7 +302,7 @@ export function handleTranscriptSseMessageExtracted(ctx: MobileProjectsTranscrip
             ctx.scheduleSseDeltaResync();
             return;
         }
-        const base = ctx.host.transcriptLastConv;
+        const base = resolveLiveSseBase(ctx, event.conversationId);
         const baseSeq = base?.seq;
         if (!canApplySseMessageDelta(base, event.conversationId, message)) {
             ctx.scheduleSseDeltaResync();
@@ -314,7 +314,7 @@ export function handleTranscriptSseMessageExtracted(ctx: MobileProjectsTranscrip
         const seq = advanceQaapLiveDocumentSeq(baseSeq, event.seq, event.prevSeq);
         if (applied === base) {
             // Nothing to paint, but the frame counts: for the open snapshot and for one still waiting for its paint.
-            if (seq !== baseSeq) {
+            if (seq !== baseSeq && base === ctx.host.transcriptLastConv) {
                 ctx.host.transcriptLastConv = { ...base, seq };
             }
             const pending = ctx.pendingSseRenderConv;
@@ -424,11 +424,46 @@ export function scheduleSseDeltaResyncExtracted(ctx: MobileProjectsTranscriptLiv
         }, delayMs);
 }
 
+/**
+ * The snapshot a live frame applies to: the painted one, or the newer store document that waits for the
+ * coalesced flush (see {@link deferStoreDocumentToPendingSseRender}).
+ */
+function resolveLiveSseBase(ctx: MobileProjectsTranscriptLiveUiContext, conversationId: string): QaapAgentConversationDTO | undefined {
+        const pending = ctx.pendingSseRenderConv;
+        return pending && pending === ctx.deferredStoreDocument && pending.id === conversationId
+            ? pending
+            : ctx.host.transcriptLastConv;
+}
+
+/**
+ * A live frame reaches the open transcript twice: the SSE handler queues a coalesced paint, then the thread store
+ * applies the same frame and notifies its document subscriber. Painting there too ran the whole transcript patch
+ * synchronously for every token, so a long answer kept a phone's main thread busy all the time. When a paint of this
+ * conversation is already queued, hand it the store document (the newest one) and paint once. Returns `false` when the
+ * subscriber must paint itself: nothing queued (hidden page, HTTP refresh) or the turn is starting or settling.
+ */
+function deferStoreDocumentToPendingSseRender(ctx: MobileProjectsTranscriptLiveUiContext, document: QaapAgentConversationDTO): boolean {
+        if (!ctx.sseRenderRafId && ctx.sseRenderTimer === undefined) {
+            return false;
+        }
+        if (ctx.pendingSseRenderConv?.id !== document.id
+            || ctx.pendingSseRenderConv.status !== 'streaming'
+            || document.status !== 'streaming'
+            || ctx.host.transcriptLastConv?.id !== document.id
+            || ctx.host.transcriptLastStatus !== 'streaming'
+            || !document.messages.length) {
+            return false;
+        }
+        ctx.pendingSseRenderConv = document;
+        ctx.deferredStoreDocument = document;
+        return true;
+}
+
 export function resolveLiveSseMessageExtracted(ctx: MobileProjectsTranscriptLiveUiContext, event: ConversationLiveMessageEvent): QaapAgentMessageDTO | undefined {
         if (event.type === 'message') {
             return event.message;
         }
-        const base = ctx.host.transcriptLastConv;
+        const base = resolveLiveSseBase(ctx, event.conversationId);
         if (!base) {
             return undefined;
         }
@@ -505,12 +540,18 @@ export function flushPendingSseRenderExtracted(ctx: MobileProjectsTranscriptLive
             return;
         }
         recordTranscriptRenderMetric('sse_flushed');
+        const fromStore = next === ctx.deferredStoreDocument;
         ctx.pendingSseRenderConv = undefined;
+        ctx.deferredStoreDocument = undefined;
         const lastMessage = next.messages.at(-1);
         if (!lastMessage) {
             return;
         }
         ctx.applyTranscriptSseRender(next, lastMessage);
+        if (fromStore) {
+            // The store subscriber asks for it after every paint of its own.
+            ctx.scheduleTranscriptApprovalRefresh();
+        }
 }
 
 export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTranscriptLiveUiContext, conversationId: string): void {
@@ -609,6 +650,9 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
                 // already rendered and published the fingerprint. Skip without paying
                 // any fingerprint work at all.
                 if (document === ctx.host.transcriptLastConv && ctx.host.transcriptLastFingerprint !== undefined) {
+                    return;
+                }
+                if (deferStoreDocumentToPendingSseRender(ctx, document)) {
                     return;
                 }
                 // Tail-only merge (prefix cache) instead of the O(messages × segments)

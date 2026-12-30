@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { qaapDirectChildByClass } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-dom-lookup';
 import { nls } from '@theia/core/lib/common/nls';
 import {
     cancelConversationTaskPlan,
@@ -226,7 +227,7 @@ export function buildTaskPlanEditRequest(
 }
 
 function findCard(chatHost: HTMLElement): HTMLElement | undefined {
-    return chatHost.querySelector<HTMLElement>(`:scope > .${TRANSCRIPT_TASK_PLAN_CARD_CLASS}`) ?? undefined;
+    return qaapDirectChildByClass(chatHost, TRANSCRIPT_TASK_PLAN_CARD_CLASS);
 }
 
 function disposeCard(card: HTMLElement): void {

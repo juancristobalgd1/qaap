@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { qaapDescendantsByClass } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-dom-lookup';
 import { nls } from '@theia/core/lib/common/nls';
 import {
     conversationToSummary,
@@ -385,9 +386,9 @@ export function liveDelegationStatus(
 
 /** Subagents go on after the turn that started them was drawn: brings the teams on screen up to date, in place. */
 export function refreshTranscriptDelegationChips(
-    root: ParentNode, summaryOf: (childId: string) => LiveDelegationSummary | undefined,
+    root: Element, summaryOf: (childId: string) => LiveDelegationSummary | undefined,
 ): void {
-    for (const card of Array.from(root.querySelectorAll<HTMLElement>(`.${TRANSCRIPT_DELEGATION_CARD_CLASS}`))) {
+    for (const card of qaapDescendantsByClass(root, TRANSCRIPT_DELEGATION_CARD_CLASS)) {
         for (const chip of Array.from(card.querySelectorAll<HTMLElement>(`.${TRANSCRIPT_DELEGATION_CHIP_CLASS}[data-child-id]`))) {
             const view = views.get(chip);
             const summary = view && summaryOf(view.child.childId);

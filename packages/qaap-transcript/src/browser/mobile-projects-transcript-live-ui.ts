@@ -155,6 +155,12 @@ export class MobileProjectsTranscriptLiveUi {
     public bootstrapPreviewListenerInitialized = false;
     /** @internal Used by the extracted mobile-projects-transcript-live-ui-* modules. */
     public pendingSseRenderConv: QaapAgentConversationDTO | undefined;
+
+    /**
+     * @internal The thread-store document last handed to {@link pendingSseRenderConv} instead of being painted at once.
+     * While both are the same object, that snapshot is newer than `transcriptLastConv` and the next live frame builds on it.
+     */
+    public deferredStoreDocument: QaapAgentConversationDTO | undefined;
     /** @internal Used by the extracted mobile-projects-transcript-live-ui-* modules. */
     public threadStoreSummaryDispose: Disposable = Disposable.NULL;
     /** @internal Used by the extracted mobile-projects-transcript-live-ui-* modules. */

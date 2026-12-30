@@ -1,3 +1,4 @@
+import { qaapDescendantsByClass, qaapDirectChildByClass } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-dom-lookup';
 import type { TranscriptActivityTimelineOptions } from './mobile-projects-transcript-messages-artifacts-ui';
 import type { MobileProjectsTranscriptMessagesArtifactsUiContext } from './mobile-projects-transcript-messages-artifacts-ui-context';
 import { transcriptActivityTimelineResync, transcriptLiveStatusTickerBound } from './mobile-projects-transcript-messages-artifacts-ui-constants';
@@ -97,13 +98,11 @@ export function ensurePinnedTranscriptLiveStatusExtracted(ctx: MobileProjectsTra
     if (!scroller) {
         return;
     }
-    let liveStatus = scroller.querySelector<HTMLElement>(`:scope > .${TRANSCRIPT_LIVE_STATUS_CLASS}`);
+    let liveStatus = qaapDirectChildByClass(scroller, TRANSCRIPT_LIVE_STATUS_CLASS);
     if (!liveStatus) {
         // Migrate a leftover from the legacy pinned footer, if any.
-        const legacyHost = chatHost.querySelector<HTMLElement>(
-            `:scope > .${TRANSCRIPT_STREAM_FOOTER_HOST_CLASS}`,
-        );
-        liveStatus = legacyHost?.querySelector<HTMLElement>(`.${TRANSCRIPT_LIVE_STATUS_CLASS}`) ?? null;
+        const legacyHost = qaapDirectChildByClass(chatHost, TRANSCRIPT_STREAM_FOOTER_HOST_CLASS);
+        liveStatus = legacyHost?.querySelector<HTMLElement>(`.${TRANSCRIPT_LIVE_STATUS_CLASS}`) ?? undefined;
     }
     if (!liveStatus) {
         liveStatus = createTranscriptLiveStatusElement({
@@ -151,10 +150,9 @@ export function ensurePinnedTranscriptLiveStatusExtracted(ctx: MobileProjectsTra
             ctx.pinnedLiveStatusPeakTokens = 0;
             ctx.pinnedLiveStatusTurnKey = activeTurnKey;
         }
-        const nestedLeak = chatHost.querySelector(
-            `.theia-mobile-agent-transcript .theia-mobile-agent-transcript-msg .${TRANSCRIPT_LIVE_STATUS_CLASS}, `
-            + `.theia-mobile-agent-transcript .theia-mobile-agent-transcript-segments .${TRANSCRIPT_LIVE_STATUS_CLASS}`,
-        );
+        const nestedLeak = qaapDescendantsByClass(chatHost, TRANSCRIPT_LIVE_STATUS_CLASS).some(status => status.parentElement
+            ?.closest('.theia-mobile-agent-transcript-msg, .theia-mobile-agent-transcript-segments')
+            ?.parentElement?.closest('.theia-mobile-agent-transcript'));
         if (nestedLeak) {
             removeNestedTranscriptLiveStatusCopies(chatHost);
         }

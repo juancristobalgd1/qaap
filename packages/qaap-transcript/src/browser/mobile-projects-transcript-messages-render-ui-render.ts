@@ -1,3 +1,4 @@
+import { qaapDirectChildrenByClass } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-dom-lookup';
 import type { MobileProjectsTranscriptMessagesRenderUiContext } from './mobile-projects-transcript-messages-render-ui-context';
 import type { MobileProjectsTranscriptMessagesRenderUi } from './mobile-projects-transcript-messages-render-ui';
 // Extracted from mobile-projects-transcript-messages-render-ui.ts
@@ -571,7 +572,7 @@ export function syncTranscriptQueuedMessageRowsExtracted(
     conv: QaapAgentConversationDTO,
 ): void {
     const pendingMessages = resolveVisibleTranscriptQueuedMessages(conv);
-    const existingRows = [...messageHost.querySelectorAll<HTMLElement>(':scope > .theia-mobile-agent-transcript-queued-message')];
+    const existingRows = qaapDirectChildrenByClass(messageHost, 'theia-mobile-agent-transcript-queued-message');
     if (pendingMessages.length === 0) {
         for (const row of existingRows) {
             row.remove();

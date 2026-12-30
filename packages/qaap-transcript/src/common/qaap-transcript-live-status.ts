@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { qaapDescendantsByClass, qaapDirectChildByClass, qaapDirectChildrenByClass } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-dom-lookup';
 import { nls } from '@theia/core/lib/common/nls';
 import {
     formatTranscriptOutputTokenCount,
@@ -111,7 +112,7 @@ export function resolveTranscriptChatHostFromNode(node: ParentNode | null | unde
 }
 
 export function resolveTranscriptScroller(chatHost: HTMLElement): HTMLElement | undefined {
-    const scroller = chatHost.querySelector(':scope > .theia-mobile-agent-transcript');
+    const scroller = qaapDirectChildByClass(chatHost, 'theia-mobile-agent-transcript');
     return scroller instanceof HTMLElement ? scroller : undefined;
 }
 
@@ -125,9 +126,9 @@ export function removeNestedTranscriptLiveStatusCopies(chatHost: HTMLElement): v
     if (!scroller) {
         return;
     }
-    const directStatuses = [...scroller.querySelectorAll<HTMLElement>(`:scope > .${TRANSCRIPT_LIVE_STATUS_CLASS}`)];
+    const directStatuses = qaapDirectChildrenByClass(scroller, TRANSCRIPT_LIVE_STATUS_CLASS);
     const canonical = directStatuses[0];
-    for (const element of scroller.querySelectorAll<HTMLElement>(`.${TRANSCRIPT_LIVE_STATUS_CLASS}`)) {
+    for (const element of qaapDescendantsByClass(scroller, TRANSCRIPT_LIVE_STATUS_CLASS)) {
         if (element.parentElement !== scroller || (canonical && element !== canonical)) {
             element.remove();
         }
@@ -141,9 +142,9 @@ export function removeNestedTranscriptLiveStatusCopies(chatHost: HTMLElement): v
  * {@link ensureTranscriptLiveStatusAtScrollerTail}.
  */
 export function detachTranscriptLiveStatusFromScroller(scroller: HTMLElement): HTMLElement | undefined {
-    const live = scroller.querySelector<HTMLElement>(`:scope > .${TRANSCRIPT_LIVE_STATUS_CLASS}`);
+    const live = qaapDirectChildByClass(scroller, TRANSCRIPT_LIVE_STATUS_CLASS);
     live?.remove();
-    return live ?? undefined;
+    return live;
 }
 
 /**
@@ -151,7 +152,7 @@ export function detachTranscriptLiveStatusFromScroller(scroller: HTMLElement): H
  * a mid-turn append never buries the chrome for a frame (visible jump + orb flash).
  */
 export function appendBeforeTranscriptLiveStatus(scroller: HTMLElement, node: Node): void {
-    const live = scroller.querySelector(`:scope > .${TRANSCRIPT_LIVE_STATUS_CLASS}`);
+    const live = qaapDirectChildByClass(scroller, TRANSCRIPT_LIVE_STATUS_CLASS);
     if (live) {
         scroller.insertBefore(node, live);
         return;
@@ -171,7 +172,7 @@ export function ensureTranscriptLiveStatusAtScrollerTail(
     if (!scroller) {
         return undefined;
     }
-    const directStatuses = [...scroller.querySelectorAll<HTMLElement>(`:scope > .${TRANSCRIPT_LIVE_STATUS_CLASS}`)];
+    const directStatuses = qaapDirectChildrenByClass(scroller, TRANSCRIPT_LIVE_STATUS_CLASS);
     const canonical = directStatuses[0] ?? element;
     for (const duplicate of directStatuses.slice(1)) {
         duplicate.remove();
@@ -187,7 +188,7 @@ export function ensureTranscriptLiveStatusAtScrollerTail(
 
 /** Hide and empty the legacy pinned footer host (live-status no longer mounts there). */
 export function clearLegacyTranscriptStreamFooterHost(chatHost: HTMLElement): void {
-    const footerHost = chatHost.querySelector<HTMLElement>(`:scope > .${TRANSCRIPT_STREAM_FOOTER_HOST_CLASS}`);
+    const footerHost = qaapDirectChildByClass(chatHost, TRANSCRIPT_STREAM_FOOTER_HOST_CLASS);
     if (!footerHost) {
         return;
     }

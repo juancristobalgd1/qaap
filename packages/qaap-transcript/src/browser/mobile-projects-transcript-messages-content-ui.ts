@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { qaapDirectChildByClass } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-dom-lookup';
 import * as DOMPurify from '@theia/core/shared/dompurify';
 import { nls } from '@theia/core/lib/common/nls';
 import {
@@ -677,7 +678,7 @@ export class MobileProjectsTranscriptMessagesContentUi {
 
         host.classList.remove(TRANSCRIPT_STREAMING_PLAIN_TEXT_CLASS);
         host.classList.add(TRANSCRIPT_STREAMING_INCREMENTAL_MARKDOWN_CLASS, TRANSCRIPT_STREAMING_HYBRID_CLASS);
-        if (formattedTotal === 0 && !host.querySelector(`:scope > .${TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS}`)) {
+        if (formattedTotal === 0 && !qaapDirectChildByClass(host, TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS)) {
             host.replaceChildren();
         }
         updateStreamingPlainPreview(host, clean, formattedTotal);

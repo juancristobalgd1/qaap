@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { qaapDirectChildByClass } from './qaap-transcript-dom-lookup';
 import { resolveMarkdownStreamStablePrefixLength } from '../common/qaap-transcript-streaming-markdown';
 
 export const TRANSCRIPT_STREAM_FROZEN_CLASS = 'theia-transcript-stream-frozen';
@@ -167,7 +168,7 @@ function replaceStreamingTailHtml(tail: HTMLElement, tailHtml: string): void {
 }
 
 export function ensureStreamingPlainPreview(contentEl: HTMLElement): HTMLElement {
-    let preview = contentEl.querySelector<HTMLElement>(`:scope > .${TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS}`);
+    let preview = qaapDirectChildByClass(contentEl, TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS);
     if (!preview) {
         preview = document.createElement('div');
         preview.className = TRANSCRIPT_STREAM_PLAIN_PREVIEW_CLASS;

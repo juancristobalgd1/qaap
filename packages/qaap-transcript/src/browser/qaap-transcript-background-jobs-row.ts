@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { qaapDirectChildByClass } from '@theia/qaap-transcript-overlay/lib/browser/qaap-transcript-dom-lookup';
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import {
@@ -753,7 +754,7 @@ function findComposerRow(composer: ComposerMount): HTMLElement | undefined {
 }
 
 function findRow(mountHost: HTMLElement): HTMLElement | undefined {
-    return mountHost.querySelector<HTMLElement>(`:scope > .${TRANSCRIPT_BG_JOBS_ROW_CLASS}`) ?? undefined;
+    return qaapDirectChildByClass(mountHost, TRANSCRIPT_BG_JOBS_ROW_CLASS);
 }
 
 function resolveMountHost(chatHost: HTMLElement | undefined): HTMLElement | undefined {
