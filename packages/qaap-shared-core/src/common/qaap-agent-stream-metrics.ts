@@ -19,6 +19,9 @@ export type QaapTurnLatencyMark =
     | 'pre_post_get_end'
     | 'post_message_start'
     | 'post_message_end'
+    | 'create_request_received'
+    | 'create_worktree_start'
+    | 'create_worktree_end'
     | 'backend_user_message_persisted'
     | 'task_created'
     | 'spawn_gate_start'
@@ -288,13 +291,24 @@ export function formatQaapTurnTimingLog(input: QaapTurnTimingLogInput): string {
         }
     };
     if (marks) {
+        // Before the task exists, so not part of send_to_spawn: branch checks, worktree and sign-in probes of a new conversation.
+        appendSpan('create_prep', marks.create_request_received, input.sentAt);
+        appendSpan('worktree', marks.create_worktree_start, marks.create_worktree_end);
+        // Waiting for a free slot or for the preferences.
+        appendSpan('queue', input.sentAt, marks.spawn_gate_start);
         appendSpan('gate', marks.spawn_gate_start, marks.spawn_gate_end);
         appendSpan('prefetch', marks.turn_context_prefetch_start, marks.turn_context_prefetch_end);
         appendSpan('baseline', marks.turn_context_prefetch_end, marks.worktree_baseline_end);
+        // The isolation and sandbox spans overlap these four.
+        appendSpan('hooks', marks.worktree_baseline_end, marks.pre_turn_hooks_end);
+        appendSpan('sign_in', marks.pre_turn_hooks_end, marks.sign_in_check_end);
         appendSpan('build', marks.build_agent_command_start, marks.build_agent_command_end);
         appendSpan('isolation', marks.tenant_isolation_start, marks.tenant_isolation_end);
         appendSpan('sandbox', marks.task_sandbox_start, marks.task_sandbox_end);
         appendSpan('mcp', marks.user_mcp_start, marks.user_mcp_end);
+        // What the finished command still waited for: isolation, sandbox and the user's MCP servers.
+        appendSpan('env_wait', marks.build_agent_command_end, marks.spawn_start);
+        appendSpan('codex_overlay', marks.codex_overlay_start, marks.codex_overlay_end);
         appendSpan('spawn_setup', marks.spawn_start, marks.spawn_end);
         appendSpan('proc_to_first_out', marks.spawn_end, marks.first_stdout_chunk ?? input.firstOutputAt);
     }
