@@ -1778,39 +1778,39 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     }
 
     /**
-     * `tip` with what the checkout gained outside the published turns: between each of them and the next, and since the last one
-     * up to `checkoutHead`. Work already pushed this way is skipped, and work that is on the branch anyway merges to nothing.
+     * `tip` with the net change of the checkout that the published turns do not explain. What the pull request already has of
+     * this checkout is rebuilt first (its state at the last push of own commits, or before the first turn, plus every turn
+     * published since); the difference from there to `checkoutHead` is what goes on top. A turn that undid something the user had
+     * committed before it stays undone, and what others pushed to the branch is not touched.
      */
     protected async withOwnCommits(conv: QaapAgentConversation, pr: QaapTaskPullRequest, tip: string, checkoutHead: string): Promise<{ tip: string; conflict?: string }> {
         const cwd = conv.cwd;
-        const turns = this.collectNewTurns(conv, undefined);
         const own = pr.ownCommits && (await this.git(cwd, ['cat-file', '-e', `${pr.ownCommits.sha}^{commit}`])).status === 0 ? pr.ownCommits : undefined;
-        const later = own ? this.collectNewTurns(conv, own.lastUserMessageId) : turns.slice(1);
-        let from = own?.sha ?? turns[0]?.post.commit;
-        if (!from) {
+        const turns = this.collectNewTurns(conv, own?.lastUserMessageId);
+        const start = own?.sha ?? turns[0]?.pre.commit;
+        if (!start) {
             return { tip };
         }
-        const gaps: { from: string; to: string }[] = [];
-        for (const turn of later) {
-            gaps.push({ from, to: turn.pre.commit });
-            from = turn.post.commit;
-        }
-        gaps.push({ from, to: checkoutHead });
-        for (const gap of gaps) {
-            const before = await this.withoutQaapChanges(conv, tip, gap.from);
-            const after = await this.withoutQaapChanges(conv, tip, gap.to);
+        let published = await this.withoutQaapChanges(conv, tip, start);
+        const apply = async (from: string, onto: string, to: string): Promise<{ commit: string } | { conflict: string }> => {
+            const before = await this.withoutQaapChanges(conv, tip, from);
+            const after = await this.withoutQaapChanges(conv, tip, to);
             if (await this.sameTree(cwd, before, after)) {
-                continue;
+                return { commit: onto };
             }
-            const merged = await this.treeMerger.merge(cwd, before, tip, after);
-            if (merged.kind === 'conflict') {
-                return { tip, conflict: this.conflictSummary(merged.conflicts) };
+            const merged = await this.treeMerger.merge(cwd, before, onto, after);
+            return merged.kind === 'conflict' ? { conflict: this.conflictSummary(merged.conflicts) }
+                : { commit: await this.sameTree(cwd, onto, merged.tree) ? onto : await this.commitTree(cwd, merged.tree, onto, 'Qaap own commits', conv.ownerLogin) };
+        };
+        for (const turn of turns) {
+            const applied = await apply(turn.pre.commit, published, turn.post.commit);
+            if ('conflict' in applied) {
+                return { tip, conflict: applied.conflict };
             }
-            if (!(await this.sameTree(cwd, tip, merged.tree))) {
-                tip = await this.commitTree(cwd, merged.tree, tip, 'Qaap own commits', conv.ownerLogin);
-            }
+            published = applied.commit;
         }
-        return { tip };
+        const result = await apply(published, tip, checkoutHead);
+        return 'conflict' in result ? { tip, conflict: result.conflict } : { tip: result.commit };
     }
 
     /**

@@ -1433,6 +1433,31 @@ describe('QaapTaskPullRequestService', function (): void {
             expect(fake.records.at(-1)!.pr.lastError).to.equal(undefined);
         });
 
+        it('does not bring back what a later turn removed or reverted', async () => {
+            write('between.ts', 'between\n');
+            write('README.md', 'mine\n');
+            commit('between turns');
+            turn('u2', 't2', () => {
+                fs.rmSync(path.join(repo, 'between.ts'));
+                write('README.md', 'hello\n');
+                write('second.ts', 'second\n');
+            });
+            await service.sync('c1');
+            commit('agent work');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            write('third.ts', 'third\n');
+            commit('mine');
+            await service.pushOwnCommits('c1');
+            expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts', 'second.ts', 'third.ts']);
+            expect(branch('README.md')).to.equal('hello\n');
+            // The same after a push of own commits.
+            turn('u3', 't3', () => fs.rmSync(path.join(repo, 'third.ts')));
+            await service.sync('c1');
+            commit('agent work');
+            expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts', 'second.ts']);
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+        });
+
         it('offers nothing with uncommitted work, in a shared checkout, before a turn is published, or for a finished pull request', async () => {
             write('mine.ts', 'mine\n');
             expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
