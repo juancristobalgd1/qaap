@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { nls } from '@theia/core/lib/common/nls';
+import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { QAAP_DESKTOP_SETTINGS_DEFAULTS, type QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import type { QaapCodeThemeService } from '@theia/qaap-transcript-overlay/lib/browser/qaap-code-theme-service';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
@@ -96,6 +97,7 @@ import {
     WORK_HUB_SETTINGS_DEFAULT_SECTION_ID,
     isWorkHubSettingsSectionVisible,
     parseWorkHubSettingsSectionQuery,
+    workHubSettingsOpensContentFirst,
     resolveWorkHubSettingsSectionId,
 } from '../common/qaap-work-hub-surface-redirects';
 import { environment } from '@theia/core/lib/common';
@@ -624,6 +626,8 @@ export class MobileWorkHubPreferencesSheet {
         workHubRoot?.classList.toggle('theia-mod-work-hub-settings-active', inline);
         this.node.classList.toggle('theia-mod-work-hub-inline', inline);
         this.node.setAttribute('aria-modal', inline ? 'false' : 'true');
+        // Phones: a section deep link (Billing, ...) starts with the navigation collapsed; desktop and plain queries keep it open.
+        const narrowSectionDeepLink = workHubSettingsOpensContentFirst(query, matchesMobileNarrowViewport());
         this.settingsSidebarCollapsed = false;
         this.settingsLayout.classList.remove('theia-mod-sidebar-collapsed');
         this.settingsSidebarOpenButton.hidden = true;
@@ -640,7 +644,13 @@ export class MobileWorkHubPreferencesSheet {
         this.node.setAttribute('aria-hidden', 'false');
         this.visible = true;
         this.refreshAuxPanelToggle();
-        this.settingsSidebarController?.showSettings(this.createSettingsSidebarOptions());
+        if (narrowSectionDeepLink) {
+            // A phone opened on a section (Billing, ...) shows the content first. The drawer is never shown, so there is no
+            // open-then-close flash; the open control shows it through the same path as before (showSettings).
+            this.setSettingsSidebarCollapsed(true);
+        } else {
+            this.settingsSidebarController?.showSettings(this.createSettingsSidebarOptions());
+        }
         const renderedSidebarWidth = this.settingsSidebar.getBoundingClientRect().width;
         if (renderedSidebarWidth > 0) {
             this.settingsSidebarWidth = renderedSidebarWidth;

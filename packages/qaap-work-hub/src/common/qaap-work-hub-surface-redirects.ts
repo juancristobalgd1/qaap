@@ -29,6 +29,14 @@ export function parseWorkHubSettingsSectionQuery(query?: string): string | undef
 }
 
 /**
+ * Whether Settings opens with its navigation collapsed, so the section content shows at once. Only a section
+ * deep link (Billing, ...) on a narrow (phone) viewport does; a plain query or no query keeps the navigation open.
+ */
+export function workHubSettingsOpensContentFirst(query: string | undefined, narrowViewport: boolean): boolean {
+    return narrowViewport && parseWorkHubSettingsSectionQuery(query) !== undefined;
+}
+
+/**
  * Work Hub Settings sections that the desktop app (Electron) does not offer. Plan shows the web and mobile
  * billing page; the desktop app has no plan page of its own.
  */
