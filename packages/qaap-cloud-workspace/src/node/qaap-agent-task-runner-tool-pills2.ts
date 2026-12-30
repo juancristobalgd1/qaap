@@ -11,7 +11,6 @@ import { OLLAMA_DEFAULT_HOST } from '@theia/qaap-shared-core/lib/common/qaap-qai
 // Extracted from qaap-agent-task-runner.ts
 
 import { ChildProcess } from 'child_process';
-import * as fs from 'fs';
 import * as fsp from 'fs/promises';
 import { writeJsonAtomic } from './qaap-write-json-atomic';
 import * as path from 'path';
@@ -182,6 +181,18 @@ const ensuredTaskLogDirs = new Set<string>();
 const trackedTaskLogBytes = new Map<string, number>();
 const TRACKED_TASK_LOG_BYTES_MAX = 512;
 
+interface PendingTaskLogWrite {
+    readonly ctx: QaapAgentTaskRunnerContext;
+    readonly taskId: string;
+    chunks: Buffer[];
+    bufferedBytes: number;
+    scheduled: boolean;
+    discarded: boolean;
+    activeFlush: Promise<void> | undefined;
+}
+
+const pendingTaskLogWrites = new Map<string, PendingTaskLogWrite>();
+
 function rememberTaskLogBytes(logPath: string, bytes: number): void {
     trackedTaskLogBytes.delete(logPath);
     trackedTaskLogBytes.set(logPath, bytes);
@@ -194,15 +205,29 @@ function rememberTaskLogBytes(logPath: string, bytes: number): void {
     }
 }
 
-export function appendAndFireOutputExtracted(ctx: QaapAgentTaskRunnerContext, taskId: string, chunk: string, ownerLogin?: string): void {
-        if (ctx.deletedTaskIds?.has(taskId)) {
+function isTaskLogDiscarded(logPath: string, state: PendingTaskLogWrite): boolean {
+    if (state.discarded || state.ctx.deletedTaskIds?.has(state.taskId)) {
+        state.discarded = true;
+        state.chunks = [];
+        state.bufferedBytes = 0;
+        trackedTaskLogBytes.delete(logPath);
+        return true;
+    }
+    return false;
+}
+
+async function runTaskLogFlush(logPath: string, state: PendingTaskLogWrite): Promise<void> {
+    while (state.chunks.length > 0) {
+        const chunks = state.chunks;
+        state.chunks = [];
+        state.bufferedBytes = 0;
+        if (isTaskLogDiscarded(logPath, state)) {
             return;
         }
         try {
-            const logPath = ctx.logPath(taskId, ownerLogin);
             const dir = path.dirname(logPath);
             if (!ensuredTaskLogDirs.has(dir)) {
-                fs.mkdirSync(dir, { recursive: true, mode: STORE_DIR_MODE });
+                await fsp.mkdir(dir, { recursive: true, mode: STORE_DIR_MODE });
                 if (ensuredTaskLogDirs.size >= 256) {
                     ensuredTaskLogDirs.clear();
                 }
@@ -211,20 +236,131 @@ export function appendAndFireOutputExtracted(ctx: QaapAgentTaskRunnerContext, ta
             let currentBytes = trackedTaskLogBytes.get(logPath);
             if (currentBytes === undefined) {
                 try {
-                    currentBytes = fs.statSync(logPath).size;
+                    currentBytes = (await fsp.stat(logPath)).size;
                 } catch {
-                    fs.writeFileSync(logPath, '', { encoding: 'utf8', mode: STORE_FILE_MODE });
+                    if (isTaskLogDiscarded(logPath, state)) {
+                        return;
+                    }
+                    await fsp.writeFile(logPath, '', { encoding: 'utf8', mode: STORE_FILE_MODE });
                     currentBytes = 0;
                 }
             }
             const remainingBytes = Math.max(0, MAX_LOG_BYTES - currentBytes);
             if (remainingBytes > 0) {
-                const encoded = Buffer.from(chunk, 'utf8');
-                const toWrite = encoded.length <= remainingBytes ? encoded : encoded.subarray(0, remainingBytes);
-                fs.appendFileSync(logPath, toWrite);
-                rememberTaskLogBytes(logPath, currentBytes + toWrite.length);
+                if (isTaskLogDiscarded(logPath, state)) {
+                    return;
+                }
+                const combined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+                const toWrite = combined.length <= remainingBytes ? combined : combined.subarray(0, remainingBytes);
+                await fsp.appendFile(logPath, toWrite);
+                if (!state.discarded) {
+                    rememberTaskLogBytes(logPath, currentBytes + toWrite.length);
+                }
             } else {
                 rememberTaskLogBytes(logPath, currentBytes);
+            }
+        } catch {
+            /* log append is best-effort */
+        }
+    }
+}
+
+function startTaskLogFlush(logPath: string, state: PendingTaskLogWrite): Promise<void> {
+    if (state.activeFlush) {
+        return state.activeFlush;
+    }
+    const promise = runTaskLogFlush(logPath, state).finally(() => {
+        if (state.activeFlush === promise) {
+            state.activeFlush = undefined;
+        }
+        if (state.chunks.length === 0 && !state.scheduled && pendingTaskLogWrites.get(logPath) === state) {
+            pendingTaskLogWrites.delete(logPath);
+        }
+    });
+    state.activeFlush = promise;
+    return promise;
+}
+
+/**
+ * Waits for any queued async log chunks for `logPath` to reach disk in order.
+ */
+export async function flushTaskLog(logPath: string): Promise<void> {
+    const state = pendingTaskLogWrites.get(logPath);
+    if (!state) {
+        return;
+    }
+    state.scheduled = false;
+    while (state.activeFlush || state.chunks.length > 0) {
+        const current = state.activeFlush ?? startTaskLogFlush(logPath, state);
+        await current;
+    }
+    if (state.chunks.length === 0 && !state.activeFlush && !state.scheduled && pendingTaskLogWrites.get(logPath) === state) {
+        pendingTaskLogWrites.delete(logPath);
+    }
+}
+
+/**
+ * Discards queued log chunks for `logPath`, clears its cached byte size, and waits for any
+ * in-flight flush to finish before callers remove the log file.
+ */
+export async function discardTaskLogWrites(logPath: string): Promise<void> {
+    trackedTaskLogBytes.delete(logPath);
+    const state = pendingTaskLogWrites.get(logPath);
+    if (!state) {
+        return;
+    }
+    state.discarded = true;
+    state.scheduled = false;
+    state.chunks = [];
+    state.bufferedBytes = 0;
+    if (state.activeFlush) {
+        await state.activeFlush;
+    }
+    if (pendingTaskLogWrites.get(logPath) === state) {
+        pendingTaskLogWrites.delete(logPath);
+    }
+    trackedTaskLogBytes.delete(logPath);
+}
+
+/** Number of log paths currently holding queued or in-flight async writes (test/diagnostic seam). */
+export function pendingTaskLogWriteCount(): number {
+    return pendingTaskLogWrites.size;
+}
+
+export function appendAndFireOutputExtracted(ctx: QaapAgentTaskRunnerContext, taskId: string, chunk: string, ownerLogin?: string): void {
+        if (ctx.deletedTaskIds?.has(taskId)) {
+            return;
+        }
+        try {
+            const logPath = ctx.logPath(taskId, ownerLogin);
+            const existingState = pendingTaskLogWrites.get(logPath);
+            const trackedDiskBytes = trackedTaskLogBytes.get(logPath);
+            const effectiveDiskBytes = trackedDiskBytes ?? 0;
+            const remainingBytes = Math.max(0, MAX_LOG_BYTES - effectiveDiskBytes - (existingState?.bufferedBytes ?? 0));
+            if (remainingBytes > 0) {
+                let state = existingState;
+                if (!state) {
+                    state = { ctx, taskId, chunks: [], bufferedBytes: 0, scheduled: false, discarded: false, activeFlush: undefined };
+                    pendingTaskLogWrites.set(logPath, state);
+                }
+                const encoded = Buffer.from(chunk, 'utf8');
+                const toWrite = encoded.length <= remainingBytes ? encoded : encoded.subarray(0, remainingBytes);
+                state.chunks.push(toWrite);
+                state.bufferedBytes += toWrite.length;
+                if (!state.scheduled && !state.activeFlush) {
+                    state.scheduled = true;
+                    const targetState = state;
+                    setImmediate(() => {
+                        targetState.scheduled = false;
+                        if (!targetState.activeFlush && targetState.chunks.length > 0) {
+                            void startTaskLogFlush(logPath, targetState);
+                        } else if (targetState.chunks.length === 0 && !targetState.activeFlush && pendingTaskLogWrites.get(logPath) === targetState) {
+                            pendingTaskLogWrites.delete(logPath);
+                        }
+                    });
+                }
+            } else if (trackedDiskBytes !== undefined) {
+                rememberTaskLogBytes(logPath, trackedDiskBytes);
             }
         } catch {
             /* log append is best-effort */
@@ -544,6 +680,13 @@ export function finishTaskExtracted(ctx: QaapAgentTaskRunnerContext, id: string,
             closingReport: buildAgentClosingReport({ state, exitCode, verification: task.verification, review: task.review }),
         };
         ctx.tasks.set(id, finished);
+        if (typeof ctx.logPath === 'function') {
+            try {
+                void flushTaskLog(ctx.logPath(id, task.ownerLogin));
+            } catch {
+                /* synthetic or invalid task ids have no log file */
+            }
+        }
         void ctx.persist();
         ctx.observability?.recordAgentCommandFinished(
             finished,
@@ -647,6 +790,7 @@ export function describePausedTaskForPush(title: string, pauseCause: QaapAgentTa
 export async function readLogExtracted(ctx: QaapAgentTaskRunnerContext, id: string): Promise<string> {
         try {
             const logPath = ctx.logPath(id);
+            await flushTaskLog(logPath);
             const stat = await fsp.stat(logPath);
             const handle = await fsp.open(logPath, 'r');
             try {

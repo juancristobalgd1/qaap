@@ -468,6 +468,7 @@ export class QaapWorkflowJobFunctions implements QaapJobFunctionContribution {
             env: this.tenantSpawn.resolveProcessEnv(context.cwd, baseEnv),
             stdio: ['ignore', 'pipe', 'pipe'],
             detached: true,
+            shortLived: true,
         });
         return new Promise((resolve, reject) => {
             let stdout = '';

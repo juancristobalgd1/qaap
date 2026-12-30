@@ -13,13 +13,14 @@ import {
     QaapWorkflowRunRequestError,
     QaapWorkflowRunStore,
 } from './qaap-workflow-run-store';
-import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
+import { QaapSqliteConnectionRegistry, QaapSqliteStore, resolveQaapSqlitePath } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 
 class TestStore extends QaapWorkflowRunStore {
     protected testNow: number | undefined;
     constructor(protected readonly testDirectory: string) { super(); }
     initialize(): void { this.init(); }
     setNow(now: number): void { this.testNow = now; }
+    sqlite(): QaapSqliteStore { return this.getSqliteStore(); }
     protected override storeDirectory(): string { return this.testDirectory; }
     protected override now(): number { return this.testNow ?? super.now(); }
 }
@@ -198,5 +199,51 @@ describe('QaapWorkflowRunStore', () => {
         const broken = new TestStore(directory);
         broken.initialize();
         expect(broken.list('ada')).to.deep.equal([]);
+    });
+
+    it('migrates a legacy sqlite index row atomically to run:<id> rows and deletes index', async () => {
+        const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-workflow-migrate-'));
+        try {
+            const first = await store.start(buildImplementThenReviewWorkflow(), { cwd: '/repo', ownerLogin: 'ada', inputs: { task: 'one' } });
+            const second = await store.start(buildImplementThenReviewWorkflow(), { cwd: '/repo', ownerLogin: 'grace', inputs: { task: 'two' } });
+            const legacyStore = new QaapSqliteStore({
+                databasePath: resolveQaapSqlitePath(path.join(legacyDir, 'index.json')),
+                namespace: 'workflow-runs',
+            });
+            legacyStore.replace([['index', { version: 1, runs: [first.record, second.record] }]]);
+
+            const migrated = new TestStore(legacyDir);
+            migrated.initialize();
+
+            expect(migrated.get('ada', first.record.run.id)?.inputs.task).to.equal('one');
+            expect(migrated.get('grace', second.record.run.id)?.inputs.task).to.equal('two');
+            expect(legacyStore.get('index')).to.equal(undefined);
+            expect(legacyStore.get(`run:${first.record.run.id}`)).to.not.equal(undefined);
+            expect(legacyStore.get(`run:${second.record.run.id}`)).to.not.equal(undefined);
+            expect(legacyStore.hasKeyWithPrefix('run:')).to.equal(true);
+        } finally {
+            QaapSqliteConnectionRegistry.shared.closeUnder(legacyDir);
+            fs.rmSync(legacyDir, { recursive: true, force: true });
+        }
+    });
+
+    it('writes only changed run rows on mutate and skips sqlite on no-op mutations', async () => {
+        const a = await store.start(buildImplementThenReviewWorkflow(), { cwd: '/repo', ownerLogin: 'ada', inputs: { task: 'a' } });
+        await store.start(buildImplementThenReviewWorkflow(), { cwd: '/repo', ownerLogin: 'ada', inputs: { task: 'b' } });
+
+        const sqlite = store.sqlite();
+        const calls: Array<{ upserts: string[]; deletes: string[] }> = [];
+        const originalApplyBatch = sqlite.applyBatch.bind(sqlite);
+        sqlite.applyBatch = ((upserts: ReadonlyArray<readonly [string, unknown]>, deletes: readonly string[]) => {
+            calls.push({ upserts: upserts.map(([key]) => key), deletes: [...deletes] });
+            return originalApplyBatch(upserts, deletes);
+        }) as typeof sqlite.applyBatch;
+
+        await store.report('ada', a.record.run.id, 'implement', 'success');
+        expect(calls).to.deep.equal([{ upserts: [`run:${a.record.run.id}`], deletes: [] }]);
+
+        calls.length = 0;
+        await store.report('ada', a.record.run.id, 'implement', 'success');
+        expect(calls).to.deep.equal([]);
     });
 });

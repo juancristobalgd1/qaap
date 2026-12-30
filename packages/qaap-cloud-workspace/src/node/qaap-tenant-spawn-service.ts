@@ -1617,8 +1617,8 @@ export class QaapTenantSpawnService {
             return undefined;
         }
         this.enforceIsolationPolicy();
-        // As wrapInteractive does, on which these commands ran before.
-        this.taskSandbox!.watchPorts(sandbox);
+        // Short internal backend commands (git, cp, rm) never open server TCP ports; do not start
+        // the 1 s watchPorts interval here (wrapInteractive and expectPreviewPort own that).
         return this.taskSandbox!.execInSandboxDirectly(sandbox, file, args, { cwd, env: environment ?? {}, stdio: [withInput ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
             .then(child => child ? { child } : { wrapped: this.taskSandbox!.wrapInteractive(sandbox, cwd, file, args, environment) });
     }
