@@ -157,10 +157,15 @@ function runDriver() {
         warn(`the production backend is missing: ${entry}`);
         process.exit(0);
     }
+    // NODE_OPTIONS is removed for the worker. Node keys the cache folder on the V8 flags it was started with: the image
+    // stage that builds this step sets `--max_old_space_size=4096`, which would give a folder the tenant never reads.
+    // The tenant backend runs with none, or with `--disable-warning=UNDICI-EHPA` (same key), so none is the right key.
+    const workerEnv = { ...process.env, QAAP_BROWSER_ROOT: browserRoot, QAAP_COMPILE_CACHE_TIMEOUT_MS: String(totalTimeoutMs) };
+    delete workerEnv.NODE_OPTIONS;
     const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--worker'], {
         detached: true, // own process group, so the timeout kills the whole tree
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, QAAP_BROWSER_ROOT: browserRoot, QAAP_COMPILE_CACHE_TIMEOUT_MS: String(totalTimeoutMs) },
+        env: workerEnv,
     });
     let stderr = '';
     child.stdout.on('data', chunk => { fs.writeSync(1, chunk); });

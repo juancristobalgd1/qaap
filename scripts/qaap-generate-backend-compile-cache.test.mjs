@@ -23,6 +23,10 @@ const http = require('node:http');
 const path = require('node:path');
 const cacheDir = path.join(__dirname, '..', 'compile-cache', 'v1');
 const mode = ${JSON.stringify(mode)};
+if (process.env.NODE_OPTIONS !== undefined) {
+    // The cache folder is keyed on V8 flags: the generator must never start the backend with NODE_OPTIONS set.
+    throw new Error('NODE_OPTIONS leaked into the cache build: ' + process.env.NODE_OPTIONS);
+}
 if (mode === 'ok') {
     fs.mkdirSync(cacheDir, { recursive: true });
     fs.writeFileSync(path.join(cacheDir, 'entry'), 'cache bytes');
@@ -97,4 +101,11 @@ test('a backend that blocks while loading is killed at the total timeout and the
     assert.match(result.stderr, /timed out after 2 s and the process group was killed/);
     assert.equal(fs.existsSync(path.join(browser, 'lib', 'compile-cache')), false, 'the partial cache must be removed');
     assert.ok(Date.now() - started < 30_000, 'the driver must not wait for the hung backend');
+});
+
+test('the worker never inherits NODE_OPTIONS (the cache folder is keyed on V8 flags)', { timeout: 120_000 }, () => {
+    const browser = fakeBrowserRoot('ok');
+    const result = generate(browser, { NODE_OPTIONS: '--max_old_space_size=4096' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /backend compile cache: 1 file\(s\)/);
 });

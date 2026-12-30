@@ -58,6 +58,14 @@ console.log('PASS: bundled backend natives load from lib/prebuilds and lib/backe
     const bytes = files.reduce((sum, file) => sum + fs.statSync(file).size, 0);
     const notOwnedByRoot = [cacheRoot, ...files].filter(file => fs.statSync(file).uid !== 0);
     const writableByOthers = [cacheRoot, ...files].filter(file => (fs.statSync(file).mode & 0o022) !== 0);
+    // Node keys the folder on its binary and V8 flags: a folder built with other flags is never read (a silent slowdown).
+    const probe = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'qaap-cache-key-'));
+    require('node:module').enableCompileCache(probe);
+    const runtimeFolder = fs.readdirSync(probe).filter(name => name.startsWith('v'))[0];
+    const builtFolders = fs.readdirSync(cacheRoot).filter(name => name.startsWith('v'));
+    console.log(`INFO: backend compile cache folder ${builtFolders.join(', ') || '(none)'} matches this Node (${runtimeFolder}): `
+        + (builtFolders.includes(runtimeFolder) ? 'yes' : 'NO'));
+    fs.rmSync(probe, { recursive: true, force: true });
     console.log(`INFO: backend compile cache present: ${files.length} file(s), ${(bytes / 1048576).toFixed(1)} MiB; `
         + `root-owned: ${notOwnedByRoot.length === 0 ? 'yes' : `NO (${notOwnedByRoot.length} entries)`}; `
         + `not writable by group/others: ${writableByOthers.length === 0 ? 'yes' : `NO (${writableByOthers.length} entries)`}`);
