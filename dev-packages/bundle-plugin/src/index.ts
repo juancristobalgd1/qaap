@@ -15,5 +15,6 @@
 // *****************************************************************************
 
 export * from './esbuild-plugin';
+export * from './ascii-only';
 export * from './webpack-plugin';
 export * from './monaco-webpack-plugins';

@@ -35,7 +35,22 @@ try {
 }
 const bundleRgVersion = spawnSync(bundleRg, ['--version'], { encoding: 'utf8', timeout: 10000 });
 assert.equal(bundleRgVersion.status, 0, `The bundled ripgrep does not run (${bundleRg}): ${bundleRgVersion.stderr || bundleRgVersion.error}`);
-console.log('PASS: bundled backend natives load from lib/prebuilds and lib/backend/native (pty.node, rg)');
+// Every bundled backend script must be pure ASCII: V8 keeps non-ASCII source as two-byte text, which costs memory on
+// each boot (the production build's ASCII pass, dev-packages/bundle-plugin ascii-only.ts, makes it ASCII).
+const nonAsciiBundleFiles = [];
+(function scanForNonAscii(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+            scanForNonAscii(file);
+        } else if (entry.name.endsWith('.js') && /[^\x00-\x7f]/.test(fs.readFileSync(file, 'utf8'))) {
+            nonAsciiBundleFiles.push(file);
+        }
+    }
+})(bundleBackend);
+assert.deepStrictEqual(nonAsciiBundleFiles, [],
+    `The bundled backend has non-ASCII source (${nonAsciiBundleFiles.join(', ')}): rebuild with npm run build:production; the ASCII pass must rewrite it.`);
+console.log('PASS: bundled backend natives load from lib/prebuilds and lib/backend/native (pty.node, rg); bundle is pure ASCII');
 const requiredHarnesses = ['qaiq', 'openclaude', 'codex', 'claude', 'copilot', 'opencode', 'antigravity'];
 for (const harness of requiredHarnesses) {
     const result = spawnSync('sh', ['-lc', `command -v ${harness}`], { encoding: 'utf8', timeout: 10000 });
