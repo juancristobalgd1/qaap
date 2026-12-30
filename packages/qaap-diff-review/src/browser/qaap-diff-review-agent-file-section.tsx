@@ -30,6 +30,53 @@ import {
 /** Unified (one column) or side-by-side (old | new) rendering of the file diffs. */
 export type QaapDiffViewMode = 'unified' | 'split';
 
+/** Visible rows drawn of one file before showing the "Show more lines" controls. */
+export const AGENT_DIFF_LINES_PER_STEP = 500;
+/** Above this many visible lines in one file, skip per-token DOM highlighting to keep rendering bounded. */
+export const AGENT_DIFF_HIGHLIGHT_MAX_LINES = 300;
+/** Above this length, render a single line as plain text instead of tokenizing it into spans. */
+export const AGENT_DIFF_HIGHLIGHT_MAX_CHARS = 500;
+
+interface HunkGroupLines {
+    kind: 'lines';
+    lines: QaapGitHunkLine[];
+    offset: number;
+    key: string;
+}
+
+interface HunkGroupCollapsed {
+    kind: 'collapsed';
+    lines: QaapGitHunkLine[];
+    offset: number;
+    blockKey: string;
+}
+
+type HunkGroup = HunkGroupLines | HunkGroupCollapsed;
+
+function buildHunkGroups(lines: readonly QaapGitHunkLine[], hunkIndex: number): HunkGroup[] {
+    // Consecutive visible segments render as one run, so the split view can pair a removed line with
+    // the added line that replaces it (each changed line is its own segment).
+    const groups: HunkGroup[] = [];
+    let offset = 0;
+    buildContextSegments(lines).forEach((segment, segmentIndex) => {
+        const last = groups[groups.length - 1];
+        if (segment.kind === 'lines' && last?.kind === 'lines') {
+            segment.lines.forEach(line => last.lines.push(line));
+        } else if (segment.kind === 'lines') {
+            // Copied: later segments are appended to it, and the segment itself is cached.
+            groups.push({ kind: 'lines', lines: [...segment.lines], offset, key: `lines-${segmentIndex}` });
+        } else {
+            groups.push({ kind: 'collapsed', lines: segment.lines, offset, blockKey: `${hunkIndex}:${segmentIndex}` });
+        }
+        offset += segment.lines.length;
+    });
+    return groups;
+}
+
+function canHighlightLine(text: string, language: TranscriptCodeLanguage | undefined, highlight: boolean): language is TranscriptCodeLanguage {
+    return highlight && !!language && language !== 'plain' && text.length <= AGENT_DIFF_HIGHLIGHT_MAX_CHARS;
+}
+
 /**
  * Props of one Agent Changes accordion section. Every value is either a primitive or an object whose
  * identity only changes when that file's data changes, and every handler is a stable widget method
@@ -179,29 +226,123 @@ export const QaapAgentFileSection = React.memo(function QaapAgentFileSection(pro
 });
 
 function AgentFileDiff(props: QaapAgentFileSectionProps & { diff: QaapGitFileDiffResponse }): React.ReactElement {
-    const { diff, file } = props;
+    const { diff, file, expandedContextBlocks } = props;
     const language = React.useMemo(() => resolveTranscriptCodeLanguage(file.path), [file.path]);
+    const [visibleLineLimit, setVisibleLineLimit] = React.useState<number>(AGENT_DIFF_LINES_PER_STEP);
+    const prevDiffRef = React.useRef(diff);
+    if (prevDiffRef.current !== diff) {
+        prevDiffRef.current = diff;
+        setVisibleLineLimit(AGENT_DIFF_LINES_PER_STEP);
+    }
+    const hunkGroups = React.useMemo(
+        () => diff.binary ? [] : diff.hunks.map((hunk, hunkIndex) => buildHunkGroups(hunk.lines, hunkIndex)),
+        [diff],
+    );
+    const paginated = React.useMemo(() => {
+        const hunks: Array<{ hunkIndex: number; groups: HunkGroup[] }> = [];
+        let totalVisibleLines = 0;
+        let shownLines = 0;
+        let remaining = visibleLineLimit;
+
+        for (let hunkIndex = 0; hunkIndex < hunkGroups.length; hunkIndex++) {
+            const groups: HunkGroup[] = [];
+            for (const group of hunkGroups[hunkIndex]) {
+                if (group.kind === 'lines') {
+                    totalVisibleLines += group.lines.length;
+                    if (remaining > 0) {
+                        if (group.lines.length <= remaining) {
+                            groups.push(group);
+                            shownLines += group.lines.length;
+                            remaining -= group.lines.length;
+                        } else {
+                            groups.push({ ...group, lines: group.lines.slice(0, remaining) });
+                            shownLines += remaining;
+                            remaining = 0;
+                        }
+                    }
+                } else {
+                    const isExpanded = !!expandedContextBlocks?.has(group.blockKey);
+                    if (isExpanded) {
+                        totalVisibleLines += group.lines.length;
+                        if (remaining > 0) {
+                            if (group.lines.length <= remaining) {
+                                groups.push(group);
+                                shownLines += group.lines.length;
+                                remaining -= group.lines.length;
+                            } else {
+                                groups.push({ ...group, lines: group.lines.slice(0, remaining) });
+                                shownLines += remaining;
+                                remaining = 0;
+                            }
+                        }
+                    } else if (remaining > 0) {
+                        groups.push(group);
+                    }
+                }
+            }
+            if (groups.length > 0) {
+                hunks.push({ hunkIndex, groups });
+            }
+        }
+        return { hunks, totalVisibleLines, shownLines, remainingLines: totalVisibleLines - shownLines };
+    }, [hunkGroups, expandedContextBlocks, visibleLineLimit]);
+    const onShowMore = React.useCallback((): void => {
+        setVisibleLineLimit(prev => prev + AGENT_DIFF_LINES_PER_STEP);
+    }, []);
+    const onShowAll = React.useCallback((): void => {
+        setVisibleLineLimit(Number.MAX_SAFE_INTEGER);
+    }, []);
     if (diff.binary) {
         return <div className='qaap-diff-review-note'>{nls.localize('qaap/diff/binary', 'Binary file — open in the editor to inspect.')}</div>;
     }
     if (diff.hunks.length === 0) {
         return <div className='qaap-diff-review-note'>{nls.localize('qaap/diff/noHunks', 'No textual changes.')}</div>;
     }
+    const highlight = language !== 'plain' && paginated.totalVisibleLines <= AGENT_DIFF_HIGHLIGHT_MAX_LINES;
     return (
         <>
-            {diff.hunks.map((hunk, hunkIndex) => (
+            {paginated.hunks.map(({ hunkIndex, groups }) => (
                 <AgentHunk
                     key={hunkIndex}
                     path={file.path}
                     hunkIndex={hunkIndex}
-                    lines={hunk.lines}
+                    groups={groups}
                     language={language}
+                    highlight={highlight}
                     viewMode={props.viewMode}
-                    expandedContextBlocks={props.expandedContextBlocks}
+                    expandedContextBlocks={expandedContextBlocks}
                     onStageHunk={props.onStageHunk}
                     onToggleContextBlock={props.onToggleContextBlock}
                 />
             ))}
+            {paginated.remainingLines > 0 && (
+                <div className='qaap-diff-review-pagination'>
+                    <button
+                        type='button'
+                        className='qaap-diff-review-inline-btn qaap-diff-review-more-lines'
+                        onClick={onShowMore}
+                    >
+                        {nls.localize(
+                            'qaap/diff/showMoreLines',
+                            'Show {0} more lines',
+                            String(Math.min(AGENT_DIFF_LINES_PER_STEP, paginated.remainingLines)),
+                        )}
+                    </button>
+                    {paginated.remainingLines > AGENT_DIFF_LINES_PER_STEP && (
+                        <button
+                            type='button'
+                            className='qaap-diff-review-inline-btn qaap-diff-review-show-all'
+                            onClick={onShowAll}
+                        >
+                            {nls.localize(
+                                'qaap/diff/showAllLines',
+                                'Show all {0} remaining lines',
+                                String(paginated.remainingLines),
+                            )}
+                        </button>
+                    )}
+                </div>
+            )}
         </>
     );
 }
@@ -242,8 +383,9 @@ function AgentFileDiffFallback(props: QaapAgentFileSectionProps): React.ReactEle
 interface AgentHunkProps {
     path: string;
     hunkIndex: number;
-    lines: QaapGitHunkLine[];
+    groups: HunkGroup[];
     language: TranscriptCodeLanguage;
+    highlight: boolean;
     viewMode: QaapDiffViewMode;
     expandedContextBlocks: ReadonlySet<string> | undefined;
     onStageHunk: ((path: string, hunkIndex: number) => void) | undefined;
@@ -251,7 +393,7 @@ interface AgentHunkProps {
 }
 
 const AgentHunk = React.memo(function AgentHunk(props: AgentHunkProps): React.ReactElement {
-    const { path, hunkIndex, lines, language, viewMode, expandedContextBlocks, onStageHunk, onToggleContextBlock } = props;
+    const { path, hunkIndex, groups, language, highlight, viewMode, expandedContextBlocks, onStageHunk, onToggleContextBlock } = props;
     const onStageLine = React.useMemo(
         () => onStageHunk ? (): void => onStageHunk(path, hunkIndex) : undefined,
         [onStageHunk, path, hunkIndex],
@@ -267,6 +409,7 @@ const AgentHunk = React.memo(function AgentHunk(props: AgentHunkProps): React.Re
                 row={row}
                 path={path}
                 language={language}
+                highlight={highlight}
                 onStageLine={onStageLine}
             />
         ))
@@ -277,26 +420,10 @@ const AgentHunk = React.memo(function AgentHunk(props: AgentHunkProps): React.Re
                 path={path}
                 agentStyle={true}
                 language={language}
+                highlight={highlight}
                 onStageLine={onStageLine}
             />
         ));
-    // Consecutive visible segments render as one run, so the split view can pair a removed line with
-    // the added line that replaces it (each changed line is its own segment).
-    const groups: Array<{ kind: 'lines'; lines: QaapGitHunkLine[]; offset: number; key: string }
-        | { kind: 'collapsed'; lines: QaapGitHunkLine[]; offset: number; blockKey: string }> = [];
-    let offset = 0;
-    buildContextSegments(lines).forEach((segment, segmentIndex) => {
-        const last = groups[groups.length - 1];
-        if (segment.kind === 'lines' && last?.kind === 'lines') {
-            segment.lines.forEach(line => last.lines.push(line));
-        } else if (segment.kind === 'lines') {
-            // Copied: later segments are appended to it, and the segment itself is cached.
-            groups.push({ kind: 'lines', lines: [...segment.lines], offset, key: `lines-${segmentIndex}` });
-        } else {
-            groups.push({ kind: 'collapsed', lines: segment.lines, offset, blockKey: `${hunkIndex}:${segmentIndex}` });
-        }
-        offset += segment.lines.length;
-    });
     return (
         <div className='qaap-diff-review-hunk qaap-diff-review-hunk--agent'>
             {groups.map(group => {
@@ -367,9 +494,10 @@ export const QaapDiffLine = React.memo(function QaapDiffLine(props: {
     path?: string;
     agentStyle?: boolean;
     language?: TranscriptCodeLanguage;
+    highlight?: boolean;
     onStageLine?: () => void;
 }): React.ReactElement {
-    const { line, path, agentStyle, language, onStageLine } = props;
+    const { line, path, agentStyle, language, highlight = true, onStageLine } = props;
     const suppression = line.type === 'add' ? detectCheckSuppression(line.text, path) : undefined;
     const onStageClick = React.useCallback((event: React.MouseEvent) => {
         event.stopPropagation();
@@ -408,7 +536,7 @@ export const QaapDiffLine = React.memo(function QaapDiffLine(props: {
                 )
                 : <span className='qaap-diff-review-gutter'>{number ?? ''}</span>}
             {!agentStyle && <span className='qaap-diff-review-sign'>{sign}</span>}
-            {agentStyle && language
+            {agentStyle && canHighlightLine(line.text, language, highlight)
                 ? <HighlightedDiffCode text={line.text} language={language} />
                 : <span className='qaap-diff-review-code'>{line.text}</span>}
             {suppression && (
@@ -433,8 +561,9 @@ function SplitDiffCell(props: {
     side: 'old' | 'new';
     path: string;
     language: TranscriptCodeLanguage;
+    highlight: boolean;
 }): React.ReactElement {
-    const { line, side, path, language } = props;
+    const { line, side, path, language, highlight } = props;
     if (!line) {
         return <div className={`qaap-diff-review-split-cell qaap-mod-${side} qaap-mod-empty`} aria-hidden='true' />;
     }
@@ -449,7 +578,9 @@ function SplitDiffCell(props: {
     return (
         <div className={cellClass} data-qaap-suppression={suppression}>
             <span className='qaap-diff-review-gutter'>{number ?? ''}</span>
-            <HighlightedDiffCode text={line.text} language={language} />
+            {canHighlightLine(line.text, language, highlight)
+                ? <HighlightedDiffCode text={line.text} language={language} />
+                : <span className='qaap-diff-review-code'>{line.text}</span>}
             {suppression && (
                 <span
                     className='qaap-diff-review-suppression-marker'
@@ -470,9 +601,10 @@ export const QaapSplitDiffLine = React.memo(function QaapSplitDiffLine(props: {
     row: QaapSplitDiffRow;
     path: string;
     language: TranscriptCodeLanguage;
+    highlight?: boolean;
     onStageLine?: () => void;
 }): React.ReactElement {
-    const { row, path, language, onStageLine } = props;
+    const { row, path, language, highlight = true, onStageLine } = props;
     const onStageClick = React.useCallback((event: React.MouseEvent) => {
         event.stopPropagation();
         onStageLine?.();
@@ -491,8 +623,8 @@ export const QaapSplitDiffLine = React.memo(function QaapSplitDiffLine(props: {
                     <span aria-hidden='true'>+</span>
                 </button>
             )}
-            <SplitDiffCell line={row.left} side='old' path={path} language={language} />
-            <SplitDiffCell line={row.right} side='new' path={path} language={language} />
+            <SplitDiffCell line={row.left} side='old' path={path} language={language} highlight={highlight} />
+            <SplitDiffCell line={row.right} side='new' path={path} language={language} highlight={highlight} />
         </div>
     );
 });
