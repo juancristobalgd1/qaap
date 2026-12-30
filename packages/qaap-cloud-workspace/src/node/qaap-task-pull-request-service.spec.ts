@@ -1433,6 +1433,28 @@ describe('QaapTaskPullRequestService', function (): void {
             expect(fake.records.at(-1)!.pr.lastError).to.equal(undefined);
         });
 
+        it('includes commits made after a read-only turn, before the first one that is published', async () => {
+            git(remote, ['update-ref', '-d', 'refs/heads/qaap/task/c1']);
+            fake.conv = { ...fake.conv, messages: [], checkpoints: [], taskPullRequest: undefined };
+            git(repo, ['reset', '-q', '--hard', 'origin/main']);
+            git(repo, ['clean', '-qfd']);
+            turn('q1', 't1', () => undefined);
+            const passed = { status: 'passed', attempts: 0 } as const;
+            fake.conv = {
+                ...fake.conv,
+                messages: fake.conv.messages.map(message => message.id === 'q1' ? { ...message, turnVerdict: { taskState: 'completed', readOnly: true, verification: passed, settledAt: 1 } } : message),
+            } as QaapAgentConversation;
+            write('mine.ts', 'mine\n');
+            commit('mine');
+            turn('u2', 't2', () => write('second.ts', 'second\n'));
+            await service.sync('c1');
+            expect(branchFiles()).to.deep.equal(['README.md', 'second.ts']);
+            commit('agent work');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(true);
+            await service.pushOwnCommits('c1');
+            expect(branchFiles()).to.deep.equal(['README.md', 'mine.ts', 'second.ts']);
+        });
+
         it('does not bring back what a later turn removed or reverted', async () => {
             write('between.ts', 'between\n');
             write('README.md', 'mine\n');

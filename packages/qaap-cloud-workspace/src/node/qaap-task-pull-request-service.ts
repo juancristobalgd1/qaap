@@ -1783,7 +1783,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
 
     /**
      * `tip` with the net change of the checkout that the published turns do not explain. What the pull request already has of
-     * this checkout is rebuilt first: its state at the last push of own commits, or before the first turn, with the base both
+     * this checkout is rebuilt first: its state at the last push of own commits, or when the task started, with the base both
      * sides have by now and every turn published since. The difference from there to `checkoutHead` is what goes on top. A turn
      * that undid something the user had committed before it stays undone, and what others pushed to the branch is not touched.
      */
@@ -1791,7 +1791,10 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         const cwd = conv.cwd;
         const own = pr.ownCommits && (await this.git(cwd, ['cat-file', '-e', `${pr.ownCommits.sha}^{commit}`])).status === 0 ? pr.ownCommits : undefined;
         const turns = this.collectNewTurns(conv, own?.lastUserMessageId);
-        const start = own?.sha ?? turns[0]?.pre.commit;
+        // The first turn of the task, published or not: commits made after a question to the agent count as well.
+        const first = (conv.checkpoints ?? []).filter(checkpoint => checkpoint.kind === 'pre-turn' && !!checkpoint.commit)
+            .reduce<QaapConversationCheckpoint | undefined>((earliest, checkpoint) => earliest && earliest.capturedAt <= checkpoint.capturedAt ? earliest : checkpoint, undefined);
+        const start = own?.sha ?? first?.commit ?? turns[0]?.pre.commit;
         if (!start) {
             return { tip };
         }
