@@ -667,6 +667,83 @@ describe('QaapTaskPullRequestService', function (): void {
         expect(fake.conv.taskPullRequest?.lastError).to.equal(undefined);
     });
 
+    it('treats a credential GitHub rejects on push as sign-in: forgets the token, then publishes the same turns after sign-in', async () => {
+        service.tokenCache.remember('octo', 'gho_spec');
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        service.pushFailure = 'remote: Invalid username or token. Password authentication is not supported for Git operations.\n'
+            + 'fatal: Authentication failed for \'https://github.com/acme/demo.git/\'';
+
+        await service.sync('c1');
+        expect(fake.conv.taskPullRequest).to.include({ state: 'needs-sign-in', lastError: 'no GitHub token: sign in again' });
+        // The turn never reached the branch: it is not recorded as proposed, so the sign-in can publish it.
+        expect(fake.conv.taskPullRequest?.lastUserMessageId).to.equal(undefined);
+        expect(service.tokenCache.get('octo')).to.equal(undefined);
+        expect(github.methods()).to.deep.equal([]);
+
+        service.pushFailure = undefined;
+        service.token = 'gho_spec';
+        await service.sync('c1');
+        expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts']);
+        expect(github.methods()).to.deep.equal(['createPull']);
+        expect(fake.conv.taskPullRequest).to.include({ number: 7, state: 'open', lastUserMessageId: 'u1' });
+        expect(fake.conv.taskPullRequest?.lastError).to.equal(undefined);
+    });
+
+    for (const refusal of [
+        'remote: Permission to acme/demo.git denied to octo.\nfatal: Could not read from remote repository.',
+        'remote: Resource not accessible by integration',
+    ]) {
+        it(`does not treat a 403 push refusal as a sign-in ("${refusal.split('\n')[0]}"): the refusal stays on the task`, async () => {
+            service.tokenCache.remember('octo', 'gho_spec');
+            service.pushFailure = refusal;
+            turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+            fake.tasks = [task('t1')];
+
+            await service.sync('c1');
+            expect(fake.conv.taskPullRequest?.state).to.not.equal('needs-sign-in');
+            expect(fake.conv.taskPullRequest?.lastError).to.equal(refusal.replace(/\s+/g, ' '));
+            expect(service.tokenCache.get('octo')).to.equal('gho_spec');
+            expect(github.methods()).to.deep.equal([]);
+        });
+    }
+
+    it('keeps a draft the user made on GitHub on a green turn, and never marks it ready', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 1;\n'));
+        fake.tasks = [task('t1')];
+        await service.sync('c1');
+        expect(github.draft).to.equal(false);
+
+        // The user converts the pull request to a draft on GitHub.
+        github.draft = true;
+        turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 2;\n'));
+        fake.tasks = [task('t1'), task('t2')];
+        await service.sync('c1');
+
+        expect(github.methods()).to.not.include('setDraft');
+        expect(github.draft).to.equal(true);
+        expect(fake.records.at(-1)!.options?.linkedPullRequest).to.include({ number: 7, draft: true });
+    });
+
+    it('makes a red pull request a draft and ready again on the next green turn, recording the state GitHub has', async () => {
+        turn('u1', 't1', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'broken(\n'));
+        fake.tasks = [redTask('t1')];
+        await service.sync('c1');
+        expect(github.draft).to.equal(true);
+        expect(fake.records.at(-1)!.options?.linkedPullRequest).to.include({ draft: true });
+
+        turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'feature.ts'), 'export const x = 2;\n'));
+        fake.tasks = [redTask('t1'), task('t2')];
+        await service.sync('c1');
+        expect(github.calls.filter(call => call.method === 'setDraft').map(call => call.args)).to.deep.equal([
+            // It was created as a draft, so only the way back to ready is a change.
+            ['gho_spec', 'PR_node', false],
+        ]);
+        expect(github.draft).to.equal(false);
+        expect(fake.conv.taskPullRequest?.state).to.equal('open');
+        expect(fake.records.at(-1)!.options?.linkedPullRequest).to.include({ draft: false });
+    });
+
     it('stays off when QAAP_TASK_PR is 0', () => {
         expect(service.isEnabled({ QAAP_TASK_PR: '0' })).to.equal(false);
         expect(service.isEnabled({ QAAP_TASK_PR: 'off' })).to.equal(false);

@@ -4,7 +4,12 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { isDesktopIdeProjectAlreadyOpen, planDesktopIdeWorkspaceOpen } from './qaap-desktop-ide-workspace-plan';
+import {
+    isDesktopIdeOtherWorktreeOpen,
+    isDesktopIdeProjectAlreadyOpen,
+    planDesktopIdeWorkspaceOpen,
+    resolveDesktopIdeWorktree
+} from './qaap-desktop-ide-workspace-plan';
 
 describe('planDesktopIdeWorkspaceOpen', () => {
     it('opens the sole hub project when only one exists', () => {
@@ -121,5 +126,30 @@ describe('isDesktopIdeProjectAlreadyOpen', () => {
     it('opens the project when a different workspace is open', () => {
         expect(isDesktopIdeProjectAlreadyOpen(true, false)).to.equal(false);
         expect(isDesktopIdeProjectAlreadyOpen(false, false)).to.equal(false);
+    });
+});
+
+describe('resolveDesktopIdeWorktree', () => {
+
+    const WORKTREE = '/tmp/qaap-worktrees/alice/1a2b3c4d';
+    const web = { id: 'github:acme/web', cwd: '/workspace/repos/users/alice/acme/web', githubFullName: 'acme/web' };
+    const summary = { cwd: WORKTREE, parallelBaseCwd: web.cwd, worktreeBranch: 'qaap/worktree/1a2b3c4d' };
+
+    it('roots on the worktree of the visible conversation of the shown project', () => {
+        expect(resolveDesktopIdeWorktree({ project: web, summary }, web)).to.deep.equal({ worktreeCwd: WORKTREE, originCwd: web.cwd });
+    });
+
+    it('ignores no chat, a main checkout chat and another project', () => {
+        const other = { id: 'github:acme/api', cwd: '/workspace/repos/users/alice/acme/api', githubFullName: 'acme/api' };
+        expect(resolveDesktopIdeWorktree(undefined, web)).to.equal(undefined);
+        expect(resolveDesktopIdeWorktree({ project: web, summary: { cwd: web.cwd! } as typeof summary }, web)).to.equal(undefined);
+        expect(resolveDesktopIdeWorktree({ project: web, summary }, other)).to.equal(undefined);
+        expect(resolveDesktopIdeWorktree({ project: other, summary }, other)).to.equal(undefined);
+    });
+
+    it('does not count an open worktree as its source project', () => {
+        expect(isDesktopIdeOtherWorktreeOpen(WORKTREE, web.cwd)).to.equal(true);
+        expect(isDesktopIdeOtherWorktreeOpen(web.cwd, web.cwd)).to.equal(false);
+        expect(isDesktopIdeProjectAlreadyOpen(true, true, true)).to.equal(false);
     });
 });

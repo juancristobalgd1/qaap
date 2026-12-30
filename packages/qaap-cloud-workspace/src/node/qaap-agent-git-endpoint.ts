@@ -17,12 +17,15 @@ import {
     QAAP_GIT_PUSH_PULL_REQUEST_API_PATH,
     type QaapGitPushPullRequestResponse,
 } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
+import { isTaskPullRequestFinished } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import {
     createGithubPullRequest,
+    fetchGithubPullRequestRecord,
     fetchGithubPullRequestsForHead,
     fetchGithubRepository,
     pickGithubOpenPullRequestNumber,
     type GithubPullRequestHeadCandidate,
+    type QaapGithubPullRequestRecord,
 } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapGithubOwnerTokenCache } from '@theia/qaap-shared-core/lib/node/qaap-github-owner-token-cache';
@@ -106,6 +109,15 @@ interface QaapOpenedPullRequest {
     readonly url: string;
     readonly draft: boolean;
     readonly existing: boolean;
+}
+
+/** The conversation's open task pull request, returned instead of pushing and opening another one for the same tree. */
+interface QaapReusedTaskPullRequest {
+    readonly number: number;
+    readonly url: string;
+    readonly title: string;
+    readonly branch: string;
+    readonly base: string;
 }
 
 /**
@@ -212,6 +224,23 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
         const requestedBody = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
         try {
             const prepared = await this.preparePush(caller);
+            // The task already has an open pull request with this very tree: nothing new to push or open.
+            const reused = await this.findReusableTaskPullRequest(caller, prepared);
+            if (reused) {
+                const payload: QaapGitPushPullRequestResponse = {
+                    ok: true,
+                    owner: prepared.project.owner,
+                    repo: prepared.project.repo,
+                    branch: reused.branch,
+                    base: reused.base,
+                    number: reused.number,
+                    url: reused.url,
+                    title: reused.title,
+                    existing: true,
+                };
+                res.json(payload);
+                return;
+            }
             const commit = await this.readLastCommitMessage(caller.cwd);
             const title = (commit.subject || prepared.branch).slice(0, MAX_USER_PR_TITLE_CHARS);
             const opened = await this.openPullRequest(caller, prepared, {
@@ -333,6 +362,44 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
                 // Thrown by this route with a localized message already.
                 return error;
         }
+    }
+
+    /**
+     * The caller's conversation has an open task pull request (`qaap/task/<id>`) whose head holds the same tree as the checkout's
+     * HEAD: that one is returned, so the user does not get a second pull request for the same change. Any other case (another tree,
+     * an object this checkout lacks, GitHub unreachable or saying it is no longer open) returns `undefined` and keeps the normal path.
+     */
+    protected async findReusableTaskPullRequest(caller: QaapGitPushCaller, prepared: QaapPreparedPush): Promise<QaapReusedTaskPullRequest | undefined> {
+        if (!caller.conversationId) {
+            return undefined;
+        }
+        const pr = this.store.get(caller.conversationId)?.taskPullRequest;
+        const { owner, repo } = prepared.project;
+        if (!pr?.number || !pr.headSha || !pr.baseBranch || isTaskPullRequestFinished(pr)
+            || pr.owner.toLowerCase() !== owner.toLowerCase() || pr.repo.toLowerCase() !== repo.toLowerCase()) {
+            return undefined;
+        }
+        // Trees, not commits: the same change under another commit id is still the same pull request content.
+        const [headTree, prTree] = await Promise.all([prepared.sha, pr.headSha].map(sha => this.runReadOnlyGit(caller.cwd, ['rev-parse', '--verify', '--quiet', `${sha}^{tree}`])
+            .then(tree => tree.trim(), () => undefined)));
+        if (!headTree || headTree !== prTree) {
+            return undefined;
+        }
+        let pull: QaapGithubPullRequestRecord;
+        try {
+            pull = await this.fetchPullRequestRecord(prepared.token, owner, repo, pr.number);
+        } catch {
+            return undefined;
+        }
+        const base = pull.baseRef ?? pr.baseBranch;
+        if (pull.merged || pull.state !== 'open' || pull.headRef !== pr.branch) {
+            return undefined;
+        }
+        return { number: pr.number, url: pull.url, title: pull.title ?? '', branch: pr.branch, base };
+    }
+
+    protected fetchPullRequestRecord(token: string, owner: string, repo: string, pullNumber: number): Promise<QaapGithubPullRequestRecord> {
+        return fetchGithubPullRequestRecord(token, owner, repo, pullNumber);
     }
 
     /**

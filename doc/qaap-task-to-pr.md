@@ -127,3 +127,10 @@ de intentos, detrás de `QAAP_PR_AUTOFIX`. Ver `doc/qaap-pr-autofix.md`.
 - La pregunta de consentimiento tiene una tarjeta con "Create PR & watch CI" / "Not now" encima del composer, que llega
   en vivo (`taskPullRequest` es un campo de resumen que dispara el refresco).
 - Con el flujo de PR de tarea activo, el prompt del agente dice que Qaap hace el commit y el push al acabar el turno.
+
+## Credenciales, borradores y PR duplicada
+
+- Un push rechazado por credencial («Invalid username or token», «Authentication failed», «could not read Username», HTTP 401) cuenta como `needs-sign-in`: olvida el token y, al volver a entrar, publica los mismos turnos. Un 403 de permisos no es un inicio de sesión: queda como error en la tarea.
+- Un PR que el usuario pasó a borrador en GitHub se queda como está en un turno verde. Qaap solo lo pasa a borrador si el turno es rojo y a listo cuando un turno verde sigue a un rojo que Qaap marcó. `linkedPullRequest.draft` guarda el estado real de GitHub.
+- El seguimiento del PR (`qaap-pull-request-watch-service.ts`) corrige `linkedPullRequest.draft` en cada sondeo y no escribe nada si ya coincide.
+- «Push & create PR» del usuario reutiliza el PR abierto de la conversación si su cabeza tiene el mismo árbol que el HEAD del checkout: no sube nada y responde con `existing: true`. Con otro árbol o sin poder leerlo, sigue el camino de siempre.

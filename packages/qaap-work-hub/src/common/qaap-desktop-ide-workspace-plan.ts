@@ -3,7 +3,10 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { parseGithubFullNameFromWorkspacePath } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { isQaapWorkspaceContainerPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-container-path';
+import { QaapThreadPreviewRootFields, resolveThreadPreviewWorktree } from '@theia/qaap-shared-core/lib/common/qaap-thread-preview-root';
+import { isQaapTaskWorktreeCwd } from '@theia/qaap-shared-core/lib/common/qaap-worktree-workspace';
 
 export type QaapDesktopIdeWorkspacePlan =
     | { readonly kind: 'proceed' }
@@ -32,8 +35,45 @@ export function sameDesktopIdeCwd(a: string | undefined, b: string | undefined):
  * workspace URI remembered in local storage, which is still reported before the workspace resolves
  * and on a page at `/` with no folder. Trusting it skipped the open and left the IDE without a folder.
  */
-export function isDesktopIdeProjectAlreadyOpen(workspaceOpened: boolean, matchesCurrentWorkspace: boolean): boolean {
-    return workspaceOpened && matchesCurrentWorkspace;
+export function isDesktopIdeProjectAlreadyOpen(workspaceOpened: boolean, matchesCurrentWorkspace: boolean, otherWorktreeOpen = false): boolean {
+    return workspaceOpened && matchesCurrentWorkspace && !otherWorktreeOpen;
+}
+
+/**
+ * Whether the open workspace is a task worktree and not the project's own folder. A worktree can still "match"
+ * its source repository, and keeping it would let the user edit the task's branch while asking for the project.
+ */
+export function isDesktopIdeOtherWorktreeOpen(openCwd: string | undefined, projectCwd: string | undefined): boolean {
+    return isQaapTaskWorktreeCwd(openCwd) && !sameDesktopIdeCwd(openCwd, projectCwd);
+}
+
+/** The worktree "Open IDE" roots on, and the repository folder Work Hub keeps showing for it. */
+export interface QaapDesktopIdeWorktree {
+    readonly worktreeCwd: string;
+    readonly originCwd: string;
+}
+
+/**
+ * The worktree of the conversation on screen, when it belongs to the project the hub header shows.
+ * `conversation` is undefined when no chat is visible.
+ */
+export function resolveDesktopIdeWorktree(
+    conversation: { readonly project: QaapDesktopIdeHubProject; readonly summary: QaapThreadPreviewRootFields } | undefined,
+    shown: QaapDesktopIdeHubProject | undefined,
+): QaapDesktopIdeWorktree | undefined {
+    const worktreeCwd = resolveThreadPreviewWorktree(conversation?.summary);
+    if (!conversation || !worktreeCwd || !shown || findHubProjectIndex([conversation.project], shown) < 0) {
+        return undefined;
+    }
+    const base = conversation.summary.parallelBaseCwd!;
+    // A helper's base is its parent's worktree, which names no repository: the chat's project decides then.
+    if (!isQaapTaskWorktreeCwd(base) && (shown.cwd || shown.githubFullName)) {
+        const fullName = parseGithubFullNameFromWorkspacePath(base);
+        if (!sameDesktopIdeCwd(base, shown.cwd) && (!fullName || fullName !== shown.githubFullName?.toLowerCase())) {
+            return undefined;
+        }
+    }
+    return { worktreeCwd, originCwd: shown.cwd ?? conversation.project.cwd ?? base };
 }
 
 /**

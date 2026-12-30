@@ -5,11 +5,13 @@
 
 import { injectable, interfaces } from '@theia/core/shared/inversify';
 import URI from '@theia/core/lib/common/uri';
+import { FileUri } from '@theia/core/lib/common/file-uri';
 import { FileStat } from '@theia/filesystem/lib/common/files';
 import { CollaborationWorkspaceService } from '@theia/collaboration/lib/browser/collaboration-workspace-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { matchesMobileOneColumnLayout } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { peekPreferDesktopIde } from '../common/qaap-mobile-work-surface-preference';
+import { isQaapTaskWorktreeCwd, readQaapWorktreeOrigin } from '../common/qaap-worktree-workspace';
 import { markQaapBootMilestone } from './qaap-boot-marks';
 
 /**
@@ -107,7 +109,27 @@ export class QaapWorkspaceService extends CollaborationWorkspaceService {
             await this.updateWorkspace();
             return;
         }
-        return super.setWorkspace(workspaceStat);
+        await super.setWorkspace(workspaceStat);
+        if (isQaapTaskWorktreeCwd(workspaceStat?.resource.path.toString())) {
+            // Upstream just recorded the task worktree as the backend's most recent workspace.
+            this.setMostRecentlyUsedWorkspace();
+        }
+    }
+
+    /**
+     * A task worktree is temporary and belongs to its repository's card: another page of this backend (a phone
+     * loading `/`) must restore the repository, never the worktree this tab has open.
+     */
+    protected override setMostRecentlyUsedWorkspace(): void {
+        const cwd = this._workspace?.resource.path.toString();
+        if (!isQaapTaskWorktreeCwd(cwd)) {
+            super.setMostRecentlyUsedWorkspace();
+            return;
+        }
+        const origin = readQaapWorktreeOrigin(cwd);
+        if (origin && !this.isRemoteSession()) {
+            this.server.setMostRecentlyUsedWorkspace(FileUri.create(origin).toString());
+        }
     }
 
     /**

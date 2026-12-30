@@ -1,5 +1,13 @@
 # Handoff
 
+## 2026-12-30 — Ronda 5 de QA (Dot): IDE, Run app, avisos de preview y PR (rama `fix/qa-r5-pr-ide-preview`)
+
+**Hecho:** el botón IDE abre el worktree de la conversación visible (y vuelve a la carpeta principal desde un chat sin worktree), sin crear tarjetas; Run app instala las dependencias de un `.qaap/preview.json` propio y los sandboxes de tarea ya no heredan `NODE_ENV=production`; un fallo de preview de la carpeta principal no llega al agente de un worktree, y una reserva de puerto fallida se reintenta y nunca se manda al agente; una credencial rechazada al subir la rama pide iniciar sesión, el borrador puesto a mano se respeta y «Push & create PR» reutiliza la PR de la tarea si el contenido es el mismo.
+
+**Validado:** suites completas de qaap-shared-core y qaap-work-hub, specs de los servicios tocados en qaap-cloud-workspace, lint, drift, grafo de paquetes y build:browser.
+
+**Pendiente:** recorrido real en staging (worktree → IDE → volver, Run app en un worktree nuevo de DOMINIQ). Sin arreglar: «File → Open» sobre un worktree intenta abrir otra pestaña y el navegador puede bloquearla. Si el contenido del checkout difiere del de la PR de tarea, publicar a mano sigue abriendo una segunda PR.
+
 ## 2026-12-28 — Hojas: interacciones y documento nuevo (rama `feat/spreadsheet-interactions`, PR #998)
 
 - Pantalla inicial: «New document» abre una hoja sin título; el nombre se pide al guardar (botón Save o ⌘S). Sin guardar no se escribe nada y cerrar la pestaña pregunta. Un .xlsx abierto desde el ordenador también se edita y se guarda en el proyecto.

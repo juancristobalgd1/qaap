@@ -11,6 +11,7 @@ import { expect } from 'chai';
 import URI from '@theia/core/lib/common/uri';
 import { FileStat } from '@theia/filesystem/lib/common/files';
 import { QaapWindowTitleRootName, QaapWorkspaceService } from './qaap-workspace-service';
+import { rememberQaapWorktreeOrigin } from '../common/qaap-worktree-workspace';
 import { clearPreferDesktopIde, markPreferDesktopIde } from '../common/qaap-mobile-work-surface-preference';
 
 disableImportJSDOM();
@@ -109,6 +110,33 @@ describe('QaapWorkspaceService.openWithoutReload', () => {
 
         expect(service.opened).to.equal(false);
         expect(service.reloads).to.equal(0);
+    });
+});
+
+describe('QaapWorkspaceService with a task worktree open', () => {
+
+    const WORKTREE = new URI('file:///tmp/qaap-worktrees/alice/e4f97671');
+
+    let disableJSDOM: () => void;
+
+    beforeEach(() => {
+        disableJSDOM = enableJSDOM();
+        window.sessionStorage.clear();
+    });
+
+    afterEach(() => disableJSDOM());
+
+    it('leaves its repository, never the worktree, as the most recent workspace other pages restore', () => {
+        rememberQaapWorktreeOrigin(WORKTREE.path.toString(), REPO.path.toString());
+        const service = new TestWorkspaceService(FileStat.dir(WORKTREE));
+        service.onStop();
+        expect(service.mostRecent).to.deep.equal([REPO.toString()]);
+    });
+
+    it('records nothing when the repository is unknown', () => {
+        const service = new TestWorkspaceService(FileStat.dir(WORKTREE));
+        service.onStop();
+        expect(service.mostRecent).to.deep.equal([]);
     });
 });
 
