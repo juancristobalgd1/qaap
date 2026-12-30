@@ -584,7 +584,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             }
             if (rebuild) {
                 replay = keptMerge ? this.collectNewTurns(conv, keptMerge.lastUserMessageId) : turns;
-                current = { ...current, lastUserMessageId: keptMerge?.lastUserMessageId, baseMerge: keptMerge, ownCommits: undefined, rebuiltAt: Date.now() };
+                current = { ...current, lastUserMessageId: keptMerge?.lastUserMessageId, baseMerge: keptMerge, ownCommits: keptMerge?.ownCommits, rebuiltAt: Date.now() };
             }
             let built = await this.buildBranchHead(conv, current, replay, startTip);
             let staleBaseNote: string | undefined;
@@ -1651,7 +1651,11 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         const at = Date.now();
         this.record(conv.id, {
             ...latest, headSha: head, baseBranch, updatedAt: at,
-            baseMerge: { headSha: head, baseSha, at, ...(latest.lastUserMessageId ? { lastUserMessageId: latest.lastUserMessageId } : {}) },
+            baseMerge: {
+                headSha: head, baseSha, at,
+                ...(latest.lastUserMessageId ? { lastUserMessageId: latest.lastUserMessageId } : {}),
+                ...(latest.ownCommits ? { ownCommits: latest.ownCommits } : {}),
+            },
         }, {});
         return head;
     }

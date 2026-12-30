@@ -1916,7 +1916,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
     /** "Push to #12": the user's own commits of the task's worktree, to the pull request the task opened by itself. */
     protected async handlePushOwnCommits(req: Request, res: Response): Promise<void> {
         if (!this.taskPullRequests) {
-            res.status(503).json({ error: 'Task pull requests are not available on this server.' });
+            res.status(503).json({ error: nls.localize('qaap/taskPullRequest/unavailable', 'Task pull requests are not available on this server.') });
             return;
         }
         try {

@@ -1533,6 +1533,33 @@ describe('QaapTaskPullRequestService', function (): void {
             expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts', 'mine.ts']);
         });
 
+        it('still knows them after an undo that kept a later merge of the base', async () => {
+            commit('agent work');
+            write('mine.ts', 'mine\n');
+            commit('mine');
+            await service.pushOwnCommits('c1');
+            const seed = path.join(work, 'seed');
+            fs.writeFileSync(path.join(seed, 'theirs.ts'), 'theirs\n');
+            git(seed, ['add', '-A']);
+            git(seed, ['commit', '-qm', 'on main']);
+            git(seed, ['push', '-q', remote, 'main']);
+            expect(await service.prepareBaseMerge('c1', 'main')).to.deep.equal({ kind: 'pushed' });
+            // The snapshots of this spec count; the merge has the time.
+            clock = Math.max(clock, fake.conv.taskPullRequest!.baseMerge!.at + 1);
+            turn('u2', 't2', () => write('second.ts', 'second\n'));
+            await service.sync('c1');
+            const target = fake.conv.checkpoints!.find(checkpoint => checkpoint.id === 'u2-pre')!;
+            fs.rmSync(path.join(repo, 'second.ts'));
+            fake.conv = { ...fake.conv, checkpoints: [...fake.conv.checkpoints!, { ...snapshot(repo, 'undo', 'u2'), restoredFrom: target.commit }] };
+            await service.sync('c1');
+            expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts', 'mine.ts', 'theirs.ts']);
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            write('mine.ts', 'mine, edited\n');
+            commit('edited');
+            await service.pushOwnCommits('c1');
+            expect(branch('mine.ts') + branch('theirs.ts')).to.equal('mine, edited\ntheirs\n');
+        });
+
         it('pushes nothing to a pull request merged on GitHub, or without a sign-in', async () => {
             write('mine.ts', 'mine\n');
             commit('mine');

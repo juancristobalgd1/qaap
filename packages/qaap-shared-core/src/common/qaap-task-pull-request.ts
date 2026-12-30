@@ -30,9 +30,16 @@ export interface QaapTaskPullRequest {
     /** Last commit pushed to {@link branch}. */
     readonly headSha?: string;
     /** The last merge of the base branch Qaap pushed: its commit, the base's, and what of the task it already had. */
-    readonly baseMerge?: { readonly headSha: string; readonly baseSha: string; readonly at: number; readonly lastUserMessageId?: string };
+    readonly baseMerge?: {
+        readonly headSha: string;
+        readonly baseSha: string;
+        readonly at: number;
+        readonly lastUserMessageId?: string;
+        /** {@link ownCommits} when it was made: a branch rebuilt from this merge has them. */
+        readonly ownCommits?: QaapTaskPullRequestOwnCommits;
+    };
     /** The checkout's HEAD whose commits the user pushed to the pull request last, and the last turn it had then. */
-    readonly ownCommits?: { readonly sha: string; readonly lastUserMessageId?: string };
+    readonly ownCommits?: QaapTaskPullRequestOwnCommits;
     /**
      * - `open`: the PR is green and up to date.
      * - `draft-needs-attention`: red verification/review, blocked turn or conflict; lands in "Needs you".
@@ -60,6 +67,12 @@ export interface QaapTaskPullRequest {
     /** What happened the last time the remote branch had moved under us. */
     readonly divergence?: QaapTaskPullRequestDivergence;
     readonly updatedAt: number;
+}
+
+/** A push of the user's own commits: the checkout's HEAD then, and the last turn the pull request had. */
+export interface QaapTaskPullRequestOwnCommits {
+    readonly sha: string;
+    readonly lastUserMessageId?: string;
 }
 
 export type QaapTaskPullRequestState = 'open' | 'draft-needs-attention' | 'awaiting-consent' | 'needs-sign-in' | 'merged' | 'closed';
