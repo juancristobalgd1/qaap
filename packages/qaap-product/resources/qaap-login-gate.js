@@ -558,8 +558,13 @@
     var BUNDLE_SLOW_NOTICE = 'Slow connection. Still downloading\u2026';
     var BUNDLE_LOAD_RECHECK_MS = 15000;
     var BUNDLE_LOAD_CAP_MS = isSshRemoteWindow ? Math.max(BUNDLE_LOAD_WATCHDOG_MS, 180000) : 240000;
-    /** Outside the SSH window: with no finished file for this long the notice gets a quiet Retry. */
-    var BUNDLE_STALL_RETRY_MS = 180000;
+    /**
+     * Outside the SSH window: with no finished file for this long the notice gets a Retry button. 90 s
+     * is reached on the 15 s re-checks (30, 45 ... 90 s). A healthy download at 50 KB/s finishes the
+     * mobile entry in about 68 s and desktop in 85 s, so it never shows the button there. A phone app
+     * has no reload button, so a real hang must offer one well before the cap.
+     */
+    var BUNDLE_STALL_RETRY_MS = 90000;
     var bundleLoadWaitedMs = 0;
     /** Outside the SSH window: `bundleLoadWaitedMs` at the last check that saw a finished file. */
     var bundleLoadProgressMs = 0;
@@ -578,7 +583,29 @@
             return -1;
         }
     }
+    /** Outside the SSH window: `responseEnd` of the latest finished same-origin script or style, 0 if none. */
+    function latestAppResourceEnd() {
+        try {
+            if (!window.performance || typeof window.performance.getEntriesByType !== 'function') {
+                return 0;
+            }
+            var origin = window.location.origin;
+            return window.performance.getEntriesByType('resource').reduce(function (latest, entry) {
+                var ours = entry && typeof entry.name === 'string' && entry.name.indexOf(origin) === 0
+                    && /\.(js|css)(\?|#|$)/.test(entry.name);
+                return ours && typeof entry.responseEnd === 'number' && entry.responseEnd > latest ? entry.responseEnd : latest;
+            }, 0);
+        } catch (e) {
+            return 0;
+        }
+    }
+    function perfNow() {
+        return window.performance && typeof window.performance.now === 'function' ? window.performance.now() : 0;
+    }
     var bundleLoadResourceCount = -1;
+    /** Outside the SSH window: when the bundle request started (performance clock), and the latest end seen. */
+    var bundleLoadStartedAt = 0;
+    var bundleLoadLastEnd = 0;
     var bundleLoadWatchdog;
     /**
      * Starts the watchdog when loadBundle() requests the app, not at page start: a signed-in load
@@ -590,6 +617,8 @@
         bundleLoadWaitedMs = 0;
         bundleLoadProgressMs = 0;
         bundleLoadResourceCount = countLoadedAppResources();
+        bundleLoadStartedAt = perfNow();
+        bundleLoadLastEnd = latestAppResourceEnd();
         armBundleLoadWatchdog(BUNDLE_LOAD_WATCHDOG_MS);
     }
     function armBundleLoadWatchdog(delayMs) {
@@ -621,7 +650,15 @@
      * BUNDLE_LOAD_CAP_MS. Progress does not extend the cap.
      */
     function checkSlowBundleDownload(progressing) {
-        if (progressing) {
+        var appEnd = latestAppResourceEnd();
+        if (appEnd > 0) {
+            // Resource Timing gives the real finish time. A file that finished between two checks counts
+            // from its end, not from the check that noticed it (a 15 s re-check would add up to 15 s).
+            if (appEnd > bundleLoadLastEnd) {
+                bundleLoadLastEnd = appEnd;
+                bundleLoadProgressMs = Math.max(0, Math.min(appEnd - bundleLoadStartedAt, bundleLoadWaitedMs));
+            }
+        } else if (progressing) {
             bundleLoadProgressMs = bundleLoadWaitedMs;
         }
         if (bundleLoadWaitedMs >= BUNDLE_LOAD_CAP_MS) {
@@ -1426,11 +1463,26 @@
             style.textContent =
                 '#qaap-startup-wait{position:absolute;left:0;right:0;bottom:22%;text-align:center;' +
                 'font:500 14px/1.4 system-ui,-apple-system,sans-serif;color:#666}' +
-                '#qaap-startup-wait.qaap-startup-wait-floating{position:fixed;bottom:auto;top:56%;z-index:2147483000;' +
-                'padding:0 16px;box-sizing:border-box}' +
+                // The floating notice is a chip with its own opaque colours, so its contrast does not depend on
+                // the splash background (the editor background of the active theme). Light and dark follow the
+                // boot theme: a mode pinned by the user (qaap-boot-theme-* on <html>), otherwise the OS scheme.
+                // Measured in Chromium: light #4a4a4a on #ffffff 8.9:1; dark #c8c8c8 on #1c1c1c 10.2:1.
+                '#qaap-startup-wait.qaap-startup-wait-floating{position:fixed;top:56%;bottom:auto;left:0;right:0;margin:0 auto;' +
+                'width:max-content;max-width:calc(100% - 32px);z-index:2147483000;box-sizing:border-box;' +
+                'display:flex;flex-direction:column;align-items:center;gap:8px;' +
+                'padding:10px 16px;border:1px solid #d0d0d0;border-radius:22px;background:#ffffff;color:#4a4a4a;' +
+                'font:500 14px/1.4 system-ui,-apple-system,sans-serif;text-align:center}' +
+                '@media(prefers-color-scheme:dark){#qaap-startup-wait.qaap-startup-wait-floating{border-color:#3a3a3a;' +
+                'background:#1c1c1c;color:#c8c8c8}}' +
+                ':root.qaap-boot-theme-light #qaap-startup-wait.qaap-startup-wait-floating{border-color:#d0d0d0;' +
+                'background:#ffffff;color:#4a4a4a}' +
+                ':root.qaap-boot-theme-dark #qaap-startup-wait.qaap-startup-wait-floating{border-color:#3a3a3a;' +
+                'background:#1c1c1c;color:#c8c8c8}' +
                 '@media(prefers-color-scheme:dark){#qaap-startup-wait{color:#a0a0a0}}' +
-                '.qaap-startup-wait-retry{margin-left:10px;min-height:32px;padding:4px 14px;border:1px solid currentColor;' +
-                'border-radius:999px;background:transparent;color:inherit;font:inherit;cursor:pointer}';
+                // Retry: at least 44 px high (touch target), keyboard focus visible, colours inherited from the chip.
+                '.qaap-startup-wait-retry{margin:0;min-height:44px;padding:0 18px;border:1px solid currentColor;' +
+                'border-radius:999px;background:transparent;color:inherit;font:inherit;cursor:pointer}' +
+                '.qaap-startup-wait-retry:focus-visible{outline:2px solid currentColor;outline-offset:2px}';
             document.head.appendChild(style);
         }
         var message = document.createElement('div');

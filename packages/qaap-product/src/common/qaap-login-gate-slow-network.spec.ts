@@ -118,20 +118,36 @@ describe('Qaap login gate on a slow connection (bundle still downloading)', () =
         expect(bundleError(run)).to.equal(null);
     });
 
-    it('offers a quiet Retry only after 180 s without any finished file, and reports the error only at the 240 s cap', async () => {
+    it('offers Retry after 90 s without any finished file, keeps the notice until the 240 s cap, and reports the error there', async () => {
         const run = start();
         await bundleScript(run);
-        tick(179_999);
+        // The 15 s re-checks run at 30, 45 ... 90 s: the button appears on the 90 s check.
+        tick(89_999);
         expect(retry(run)).to.equal(null);
         tick(1);
         const button = retry(run);
         expect(button?.textContent).to.equal('Retry');
-        expect(notice(run)?.contains(button)).to.equal(true);
+        expect(notice(run)?.contains(button!)).to.equal(true);
         expect(bundleError(run)).to.equal(null);
-        tick(59_999);
+        tick(149_999);
         expect(bundleError(run)).to.equal(null);
+        expect(notice(run)).to.not.equal(null);
+        expect(retry(run)).to.not.equal(null);
         tick(1);
         expect(bundleError(run)?.textContent).to.contain('The application bundle could not load.');
+        expect(notice(run)).to.equal(null);
+    });
+
+    it('does not offer Retry during a healthy download that finishes at 85 s (desktop at 50 KB/s)', async () => {
+        const finished: Array<{ name: string }> = [];
+        const run = start({ finished });
+        const script = await bundleScript(run);
+        tick(45_000);
+        // Nothing finished before 45 s, then the first file lands: progress resets the stall clock.
+        finished.push({ name: 'http://localhost:3000/chunk-A.js' });
+        tick(40_000);
+        expect(retry(run)).to.equal(null);
+        finishDownload(run, script);
         expect(notice(run)).to.equal(null);
     });
 
