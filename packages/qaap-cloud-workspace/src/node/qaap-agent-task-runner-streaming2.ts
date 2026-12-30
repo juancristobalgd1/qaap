@@ -10,6 +10,7 @@ import { QaapDesktopTaskSandbox } from './qaap-desktop-task-sandbox';
 import { overOwnerOrRepoCapExtracted, resolveTaskWait, serverAtCapacity, sharedWorkingTreeBusyExtracted } from './qaap-agent-task-runner-render2';
 import { QaapAgentStorageUnavailableError } from './qaap-agent-storage-unavailable-error';
 import { QaapPlanLimit } from '@theia/qaap-adapters/lib/common/qaap-plan-limit';
+import { discardTaskLogWrites } from './qaap-agent-task-runner-tool-pills2';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
 import { QAAP_CLAUDE_PROMPT_SUGGESTIONS_FLAG, QaapClaudePromptSuggestionSupport } from './qaap-claude-prompt-suggestions';
 // Extracted from qaap-agent-task-runner.ts
@@ -1159,7 +1160,8 @@ function removeTaskRecordExtracted(ctx: QaapAgentTaskRunnerContext, id: string):
         ctx.pendingQaiqControlRequests.delete(id);
         ctx.clearQueuedApprovalTimers(id);
         ctx.qaiqStdioTasks.delete(id);
-        void fsp.rm(ctx.logPath(id), { force: true }).catch(() => undefined);
+        const logPath = ctx.logPath(id);
+        void discardTaskLogWrites(logPath).then(() => fsp.rm(logPath, { force: true }).catch(() => undefined));
         ctx.onDidChangeTaskEmitter.fire({ type: 'deleted', task });
         if (!hadProcess) {
             ctx.deletedTaskIds.delete(id);

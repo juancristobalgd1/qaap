@@ -9,7 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { MAX_LOG_BYTES } from './qaap-agent-task-runner-constants';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
-import { appendAndFireOutputExtracted, flushTaskLog, pendingTaskLogWriteCount, readLogExtracted } from './qaap-agent-task-runner-tool-pills2';
+import { appendAndFireOutputExtracted, discardTaskLogWrites, flushTaskLog, pendingTaskLogWriteCount, readLogExtracted } from './qaap-agent-task-runner-tool-pills2';
 
 describe('appendAndFireOutputExtracted (async batched log writer)', () => {
     let dir: string;
@@ -80,5 +80,33 @@ describe('appendAndFireOutputExtracted (async batched log writer)', () => {
         expect(pendingTaskLogWriteCount()).to.equal(0);
         expect(fired).to.have.length(3);
         expect(fs.statSync(logPath('task-full')).size).to.equal(MAX_LOG_BYTES);
+    });
+
+    it('does not cache 0 for an uncached pre-existing log when burst fills MAX_LOG_BYTES', async () => {
+        const { ctx, logPath } = createCtx();
+        const target = logPath('task-preexisting-burst');
+        fs.writeFileSync(target, 'PREEXISTING', 'utf8'); // 11 bytes, not yet in trackedTaskLogBytes
+
+        appendAndFireOutputExtracted(ctx, 'task-preexisting-burst', 'a'.repeat(MAX_LOG_BYTES));
+        appendAndFireOutputExtracted(ctx, 'task-preexisting-burst', 'OVERFLOW');
+        await flushTaskLog(target);
+
+        const content = fs.readFileSync(target);
+        expect(content.length).to.equal(MAX_LOG_BYTES);
+        expect(content.subarray(0, 11).toString('utf8')).to.equal('PREEXISTING');
+    });
+
+    it('does not recreate a deleted log file while a flush is in flight', async () => {
+        const deleted = new Set<string>();
+        const { ctx, logPath } = createCtx(deleted);
+        const target = logPath('task-inflight-delete');
+
+        appendAndFireOutputExtracted(ctx, 'task-inflight-delete', 'first-chunk');
+        deleted.add('task-inflight-delete');
+        const discarding = discardTaskLogWrites(target).then(() => fs.promises.rm(target, { force: true }));
+        await discarding;
+
+        expect(pendingTaskLogWriteCount()).to.equal(0);
+        expect(fs.existsSync(target)).to.equal(false);
     });
 });
