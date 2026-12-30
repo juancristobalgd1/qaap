@@ -17,6 +17,11 @@ export interface StickyComposerPushCreatePrState {
     readonly canCreatePr: boolean;
     /** When this state was read (`Date.now()`); older than {@link STICKY_COMPOSER_PUSH_CREATE_PR_TTL_MS} is read again. */
     readonly readAt?: number;
+    /**
+     * The conversation's `updatedAt` (server clock) when this state was read: a later `updatedAt` (the agent committed,
+     * a turn ended) makes it stale. Compared only with other `updatedAt` values, never with the local clock.
+     */
+    readonly conversationUpdatedAt?: number;
 }
 
 /**
@@ -25,17 +30,26 @@ export interface StickyComposerPushCreatePrState {
  */
 export const STICKY_COMPOSER_PUSH_CREATE_PR_TTL_MS = 60_000;
 
-/** True when the cached state is missing or old enough to read again. */
-export function isStickyComposerPushCreatePrStateStale(state: StickyComposerPushCreatePrState | undefined, now: number): boolean {
-    return !state || state.readAt === undefined || now - state.readAt >= STICKY_COMPOSER_PUSH_CREATE_PR_TTL_MS;
+/**
+ * True when the cached state is missing, old enough to read again, or read before the conversation's last change
+ * (`conversationUpdatedAt` newer than the one recorded with the state): an agent that commits during its turn moves the
+ * branch after the state was read, and an idle conversation re-renders too rarely for the minute-long TTL alone to
+ * ever pick that up (the action then never appeared).
+ */
+export function isStickyComposerPushCreatePrStateStale(state: StickyComposerPushCreatePrState | undefined, now: number,
+    conversationUpdatedAt?: number): boolean {
+    return !state || state.readAt === undefined || now - state.readAt >= STICKY_COMPOSER_PUSH_CREATE_PR_TTL_MS
+        || (conversationUpdatedAt !== undefined && conversationUpdatedAt > (state.conversationUpdatedAt ?? 0));
 }
 
 /** Reads the push state from a `/changes` response. A response without readiness never offers the action. */
-export function readStickyComposerPushCreatePrState(body: Pick<QaapGitChangesResponse, 'files' | 'prReadiness'>, readAt?: number): StickyComposerPushCreatePrState {
+export function readStickyComposerPushCreatePrState(body: Pick<QaapGitChangesResponse, 'files' | 'prReadiness'>, readAt?: number,
+    conversationUpdatedAt?: number): StickyComposerPushCreatePrState {
     return {
         clean: (body.files ?? []).length === 0,
         canCreatePr: body.prReadiness?.canCreatePr === true,
         ...(readAt !== undefined ? { readAt } : {}),
+        ...(conversationUpdatedAt !== undefined ? { conversationUpdatedAt } : {}),
     };
 }
 

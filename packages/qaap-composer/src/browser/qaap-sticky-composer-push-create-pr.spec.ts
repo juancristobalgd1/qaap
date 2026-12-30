@@ -11,6 +11,7 @@ import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-js
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import {
     isStickyComposerPushCreatePrOffered,
+    isStickyComposerPushCreatePrStateStale,
     readStickyComposerPushCreatePrState,
     type StickyComposerPushCreatePrState,
 } from './qaap-sticky-composer-push-create-pr';
@@ -188,6 +189,51 @@ describe('qaap-sticky-composer-push-create-pr', () => {
             expect(reads.length).to.equal(1);
             expect(ctx.composerPushCreatePrStateByConversationId.get('conv-1')).to.deep.include(clean);
             expect(refreshes).to.equal(1);
+        });
+
+        it('reads the readiness again when the conversation changed after the read (an agent commit at the end of its turn)', async () => {
+            const ctx = createCtx();
+            const host = ctx.host as { transcriptLastConv?: { id: string; updatedAt: number } };
+            // Read during the turn: the agent has not committed yet.
+            host.transcriptLastConv = { id: 'conv-1', updatedAt: 1_000 };
+            changesBody = { files: [{ path: 'a.ts', status: 'M', adds: 1, dels: 0, staged: false }], prReadiness: { canCreatePr: false, aheadCount: 0 } };
+            await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, summary);
+            expect(streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, false)).to.equal(undefined);
+            // Same conversation version: no new read (no request per render).
+            await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, summary);
+            expect(requests.filter(request => request.url.includes('/changes?root=')).length).to.equal(1);
+            // The turn ends after the agent committed: the conversation is newer than the read, well within the minute.
+            host.transcriptLastConv = { id: 'conv-1', updatedAt: 2_000 };
+            changesBody = { files: [], prReadiness: { canCreatePr: true, aheadCount: 1, defaultBranch: 'main' } };
+            await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, summary);
+            expect(requests.filter(request => request.url.includes('/changes?root=')).length).to.equal(2);
+            expect(streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, false)).to.be.a('function');
+        });
+
+        it('does not read while the turn streams (updatedAt moves on every delta), then reads once when it settles', async () => {
+            const ctx = createCtx();
+            let working = true;
+            (ctx as unknown as { isTranscriptStickyComposerAgentWorking: () => boolean }).isTranscriptStickyComposerAgentWorking = () => working;
+            const host = ctx.host as { transcriptLastConv?: { id: string; updatedAt: number } };
+            for (let delta = 1; delta <= 5; delta++) {
+                host.transcriptLastConv = { id: 'conv-1', updatedAt: delta * 100 };
+                await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, summary);
+            }
+            expect(requests.filter(request => request.url.includes('/changes?root=')).length).to.equal(0);
+            // The turn settles: one read, then cached for that conversation version.
+            working = false;
+            host.transcriptLastConv = { id: 'conv-1', updatedAt: 900 };
+            await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, summary);
+            await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, summary);
+            expect(requests.filter(request => request.url.includes('/changes?root=')).length).to.equal(1);
+            expect(streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, false)).to.be.a('function');
+        });
+
+        it('compares conversation versions only with each other, never with the local clock', () => {
+            const read = readStickyComposerPushCreatePrState({ files: [] }, 5_000, 9_999_999_999_999);
+            expect(isStickyComposerPushCreatePrStateStale(read, 5_001, 9_999_999_999_999)).to.equal(false);
+            expect(isStickyComposerPushCreatePrStateStale(read, 5_001, 10_000_000_000_000)).to.equal(true);
+            expect(isStickyComposerPushCreatePrStateStale(read, 5_001 + 60_000, undefined)).to.equal(true);
         });
 
         it('reads the readiness again once the cached state is a minute old (commits made in the IDE show up)', async () => {
