@@ -20,6 +20,8 @@ const ENV_KEYS = [
     'QAAP_TENANT_BACKEND_REFRESH_CONCURRENCY',
     'QAAP_TENANT_BACKEND_REFRESH_QUIET_MS',
     'QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS',
+    'QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY',
+    'QAAP_TENANT_KEEP_SERVING_MAX_MS',
 ] as const;
 
 /** Docker, the orchestrator's refresh and the pause, replaced by recording fakes. */
@@ -94,6 +96,12 @@ class FakeStore {
 
 class FakeActivity {
     readonly protectedTenants = new Set<string>();
+    /** Protected only by an open page. */
+    readonly openPages = new Set<string>();
+
+    hasOnlyOpenConnections(login: string): boolean {
+        return this.openPages.has(login.toLowerCase());
+    }
 
     isProtected(login: string): boolean {
         return this.protectedTenants.has(login.toLowerCase());
@@ -185,6 +193,35 @@ describe('QaapTenantBackendImageRefresher', () => {
         await run();
         expect(docker.listCalls).to.equal(0);
         expect(docker.refreshed).to.deep.equal([]);
+    });
+
+    describe('with QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY', () => {
+
+        const since = (ageMs: number): Partial<QaapTenantRuntimeRecord> => ({ staleImageSince: new Date(NOW - ageMs).toISOString() });
+
+        it('refreshes a frozen backend without waiting for the quiet time, but not a running one', async () => {
+            staleTenant('alice', 'paused', 5 * MINUTE);
+            staleTenant('bob', 'running', 5 * MINUTE);
+            await run();
+            expect(docker.refreshed, 'off').to.deep.equal([]);
+            process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY = '1';
+            await run();
+            expect(docker.refreshed).to.deep.equal(['alice']);
+            expect(docker.paused).to.deep.equal(['alice']);
+        });
+
+        it('refreshes under an open page only once the limit is used up, and never under other work', async () => {
+            process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY = '1';
+            process.env.QAAP_TENANT_KEEP_SERVING_MAX_MS = String(12 * HOUR);
+            for (const [login, age] of [['recent', 11 * HOUR], ['overdue', 13 * HOUR], ['working', 13 * HOUR]] as const) {
+                staleTenant(login, 'running', MINUTE);
+                patch(login, since(age));
+                activity.protectedTenants.add(login);
+            }
+            activity.openPages.add('recent').add('overdue');
+            await run();
+            expect(docker.refreshed).to.deep.equal(['overdue']);
+        });
     });
 
     it('does nothing outside backend-per-tenant mode', async () => {

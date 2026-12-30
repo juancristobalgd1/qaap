@@ -26,6 +26,8 @@ export interface QaapTenantRuntimeRecord extends QaapTenantRuntimeStatus {
     readonly lastActivityReason?: QaapTenantActivityReason;
     /** When the download caches of this idle account were last emptied (see `QaapTenantCacheCleaner`). */
     readonly cachesClearedAt?: string;
+    /** When this tenant's backend was first kept on an older image after a deploy; cleared when it is recreated. */
+    readonly staleImageSince?: string;
 }
 
 export type QaapTenantRuntimePatch = Partial<Omit<QaapTenantRuntimeRecord, 'tenantLogin' | 'updatedAt'>>;

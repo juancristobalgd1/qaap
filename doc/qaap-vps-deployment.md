@@ -87,6 +87,8 @@ activity; the next request (normally the `GET /` that loads the page) starts the
 | `QAAP_WORKSPACE_JOBS_MAX_RUNNING` | `8` | Repository imports (open or clone) running at once on one backend, all users together; past it a new import answers 429 `server_busy`. Each user also has at most 4 running, and an import always needs a GitHub session. |
 | `QAAP_TENANT_BACKEND_REFRESH_QUIET_MS` | `1800000` (30 min) | A tenant must have had no activity for this long before its backend is refreshed. |
 | `QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS` | `86400000` (24 h) | A tenant idle for longer than this is not refreshed. A tenant whose record is due to be destroyed within the quiet window is skipped as well. |
+| `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY` | `0` (off) | Set to `1`, together with `QAAP_TENANT_BACKEND_REFRESH=1`, to keep connected users on their running backend after a deploy. See "Tenant backends after a deploy". |
+| `QAAP_TENANT_KEEP_SERVING_MAX_MS` | `43200000` (12 h) | How long a backend may serve an older image, counted from the first deploy it missed. |
 | `QAAP_TENANT_BACKEND_READY_TIMEOUT_MS` | `30000` | How long a wake waits for the tenant backend's `/qaap/api/health`. |
 
 The production `docker-compose.yml` passes an explicit environment list to the `theia` service.
@@ -263,6 +265,34 @@ export QAAP_VPS_HOST=161.97.69.219
 export QAAP_VPS_SSH_KEY_FILE=~/.ssh/qaap-vps-deploy
 ./scripts/qaap-vps-remote-update.sh
 ```
+
+### Tenant backends after a deploy
+
+By default the first request after a deploy recreates a stale tenant backend while the user waits (12-19 s), unless an
+agent turn is running. With `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY=1` and `QAAP_TENANT_BACKEND_REFRESH=1`:
+
+| Backend at the next request | Only the image is older | Configuration or protocol changed too |
+|---|---|---|
+| Running and answering, no turn | **Kept**, update pending | Recreated at once |
+| Running and answering, turn running | **Kept**, update pending | Deferred until the turn ends (as before) |
+| Frozen | **Resumed and kept** (the refresher usually got there first) | Recreated at once |
+| Stopped, missing or not answering | Recreated at once | Recreated at once |
+
+A kept backend is replaced by "Update now"; by the refresher, 30 min after the last activity once no page is open; or
+after `QAAP_TENANT_KEEP_SERVING_MAX_MS`, even under an open page. That last replacement interrupts the page for a
+backend boot and ends its terminals and previews, but waits for running turns and background jobs. Frozen backends are
+refreshed from the first sweep after the deploy, without the 30 min.
+
+Never kept: a rollback (the serving image is not newer), a rotated `QAAP_TENANT_BACKEND_MASTER_SECRET` or
+`QAAP_SECRETS_KEYS`, another hardening, network, mount, limit or feature flag, and another control plane ↔ backend
+protocol. The protocol is a fingerprint of the compiled files listed in `qaap-tenant-backend-contract.ts`; add a file
+there when a new route or message connects both sides. **A release that fixes a vulnerability or a serious bug in code
+that runs inside the tenant backend must raise `CONTRACT_REVISION` in that file** (or be deployed with the switch at
+`0`): nothing else tells it apart from an ordinary image change.
+
+Known gap, to close before turning it on in production: `/qaap/api/auth/config` reports the control plane's build, so an
+open page offers "Reload to get the latest version" while a reload still loads the kept backend's build. Only "Update
+now" changes the version.
 
 ### Rollback (one command)
 

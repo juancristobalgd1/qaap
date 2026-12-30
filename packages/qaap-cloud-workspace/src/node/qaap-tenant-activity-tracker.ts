@@ -78,6 +78,17 @@ export class QaapTenantActivityTracker {
         return !!protectedUntil && Date.parse(protectedUntil) > now;
     }
 
+    /**
+     * True when nothing but open connections holds this tenant: a page left open, with no request, agent, preview or
+     * job in flight and no protection window. It does not say whether somebody is looking at that page.
+     */
+    hasOnlyOpenConnections(ownerLogin: string, now = Date.now()): boolean {
+        const tenantLogin = canonicalQaapTenantLogin(ownerLogin);
+        const protectedUntil = this.store.get(tenantLogin)?.protectedUntil;
+        return !(protectedUntil && Date.parse(protectedUntil) > now)
+            && [...this.operations.values()].every(operation => operation.tenantLogin !== tenantLogin || operation.reason === 'websocket');
+    }
+
     activeOperationCount(ownerLogin: string): number {
         const tenantLogin = canonicalQaapTenantLogin(ownerLogin);
         return [...this.operations.values()].filter(operation => operation.tenantLogin === tenantLogin).length;

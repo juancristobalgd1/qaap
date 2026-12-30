@@ -45,6 +45,7 @@ import { QAAP_TENANT_BUSY_PROBE_HEADER, QaapTenantBusyProbe, type QaapTenantBusy
 import { computeTenantBackendUpdateStatus } from './qaap-tenant-backend-update';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
 import { isQaapRunscConfigured, QAAP_RUNSC_BACKEND_READY_TIMEOUT_MS, QAAP_RUNSC_PIDS_FACTOR, QAAP_RUNSC_RUNTIME_NAME, QAAP_TENANT_AGENT_ACCESS_ENV, QAAP_TENANT_AGENT_ACCESS_GROUP, QAAP_TENANT_AGENT_GID, qaapRunscDaemonProblem, qaapTenantCgroupParent, resolveQaapTenantRuntime, type QaapDockerRuntimeInfo, type QaapTenantRuntime } from './qaap-tenant-runtime';
+import { QaapTenantBackendContract, QAAP_TENANT_BACKEND_CONTRACT_ENV } from './qaap-tenant-backend-contract';
 import { QaapTenantBackendWakeTimeline } from './qaap-tenant-backend-wake-timeline';
 import { QAAP_TENANT_EGRESS_SQUID_DIR, QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
 import { QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
@@ -243,6 +244,11 @@ export interface QaapTenantBackendEnsureOptions {
      * default keeps a busy stale backend and defers the recreation, so a deploy never ends a turn.
      */
     readonly interruptRunningTurns?: boolean;
+    /**
+     * Keep a healthy backend whose only difference is an older image, so the user who is waiting does not pay
+     * for its recreation (see `keepsServingStaleImage`). Never set by "Update now" or the background refresh.
+     */
+    readonly keepServingStaleImage?: boolean;
 }
 
 /**
@@ -378,7 +384,10 @@ export class QaapDockerOrchestrator {
         });
         const operation = async (): Promise<QaapTenantBackendTarget> => {
             await this.tenantResourceSizing?.requireCloudPlan?.(tenant);
-            return this.createOrValidateTenantBackend(tenant, tenantRootHostPath, { interruptRunningTurns });
+            return this.createOrValidateTenantBackend(tenant, tenantRootHostPath, {
+                interruptRunningTurns,
+                ...(!interruptRunningTurns && QaapTenantBackendContract.isKeepServingEnabled() ? { keepServingStaleImage: true } : {}),
+            });
         };
         const promise = this.boundTenantEnsure(
             interruptRunningTurns
@@ -640,7 +649,7 @@ export class QaapDockerOrchestrator {
      * `QaapTenantBackendImageRefresher`). Never interrupts a turn: a busy backend is left as it is and reported as
      * `busy`, and a recreation that Docker defers because a turn started meanwhile is reported as `deferred`.
      *
-     * Unlike {@link ensureTenantBackend} it writes no runtime state, caches no target and records no wake. It
+     * Unlike {@link ensureTenantBackend} it changes no runtime state, caches no target and records no wake. It
      * registers its ensure in {@link tenantBackendEnsurePromises}, so a user who arrives meanwhile joins it,
      * and {@link pauseTenantBackend} is refused while it runs. The caller decides whether to freeze the backend
      * again, and must not do so after `deferred` or `failed`.
@@ -1636,6 +1645,12 @@ export class QaapDockerOrchestrator {
         return value && /^[A-Za-z0-9_.:,+/=-]+$/.test(value) ? [`QAAP_SECRETS_KEYS=${value}`] : [];
     }
 
+    /** Stamps the backend with the protocol of this build; another protocol recreates it like any configuration change. */
+    protected tenantBackendContractEnv(): string[] {
+        const fingerprint = QaapTenantBackendContract.fingerprint();
+        return fingerprint ? [`${QAAP_TENANT_BACKEND_CONTRACT_ENV}=${fingerprint}`] : [];
+    }
+
     protected tenantBackendPublicUrlEnv(env: NodeJS.ProcessEnv = process.env): string[] {
         return ['QAAP_OAUTH_PUBLIC_URL', 'QAAP_PREVIEW_BASE_DOMAIN', 'QAAP_PREVIEW_ALLOW_SAME_SITE', 'QAAP_PREVIEW_SHARE_TTL_HOURS']
             .map(key => [key, env[key]?.trim()] as const)
@@ -1965,6 +1980,16 @@ export class QaapDockerOrchestrator {
                     )
                     : undefined;
                 const busy = runningTarget ? await this.fetchTenantBusyStatus(runningTarget) : undefined;
+                if (options.keepServingStaleImage && runningTarget && busy
+                    && this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode,
+                        directEgressNetwork, extraHosts, inspect.Config.Image)
+                    && await this.keepsServingStaleImage(docker, inspect, ownerLogin)) {
+                    wake.action = 'kept';
+                    wake.mark('container');
+                    await this.waitForTenantBackendReady(runningTarget);
+                    wake.mark('ready');
+                    return runningTarget;
+                }
                 // A runtime migration waits for running turns only until its deadline: `busy` is what the tenant's
                 // own backend reports, so otherwise a tenant could stay out of gVisor for as long as it liked.
                 // A user-requested update ("Update now") skips the wait on purpose: the user accepted the interruption.
@@ -2035,6 +2060,7 @@ export class QaapDockerOrchestrator {
                 'THEIA_PLUGINS_DIR=/app/plugins',
                 'QAAP_SYSTEM_SKILLS_DIR=/opt/qaap/system-skills',
                 ...this.tenantBackendPublicUrlEnv(),
+                ...this.tenantBackendContractEnv(),
                 ...this.tenantBackendTaskSandboxEnv(),
                 ...this.tenantBackendDelegationEnv(),
                 ...this.tenantBackendPreviewToolsEnv(),
@@ -2117,6 +2143,10 @@ export class QaapDockerOrchestrator {
                 await docker.getNetwork(directEgressNetwork).connect({ Container: name });
             }
             await container.start();
+            const record = this.runtimeStore?.get(ownerLogin);
+            if (record?.staleImageSince) {
+                this.runtimeStore?.setState(ownerLogin, record.state, { staleImageSince: undefined });
+            }
         }
         inspect = await container.inspect();
         if (!inspect.State.Running || !this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode, directEgressNetwork, extraHosts)) {
@@ -2134,6 +2164,38 @@ export class QaapDockerOrchestrator {
         await this.waitForTenantBackendReady(target);
         wake.mark('ready');
         return target;
+    }
+
+    /**
+     * Whether a running, answering backend that differs from the expected one only in its image may go on serving
+     * the user who just reconnected after a deploy. The refresher replaces it once the user is quiet, or when
+     * {@link QaapTenantBackendContract.keepServingMaxMs} is used up. Anything uncertain answers no, which
+     * recreates it at once. The caller has already compared the configuration, which carries the protocol fingerprint.
+     */
+    protected async keepsServingStaleImage(docker: Dockerode, inspect: Dockerode.ContainerInspectInfo, ownerLogin: string): Promise<boolean> {
+        const env = new Set(inspect.Config.Env ?? []);
+        // The sealing key is not part of the configuration check, so a rotation would go unnoticed here.
+        if (!this.runtimeStore || !QaapTenantBackendContract.fingerprint() || !this.tenantBackendSecretsEnv().every(entry => env.has(entry))) {
+            return false;
+        }
+        const record = this.runtimeStore.get(ownerLogin);
+        if (!record || QaapTenantBackendContract.isOverdue(record.staleImageSince)) {
+            return false;
+        }
+        try {
+            // Forward only: after a rollback the running image is the newer one, and it is the one being withdrawn.
+            const [running, serving] = await Promise.all([docker.getImage(inspect.Image).inspect(), docker.getImage(this.getTenantImage()).inspect()]);
+            if (!(Date.parse(serving.Created) > Date.parse(running.Created))) {
+                return false;
+            }
+        } catch {
+            return false;
+        }
+        if (!record.staleImageSince) {
+            this.runtimeStore.setState(ownerLogin, record.state, { staleImageSince: new Date().toISOString() });
+        }
+        console.info(`[qaap-docker] tenant backend for ${ownerLogin} keeps serving its previous image; it is replaced when the user is quiet.`);
+        return true;
     }
 
     protected tenantBackendTargetFromIngressRelayInspect(
@@ -2710,6 +2772,7 @@ export class QaapDockerOrchestrator {
         networkMode: string,
         directEgressNetwork?: string,
         extraHosts?: readonly string[],
+        image: string = this.getTenantImage(),
     ): boolean {
         const raw = inspect as Dockerode.ContainerInspectInfo & {
             Config?: { User?: string; Image?: string; Cmd?: string[]; Env?: string[]; WorkingDir?: string; Labels?: Record<string, string> };
@@ -2773,6 +2836,7 @@ export class QaapDockerOrchestrator {
             'THEIA_PLUGINS_DIR=/app/plugins',
             'QAAP_SYSTEM_SKILLS_DIR=/opt/qaap/system-skills',
             ...this.tenantBackendPublicUrlEnv(),
+            ...this.tenantBackendContractEnv(),
             ...this.tenantBackendTaskSandboxEnv(),
             ...this.tenantBackendDelegationEnv(),
             ...this.tenantBackendPreviewToolsEnv(),
@@ -2790,7 +2854,7 @@ export class QaapDockerOrchestrator {
             && labels['com.qaap.tenant-backend'] === 'true'
             && labels['com.qaap.tenant-login'] === ownerLogin.toLowerCase()
             && raw.Config?.User === this.getTenantContainerUser()
-            && raw.Config?.Image === this.getTenantImage()
+            && raw.Config?.Image === image
             && raw.Config?.WorkingDir === '/app/examples/browser'
             && raw.Config?.Cmd?.join('\u0000') === [
                 'node', tenantBackendEntry(), '--hostname=0.0.0.0', `--port=${TENANT_BACKEND_PORT}`,
