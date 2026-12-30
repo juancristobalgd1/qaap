@@ -80,7 +80,6 @@ import { ElementInspectorService } from '@theia/qaap-element-inspector/lib/brows
 import { MobileAgentTaskComposer } from '@theia/qaap-composer/lib/browser/mobile-agent-task-composer';
 import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
 import { QaapWorkHubKeybindingsPanel } from './qaap-work-hub-keybindings-panel';
-import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';
 import { QaapCloudLinkService } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
@@ -455,8 +454,6 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     public agentTaskComposer: MobileAgentTaskComposer | undefined;
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
     public workHubPreferencesSheet: MobileWorkHubPreferencesSheet | undefined;
-    /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
-    public workHubBillingSheet: MobileWorkHubBillingSheet | undefined;
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
     public projectsCount = 0;
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
@@ -968,7 +965,7 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     }
 
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
-    public async openWorkHubBillingSheet(options?: { readonly afterCheckout?: boolean }): Promise<void> {
+    public async openWorkHubBillingSheet(options?: { readonly afterCheckout?: boolean; readonly planId?: string }): Promise<void> {
         return openWorkHubBillingSheetExtracted(this, options);
     }
 

@@ -12,6 +12,8 @@ export interface QaapBillingReturnResult {
     readonly kind: 'success' | 'cancel' | 'none';
     /** True when the return path should open Billing focused on the active plan. */
     readonly openBilling: boolean;
+    /** The plan the checkout confirmed (or the one the account is on after polling); set on success. */
+    readonly planId?: string;
 }
 
 function clearBillingReturnQuery(): void {
@@ -79,27 +81,20 @@ export async function handleQaapBillingReturn(): Promise<QaapBillingReturnResult
         return { kind: 'none', openBilling: false };
     }
     // A return without a valid checkout id (the best-effort update failed) falls back to polling entitlements.
+    let planId: string | undefined;
     if (checkoutId && /^[A-Za-z0-9_-]{1,120}$/.test(checkoutId)) {
         try {
-            const confirmed = await confirmQaapBillingCheckout(checkoutId);
-            if (confirmed?.entitlements.planId) {
-                const { rememberQaapAccountBillingPlanId } = await import('./qaap-workbench-account-menu');
-                rememberQaapAccountBillingPlanId(confirmed.entitlements.planId);
-            }
+            planId = (await confirmQaapBillingCheckout(checkoutId))?.entitlements.planId;
         } catch (error) {
             console.warn('[qaap-billing] confirm-checkout failed; polling entitlements', error);
-            const planId = await waitForPlan(expectedPlan);
-            if (planId) {
-                const { rememberQaapAccountBillingPlanId } = await import('./qaap-workbench-account-menu');
-                rememberQaapAccountBillingPlanId(planId);
-            }
+            planId = await waitForPlan(expectedPlan);
         }
     } else {
-        const planId = await waitForPlan(expectedPlan);
-        if (planId) {
-            const { rememberQaapAccountBillingPlanId } = await import('./qaap-workbench-account-menu');
-            rememberQaapAccountBillingPlanId(planId);
-        }
+        planId = await waitForPlan(expectedPlan);
     }
-    return { kind: 'success', openBilling: true };
+    if (planId) {
+        const { rememberQaapAccountBillingPlanId } = await import('./qaap-workbench-account-menu');
+        rememberQaapAccountBillingPlanId(planId);
+    }
+    return { kind: 'success', openBilling: true, planId };
 }

@@ -12,6 +12,7 @@ import type {
     QaapBillingDetailsResponse,
     QaapBillingInvoiceSummary,
 } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { rememberQaapAccountBillingPlanId } from './qaap-workbench-account-menu';
 
 export interface MobileWorkHubBillingSectionOptions {
     /** The billing snapshot (plan, catalog, checkout availability); `undefined` when the server cannot answer. */
@@ -91,7 +92,7 @@ function brandLabel(brand: string | undefined): string {
     }
 }
 
-function planLabel(planId: string): string {
+export function planLabel(planId: string): string {
     switch (planId) {
         case 'pro':
             return nls.localize('qaap/billingSection/planPro', 'Pro');
@@ -154,6 +155,8 @@ export class MobileWorkHubBillingSection implements Disposable {
             )));
             return;
         }
+        // The account menu label follows the plan the account is on, as the Billing sheet did on every open.
+        rememberQaapAccountBillingPlanId(data.entitlements.planId);
         this.render(data, details ?? {});
     }
 
@@ -270,24 +273,27 @@ export class MobileWorkHubBillingSection implements Disposable {
         if (canChange) {
             const pickerHost = document.createElement('div');
             pickerHost.className = 'qaap-billing-plan-picker';
-            pickerHost.hidden = true;
             picker = pickerHost;
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'qaap-billing-button';
-            button.textContent = live
-                ? nls.localize('qaap/billingSection/changePlan', 'Change plan')
-                : nls.localize('qaap/billingSection/choosePlan', 'Choose a plan');
-            button.setAttribute('aria-expanded', 'false');
-            button.addEventListener('click', () => {
-                const open = pickerHost.hidden;
-                if (open && !pickerHost.hasChildNodes()) {
-                    this.options.renderPlanPicker(pickerHost, data);
-                }
-                pickerHost.hidden = !open;
-                button.setAttribute('aria-expanded', String(open));
-            });
-            change = button;
+            if (live) {
+                pickerHost.hidden = true;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'qaap-billing-button';
+                button.textContent = nls.localize('qaap/billingSection/changePlan', 'Change plan');
+                button.setAttribute('aria-expanded', 'false');
+                button.addEventListener('click', () => {
+                    const open = pickerHost.hidden;
+                    if (open && !pickerHost.hasChildNodes()) {
+                        this.options.renderPlanPicker(pickerHost, data);
+                    }
+                    pickerHost.hidden = !open;
+                    button.setAttribute('aria-expanded', String(open));
+                });
+                change = button;
+            } else {
+                // No paid plan: the plans are the whole page, so they are shown without an extra click.
+                this.options.renderPlanPicker(pickerHost, data);
+            }
         } else {
             copy.append(this.createLine(nls.localize(
                 'qaap/billingSection/checkoutUnavailable',
