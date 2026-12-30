@@ -12,6 +12,7 @@ import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/q
 import type { QaapAgentTask, QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import { restorePersistedIndexExtracted } from './qaap-agent-task-runner-render2';
+import { appendAndFireOutputExtracted, pendingTaskLogWriteCount } from './qaap-agent-task-runner-tool-pills2';
 import {
     QaapAgentTaskSqliteStore,
     flushTaskStoreDelta,
@@ -308,5 +309,29 @@ describe('QaapAgentTaskSqliteStore incremental persistence, migration and prunin
         expect(fs.existsSync(ctx.logPath('old-2', 'bob'))).to.equal(false);
         expect(fs.existsSync(ctx.logPath('keep-1', 'alice'))).to.equal(true);
         expect(fs.existsSync(ctx.logPath('active-1', 'bob'))).to.equal(true);
+    });
+
+    it('does not recreate a pruned task log while its log write is still pending', async () => {
+        const logsDir = path.join(dir, 'logs');
+        fs.mkdirSync(logsDir, { recursive: true });
+        const ctx = makeRunnerCtx();
+        ctx.logPath = (id: string, ownerLogin?: string): string => path.join(logsDir, `${ownerLogin ?? 'shared'}-${id}.log`);
+        ctx.fireOutput = (): void => undefined;
+
+        ctx.tasks.set('old-pending', makeTask('old-pending', 100, { finishedAt: 100, ownerLogin: 'alice' }));
+        ctx.tasks.set('keep-pending', makeTask('keep-pending', 300, { finishedAt: 300, ownerLogin: 'alice' }));
+
+        // Queue a log chunk that has not reached disk yet, then prune the task it belongs to.
+        appendAndFireOutputExtracted(ctx, 'old-pending', 'queued-chunk', 'alice');
+
+        const options = { databasePath: dbPath, legacyIndexPath, maxTerminalTasks: 1 };
+        const stats = flushTaskStoreDelta(ctx, options);
+        expect(stats.prunedTasks).to.equal(1);
+
+        // Let the queued write and the best-effort unlink settle.
+        await new Promise<void>(resolve => { setTimeout(resolve, 50); });
+
+        expect(fs.existsSync(ctx.logPath('old-pending', 'alice'))).to.equal(false);
+        expect(pendingTaskLogWriteCount()).to.equal(0);
     });
 });

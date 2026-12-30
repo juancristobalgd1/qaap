@@ -21,6 +21,7 @@ import {
     resolveMaxPersistedTerminalTasks,
 } from './qaap-agent-task-runner-constants';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
+import { discardTaskLogWrites } from './qaap-agent-task-runner-tool-pills2';
 import { sweepOrphanedTempFiles } from './qaap-write-json-atomic';
 
 const TASK_ROW_PREFIX = 'task:';
@@ -226,7 +227,8 @@ function unlinkPrunedTaskLogs(ctx: QaapAgentTaskRunnerContext, pruned: readonly 
         return;
     }
     for (const { id, ownerLogin } of pruned) {
-        void fsp.unlink(ctx.logPath(id, ownerLogin)).catch(() => undefined);
+        const logPath = ctx.logPath(id, ownerLogin);
+        void discardTaskLogWrites(logPath).then(() => fsp.unlink(logPath).catch(() => undefined));
     }
 }
 
