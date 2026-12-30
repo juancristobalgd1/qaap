@@ -433,6 +433,11 @@ sandbox run as the server's uid, so the backend does not trust the answers. It r
 socket read and 64 KB per output; it pauses the connection while the reader is behind and yields to the event loop every
 2048 frames. An unknown or empty frame, one over 1 MB, more than 250,000 frames, or an end that is neither an exit code
 nor a signal ends the command.
+The git, `cp` and `rm` of the conversation store (undo copies, diffs), the turn baseline reads and the git reads of worktree
+operations take the same path through `QaapTenantSpawnService.startInSandboxDirectly`; a follow-up in a live sandbox started
+about 20 client processes before its agent. Synchronous reads cannot: the turn-context prefetch reads their values ahead, and
+`readTurnStartGit` reads the start commit and branch after the message is stored, while the agent waits. A command the backend
+stopped never counts as finished, whatever exit code the sandbox reports: its output may be cut.
 `QAAP_SANDBOX_DIRECT_EXEC=0` on the control plane turns this off.
 
 **Terminals.** `wrapShellForTenant()` routes a terminal whose cwd belongs to a live sandbox into it:

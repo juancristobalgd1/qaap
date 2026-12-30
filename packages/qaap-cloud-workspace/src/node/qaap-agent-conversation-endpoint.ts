@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QAAP_DELETE_PROCESS_EXIT_TIMEOUT_MS } from './qaap-agent-conversation-store-streaming2';
 import { isQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
 import { QaapAgentLimitResumeService } from './qaap-agent-limit-resume-service';
 import { COMPOSER_GIT_ACTION_ERROR_MAX_CHARS, type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
@@ -750,12 +751,30 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         if (!conv) {
             return;
         }
+        const tasksExit = this.store.stopForDeletion(req.params.id);
         const ok = this.store.delete(req.params.id);
         if (ok) {
             this.closeConversationDevices(req.params.id);
-            this.cleanupDeletedConversationWorktree(conv, req.query?.keepDirtyWorktree === '1');
+            // Read after the delete: its event stops the jobs that Stop left alone.
+            const jobsExit = this.backgroundJobs?.waitForJobsExit(req.params.id, QAAP_DELETE_PROCESS_EXIT_TIMEOUT_MS);
+            const cleanup = (): void => this.cleanupDeletedConversationWorktree(conv, req.query?.keepDirtyWorktree === '1');
+            if (tasksExit || jobsExit) {
+                void this.afterProcessesExit(conv.id, [tasksExit, jobsExit], cleanup);
+            } else {
+                cleanup();
+            }
         }
         res.status(ok ? 204 : 404).end();
+    }
+
+    /** The answer does not wait for this: a process that is still stopping may write in the worktree until it ends. */
+    protected async afterProcessesExit(conversationId: string, exits: ReadonlyArray<Promise<boolean> | undefined>, cleanup: () => void): Promise<void> {
+        const exited = await Promise.all(exits.map(exit => exit ?? true));
+        if (exited.includes(false)) {
+            console.warn(`[qaap-delete] a process of ${conversationId} did not end: its worktree is kept`);
+            return;
+        }
+        cleanup();
     }
 
     onStart(server: http.Server | https.Server): void {
@@ -946,6 +965,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(400).json({ error: '"cwd" is required.' });
             return;
         }
+        // For the turn timing log: this work comes before the task exists.
+        const prepMarks: Partial<Record<QaapTurnLatencyMark, number>> = { create_request_received: Date.now() };
         // Normalize the client-supplied cwd to the caller's canonical per-user repository path.
         // Legacy/flat, bare-name, and container-root cwds are resolved (or rejected) here so the
         // agent always runs under `/workspace/repos/users/{login}/{owner}/{repo}` in production.
@@ -1095,10 +1116,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             }
             if (isolation === 'worktree' || (isolation === 'auto' && this.repoHasActiveThread(repoKey, ownerLogin))) {
                 try {
+                    prepMarks.create_worktree_start = Date.now();
                     const worktree = await this.worktrees.create(cwd, ownerLogin, isolation === 'worktree' ? {
                         ref: isolatedBase ?? baseRef,
                         token: ctx.kind === 'authenticated' ? ctx.session?.accessToken : undefined,
                     } : undefined);
+                    prepMarks.create_worktree_end = Date.now();
                     baseCwd = cwd;
                     cwd = worktree.worktreePath;
                     worktreeBranch = worktree.branch;
@@ -1154,7 +1177,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 effort: QaapAgentEffort.parse(body.effort),
                 approvalPolicyId,
                 ...(toolApprovalRules ? { toolApprovalRules } : {}),
-                latencyMarks: sanitizeLatencyMarks(body.latencyMarks),
+                latencyMarks: { ...sanitizeLatencyMarks(body.latencyMarks), ...prepMarks },
                 // A side chat is a quick conversation beside another one; other bodies never carry the marker.
                 ...sideChat,
                 // A multi-step task starts with its read-only planning turn (roadmap H3.1).
@@ -2404,6 +2427,8 @@ function buildConversationEtag(
         conv.discardCheckpointId ?? '',
         // Arrives after the turn settled with nothing else changing: without it a 304 keeps the document without it.
         conv.promptSuggestion?.taskId ?? '',
+        // As is the link to the branch, read after the message was stored. A branch name may hold any character, a header not.
+        Buffer.from(conv.linkedPullRequest?.branch ?? '').toString('base64url'),
         conv.limitResume ? `${conv.limitResume.at}:${conv.limitResume.firedAt ?? ''}` : '',
         // Transient (memory only, never in updatedAt): a parked secret request must not come back as a 304 without its flag.
         conv.secretRequestPending === true ? 'secret-pending' : '',

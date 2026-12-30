@@ -199,6 +199,27 @@ describe('turn-context prefetch equivalence', () => {
         expect(syncReads).to.equal(3);
     });
 
+    it('leaves out reads that got no answer, except hints and repeated timeouts', async () => {
+        const lost: TurnPrefetchResult = { status: 255, stdout: '', stderr: 'lost', error: new Error('lost') };
+        const timeout: TurnPrefetchResult = { status: null, stdout: '', stderr: '', error: Object.assign(new Error('late'), { killed: true }) }; // eslint-disable-line no-null/no-null
+        const kept = async (result: TurnPrefetchResult): Promise<string[]> => {
+            const cache = new TurnContextPrefetchCache();
+            const calls: TurnPrefetchCall[] = [...buildTurnGitPrefetchCalls('/project'), { kind: 'process', cwd: '/project', file: 'rg', args: ['x'], maxBuffer: 1 }];
+            await prefetchTurnContext({ calls, cache, run: async () => result });
+            return calls.filter(call => cache.take(turnPrefetchKey(call))).map(call => [call.file, ...call.args].join(' '));
+        };
+        const hints = ['git rev-parse --abbrev-ref HEAD', 'git log --oneline -5', 'rg x'];
+        expect(await kept(lost)).to.deep.equal(hints);
+        const afterTimeout = await kept(timeout);
+        expect(afterTimeout).to.include.members(hints);
+        expect(afterTimeout).to.not.include('git status --porcelain -z --untracked-files=all');
+        expect(afterTimeout).to.not.include('git rev-parse --verify --quiet HEAD^{commit}');
+        // An exit code of git is an answer: no commit yet, not a repository.
+        for (const status of [0, 1, 128]) {
+            expect(await kept({ status, stdout: '', stderr: '' })).to.have.length(buildTurnGitPrefetchCalls('/project').length + 1);
+        }
+    });
+
     it('gives the same relevant-files hint with the prefetched search, which the reader then does not run again', async function (): Promise<void> {
         const rgArgs = buildRelevantFilesRgArgs('widget');
         if (!rgArgs) {

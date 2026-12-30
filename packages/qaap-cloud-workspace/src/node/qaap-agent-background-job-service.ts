@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { waitForQaapAgentTaskProcessesExit } from './qaap-agent-task-spawn-gate';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -385,6 +386,17 @@ export class QaapAgentBackgroundJobService implements BackendApplicationContribu
                 : entry));
         }
         this.terminate(job, 'stopped');
+    }
+
+    /**
+     * `undefined` when no job of the conversation has a live process, else a promise of its last one ending. Bounded: a
+     * stopped job settles at the latest when its SIGKILL is not reported (see {@link terminate}); `false` past `timeoutMs`.
+     */
+    waitForJobsExit(conversationId: string, timeoutMs: number): Promise<boolean> | undefined {
+        const live = [...this.live.values()].filter(job => job.conversationId === conversationId);
+        return live.length > 0
+            ? waitForQaapAgentTaskProcessesExit(key => this.live.has(key), live.map(job => this.key(job.conversationId, job.id)), timeoutMs)
+            : undefined;
     }
 
     /** Stops every running job of a conversation (deleted conversation). */

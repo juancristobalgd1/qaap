@@ -4,6 +4,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import type { QaapAgentConversation, QaapConversationCheckpoint } from '../common/qaap-agent-conversation';
 import type { QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
 import { planConversationRewind } from '../common/qaap-agent-conversation-rewind';
@@ -130,6 +133,37 @@ describe('qaap pre-turn checkpoint', () => {
             await capturePreTurnCheckpointGate(copied.ctx, 'c1', '/repo', { id: 'u2', content: 'fix it' }, 1_000);
             expect([noGit, plan, copied].map(entry => marked(entry.ctx))).to.deep.equal([undefined, undefined, undefined]);
         });
+    });
+
+    it('marks a turn without its undo copy when git does not answer and the folder is in a repository on disk', async () => {
+        const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-undo-notice-')));
+        // The tenant's folder of projects: a `.git` there does not make its projects repositories.
+        const folders = { repo: 'tenant/repo', nested: 'tenant/repo/packages/a', worktree: 'tenant/worktree', plain: 'tenant/plain' };
+        try {
+            for (const folder of Object.values(folders)) {
+                fs.mkdirSync(path.join(work, folder), { recursive: true });
+            }
+            fs.mkdirSync(path.join(work, 'tenant', '.git'));
+            fs.mkdirSync(path.join(work, folders.repo, '.git'));
+            fs.writeFileSync(path.join(work, folders.worktree, '.git'), 'gitdir: elsewhere\n');
+            const marks = async (folder: string, answer: { status: number | null; stdout: string } | undefined): Promise<boolean> => {
+                const cwd = path.join(work, folder);
+                const { ctx } = fakeContext(conversation({ cwd }), async () => undefined);
+                Object.assign(ctx, {
+                    readGit: async () => { if (!answer) { throw new Error('gone'); } return { ...answer, stderr: '' }; },
+                    tenantSpawn: { resolveTenantRoot: () => path.join(work, 'tenant') },
+                });
+                await capturePreTurnCheckpointGate(ctx, 'c1', cwd, { id: 'u2', content: 'fix it' }, 1_000);
+                return ctx.conversations.get('c1')?.messages.find(message => message.id === 'u2')?.undoCopyMissing === true;
+            };
+            for (const silent of [undefined, { status: null, stdout: '' }, { status: 126, stdout: '' }, { status: 255, stdout: '' }]) { // eslint-disable-line no-null/no-null
+                expect(await Promise.all(Object.values(folders).map(folder => marks(folder, silent)))).to.deep.equal([true, true, true, false]);
+            }
+            // What git says counts, when it says something.
+            expect(await marks(folders.repo, { status: 128, stdout: '' })).to.equal(false);
+        } finally {
+            fs.rmSync(work, { recursive: true, force: true });
+        }
     });
 
     it('offers the discard checkpoint only for the latest, settled turn', () => {

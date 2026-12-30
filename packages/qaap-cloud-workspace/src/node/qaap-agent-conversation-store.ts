@@ -81,7 +81,7 @@ import {
     resolveVisualVerificationFile as resolveVisualVerificationFileHelper,
     sweepUnreferencedVisualEvidence as sweepUnreferencedVisualEvidenceHelper,
 } from './qaap-agent-conversation-store-visual';
-import { parseGithubRepoFromCwd as parseGithubRepoFromCwdHelper, readGitBranch as readGitBranchHelper, captureGitSha as captureGitShaHelper, computeGitDiffStats as computeGitDiffStatsHelper, QaapGitCwdSerializer, QaapGitBufferRunResult, QaapGitRunResult, runGitAsync,checkpointLabel as checkpointLabelHelper, isDirectory as isDirectoryHelper, } from './qaap-agent-conversation-store-git';
+import { parseGithubRepoFromCwd as parseGithubRepoFromCwdHelper, readGitBranch as readGitBranchHelper, captureGitSha as captureGitShaHelper, computeGitDiffStats as computeGitDiffStatsHelper, QaapGitCwdSerializer, QaapGitBufferRunResult, QaapGitRunResult, QaapTurnStartGit, readTurnStartGit as readTurnStartGitHelper, runGitAsync, checkpointLabel as checkpointLabelHelper, isDirectory as isDirectoryHelper, } from './qaap-agent-conversation-store-git';
 import {
     resolveLoopBudgetKey as resolveLoopBudgetKeyHelper,
     countAutoContinueAttempts as countAutoContinueAttemptsHelper,
@@ -117,7 +117,7 @@ export {
     parseGitNumstat,
 } from './qaap-agent-conversation-store-constants';
 import { acceptPendingInLiveTurnExtracted, cancelExtracted, cancelQueuedMessageExtracted, createExtracted, dispatchQueuedMessageExtracted, drainPendingMessagesExtracted, enqueuePendingMessageExtracted, getActiveTaskIdForConversationExtracted, getActiveTaskIdsForConversationExtracted, getExtracted, hasActiveTaskForUserMessageExtracted, hasOtherActiveTaskForConversationExtracted, initExtracted, interruptConversationRunsExtracted, linkConversationsToPullRequestExtracted, listExtracted, maybeDrainAtToolRoundBoundaryExtracted, mutatingGitBufferExtracted, mutatingGitExtracted, postUserMessageExtracted, retryExtracted, settleStatusForRunExtracted, type QaapConversationRetryOptions } from './qaap-agent-conversation-store-render2';
-import { attachVisualVerificationBlockExtracted, cancelRunExtracted, continueVisualRepairLoopExtracted, startVisualRepairProposalExtracted, deleteExtracted, failVisualRepairLoopExtracted, forkExtracted, recordVisualVerificationExtracted, recordVisualVerificationVideoExtracted, resolveVisualEvidenceTargetExtracted, resolveVisualRepairSourceUserMessageExtracted, updateExtracted } from './qaap-agent-conversation-store-streaming2';
+import { attachVisualVerificationBlockExtracted, cancelRunExtracted, continueVisualRepairLoopExtracted, startVisualRepairProposalExtracted, deleteExtracted, stopForDeletionExtracted, waitForConversationProcessesExtracted, failVisualRepairLoopExtracted, forkExtracted, recordVisualVerificationExtracted, recordVisualVerificationVideoExtracted, resolveVisualEvidenceTargetExtracted, resolveVisualRepairSourceUserMessageExtracted, updateExtracted } from './qaap-agent-conversation-store-streaming2';
 import { applyAgUiTaskOutputExtracted, applyTaskOutputExtracted, deliverSubtaskMailboxExtracted, findConversationIdForLeaderTaskExtracted, finishLeaderTurnAndMaybeSynthesizeExtracted, maybeTriggerTeamSynthesisExtracted, onTaskChangedExtracted, parseStructuredLogExtracted, readVisualVerificationExtracted, recordGitActionExtracted, recordSubmitLatencyMarksExtracted, recordTaskLatencyMarksExtracted, recordVisualVerificationFailureExtracted, recordVisualVerificationFlowExtracted, resolveLeaderTaskIdExtracted } from './qaap-agent-conversation-store-timeline2';
 import { applyAccumulatorStructuredOutputExtracted, applyTaskOutcomeExtracted, backfillAgentMessageFromStructuredLogExtracted, maybeRetryTurnWithFallbackExtracted, resolveStructuredParsedTraceEventsExtracted } from './qaap-agent-conversation-store-activity2';
 import { appendAgentReplyExtracted, appendCheckpointTraceExtracted, appendClosingReportTraceExtracted, appendRunCancelledTraceExtracted, buildTaskCreateRequestExtracted, clearRunActiveExtracted, detectAgentBlockedNeedExtracted, extractAgentMentionFromUserMessageExtracted, failTurnBeforeSpawnExtracted, finalizeStreamingAgentMessageExtracted, markTurnFailedExtracted, maybeAutoContinueIncompleteTurnExtracted, maybeRetryTurnWithFallbackModelExtracted, postAutoContinueMessageExtracted, prepareContextCompactionForTurnExtracted, publishFinalizedAgentMessageExtracted, reportPreviewBootstrapFailureExtracted, resolveTurnAgentExtracted, stripLeadingAgentMentionExtracted } from './qaap-agent-conversation-store-tool-pills2';
@@ -139,6 +139,9 @@ import { QaapConversationWorktreeService } from './qaap-conversation-worktree';
 import { QaapAgentAttachmentStore } from './qaap-agent-attachment-store';
 import { formatQaapAgentAttachmentPromptLine, type QaapAgentAttachmentRef } from '@theia/qaap-shared-core/lib/common/qaap-agent-attachment-contract';
 import { seedWorktreeTurnAttachments } from './qaap-agent-conversation-store-attachment-seed';
+
+/** The budget of one synchronous git read (`readGitSync`). */
+const TURN_START_GIT_TIMEOUT_MS = 4_000;
 
 /**
  * Persistent multi-turn conversations with the coding agent. Each user message spawns a one-shot
@@ -500,6 +503,16 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
 
     fork(id: string): QaapAgentConversation | undefined {
         return forkExtracted(this, id);
+    }
+
+    /** `undefined` when no process of the conversation's tasks is alive, else whether they all exited in time. */
+    waitForConversationProcesses(id: string): Promise<boolean> | undefined {
+        return waitForConversationProcessesExtracted(this, id);
+    }
+
+    /** Stops what `id` runs before it is deleted; `undefined` when no process of it is left to wait for. */
+    stopForDeletion(id: string): Promise<boolean> | undefined {
+        return stopForDeletionExtracted(this, id);
     }
 
     delete(id: string): boolean {
@@ -1415,11 +1428,33 @@ export class QaapAgentConversationStore implements QaapAgentConversationStoreCon
     /** Async twin of {@link readGitSync} for the turn-settle path: same tenant worker, same 4s budget. */
     public readGit(cwd: string, args: readonly string[]): Promise<QaapGitRunResult> {
         try {
-            const wrapped = this.tenantSpawn.wrapGitForTenant(cwd, args);
-            return runGitAsync(wrapped.file, wrapped.args, { cwd, timeoutMs: 4000, maxBuffer: 64 * 1024 * 1024 });
+            const direct = this.tenantSpawn.startGitInSandboxDirectly?.(cwd, args);
+            const wrapped = direct ? { file: 'git', args } : this.tenantSpawn.wrapGitForTenant(cwd, args);
+            return runGitAsync(wrapped.file, wrapped.args, { cwd, timeoutMs: 4000, maxBuffer: 64 * 1024 * 1024, direct });
         } catch (error) {
             return Promise.resolve({ status: null, stdout: '', stderr: error instanceof Error ? error.message : String(error) });
         }
+    }
+
+    /**
+     * The git values a new turn at `cwd` starts from, read off the event loop, when a task sandbox owns `cwd`: read
+     * synchronously, each would start a Node process and block the backend until it ends. `undefined` elsewhere. Never fails;
+     * what is not known within {@link TURN_START_GIT_TIMEOUT_MS} is left out, as when a synchronous read times out.
+     */
+    public readTurnStartGit(cwd: string): Promise<QaapTurnStartGit> | undefined {
+        try {
+            if (!this.tenantSpawn.runsShortCommandsDirectly?.(cwd)) {
+                return undefined;
+            }
+        } catch {
+            // A folder that cannot be resolved must not fail the turn: the synchronous reads answer nothing then.
+            return undefined;
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const expired = new Promise<QaapTurnStartGit>(resolve => {
+            timer = setTimeout(() => resolve({}), TURN_START_GIT_TIMEOUT_MS);
+        });
+        return Promise.race([readTurnStartGitHelper(cwd, this.readGit.bind(this)), expired]).finally(() => clearTimeout(timer));
     }
 
     /** Read Git metadata through the validated tenant worker; never reopen the host Git boundary. */

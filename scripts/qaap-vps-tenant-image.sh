@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Sourced by qaap-vps-update.sh (and qaap-vps-tenant-image.test.sh). Defines preload_tenant_image.
+# Sourced by qaap-vps-update.sh (and qaap-vps-tenant-image.test.sh). Defines preload_tenant_image
+# and warm_tenant_image.
 # Callers may set QAAP_TENANT_IMAGE_SOURCE_REF (the deployed `name:tag@sha256:…` reference) before
 # calling it.
 
@@ -198,6 +199,65 @@ preload_tenant_image() {
     fi
     echo "[qaap-vps-update] preloading tenant image into rootless Docker: $tenant_image"
     docker exec "$container_id" docker pull "$tenant_image"
+}
+
+# Boots the seeded tenant image once in a throwaway container, so the files a tenant backend loads
+# (~3,800 files, ~33 MB, unbundled) are read from disk here and not by the first user who arrives
+# after the switch: their backend then starts from the page cache. The container is not a tenant: no
+# network, no mounts, no tenant environment or credentials, no capabilities, a read-only root and no
+# `com.qaap.*` label (the reaper and the refresher never see it). It stops by itself, at the latest
+# after 60 s, and is removed by `--rm`. Best effort: it never fails the deploy.
+# QAAP_TENANT_IMAGE_WARM=0 (environment or .env) skips it.
+# Args: the Theia container to exec into, the tenant image (default: that container's QAAP_TENANT_DOCKER_IMAGE).
+warm_tenant_image() {
+    local container_id="${1:-}" tenant_image="${2:-}" enabled="${QAAP_TENANT_IMAGE_WARM:-}" backend_entry="${QAAP_TENANT_BACKEND_ENTRY:-}" environment script status=0
+    local -a limit=()
+    [[ -n "$container_id" ]] || return 0
+    if [[ -z "$enabled" ]] && declare -F qaap_env_value >/dev/null; then
+        enabled="$(qaap_env_value QAAP_TENANT_IMAGE_WARM || true)"
+    fi
+    if [[ "$enabled" =~ ^(0|false|off|no)$ ]]; then
+        echo '[qaap-vps-update] tenant image warm-up is off (QAAP_TENANT_IMAGE_WARM)'
+        return 0
+    fi
+    if [[ -z "${QAAP_TENANT_BACKEND_ENTRY+x}" ]] && declare -F qaap_env_value >/dev/null; then
+        backend_entry="$(qaap_env_value QAAP_TENANT_BACKEND_ENTRY || true)"
+    fi
+    backend_entry="$(printf '%s' "$backend_entry" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+    local backend_script='src-gen/backend/main.js'
+    [[ "$backend_entry" == 'bundle' ]] && backend_script='lib/backend/main.js'
+    environment="$(docker inspect "$container_id" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null || true)"
+    grep -Eq '^QAAP_DOCKER_ROOTLESS=(1|true)$' <<< "$environment" || return 0
+    if [[ -z "$tenant_image" ]]; then
+        tenant_image="$(sed -n 's/^QAAP_TENANT_DOCKER_IMAGE=//p' <<< "$environment")"
+    fi
+    [[ -n "$tenant_image" ]] || return 0
+    # Same entry and plugins as tenant backends (qaap-docker-orchestrator.ts, tenantBackendEntry()).
+    # The shell is PID 1: when it exits the container ends, and the backend with it.
+    script='mkdir -p "$HOME"; s=$(date +%s%N)
+node __QAAP_BACKEND_ENTRY__ --hostname=127.0.0.1 --port=4873 --no-cluster --plugins=local-dir:/app/plugins > /tmp/warm.log 2>&1 &
+p=$!; i=0
+while [ $i -lt 120 ]; do
+    if grep -q "contributions settled" /tmp/warm.log; then echo "tenant image warmed: boot $(( ($(date +%s%N) - s) / 1000000 )) ms"; exit 0; fi
+    kill -0 $p 2>/dev/null || { echo "warm-up backend exited early"; exit 1; }
+    sleep 0.5; i=$((i + 1))
+done
+echo "warm-up backend did not settle in 60 s"; exit 1'
+    script="${script/__QAAP_BACKEND_ENTRY__/$backend_script}"
+    if command -v timeout >/dev/null; then
+        limit=(timeout -k 5 90)
+    fi
+    echo "[qaap-vps-update] warming tenant image in rootless Docker: $tenant_image"
+    ${limit[@]+"${limit[@]}"} docker exec "$container_id" docker run --rm --pull never \
+        --network none --read-only --tmpfs /tmp:size=256m --user 0:0 --cap-drop ALL \
+        --security-opt no-new-privileges:true --memory 1g --cpus 2 --cpu-shares 256 --pids-limit 256 \
+        --no-healthcheck --workdir /app/examples/browser \
+        --env HOME=/tmp/home --env THEIA_CONFIG_DIR=/tmp/home/.theia --env NODE_ENV=development \
+        --env QAAP_CLOUD_MODE=local --env QAAP_SKIP_AUTH=true \
+        --entrypoint sh "$tenant_image" -c "$script" || status=$?
+    (( status == 0 )) \
+        || echo "[qaap-vps-update] tenant image warm-up failed (status $status, ignored); the first tenant boot reads it from disk" >&2
+    return 0
 }
 
 # Builds the tenant egress Squid proxy (deploy/qaap-tenant-egress) into the rootless tenant daemon,

@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import * as fs from 'fs';
+import * as path from 'path';
 import {
     type QaapAgentConversation,
     type QaapAgentMessage,
@@ -114,8 +116,38 @@ function markUndoCopyMissing(ctx: QaapAgentConversationStoreContext, conversatio
 /** A folder without git never has an undo copy: saying so on every turn would be noise. */
 async function markUndoCopyMissingInGitProject(ctx: QaapAgentConversationStoreContext, conversationId: string, cwd: string, userMessageId: string): Promise<void> {
     const inside = await ctx.readGit(cwd, ['rev-parse', '--is-inside-work-tree']).catch(() => undefined);
-    if (inside?.status === 0 && inside.stdout.trim() === 'true') {
+    // No status, or 126, 127 and 255: git did not run or its answer was lost (see qaap-task-sandbox-exec-client-main.ts).
+    const answered = typeof inside?.status === 'number' && ![126, 127, 255].includes(inside.status);
+    if (answered ? inside.status === 0 && inside.stdout.trim() === 'true' : hasGitOnDisk(cwd, ctx.tenantSpawn?.resolveTenantRoot?.(cwd))) {
         markUndoCopyMissing(ctx, conversationId, userMessageId);
+    }
+}
+
+/**
+ * Whether `cwd` or a folder above it holds a `.git`: a directory, or the file of a worktree. Like git, it looks up to the root
+ * of the disk; in a tenant's tree only below `tenantRoot`, which holds the projects and is not one.
+ */
+function hasGitOnDisk(cwd: string, tenantRoot: string | undefined): boolean {
+    let folder = realPath(cwd);
+    const end = tenantRoot && realPath(tenantRoot);
+    while (folder !== end) {
+        if (fs.existsSync(path.join(folder, '.git'))) {
+            return true;
+        }
+        const parent = path.dirname(folder);
+        if (parent === folder) {
+            return false;
+        }
+        folder = parent;
+    }
+    return false;
+}
+
+function realPath(target: string): string {
+    try {
+        return fs.realpathSync(target);
+    } catch {
+        return path.resolve(target);
     }
 }
 

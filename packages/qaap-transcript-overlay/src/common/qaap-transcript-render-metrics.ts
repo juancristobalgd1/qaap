@@ -54,7 +54,9 @@ export type QaapTranscriptRenderMetricKind =
     | 'markdown_tail_full_reset'
     | 'markdown_tail_block_reused'
     | 'markdown_tail_code_patched'
-    | 'markdown_tail_block_replaced';
+    | 'markdown_tail_block_replaced'
+    /** A long streaming list or table that kept its unchanged leading rows. */
+    | 'markdown_tail_rows_patched';
 
 export type QaapTranscriptRenderMetricsSnapshot = Readonly<Record<QaapTranscriptRenderMetricKind, number>> & {
     readonly enabled: boolean;
@@ -118,6 +120,7 @@ const EMPTY_COUNTS = (): Record<QaapTranscriptRenderMetricKind, number> => ({
     markdown_tail_block_reused: 0,
     markdown_tail_code_patched: 0,
     markdown_tail_block_replaced: 0,
+    markdown_tail_rows_patched: 0,
 });
 
 function resolveStore(): MetricsStore | undefined {

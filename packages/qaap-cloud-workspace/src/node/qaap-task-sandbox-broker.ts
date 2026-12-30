@@ -23,6 +23,7 @@ import {
     QAAP_TASK_SANDBOX_LINK_PATH,
     QAAP_TASK_SANDBOX_REPLY_PATH,
     QaapTaskSandboxBrokerAuth,
+    qaapTaskSandboxBrokerContainerName,
     type QaapTaskSandboxBrokerCreateArgs,
     type QaapTaskSandboxBrokerDestroyArgs,
     type QaapTaskSandboxBrokerListed,
@@ -1071,8 +1072,7 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
     }
 
     containerName(tenant: string, root: string): string {
-        const hash = crypto.createHash('sha256').update(`task-sandbox\u0000${tenant}\u0000${root}`).digest('hex').slice(0, 12);
-        return qaapDockerName(`qaap-task-${hash}`);
+        return qaapTaskSandboxBrokerContainerName(tenant, root);
     }
 
     protected positiveInt(name: string, fallback: number): number {
