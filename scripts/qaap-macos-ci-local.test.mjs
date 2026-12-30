@@ -8,7 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { parseArgs, resolveNvmNodeBinary, resolvePackageDirs, scopeNameToPackageDir } from './qaap-macos-ci-local.mjs';
+import {
+    allTestPackageDirs, isDocsOnly, needsFullSuite, parseArgs, resolveNvmNodeBinary, resolvePackageDirs, scopeNameToPackageDir
+} from './qaap-macos-ci-local.mjs';
 
 test('resolveNvmNodeBinary picks highest installed patch version for a Node major', () => {
     const fakeNvm = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-nvm-test-'));
@@ -71,4 +73,23 @@ test('parseArgs validates workers and node majors', () => {
     assert.deepEqual(opts.packages, ['qaap-work-hub', 'qaap-composer']);
     assert.equal(opts.dryRun, true);
     assert.throws(() => parseArgs(['--workers', '0']), /Invalid --workers/);
+});
+
+test('a change outside packages and docs tests every package, with the same rules as ci-cd.yml', () => {
+    assert.equal(needsFullSuite(['packages/core/src/a.ts', 'doc/a.md', 'README.md']), false);
+    for (const file of ['scripts/a.js', '.github/workflows/ci-cd.yml', 'configs/mocharc.yml', 'package-lock.json', 'dev-packages/cli/src/a.ts']) {
+        assert.equal(needsFullSuite(['packages/core/src/a.ts', file]), true, file);
+    }
+    assert.equal(isDocsOnly(['doc/a.md', '.cursor/rules/a.mdc', 'ops/a.sh']), true);
+    assert.equal(isDocsOnly(['doc/a.md', 'scripts/a.js']), false);
+
+    const ciCd = fs.readFileSync(new URL('../.github/workflows/ci-cd.yml', import.meta.url), 'utf8');
+    assert.ok(ciCd.includes("grep -qvE '^(packages/|doc/|docs/|logo/|.*\\.md$)'"), 'ci-cd.yml changed its rule: update needsFullSuite');
+    assert.ok(ciCd.includes("grep -qvE '^(doc/|docs/|ops/|logo/|\\.cursor/|\\.claude/|.*\\.md$)'"), 'ci-cd.yml changed its rule: update isDocsOnly');
+});
+
+test('allTestPackageDirs leaves out the example apps and the packages without tests', () => {
+    const dirs = allTestPackageDirs();
+    assert.ok(dirs.includes('packages/core') && dirs.includes('packages/qaap-cloud-workspace'));
+    assert.ok(!dirs.some(dir => dir === 'examples/browser' || dir === 'examples/electron'));
 });

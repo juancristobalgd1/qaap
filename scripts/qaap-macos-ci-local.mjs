@@ -16,7 +16,7 @@
  * Solution:
  *   1. Resolve local Node 22 / Node 24 binaries (from `--nodes`, `$NVM_DIR`, or current `node`).
  *   2. Compute affected packages vs `--base` (`origin/master`) via `scripts/qaap-affected-test-scopes.js`
- *      (or accept explicit `--packages`).
+ *      (or accept explicit `--packages`). As in CI, a change outside packages/ and the docs tests every package.
  *   3. Compile once with single-process `tsc -b` (instead of per-package Lerna spawns).
  *   4. Run each affected package using `scripts/qaap-parallel-mocha.mjs` (bounded `--workers`,
  *      default 2 for 18 GB Macs, with per-worker isolated `TMPDIR` and automatic `package.json`
@@ -142,7 +142,43 @@ export function parseArgs(argv) {
     return opts;
 }
 
+/**
+ * The rule of `Test (headless)` in ci-cd.yml: only a change made entirely of packages and documentation tests
+ * the affected packages. Anything else (scripts/, configs/, .github/, root manifests) tests every package.
+ */
+export function needsFullSuite(changedFiles) {
+    return changedFiles.some(file => !/^(packages\/|doc\/|docs\/|logo\/|.*\.md$)/.test(file));
+}
+
+/** A change CI skips the tests for (`docs_only` in ci-cd.yml). */
+export function isDocsOnly(changedFiles) {
+    return changedFiles.every(file => /^(doc\/|docs\/|ops\/|logo\/|\.cursor\/|\.claude\/|.*\.md$)/.test(file));
+}
+
+/** Every `@theia/*` workspace package with tests, without the example apps: the packages of `npm run test:theia`. */
+export function allTestPackageDirs(repoRoot = ROOT) {
+    return ['packages', 'dev-packages', 'examples'].flatMap(workspaceRoot => {
+        const rootDir = path.join(repoRoot, workspaceRoot);
+        return (fs.existsSync(rootDir) ? fs.readdirSync(rootDir).sort() : [])
+            .filter(entry => fs.existsSync(path.join(rootDir, entry, 'package.json')))
+            .filter(entry => {
+                const { name, scripts } = JSON.parse(fs.readFileSync(path.join(rootDir, entry, 'package.json'), 'utf8'));
+                return name?.startsWith('@theia/') && !name.startsWith('@theia/example-') && Boolean(scripts?.test);
+            })
+            .map(entry => `${workspaceRoot}/${entry}`);
+    });
+}
+
 function resolveAffectedPackageDirs(repoRoot, baseRef) {
+    const changed = execFileSync('git', ['diff', '--name-only', `${baseRef}...HEAD`], { cwd: repoRoot, encoding: 'utf8' })
+        .split('\n').filter(Boolean);
+    if (isDocsOnly(changed)) {
+        return [];
+    }
+    if (needsFullSuite(changed)) {
+        console.log('[qaap-macos-ci-local] The change touches more than packages and docs: testing every package, like CI.');
+        return allTestPackageDirs(repoRoot);
+    }
     const raw = execFileSync(process.execPath, [path.join(repoRoot, 'scripts', 'qaap-affected-test-scopes.js'), baseRef], {
         cwd: repoRoot,
         encoding: 'utf8',
@@ -211,6 +247,8 @@ function main() {
         const legEnv = {
             ...baseEnv,
             PATH: `${nodeBinDir}${path.delimiter}${baseEnv.PATH ?? ''}`,
+            // npm sets it for `npm test`; the shell specs of packages/process do not load without it.
+            npm_node_execpath: resolved.bin,
         };
         const legStart = Date.now();
         let legOk = true;

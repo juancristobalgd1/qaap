@@ -86,7 +86,7 @@ For browser/UI changes only:
 
 - **Worktree setup:** use `npm run qaap:worktree:setup` (Copy-on-Write `node_modules` + precompiled TS seeding, ~0 extra disk blocks) instead of running `npm ci` in every worktree. Reclaim stale worktree disk with `npm run qaap:worktree:prune -- --clean-deps`.
 - **Nested worktrees:** always export `NX_WORKSPACE_ROOT_PATH="$PWD" NX_DAEMON=false` before running `lerna`, or invoke `tsc -b` / `mocha` directly.
-- **Memory & concurrency caps:** keep `NODE_OPTIONS=--max-old-space-size=4096` (or `2048` for lint), prefer `qaap:lint:changed` over full-package ESLint, and run `npm run qaap:ci:macos-local -- --workers 2` when verifying cancelled GitHub `macos-15` legs locally.
+- **Memory & concurrency caps:** keep `NODE_OPTIONS=--max-old-space-size=4096` (or `2048` for lint), prefer `qaap:lint:changed` over full-package ESLint, and run `npm run qaap:ci:macos-local -- --workers 2` for the macOS legs of every PR, which must pass before merging (off in GitHub unless the repository variable `QAAP_CI_MACOS` is `on`).
 
 ## Qaap product constraints
 
