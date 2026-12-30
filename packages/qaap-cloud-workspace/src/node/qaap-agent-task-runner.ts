@@ -2497,7 +2497,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
 
     /** The turn at `cwd` started, or will not: from now on its git reads are made again. */
     public endTurnStartReads(cwd: string): void {
-        this.turnStartReads.delete(path.resolve(cwd));
+        this.turnStartReads?.delete(path.resolve(cwd));
     }
 
     /**
@@ -2505,7 +2505,7 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
      * answer, so after the first timeout the others of that turn are answered as timed out, without running.
      */
     protected readTurnStartGitSync(cwd: string, args: readonly string[], maxBuffer = TURN_PREFETCH_GIT_MAX_BUFFER): SpawnSyncReturns<string> {
-        const turn = this.turnStartReads.get(path.resolve(cwd));
+        const turn = this.turnStartReads?.get(path.resolve(cwd));
         if (turn?.timedOut) {
             return takePrefetchedOr({ kind: 'git', cwd, file: 'git', args, maxBuffer }, () => ({
                 pid: 0, output: [], stdout: '', stderr: '', status: null, signal: 'SIGTERM', // eslint-disable-line no-null/no-null
