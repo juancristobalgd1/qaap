@@ -344,6 +344,19 @@ class SpecWorktrees extends QaapConversationWorktreeService {
             expect(conversation('c').messages.map(message => message.content)).to.deep.equal(['first', 'second']);
         });
 
+        it('links the branch late without counting it as activity after a Stop', async () => {
+            const waiting: (() => void)[] = [];
+            store.readGit = (_cwd, args) => args.includes('--is-inside-work-tree') ? Promise.resolve(answer('false'))
+                : new Promise(resolve => waiting.push(() => resolve(answer(args[0] === 'remote' ? 'https://github.com/o/r.git\n' : 'main\n'))));
+            post('c', 'first');
+            const stoppedAt = 1_000;
+            store.conversations.set('c', { ...conversation('c'), status: 'idle', updatedAt: stoppedAt });
+            waiting.forEach(resolve => resolve());
+            await gates[0];
+            expect(conversation('c').linkedPullRequest?.branch).to.equal('main');
+            expect(conversation('c').updatedAt).to.equal(stoppedAt);
+        });
+
         it('does not hold the agent back for longer than a synchronous read would', async () => {
             // The turn's own reads get no answer; the undo copy's question does.
             store.readGit = (_cwd, args) => args.includes('--is-inside-work-tree') ? Promise.resolve(answer('false')) : new Promise(() => undefined);

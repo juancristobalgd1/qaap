@@ -1146,8 +1146,10 @@ function applyTurnStartGit(ctx: QaapAgentConversationStoreContext, taskRef: Qaap
     const current = ctx.conversations.get(taskRef.conversationId);
     const linked = current && linkConversationToGitBranch(current, read.repo, read.branch);
     if (linked) {
-        ctx.conversations.set(linked.id, linked);
-        ctx.fire({ type: 'updated', conversation: toConversationSummary(linked) });
+        // The message already moved `updatedAt`. By now the turn may have been stopped: a late link is not activity.
+        const next: QaapAgentConversation = { ...linked, updatedAt: current.updatedAt };
+        ctx.conversations.set(next.id, next);
+        ctx.fire({ type: 'updated', conversation: toConversationSummary(next) });
         void ctx.persist();
     }
 }
