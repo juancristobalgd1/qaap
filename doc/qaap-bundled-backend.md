@@ -78,6 +78,71 @@ from a different run).
 Still open before re-enabling: the Git/SCM cause or a fix for it, staging checklist items 2 to 11 on a tenant booted with
 `QAAP_TENANT_BACKEND_ENTRY=bundle`, and the RSS measurement on the VPS.
 
+## Round 9 (Dec 30): pure-ASCII bundle, read-only compile cache, VPS reproduction
+
+Still disabled: `QAAP_TENANT_BACKEND_ENTRY` is unset and the image `CMD` boots `src-gen/backend/main.js`.
+
+**Pure ASCII (done).** The non-ASCII that survived esbuild in `lib/backend/main.js` was: 70 regular expression literals,
+190 identifiers, 1 tagged template (`String.raw` building a regex from Spanish keywords) and 1 license comment. esbuild's
+`charset` leaves regular expressions and template literals alone. `dev-packages/bundle-plugin/src/ascii-only.ts` rewrites
+each literal from the AST (acorn, `ecmaVersion: 'latest'`), never by text search: regex, untagged template, string,
+identifier and comment in source text; a tagged template becomes an array with the same cooked and raw strings, so the
+tag sees the same values. The spec compares evaluated results before and after (12 tests, including the nested and
+invalid-escape cases). The production build runs it on `lib/backend` (`examples/browser/esbuild.mjs`), and the image check
+asserts every `lib/backend/*.js` is pure ASCII. Measured on the real production bundle: 40 non-ASCII lines before, 0 after;
+size 21,140,460 → 21,141,828 bytes; transform 2.9 s. Known difference: a regex's `.source` text is the ASCII spelling
+(`d\u00f3nde`), so `.source` is not byte-identical; matching behaviour is.
+
+**Read-only compile cache (done, not yet measured in the image).** `main.js` is now a stub that enables
+`lib/compile-cache` only when that directory exists, then loads `main-app.js` (the whole backend). Node compiles the entry
+before running it, so the stub is needed for the entry itself to be cached. The cache is enabled in code, not through
+`NODE_COMPILE_CACHE`, so terminals, agents and plugin hosts do not inherit it. The runtime never creates or writes it.
+`scripts/qaap-generate-backend-compile-cache.mjs` generates it: it creates the directory, runs the backend in-process,
+waits for `/qaap/api/health?probe=ready` and calls `flushCompileCache()`; Node writes only on a normal exit or flush, and
+SIGTERM and SIGINT write nothing (checked). The directory and files are then made 0755/0644. The Dockerfile runs it
+right after `build:production`. Size measured on this Mac (arm64): 1.0 MiB, one entry file. The image itself was not built.
+
+Macintosh, production bundle, 5 alternated rounds, medians (same method as Round 8; the cache-held-away control was checked
+to create no directory):
+
+| Entry | loaded | serving | RSS |
+|---|---|---|---|
+| `src-gen/backend/main.js` | 826 ms | 926 ms | 220 MB |
+| `lib` bundle, no cache | 652 ms | 737 ms | 327 MB |
+| `lib` bundle, cache | 423 ms | 504 ms | 250 MB |
+
+RSS on this Mac still stays above `src-gen` with the cache (250 vs 220 MB). The VPS figure (anonymous memory) is a different
+metric and was measured by the owner, not here.
+
+Cache mechanics, on the image's own Node (v22.23.3) with a large real module (`@jspm/core` `crypto.js`), VPS disposable
+containers, `--read-only`, `--cap-drop ALL`:
+
+- Written as root in a read-write directory: 15 files. Read as root through a read-only mount: all 15 accepted, load 170 ms
+  against 240–346 ms without the cache.
+- Read as uid 1001 through a read-only mount: **no hit**. Node reports `Cannot create cache directory: no such file or
+  directory` and loads without the cache. This is a safe fallback, but I did not explain it. The backend itself runs as uid 0
+  inside the rootless tenant daemon (`getTenantContainerUser`), so the case that matters is the root one; agents drop to 1001
+  and do not need the cache.
+- Corrupt entry (truncated), root, read-only: 14 accepted, the bad entry rejected, Node tries to write a temporary file
+  and logs `read-only file system` (debug output only), the load still completes, and the cache tree is unchanged.
+- Cache directory absent: no error, no directory created.
+
+Image reproduction on the VPS (the staging image `45cf73eab8`, digest-pinned by staging; disposable containers labelled
+`10wh=r8`, `--memory 1500m --cpus 1`, `--network none`, `--read-only`, `--cap-drop ALL`, tenant-style env and synthetic
+repository under a `mktemp` directory; removed afterwards; no other container, volume or file touched). Four cases:
+`src-gen` and `lib` entries, each as uid 0 and as uid 1001. Every case reached `/qaap/api/health?probe=ready` 200. The git
+review API, through the tenant assertion header signed by the image's own code, returned 200 for `changes`, `diff`, `stage`,
+`commit-workflow` (real commits) and `history` in all four cases. `node-pty` spawned a bash session (`QAAP_TTY_OK`) for the
+`src` entry; for `lib` only the bundle's `pty.node` loads (its JS loader is inside the bundle). **Not reproduced**: git
+status, diff and commit fail nowhere in these cases, and the terminal through the backend's WebSocket service was not driven
+(it needs Theia's RPC framing), so the reported no-prompt terminal failure is still unexplained.
+
+The owner ran the new image check block on the real image: PASS (recorded here as reported).
+
+Still open before re-enabling: the terminal through the backend service under the bundle (needs a WebSocket RPC client);
+the Dec 13 staging failure has no cause on this image; the uid-1001 read-only cache miss; the image build with the new
+`RUN` (not built here); the RSS figure on the VPS.
+
 ## Original design (bundle, currently opt-in)
 
 The root `Dockerfile` `CMD` and per-tenant backends (`qaap-docker-orchestrator.ts`, `tenantBackendEntry()`)

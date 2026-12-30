@@ -199,6 +199,9 @@ RUN node scripts/qaap-archive-security-check.js \
 
 WORKDIR /app/examples/browser
 RUN npm run build:production
+# V8 compile cache for the production backend (lib/compile-cache), generated with this image's Node binary and at its runtime
+# path. Root-owned and read-only (0755/0644): the runtime only reads it. Missing or stale, it only makes the bundle boot slower.
+RUN node /app/scripts/qaap-generate-backend-compile-cache.mjs
 
 # Pre-warmed handoff compatibility (scripts/qaap-vps-update.sh): the SQLite schema version this build writes, baked as a file
 # (a LABEL cannot be computed from build output). The updater reads it from the serving and the candidate image and only

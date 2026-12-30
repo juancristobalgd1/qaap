@@ -701,7 +701,7 @@ const nodeContext = await esbuild.context(nodeOptions);
 /**
  * Production backend entry, written over `lib/backend/main.js` after the build. Node compiles the entry module before it
  * runs, so the compile cache must be enabled by a stub that loads the real backend (`main-app.js`) afterwards. The cache
- * (`lib/compile-cache`, generated at image build by `scripts/generate-backend-compile-cache.mjs`) is enabled in this
+ * (`lib/compile-cache`, generated at image build by `scripts/qaap-generate-backend-compile-cache.mjs`) is enabled in this
  * process only, not through the environment, so terminals, agents and plugin hosts do not inherit it. A missing, stale or
  * read-only cache only makes the boot slower: any failure to enable it is ignored.
  */

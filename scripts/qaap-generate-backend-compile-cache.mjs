@@ -27,7 +27,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 
-const browserRoot = process.cwd();
+// This script lives in scripts/; the example app is examples/browser, whatever the working directory.
+const browserRoot = path.resolve(import.meta.dirname, '..', 'examples', 'browser');
 const entry = path.join(browserRoot, 'lib', 'backend', 'main.js');
 const cacheDir = path.join(browserRoot, 'lib', 'compile-cache');
 const ovsxConfig = path.resolve(browserRoot, '..', 'ovsx-router-config.json');
