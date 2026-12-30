@@ -2217,11 +2217,9 @@ export class QaapDockerOrchestrator {
         return options;
     }
 
-    /** Background refresh candidates use canonical store keys; preserve the historical spelling while refresh is off. */
+    /** The opt-in stale-image handoff uses canonical store keys; preserve master spelling while it is off. */
     protected tenantBackendIdentityLogin(ownerLogin: string): string {
-        return /^(1|true|yes)$/i.test(process.env.QAAP_TENANT_BACKEND_REFRESH?.trim() ?? '')
-            ? canonicalQaapTenantLogin(ownerLogin)
-            : ownerLogin;
+        return QaapTenantBackendContract.isKeepServingEnabled() ? canonicalQaapTenantLogin(ownerLogin) : ownerLogin;
     }
 
     /**

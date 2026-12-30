@@ -355,7 +355,7 @@ describe('QaapDockerOrchestrator keep-serving with the durable runtime store', (
         expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
     });
 
-    it('reuses a same-digest master container with a mixed-case login when both feature flags are off', async () => {
+    it('preserves a same-digest master container with mixed-case login when stale-image deferral is off', async () => {
         // Model the pre-feature master container: with both flags off it keeps the session spelling in its env.
         delete process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY;
         delete process.env.QAAP_TENANT_BACKEND_REFRESH;
@@ -368,6 +368,8 @@ describe('QaapDockerOrchestrator keep-serving with the durable runtime store', (
         expect(docker.backend.Config.Env).to.contain('QAAP_TENANT_LOGIN=Alice');
         expect(docker.containers.has(masterBackend.containerName)).to.equal(true);
 
+        process.env.QAAP_TENANT_BACKEND_REFRESH = '1';
+        process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY = '0';
         orchestrator = new TestOrchestrator(docker, store);
         const target = await orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
         expect(target.containerId).to.equal(masterBackend.containerId);
