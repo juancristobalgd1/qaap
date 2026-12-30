@@ -65,7 +65,7 @@ describe('attachQaapPreviewFailureAgentHandoff', () => {
         await flush();
 
         expect(posted).to.have.length(1);
-        expect(posted[0].url).to.contain('/c1/messages');
+        expect(posted[0].url).to.contain('/c1/messages?limit=30&compact=1&trim=1');
         expect(posted[0].body.content).to.contain('./app/globals.css');
 
         emitter.fire(failed('run-b', 'port-conflict'));
