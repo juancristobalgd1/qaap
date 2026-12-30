@@ -39,7 +39,10 @@ function captureOnEnd(outdir: string): () => unknown {
     return onEnd!;
 }
 
-describe('nativeDependenciesPlugin', () => {
+describe('nativeDependenciesPlugin', function (this: Mocha.Suite): void {
+
+    // Writes temporary folders: a loaded CI machine can take longer than mocha's 2 s default.
+    this.timeout(10000);
 
     let tempDir: string;
 

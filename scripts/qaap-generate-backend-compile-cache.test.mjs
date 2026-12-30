@@ -28,6 +28,11 @@ if (mode === 'ok') {
     fs.writeFileSync(path.join(cacheDir, 'entry'), 'cache bytes');
     const port = Number(process.argv.find(arg => arg.startsWith('--port=')).slice('--port='.length));
     http.createServer((req, res) => { res.statusCode = 200; res.end('ok'); }).listen(port, '127.0.0.1');
+} else if (mode === 'hang') {
+    // Blocks the event loop while loading: no health answer is ever possible, only the driver's kill can end it.
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(path.join(cacheDir, 'partial'), 'half');
+    while (true) { /* hang */ }
 } else if (mode === 'never-healthy' || mode === 'throws') {
     // A partial cache entry is left behind, then the backend never answers (timeout) or fails while loading.
     fs.mkdirSync(cacheDir, { recursive: true });
@@ -49,7 +54,7 @@ function generate(browser, env = {}) {
     });
 }
 
-test('a healthy backend writes a read-only cache and exits 0', () => {
+test('a healthy backend writes a read-only cache and exits 0', { timeout: 120_000 }, () => {
     const browser = fakeBrowserRoot('ok');
     const result = generate(browser);
     assert.equal(result.status, 0, result.stderr);
@@ -60,7 +65,7 @@ test('a healthy backend writes a read-only cache and exits 0', () => {
     assert.equal(fs.statSync(path.join(browser, 'lib', 'compile-cache', 'v1')).mode & 0o777, 0o755);
 });
 
-test('a missing bundle prints one warning, writes nothing and still exits 0', () => {
+test('a missing bundle prints one warning, writes nothing and still exits 0', { timeout: 120_000 }, () => {
     const browser = fakeBrowserRoot('missing');
     const result = generate(browser);
     assert.equal(result.status, 0, result.stderr);
@@ -68,7 +73,7 @@ test('a missing bundle prints one warning, writes nothing and still exits 0', ()
     assert.equal(fs.existsSync(path.join(browser, 'lib', 'compile-cache')), false);
 });
 
-test('a backend that never answers health removes the partial cache and exits 0', () => {
+test('a backend that never answers health removes the partial cache and exits 0', { timeout: 120_000 }, () => {
     const browser = fakeBrowserRoot('never-healthy');
     const result = generate(browser);
     assert.equal(result.status, 0, result.stderr);
@@ -76,10 +81,20 @@ test('a backend that never answers health removes the partial cache and exits 0'
     assert.equal(fs.existsSync(path.join(browser, 'lib', 'compile-cache')), false, 'the partial cache must be removed');
 });
 
-test('a backend that throws while loading removes the partial cache and exits 0', () => {
+test('a backend that throws while loading removes the partial cache and exits 0', { timeout: 120_000 }, () => {
     const browser = fakeBrowserRoot('throws');
     const result = generate(browser);
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stderr, /WARNING: backend compile cache not generated \(boom while loading\)/);
     assert.equal(fs.existsSync(path.join(browser, 'lib', 'compile-cache')), false);
+});
+
+test('a backend that blocks while loading is killed at the total timeout and the partial cache is removed', { timeout: 120_000 }, () => {
+    const browser = fakeBrowserRoot('hang');
+    const started = Date.now();
+    const result = generate(browser, { QAAP_COMPILE_CACHE_TIMEOUT_MS: '2000' });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /timed out after 2 s and the process group was killed/);
+    assert.equal(fs.existsSync(path.join(browser, 'lib', 'compile-cache')), false, 'the partial cache must be removed');
+    assert.ok(Date.now() - started < 30_000, 'the driver must not wait for the hung backend');
 });

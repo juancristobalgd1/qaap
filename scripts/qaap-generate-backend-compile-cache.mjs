@@ -10,45 +10,77 @@
 // *****************************************************************************
 
 /**
- * Generates `lib/compile-cache`, the V8 compile cache of the production backend, at image build time.
+ * Generates `lib/compile-cache`, the V8 compile cache of the production backend, at image build time. Only used when the
+ * image is built with `QAAP_BACKEND_COMPILE_CACHE=1` (the bundle is off by default).
  *
- * The cache is written only on a normal exit or by `flushCompileCache()` in the process that loaded the modules, so this
- * script loads `lib/backend/main.js` in its own process (the entry stub, written by `examples/browser/esbuild.mjs`). The
- * stub enables `lib/compile-cache` before it loads the backend (`main-app.js`), so the cache is keyed exactly as at runtime:
- * same Node binary, same file path. The script waits until `/qaap/api/health?probe=ready` answers, then flushes the cache.
+ * Two processes. The driver (this file, default mode) starts a worker child in its own process group and enforces one
+ * hard total timeout: on expiry it kills the whole group with SIGKILL, so a hang anywhere (the backend never listening,
+ * a blocking module load) cannot stall the image build. The worker (`--worker`) loads `lib/backend/main.js` (the entry
+ * stub written by `examples/browser/esbuild.mjs`), which enables `lib/compile-cache` before it loads the backend, waits for
+ * `/qaap/api/health?probe=ready`, and flushes the cache (Node writes it only on a normal exit or flush).
  *
- * The bundle is optional in production, so a failure here never fails the image build: the script prints one warning,
- * removes whatever it wrote to `lib/compile-cache` and exits 0. The backend then boots without a cache, only slower.
+ * The bundle is optional, so a failure never fails the image build: the driver prints one warning, removes whatever it
+ * wrote to `lib/compile-cache` and exits 0. The backend then boots without a cache, only slower.
  *
- * The result is root-owned and read-only (directories 0755, files 0644): the tenant and agent users can read it but not
- * change it. Node cannot write into it at runtime, so a missing or stale entry only costs boot time.
+ * The result is root-owned and read-only (directories 0755, files 0644). Node cannot write into it at runtime, so a
+ * missing or stale entry only costs boot time.
  *
- * Environment (for tests): `QAAP_BROWSER_ROOT` replaces `examples/browser`; `QAAP_COMPILE_CACHE_TIMEOUT_MS` replaces 180 s.
+ * Environment: `QAAP_BROWSER_ROOT` replaces `examples/browser` (tests); `QAAP_COMPILE_CACHE_TIMEOUT_MS` replaces the 180 s
+ * total budget. The worker's HOME and temporary folders are removed when it finishes; the image build runs this step with
+ * `--network=none` and tmpfs mounts for /tmp, /workspace and HOME (see the Dockerfile), so nothing else reaches the layer.
  */
 import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-// This script lives in scripts/; the example app is examples/browser, whatever the working directory.
 const browserRoot = process.env.QAAP_BROWSER_ROOT
     ? path.resolve(process.env.QAAP_BROWSER_ROOT)
-    : path.resolve(import.meta.dirname, '..', 'examples', 'browser');
+    : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'examples', 'browser');
 const entry = path.join(browserRoot, 'lib', 'backend', 'main.js');
 const cacheDir = path.join(browserRoot, 'lib', 'compile-cache');
 const ovsxConfig = path.resolve(browserRoot, '..', 'ovsx-router-config.json');
-const timeoutMs = Number(process.env.QAAP_COMPILE_CACHE_TIMEOUT_MS) || 180_000;
-
-/** One line on stderr. Synchronous: the backend's logger is asynchronous and `process.exit` would drop it. */
-function warn(reason) {
-    fs.writeSync(2, `[qaap] WARNING: backend compile cache not generated (${reason}). The image is still built; the bundle boots without the cache, only slower.\n`);
-}
+const totalTimeoutMs = Number(process.env.QAAP_COMPILE_CACHE_TIMEOUT_MS) || 180_000;
 
 function removeCache() {
     fs.rmSync(cacheDir, { recursive: true, force: true });
 }
+
+/** One line on stderr. Synchronous, so it is written before the driver exits. */
+function warn(reason) {
+    fs.writeSync(2, `[qaap] WARNING: backend compile cache not generated (${reason}). The image is still built; the bundle boots without the cache, only slower.\n`);
+}
+
+function listFiles(directory) {
+    const files = [];
+    for (const entryName of fs.readdirSync(directory, { withFileTypes: true })) {
+        const full = path.join(directory, entryName.name);
+        if (entryName.isDirectory()) {
+            files.push(...listFiles(full));
+        } else {
+            files.push(full);
+        }
+    }
+    return files;
+}
+
+function makeReadOnlyTree(directory) {
+    for (const entryName of fs.readdirSync(directory, { withFileTypes: true })) {
+        const full = path.join(directory, entryName.name);
+        if (entryName.isDirectory()) {
+            makeReadOnlyTree(full);
+            fs.chmodSync(full, 0o755);
+        } else {
+            fs.chmodSync(full, 0o644);
+        }
+    }
+}
+
+// ----- worker -----------------------------------------------------------------------------------------------------------
 
 function freePort() {
     return new Promise((resolve, reject) => {
@@ -72,53 +104,29 @@ function healthStatus(port) {
     });
 }
 
-function makeReadOnlyTree(directory) {
-    for (const entryName of fs.readdirSync(directory, { withFileTypes: true })) {
-        const full = path.join(directory, entryName.name);
-        if (entryName.isDirectory()) {
-            makeReadOnlyTree(full);
-            fs.chmodSync(full, 0o755);
-        } else {
-            fs.chmodSync(full, 0o644);
-        }
-    }
-}
-
-function listFiles(directory) {
-    const files = [];
-    for (const entryName of fs.readdirSync(directory, { withFileTypes: true })) {
-        const full = path.join(directory, entryName.name);
-        if (entryName.isDirectory()) {
-            files.push(...listFiles(full));
-        } else {
-            files.push(full);
-        }
-    }
-    return files;
-}
-
-async function generate() {
-    if (!fs.existsSync(entry)) {
-        throw new Error(`the production backend is missing: ${entry}`);
-    }
+async function runWorker() {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-cache-home-'));
     const plugins = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-cache-plugins-'));
     process.env.HOME = home;
     process.env.XDG_CONFIG_HOME = path.join(home, 'config');
     process.env.XDG_CACHE_HOME = path.join(home, 'cache');
     process.env.XDG_DATA_HOME = path.join(home, 'data');
+    process.env.QAAP_TENANT_CONFIG_ROOT = path.join(home, 'qaap');
+    process.env.QAAP_SQLITE_STORE_PATH = path.join(home, 'qaap', 'tenant.sqlite');
+    process.env.QAAP_REPOS_ROOT = path.join(home, 'repos');
     try {
-        removeCache();
         // The entry stub enables the cache only when its directory exists, so create it first.
         fs.mkdirSync(cacheDir, { recursive: true });
         const port = await freePort();
         process.argv = [process.execPath, entry, '--hostname=127.0.0.1', `--port=${port}`, '--no-cluster',
             `--plugins=local-dir:${plugins}`, `--ovsx-router-config=${ovsxConfig}`];
         createRequire(import.meta.url)(entry);
-
         const started = Date.now();
         let status = 0;
-        while (Date.now() - started < timeoutMs) {
+        // The worker gives up on health at 90 % of the budget, so a backend that never answers is reported as such; the
+        // driver's total timeout is the safety net for everything else (a hang that blocks the event loop, for example).
+        const healthBudgetMs = Math.max(1000, totalTimeoutMs * 0.9);
+        while (Date.now() - started < healthBudgetMs) {
             status = await healthStatus(port);
             if (status === 200) {
                 break;
@@ -126,28 +134,77 @@ async function generate() {
             await new Promise(resolve => setTimeout(resolve, 200));
         }
         if (status !== 200) {
-            throw new Error(`the backend did not answer /qaap/api/health within ${timeoutMs} ms (last status ${status})`);
+            throw new Error(`the backend did not answer /qaap/api/health (last status ${status})`);
         }
         createRequire(import.meta.url)('node:module').flushCompileCache();
-        const files = listFiles(cacheDir);
-        if (files.length === 0) {
+        if (listFiles(cacheDir).length === 0) {
             throw new Error('the backend answered but no cache file was written');
         }
-        makeReadOnlyTree(cacheDir);
-        const bytes = files.reduce((sum, file) => sum + fs.statSync(file).size, 0);
-        fs.writeSync(1, `[qaap] backend compile cache: ${files.length} file(s), ${(bytes / 1048576).toFixed(1)} MiB in lib/compile-cache\n`);
     } finally {
+        // process.exit does not run `finally`, so the temporary folders are removed before any exit below.
         fs.rmSync(home, { recursive: true, force: true });
         fs.rmSync(plugins, { recursive: true, force: true });
     }
+    // The backend keeps servers and watchers open: exit explicitly once the cache is flushed and the folders are gone.
+    process.exit(0);
 }
 
-generate().then(
-    () => process.exit(0),
-    error => {
-        removeCache();
-        warn(error.message);
+// ----- driver -----------------------------------------------------------------------------------------------------------
+
+function runDriver() {
+    removeCache();
+    if (!fs.existsSync(entry)) {
+        warn(`the production backend is missing: ${entry}`);
+        process.exit(0);
+    }
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), '--worker'], {
+        detached: true, // own process group, so the timeout kills the whole tree
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, QAAP_BROWSER_ROOT: browserRoot, QAAP_COMPILE_CACHE_TIMEOUT_MS: String(totalTimeoutMs) },
+    });
+    let stderr = '';
+    child.stdout.on('data', chunk => { fs.writeSync(1, chunk); });
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-4000); });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+        timedOut = true;
+        try {
+            process.kill(-child.pid, 'SIGKILL');
+        } catch {
+            child.kill('SIGKILL');
+        }
+    }, totalTimeoutMs);
+    child.on('exit', code => {
+        clearTimeout(timer);
+        // The whole group goes too, even when the worker itself exited: nothing it started may outlive the build step.
+        try {
+            process.kill(-child.pid, 'SIGKILL');
+        } catch {
+            // already gone
+        }
+        const lastLine = stderr.trim().split('\n').pop() ?? '';
+        if (timedOut) {
+            removeCache();
+            warn(`timed out after ${Math.round(totalTimeoutMs / 1000)} s and the process group was killed`);
+        } else if (code !== 0 || !fs.existsSync(cacheDir) || listFiles(cacheDir).length === 0) {
+            removeCache();
+            warn(lastLine || `the worker exited with code ${code}`);
+        } else {
+            makeReadOnlyTree(cacheDir);
+            const files = listFiles(cacheDir);
+            const bytes = files.reduce((sum, file) => sum + fs.statSync(file).size, 0);
+            fs.writeSync(1, `[qaap] backend compile cache: ${files.length} file(s), ${(bytes / 1048576).toFixed(1)} MiB in lib/compile-cache\n`);
+        }
         // Exit 0 on purpose: a missing optional cache must not fail the image build.
         process.exit(0);
-    },
-);
+    });
+}
+
+if (process.argv.includes('--worker')) {
+    runWorker().catch(error => {
+        fs.writeSync(2, `${error.message}\n`);
+        process.exit(1);
+    });
+} else {
+    runDriver();
+}

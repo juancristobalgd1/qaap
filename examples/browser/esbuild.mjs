@@ -713,7 +713,8 @@ if (watch) {
     } catch {
         process.exit(1);
     }
-    if (browserOptions.minify) {
+    // Off unless the image is built with QAAP_BACKEND_COMPILE_CACHE=1: without it the output is identical to master.
+    if (browserOptions.minify && process.env.QAAP_BACKEND_COMPILE_CACHE === '1') {
         // Production backend, outside the catch above so a failure prints its message instead of exiting silently.
         const backendDir = path.resolve('lib', 'backend');
         // The whole backend moves to main-app.js; main.js becomes the stub that enables the compile cache first.

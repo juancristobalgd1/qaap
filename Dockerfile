@@ -198,10 +198,17 @@ RUN node scripts/qaap-archive-security-check.js \
     && (cd packages/qaap-plugins && node scripts/build-office-apps.mjs)
 
 WORKDIR /app/examples/browser
+# Off by default: the production backend stays unbundled (see doc/qaap-bundled-backend.md). With 1, the build also writes the
+# bundle's entry stub and a V8 compile cache (lib/compile-cache) generated with this image's Node binary, root-owned and read-only.
+ARG QAAP_BACKEND_COMPILE_CACHE=0
 RUN npm run build:production
-# V8 compile cache for the production backend (lib/compile-cache), generated with this image's Node binary and at its runtime
-# path. Root-owned and read-only (0755/0644): the runtime only reads it. Missing or stale, it only makes the bundle boot slower.
-RUN node /app/scripts/qaap-generate-backend-compile-cache.mjs
+# Only when the cache is on. Hard total timeout, no network, and tmpfs for the folders the backend writes to, so nothing it
+# creates (HOME, /tmp, /workspace) reaches the layer. A failure only prints a warning: the image build still succeeds.
+RUN --network=none \
+    --mount=type=tmpfs,target=/tmp \
+    --mount=type=tmpfs,target=/workspace \
+    --mount=type=tmpfs,target=/root \
+    if [ "$QAAP_BACKEND_COMPILE_CACHE" = 1 ]; then node /app/scripts/qaap-generate-backend-compile-cache.mjs; fi
 
 # Pre-warmed handoff compatibility (scripts/qaap-vps-update.sh): the SQLite schema version this build writes, baked as a file
 # (a LABEL cannot be computed from build output). The updater reads it from the serving and the candidate image and only

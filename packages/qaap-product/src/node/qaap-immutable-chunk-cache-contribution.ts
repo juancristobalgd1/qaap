@@ -51,15 +51,17 @@ export function qaapIsMissingFrontendChunkRequest(
 
 /** Directory of standalone Terms / Privacy HTML served at `/legal/*`. */
 export function resolveQaapLegalPagesDir(): string {
-    // Copied next to the frontend bundle (the backend bundle's `__dirname` is not the package).
-    const copied = path.join(BackendApplicationPath, 'lib', 'frontend', 'legal');
-    if (fs.existsSync(path.join(copied, 'terms.html'))) {
-        return copied;
+    const candidates = [
+        // Copied next to the frontend bundle (the backend webpack bundle's `__dirname` is not the package).
+        path.join(BackendApplicationPath, 'lib', 'frontend', 'legal'),
+        path.resolve(__dirname, '../../resources/legal'),
+    ];
+    for (const candidate of candidates) {
+        if (fs.existsSync(path.join(candidate, 'terms.html'))) {
+            return candidate;
+        }
     }
-    // `../../resources` is right only in the unbundled layout. In the bundle `__dirname` is lib/backend, so that
-    // candidate is examples/browser/resources/legal, which does not exist: walk up to the installed package instead.
-    const unbundled = path.resolve(__dirname, '../../resources/legal');
-    return findQaapPackageFile('@theia/qaap-product', path.join('resources', 'legal'), { directCandidate: unbundled }) ?? unbundled;
+    return candidates[candidates.length - 1];
 }
 
 /**
