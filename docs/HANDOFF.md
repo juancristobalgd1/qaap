@@ -1,5 +1,13 @@
 # Handoff
 
+## 2026-12-30 — Dirección corta de los proyectos (rama `feat/short-project-url`)
+
+**Hecho:** la barra del navegador muestra `/#/{owner}/{repo}` en vez de `/#/workspace/repos/users/{login}/{owner}/{repo}`. Las carpetas del disco no cambian. Los enlaces largos siguen abriendo y pasan solos al formato corto. Worktrees de tareas, subcarpetas y rutas del escritorio conservan la ruta completa. Conversión en `qaap-workspace-url-path.ts` (qaap-adapters) y `QaapWorkspaceService`.
+
+**Límites:** una dirección corta que no corresponde a un clon del usuario no abre ningún proyecto (antes Theia abría el último usado). El ancho guardado de la barra lateral puede volver una vez al valor por defecto.
+
+**Pendiente:** recorrido en staging con sesión real de GitHub (recarga, pestaña nueva, móvil, enlace largo antiguo).
+
 ## 2026-12-30 — Ronda 5 de QA (Dot): IDE, Run app, avisos de preview y PR (rama `fix/qa-r5-pr-ide-preview`)
 
 **Hecho:** el botón IDE abre el worktree de la conversación visible (y vuelve a la carpeta principal desde un chat sin worktree), sin crear tarjetas; Run app instala las dependencias de un `.qaap/preview.json` propio y los sandboxes de tarea ya no heredan `NODE_ENV=production`; un fallo de preview de la carpeta principal no llega al agente de un worktree, y una reserva de puerto fallida se reintenta y nunca se manda al agente; una credencial rechazada al subir la rama pide iniciar sesión, el borrador puesto a mano se respeta y «Push & create PR» reutiliza la PR de la tarea si el contenido es el mismo.
