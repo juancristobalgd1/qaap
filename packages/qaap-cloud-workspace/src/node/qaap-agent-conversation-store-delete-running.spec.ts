@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { spawn, type ChildProcess } from 'child_process';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationSseBatcher } from '../common/qaap-agent-conversation-sse-batcher';
 import type { QaapAgentTask } from '../common/qaap-agent-task';
@@ -15,6 +16,7 @@ class TestTaskRunner extends QaapAgentTaskRunner {
     readonly cancelledIds: string[] = [];
     readonly alive = new Set<string>();
     readonly testTasks = new Map<string, QaapAgentTask>();
+    readonly children = new Map<string, ChildProcess>();
     private nextId = 1;
 
     override create(): QaapAgentTask {
@@ -31,8 +33,17 @@ class TestTaskRunner extends QaapAgentTaskRunner {
         }
     }
 
+    startRealProcess(id: string): ChildProcess {
+        const child = spawn(process.execPath, ['-e', 'setInterval(() => undefined, 1000)'], { stdio: 'ignore' });
+        this.children.set(id, child);
+        this.alive.add(id);
+        child.once('exit', () => this.alive.delete(id));
+        return child;
+    }
+
     override cancel(id: string): QaapAgentTask | undefined {
         this.cancelledIds.push(id);
+        this.children.get(id)?.kill('SIGTERM');
         const task = { ...this.testTasks.get(id)!, state: 'cancelled' } as QaapAgentTask;
         this.testTasks.set(id, task);
         return task;
@@ -122,6 +133,35 @@ describe('QaapAgentConversationStore: deleting a conversation that works', () =>
         expect(store.stopForDeletion('c1')).to.not.equal(undefined);
         runner.alive.clear();
         expect(store.stopForDeletion('c1')).to.equal(undefined);
+    });
+
+    it('waits for real agent and subagent processes to exit before its worktree cleanup can run', async () => {
+        const { store, runner } = build();
+        store.postUserMessage('c1', 'first');
+        runner.addSubtask('sub-running', 'task-1', 'running');
+        const agent = runner.startRealProcess('task-1');
+        const subagent = runner.startRealProcess('sub-running');
+        const agentExit = new Promise<void>(resolve => agent.once('exit', () => resolve()));
+        const subagentExit = new Promise<void>(resolve => subagent.once('exit', () => resolve()));
+        let worktreeRemovals = 0;
+        let cleanupSawLiveProcess = false;
+
+        const processesExited = store.stopForDeletion('c1');
+        expect(processesExited).to.not.equal(undefined);
+        expect(agent.killed).to.equal(true);
+        expect(subagent.killed).to.equal(true);
+        const cleanup = processesExited!.then(exited => {
+            if (exited) {
+                worktreeRemovals++;
+                cleanupSawLiveProcess = runner.hasLiveProcess('task-1') || runner.hasLiveProcess('sub-running');
+            }
+        });
+        await Promise.all([agentExit, subagentExit, cleanup]);
+
+        expect(runner.hasLiveProcess('task-1')).to.equal(false);
+        expect(runner.hasLiveProcess('sub-running')).to.equal(false);
+        expect(cleanupSawLiveProcess).to.equal(false);
+        expect(worktreeRemovals).to.equal(1);
     });
 
     it('stops nothing for an idle conversation, an unknown one or a copy a computer holds', () => {
