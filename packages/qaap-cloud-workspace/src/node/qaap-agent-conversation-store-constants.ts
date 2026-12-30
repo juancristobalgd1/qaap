@@ -226,7 +226,8 @@ export interface QaapConversationTaskRef {
     agentMessageId?: string;
     /** Epoch ms when the first visible assistant/tool output was emitted for this turn. */
     firstAssistantOutputAt?: number;
-    readonly startSha?: string;
+    /** Commit the turn starts from; in a task sandbox set just before its agent may start. */
+    startSha?: string;
     /**
      * Set while the task log streams a post-agent phase (verification command, independent reviewer): its output is
      * not the turn's reply, so the live transcript skips it the way {@link agentVisibleLog} does at settle.

@@ -183,6 +183,24 @@ export function takePrefetchedOr(
     return hit ? toSpawnSyncReturns(hit) : fallback();
 }
 
+/** Reads that only add hints to the prompt: a failed one is not worth a second, synchronous run. */
+const TURN_HINT_ARGS: readonly (readonly string[])[] = [TURN_GIT_BRANCH_ARGS, TURN_GIT_LOG_ARGS];
+/** Without these, files the user changed before the turn would count as the agent's. */
+const TURN_BASELINE_ARGS: readonly (readonly string[])[] = [TURN_GIT_BASELINE_CHANGES_ARGS, TURN_GIT_BASELINE_HEAD_ARGS];
+
+/**
+ * Whether the reader may take `result` instead of reading by itself. An answer of the program always, whatever its exit
+ * code. A call without one (timeout, or 126, 127 and 255: the sandbox could not be reached or the connection broke) is read
+ * again, except for searches and hints, and except for a timeout outside the baseline: the synchronous reader would likely
+ * block the backend until the same timeout.
+ */
+function isUsableResult(call: TurnPrefetchCall, result: TurnPrefetchResult): boolean {
+    if (result.status !== null && result.status < 126 || result.status === 128 || call.kind === 'process' || TURN_HINT_ARGS.includes(call.args)) { // eslint-disable-line no-null/no-null
+        return true;
+    }
+    return (result.error as { killed?: boolean } | undefined)?.killed === true && !TURN_BASELINE_ARGS.includes(call.args);
+}
+
 // ─── Parallel prefetch ───────────────────────────────────────────────────────
 
 export interface TurnContextPrefetchInput {
@@ -197,8 +215,8 @@ export interface TurnContextPrefetchInput {
  * Starts every call at once and resolves when they have all settled or when `timeoutMs` elapses,
  * whichever comes first. On timeout the batch is discarded: late results are not stored and any
  * already stored for this batch are removed, so a turn never reads a value from a stale read. The
- * promise never rejects; a failed call is stored as a failed result, which the synchronous reader
- * turns into the same fallback it would have produced itself.
+ * promise never rejects. A failed call is stored as a failed result, which the synchronous reader turns into the
+ * same fallback it would have produced itself, or left out so that the reader tries again (see `isUsableResult`).
  */
 export async function prefetchTurnContext(input: TurnContextPrefetchInput): Promise<void> {
     const cache = input.cache ?? turnContextPrefetchCache;
@@ -211,7 +229,7 @@ export async function prefetchTurnContext(input: TurnContextPrefetchInput): Prom
         } catch (error) {
             result = { status: null, stdout: '', stderr: '', error: error instanceof Error ? error : new Error(String(error)) };
         }
-        if (!discarded) {
+        if (!discarded && isUsableResult(call, result)) {
             cache.put(turnPrefetchKey(call), result);
         }
     })).then(() => undefined);

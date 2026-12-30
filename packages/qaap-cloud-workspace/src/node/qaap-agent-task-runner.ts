@@ -59,7 +59,7 @@ import { QaapDevPreviewPortRegistry } from '@theia/qaap-shared-core/lib/node/qaa
 import { type QaapQaiqInteractionFlagOptions } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-interaction-flags';
 import type { QaapPreferenceReader } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-byok-provider-registry';
 import { QaapTenantSpawnService, type QaapSandboxDirectStart } from './qaap-tenant-spawn-service';
-import { collectQaapShortCommand } from './qaap-tenant-short-command';
+import { collectQaapShortCommand, wasExecFileStopped } from './qaap-tenant-short-command';
 import { QaapTaskSandbox, QaapTaskSandboxService } from './qaap-task-sandbox';
 import {
     canExposeAgentCliBinToChild,
@@ -2557,6 +2557,10 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
                 ...(isGit ? { env: qaapGitReadEnv() } : {}),
             };
             const child = execFile(wrapped.file, wrapped.args, options, (error, stdout, stderr) => {
+                if (!error && wasExecFileStopped(child)) {
+                    resolve({ status: null, stdout, stderr, error: Object.assign(new Error('Command timed out'), { killed: true }) }); // eslint-disable-line no-null/no-null
+                    return;
+                }
                 if (!error) {
                     resolve({ status: 0, stdout, stderr });
                     return;

@@ -380,6 +380,8 @@ export interface QaapAgentConversationStoreContext {
     ): void;
 
     // ─── Git integration ─────────────────────────────────────────────────────
+    /** See `QaapAgentConversationStore.readTurnStartGit`. Optional so test fakes need not provide it. */
+    readTurnStartGit?(cwd: string): Promise<import('./qaap-agent-conversation-store-git').QaapTurnStartGit> | undefined;
     tryAutoLinkConversationToGitBranch(conv: QaapAgentConversation): QaapAgentConversation | undefined;
     cwdMatchesGithubRepo(cwd: string, owner: string, repo: string): boolean;
     parseGithubRepoFromCwd(cwd: string): { owner: string; name: string } | undefined;

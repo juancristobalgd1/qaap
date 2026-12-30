@@ -12,7 +12,7 @@ import * as path from 'path';
 import { parseGitNumstat } from './qaap-agent-conversation-store-constants';
 import { childProcessEnv, qaapGitReadEnv } from './qaap-child-process-env';
 import type { QaapSandboxDirectStart } from './qaap-tenant-spawn-service';
-import { collectQaapShortCommand } from './qaap-tenant-short-command';
+import { collectQaapShortCommand, wasExecFileStopped } from './qaap-tenant-short-command';
 
 const SAFE_GIT_CONFIG = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'] as const;
 
@@ -92,6 +92,10 @@ function spawnGit(file: string, args: readonly string[], options: QaapRunGitAsyn
                     ? (Buffer.isBuffer(stdout) ? stdout : Buffer.alloc(0))
                     : (typeof stdout === 'string' ? stdout : '');
                 const err = typeof stderr === 'string' ? stderr : '';
+                if (!error && wasExecFileStopped(child)) {
+                    resolve({ status: null, stdout: out, stderr: err || `Command timed out: ${file}`, timedOut: true });
+                    return;
+                }
                 if (!error) {
                     resolve({ status: 0, stdout: out, stderr: err });
                     return;
@@ -207,8 +211,21 @@ export function parseGithubRepoFromRemoteUrl(url: string): { owner: string; name
 const GIT_ORIGIN_URL_ARGS: readonly string[] = ['remote', 'get-url', 'origin'];
 const GIT_BRANCH_ARGS: readonly string[] = ['rev-parse', '--abbrev-ref', 'HEAD'];
 const GIT_HEAD_ARGS: readonly string[] = ['rev-parse', 'HEAD'];
-/** What a posted message reads synchronously: the pull request link and the commit the turn starts from. */
-export const QAAP_TURN_START_GIT_ARGS: readonly (readonly string[])[] = [GIT_ORIGIN_URL_ARGS, GIT_BRANCH_ARGS, GIT_HEAD_ARGS];
+
+/** What a new turn records of its repository: the branch for the pull request link and the commit it starts from. */
+export interface QaapTurnStartGit {
+    readonly repo?: { owner: string; name: string };
+    readonly branch?: string;
+    readonly startSha?: string;
+}
+
+/** {@link parseGithubRepoFromCwd}, {@link readGitBranch} and {@link captureGitSha} from three parallel asynchronous reads. */
+export async function readTurnStartGit(cwd: string, gitRead: QaapGitRead): Promise<QaapTurnStartGit> {
+    const answers = new Map(await Promise.all([GIT_ORIGIN_URL_ARGS, GIT_BRANCH_ARGS, GIT_HEAD_ARGS].map(async args =>
+        [args, await gitRead(cwd, args)] as const)));
+    const answered: QaapGitReadSync = (_cwd, args) => ({ ...answers.get(args)!, pid: 0, output: [], signal: null }); // eslint-disable-line no-null/no-null
+    return { repo: parseGithubRepoFromCwd(cwd, answered), branch: readGitBranch(cwd, answered), startSha: captureGitSha(cwd, answered) };
+}
 
 export function parseGithubRepoFromCwd(cwd: string, gitRead: QaapGitReadSync = localGitReadSync): { owner: string; name: string } | undefined {
     if (!cwdIsGitRepository(cwd)) {
