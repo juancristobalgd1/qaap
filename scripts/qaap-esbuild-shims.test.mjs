@@ -10,8 +10,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const browserDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const esbuildConfigPath = path.join(browserDir, 'esbuild.mjs');
+const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const esbuildConfigPath = path.join(repoRoot, 'examples', 'browser', 'esbuild.mjs');
 const require = createRequire(import.meta.url);
 
 test('esbuild.mjs shims token-usage-configuration-widget date-fns import to formatDistanceToNow subpath', () => {
