@@ -548,9 +548,26 @@
     // arriving the watchdog re-checks every BUNDLE_LOAD_RECHECK_MS, up to BUNDLE_LOAD_CAP_MS in
     // total. Without this a slow link (≈6 MB compressed module graph) hit the error screen at a
     // fixed 30 s mid-download, and Retry restarted the same download (QA round 3, Dec 9 2026).
+    // Outside the SSH window a download that has not finished is slow, not failed: Resource Timing
+    // lists only FINISHED files, so on a slow link nothing may be listed for a whole re-check while
+    // the graph downloads. Measured compressed graphs: mobile entry 3.4 MB (68 s at 50 KB/s, 137 s at
+    // 25 KB/s), desktop entry 4.2 MB (85 s at 50 KB/s, 170 s at 25 KB/s). BUNDLE_LOAD_CAP_MS = 240 s
+    // covers the slowest case (25 KB/s) with margin, and is the longest a request with no data may
+    // hang before the error. A real failure (script error, offline, HTTP error, failed module import)
+    // is reported at once by loadBundle().
+    var BUNDLE_SLOW_NOTICE = 'Slow connection. Still downloading\u2026';
     var BUNDLE_LOAD_RECHECK_MS = 15000;
-    var BUNDLE_LOAD_CAP_MS = Math.max(BUNDLE_LOAD_WATCHDOG_MS, 180000);
+    var BUNDLE_LOAD_CAP_MS = isSshRemoteWindow ? Math.max(BUNDLE_LOAD_WATCHDOG_MS, 180000) : 240000;
+    /**
+     * Outside the SSH window: with no finished file for this long the notice gets a Retry button. 90 s
+     * is reached on the 15 s re-checks (30, 45 ... 90 s). A healthy download at 50 KB/s finishes the
+     * mobile entry in about 68 s and desktop in 85 s, so it never shows the button there. A phone app
+     * has no reload button, so a real hang must offer one well before the cap.
+     */
+    var BUNDLE_STALL_RETRY_MS = 90000;
     var bundleLoadWaitedMs = 0;
+    /** Outside the SSH window: `bundleLoadWaitedMs` at the last check that saw a finished file. */
+    var bundleLoadProgressMs = 0;
     /** Same-origin script/style resources finished so far, or -1 when the browser cannot tell. */
     function countLoadedAppResources() {
         try {
@@ -566,7 +583,29 @@
             return -1;
         }
     }
+    /** Outside the SSH window: `responseEnd` of the latest finished same-origin script or style, 0 if none. */
+    function latestAppResourceEnd() {
+        try {
+            if (!window.performance || typeof window.performance.getEntriesByType !== 'function') {
+                return 0;
+            }
+            var origin = window.location.origin;
+            return window.performance.getEntriesByType('resource').reduce(function (latest, entry) {
+                var ours = entry && typeof entry.name === 'string' && entry.name.indexOf(origin) === 0
+                    && /\.(js|css)(\?|#|$)/.test(entry.name);
+                return ours && typeof entry.responseEnd === 'number' && entry.responseEnd > latest ? entry.responseEnd : latest;
+            }, 0);
+        } catch (e) {
+            return 0;
+        }
+    }
+    function perfNow() {
+        return window.performance && typeof window.performance.now === 'function' ? window.performance.now() : 0;
+    }
     var bundleLoadResourceCount = -1;
+    /** Outside the SSH window: when the bundle request started (performance clock), and the latest end seen. */
+    var bundleLoadStartedAt = 0;
+    var bundleLoadLastEnd = 0;
     var bundleLoadWatchdog;
     /**
      * Starts the watchdog when loadBundle() requests the app, not at page start: a signed-in load
@@ -576,7 +615,10 @@
     function startBundleLoadWatchdog() {
         window.clearTimeout(bundleLoadWatchdog);
         bundleLoadWaitedMs = 0;
+        bundleLoadProgressMs = 0;
         bundleLoadResourceCount = countLoadedAppResources();
+        bundleLoadStartedAt = perfNow();
+        bundleLoadLastEnd = latestAppResourceEnd();
         armBundleLoadWatchdog(BUNDLE_LOAD_WATCHDOG_MS);
     }
     function armBundleLoadWatchdog(delayMs) {
@@ -588,6 +630,10 @@
             var loaded = countLoadedAppResources();
             var progressing = loaded >= 0 && loaded > bundleLoadResourceCount;
             bundleLoadResourceCount = loaded;
+            if (!isSshRemoteWindow) {
+                checkSlowBundleDownload(progressing);
+                return;
+            }
             if (progressing && bundleLoadWaitedMs < BUNDLE_LOAD_CAP_MS) {
                 console.info('[Qaap] bundle.js still downloading (' + loaded + ' files so far) — slow connection, waiting');
                 armBundleLoadWatchdog(Math.min(BUNDLE_LOAD_RECHECK_MS, BUNDLE_LOAD_CAP_MS - bundleLoadWaitedMs));
@@ -596,6 +642,61 @@
             console.warn('[Qaap] bundle.js slow or failed — check network / console');
             showStartupError('bundle');
         }, delayMs);
+    }
+
+    /**
+     * Outside the SSH window: keep waiting while the download runs. The notice appears at the first
+     * check, a quiet Retry after BUNDLE_STALL_RETRY_MS without a finished file, and the error only at
+     * BUNDLE_LOAD_CAP_MS. Progress does not extend the cap.
+     */
+    function checkSlowBundleDownload(progressing) {
+        var appEnd = latestAppResourceEnd();
+        if (appEnd > 0) {
+            // Resource Timing gives the real finish time. A file that finished between two checks counts
+            // from its end, not from the check that noticed it (a 15 s re-check would add up to 15 s).
+            if (appEnd > bundleLoadLastEnd) {
+                bundleLoadLastEnd = appEnd;
+                bundleLoadProgressMs = Math.max(0, Math.min(appEnd - bundleLoadStartedAt, bundleLoadWaitedMs));
+            }
+        } else if (progressing) {
+            bundleLoadProgressMs = bundleLoadWaitedMs;
+        }
+        if (bundleLoadWaitedMs >= BUNDLE_LOAD_CAP_MS) {
+            console.warn('[Qaap] bundle.js did not finish loading within the cap — check network / console');
+            removeStartupWait();
+            showStartupError('bundle');
+            return;
+        }
+        console.info('[Qaap] bundle.js still downloading — slow connection, waiting');
+        showBundleWait(bundleLoadWaitedMs - bundleLoadProgressMs >= BUNDLE_STALL_RETRY_MS);
+        armBundleLoadWatchdog(Math.min(BUNDLE_LOAD_RECHECK_MS, BUNDLE_LOAD_CAP_MS - bundleLoadWaitedMs));
+    }
+
+    /** The slow-connection notice (never over the sign-in screen); `stalled` adds the quiet Retry. */
+    function showBundleWait(stalled) {
+        if (document.getElementById('qaap-login-host')) {
+            return;
+        }
+        var message = showStartupWait(BUNDLE_SLOW_NOTICE, true);
+        if (!message || !stalled || document.getElementById('qaap-bundle-retry')) {
+            return;
+        }
+        var retry = document.createElement('button');
+        retry.type = 'button';
+        retry.id = 'qaap-bundle-retry';
+        retry.className = 'qaap-startup-wait-retry';
+        retry.textContent = 'Retry';
+        retry.addEventListener('click', function () {
+            window.location.reload();
+        });
+        message.appendChild(retry);
+    }
+
+    function removeStartupWait() {
+        var startupWait = document.getElementById('qaap-startup-wait');
+        if (startupWait) {
+            startupWait.remove();
+        }
     }
 
     // Startup watchdog: bundle loaded but Theia DI/startup never completed.
@@ -1348,24 +1449,54 @@
         showStartupError('startup');
     }
 
-    function showStartupWait() {
+    /**
+     * The small waiting line; returns it (existing or new), or undefined without a splash. `floating` puts
+     * it on the page itself: the phone boot skeleton covers the splash, so a line inside it stays hidden.
+     */
+    function showStartupWait(text, floating) {
         var preload = document.querySelector('.theia-preload');
-        if (!preload || document.getElementById('qaap-startup-wait')) { return; }
+        var existing = document.getElementById('qaap-startup-wait');
+        if (!preload || existing) { return existing || undefined; }
         if (!document.getElementById('qaap-startup-wait-styles')) {
             var style = document.createElement('style');
             style.id = 'qaap-startup-wait-styles';
             style.textContent =
                 '#qaap-startup-wait{position:absolute;left:0;right:0;bottom:22%;text-align:center;' +
                 'font:500 14px/1.4 system-ui,-apple-system,sans-serif;color:#666}' +
-                '@media(prefers-color-scheme:dark){#qaap-startup-wait{color:#a0a0a0}}';
+                // The floating notice is a chip with its own opaque colours, so its contrast does not depend on
+                // the splash background (the editor background of the active theme). Light and dark follow the
+                // boot theme: a mode pinned by the user (qaap-boot-theme-* on <html>), otherwise the OS scheme.
+                // Measured in Chromium: light #4a4a4a on #ffffff 8.9:1; dark #c8c8c8 on #1c1c1c 10.2:1.
+                '#qaap-startup-wait.qaap-startup-wait-floating{position:fixed;top:56%;bottom:auto;left:0;right:0;margin:0 auto;' +
+                'width:max-content;max-width:calc(100% - 32px);z-index:2147483000;box-sizing:border-box;' +
+                'display:flex;flex-direction:column;align-items:center;gap:8px;' +
+                'padding:10px 16px;border:1px solid #d0d0d0;border-radius:22px;background:#ffffff;color:#4a4a4a;' +
+                'font:500 14px/1.4 system-ui,-apple-system,sans-serif;text-align:center}' +
+                '@media(prefers-color-scheme:dark){#qaap-startup-wait.qaap-startup-wait-floating{border-color:#3a3a3a;' +
+                'background:#1c1c1c;color:#c8c8c8}}' +
+                ':root.qaap-boot-theme-light #qaap-startup-wait.qaap-startup-wait-floating{border-color:#d0d0d0;' +
+                'background:#ffffff;color:#4a4a4a}' +
+                ':root.qaap-boot-theme-dark #qaap-startup-wait.qaap-startup-wait-floating{border-color:#3a3a3a;' +
+                'background:#1c1c1c;color:#c8c8c8}' +
+                '@media(prefers-color-scheme:dark){#qaap-startup-wait{color:#a0a0a0}}' +
+                // Retry: at least 44 px high (touch target), keyboard focus visible, colours inherited from the chip.
+                '.qaap-startup-wait-retry{margin:0;min-height:44px;padding:0 18px;border:1px solid currentColor;' +
+                'border-radius:999px;background:transparent;color:inherit;font:inherit;cursor:pointer}' +
+                '.qaap-startup-wait-retry:focus-visible{outline:2px solid currentColor;outline-offset:2px}';
             document.head.appendChild(style);
         }
         var message = document.createElement('div');
         message.id = 'qaap-startup-wait';
         message.setAttribute('role', 'status');
         message.setAttribute('aria-live', 'polite');
-        message.textContent = 'Starting your workspace\u2026';
-        preload.appendChild(message);
+        message.textContent = text || 'Starting your workspace\u2026';
+        if (floating) {
+            message.className = 'qaap-startup-wait-floating';
+            document.body.appendChild(message);
+        } else {
+            preload.appendChild(message);
+        }
+        return message;
     }
 
     function escapeHtml(value) {
@@ -1676,10 +1807,19 @@
             bootMark('bundle-loaded');
             window.__qaapBundleLoaded = true;
             window.clearTimeout(bundleLoadWatchdog);
+            // The app finished after a slow-connection notice or the error: both are stale now.
+            removeStartupWait();
+            var staleError = document.getElementById('qaap-startup-error');
+            if (staleError) {
+                staleError.remove();
+            }
+            // The startup watchdog counts from the end of the download, not from the page start.
             armStartupWatchdog();
         };
         script.onerror = function () {
             window.__qaapBundleLoading = false;
+            window.clearTimeout(bundleLoadWatchdog);
+            removeStartupWait();
             if (fallBackFromMobileEntry('script-error')) {
                 return;
             }
