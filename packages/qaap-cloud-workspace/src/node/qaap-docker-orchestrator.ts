@@ -48,7 +48,7 @@ import { QaapTenantBackendChannel, type QaapTenantBackendHealthAnswer } from './
 import { QaapTenantBackendContract, QAAP_TENANT_BACKEND_SPEC_LABEL } from './qaap-tenant-backend-contract';
 import { QaapTenantBackendWakeTimeline } from './qaap-tenant-backend-wake-timeline';
 import { QAAP_TENANT_EGRESS_SQUID_DIR, QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
-import { QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
+import { canonicalQaapTenantLogin, QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
 import { QaapTenantResourceOverrides } from './qaap-tenant-resource-overrides';
 import { QaapTenantResourceSizing } from './qaap-tenant-resource-sizing';
 import { isInQaapDockerNamespace, qaapDockerName, qaapDockerNamespaceLabels } from './qaap-docker-namespace';
@@ -1925,6 +1925,10 @@ export class QaapDockerOrchestrator {
         tenantRootHostPath: string,
         options: QaapTenantBackendEnsureOptions = {},
     ): Promise<QaapTenantBackendTarget> {
+        // Tenant storage, the runtime store, and all Docker object names use the GitHub login's
+        // canonical lower-case identity. Refreshes start from that identity too; keep mixed-case
+        // browser-session logins from producing a different container specification.
+        ownerLogin = canonicalQaapTenantLogin(ownerLogin);
         const wake = new QaapTenantBackendWakeTimeline();
         this.tenantBackendWakeTimelines.set(ownerLogin.trim().toLowerCase(), wake);
         const node = this.dockerNodeForTenant(ownerLogin);
@@ -2014,6 +2018,7 @@ export class QaapDockerOrchestrator {
                 if (options.keepServingStaleImage && runningTarget && busy
                     && this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode,
                         directEgressNetwork, extraHosts, inspect.Config.Image)
+                    && this.tenantBackendIsolationMatches(inspect)
                     && (inspect.Config.Labels ?? {})[QAAP_TENANT_BACKEND_SPEC_LABEL] === containerOptions().Labels?.[QAAP_TENANT_BACKEND_SPEC_LABEL]
                     && await this.keepsServingStaleImage(docker, inspect, ownerLogin, runningTarget)) {
                     wake.action = 'kept';
@@ -2112,7 +2117,7 @@ export class QaapDockerOrchestrator {
             `QAAP_TENANT_CONFIG_ROOT=${TENANT_BACKEND_QAAP_HOME_MOUNT}`,
             'QAAP_TENANT_BACKEND_MODE=1',
             `QAAP_TENANT_BACKEND_SECRET=${secret}`,
-            `QAAP_TENANT_LOGIN=${ownerLogin}`,
+            `QAAP_TENANT_LOGIN=${canonicalQaapTenantLogin(ownerLogin)}`,
             `QAAP_SQLITE_STORE_PATH=${TENANT_BACKEND_SQLITE_STORE_PATH}`,
             // Agent processes use the image's private non-root HOME and put package caches and
             // harness databases on this tenant's disk-backed config mount.
@@ -2816,7 +2821,7 @@ export class QaapDockerOrchestrator {
             `QAAP_TENANT_CONFIG_ROOT=${TENANT_BACKEND_QAAP_HOME_MOUNT}`,
             'QAAP_TENANT_BACKEND_MODE=1',
             `QAAP_TENANT_BACKEND_SECRET=${this.tenantBackendSecret(ownerLogin)}`,
-            `QAAP_TENANT_LOGIN=${ownerLogin}`,
+            `QAAP_TENANT_LOGIN=${canonicalQaapTenantLogin(ownerLogin)}`,
             `QAAP_SQLITE_STORE_PATH=${TENANT_BACKEND_SQLITE_STORE_PATH}`,
             `${QAAP_TENANT_AGENT_STORAGE_ROOT_ENV}=${this.getTenantBackendAgentStorageRoot()}`,
             `HOME=${TENANT_BACKEND_QAAP_HOME_MOUNT.replace('/.qaap', '')}`,
@@ -2892,6 +2897,35 @@ export class QaapDockerOrchestrator {
             && ports === null
             && Object.values((hostConfig.PortBindings ?? {}) as Record<string, unknown[] | null | undefined>).every(bindings => !bindings || bindings.length === 0)
             && hostConfig.PublishAllPorts !== true;
+    }
+
+    /**
+     * The creation fingerprint records the requested HostConfig, not Docker's effective configuration. Before
+     * the opt-in stale-image handoff, check the isolation fields from inspect as well: Docker may report empty
+     * arrays (or null) for unset device fields, but any actual extra capability, security option, or device is
+     * a reason to recreate. This deliberately does not affect the ordinary image/configuration path.
+     */
+    protected tenantBackendIsolationMatches(inspect: Dockerode.ContainerInspectInfo): boolean {
+        const host = (inspect as Dockerode.ContainerInspectInfo & { HostConfig?: {
+            CapAdd?: string[] | null;
+            CapDrop?: string[] | null;
+            SecurityOpt?: string[] | null;
+            Devices?: unknown[] | null;
+            DeviceCgroupRules?: string[] | null;
+            DeviceRequests?: unknown[] | null;
+            Privileged?: boolean;
+        } }).HostConfig ?? {};
+        const sameValues = (actual: readonly string[] | null | undefined, expected: readonly string[]): boolean =>
+            Array.isArray(actual) && actual.length === expected.length
+                && expected.every(value => actual.includes(value));
+        const noEntries = (actual: readonly unknown[] | null | undefined): boolean => !actual || actual.length === 0;
+        return sameValues(host.CapAdd, ['SETUID', 'SETGID'])
+            && sameValues(host.CapDrop, ['ALL'])
+            && sameValues(host.SecurityOpt, ['no-new-privileges:true'])
+            && noEntries(host.Devices)
+            && noEntries(host.DeviceCgroupRules)
+            && noEntries(host.DeviceRequests)
+            && host.Privileged !== true;
     }
 
     async stopTenantContainer(ownerLogin?: string): Promise<void> {

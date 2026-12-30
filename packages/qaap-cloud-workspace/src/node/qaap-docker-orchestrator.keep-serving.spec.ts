@@ -10,6 +10,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { QaapDockerOrchestrator, type QaapTenantBackendTarget } from './qaap-docker-orchestrator';
 import { QaapTenantBackendContract, QAAP_TENANT_BACKEND_SPEC_LABEL } from './qaap-tenant-backend-contract';
+import { QaapSqliteConnectionRegistry, QaapSqliteStore } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
+import { QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
 import type { QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
 import type { QaapTenantBackendHealthAnswer } from './qaap-tenant-backend-channel';
 import { QaapFakeTenantDocker, QaapFakeTenantRuntimeStore, useQaapFakeTenantEnvironment } from './test/qaap-fake-tenant-docker';
@@ -21,10 +23,11 @@ class TestOrchestrator extends QaapDockerOrchestrator {
     healthy = true;
     busy: QaapTenantBusyStatus | undefined = { busy: false, runningTasks: 0 };
     readonly fakeStore = new QaapFakeTenantRuntimeStore();
-    protected override readonly runtimeStore = this.fakeStore as never;
+    protected override readonly runtimeStore: never;
 
-    constructor(readonly fake: QaapFakeTenantDocker) {
+    constructor(readonly fake: QaapFakeTenantDocker, store?: QaapTenantRuntimeStore) {
         super();
+        this.runtimeStore = (store ?? this.fakeStore) as never;
     }
 
     protected override async getDocker(): Promise<Dockerode> {
@@ -153,6 +156,18 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
         ['the sealing key was rotated', () => { process.env.QAAP_SECRETS_KEYS = 'k2:bmV3'; }],
         ['a limit changed', () => { process.env.QAAP_MAX_CONCURRENT_AGENTS = '2'; }],
         ['the hardening differs', () => { docker.backend.HostConfig.SecurityOpt = []; }],
+        ['an unrequested capability is present in Docker inspect', () => {
+            (docker.backend.HostConfig.CapAdd as string[]).push('NET_ADMIN');
+        }],
+        ['Docker inspect reports an unconfined seccomp profile', () => {
+            (docker.backend.HostConfig.SecurityOpt as string[]).push('seccomp=unconfined');
+        }],
+        ['Docker inspect reports a host device', () => {
+            docker.backend.HostConfig.Devices = [{ PathOnHost: '/dev/kvm', PathInContainer: '/dev/kvm', CgroupPermissions: 'rwm' }];
+        }],
+        ['Docker inspect reports a device request', () => {
+            docker.backend.HostConfig.DeviceRequests = [{ Driver: '', Count: -1, DeviceIDs: [], Capabilities: [['gpu']], Options: {} }];
+        }],
         ['the backend is too slow for its health check', () => { orchestrator.healthy = false; }],
         ['nothing may be kept (limit 0)', () => { process.env.QAAP_TENANT_KEEP_SERVING_MAX_MS = '0'; }],
         ['the backend was created without the hash of its configuration', () => {
@@ -173,6 +188,23 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
             await expectRecreated();
         });
     }
+
+    it('accepts Docker inspect defaults for unset device fields while keeping an older image', async () => {
+        docker.backend.HostConfig.Devices = [];
+        docker.backend.HostConfig.DeviceCgroupRules = undefined;
+        docker.backend.HostConfig.DeviceRequests = [];
+        deploy('v2');
+        await expectKept();
+    });
+
+    it('does not apply the new isolation rejection when keep-serving is disabled', async () => {
+        deploy('v2');
+        delete process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY;
+        (docker.backend.HostConfig.CapAdd as string[]).push('NET_ADMIN');
+        orchestrator.busy = { busy: true, runningTasks: 1 };
+        await expectKept();
+        expect((await orchestrator.getTenantBackendUpdateStatus(OWNER)).reason).to.equal('agent-turns-running');
+    });
 
     const settings: Array<[string, string]> = [
         ['QAAP_SECRETS_KEYS', 'k1:AAAA'], ['QAAP_PREVIEW_BASE_DOMAIN', 'previews.example'], ['QAAP_RPC_COMPRESSION', '0'],
@@ -228,6 +260,67 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
         orchestrator.busy = { busy: true, runningTasks: 1 };
         await expectKept();
         expect((await orchestrator.getTenantBackendUpdateStatus(OWNER)).reason).to.equal('agent-turns-running');
+    });
+});
+
+describe('QaapDockerOrchestrator keep-serving with the durable runtime store', () => {
+    let dir: string;
+    let environment: ReturnType<typeof useQaapFakeTenantEnvironment>;
+    let docker: QaapFakeTenantDocker;
+    let store: QaapTenantRuntimeStore;
+    let orchestrator: TestOrchestrator;
+
+    class DiskRuntimeStore extends QaapTenantRuntimeStore {
+        constructor(databasePath: string) {
+            super();
+            this.databasePath = databasePath;
+        }
+
+        protected override getStore(): QaapSqliteStore {
+            return this.sqliteStore ??= new QaapSqliteStore({ databasePath: this.databasePath, namespace: 'tenant-runtime' });
+        }
+
+        private readonly databasePath: string;
+    }
+
+    beforeEach(async () => {
+        environment = useQaapFakeTenantEnvironment();
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-keep-runtime-store-'));
+        docker = new QaapFakeTenantDocker();
+        docker.images.set('sha256:v1', '2026-01-01T00:00:00Z').set('sha256:v2', '2026-01-02T00:00:00Z');
+        store = new DiskRuntimeStore(path.join(dir, 'runtime.sqlite'));
+        orchestrator = new TestOrchestrator(docker, store);
+        await orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
+    });
+
+    afterEach(() => {
+        store.dispose();
+        QaapSqliteConnectionRegistry.shared.closeUnder(dir);
+        environment.restore();
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('keeps v1 for Alice on v2, refreshes once, and lets concurrent mixed-case ensures share v2', async () => {
+        process.env.QAAP_TENANT_DOCKER_IMAGE = 'qaap:v2';
+        orchestrator = new TestOrchestrator(docker, store);
+        const kept = await orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
+        expect(docker.created).to.deep.equal(['qaap:v1']);
+        expect(store.get('ALICE')?.staleImageSince).to.be.a('string');
+
+        const refresh = await orchestrator.refreshStaleTenantBackendInBackground('alice');
+        expect(refresh.outcome).to.equal('refreshed');
+        expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
+        expect(store.get('Alice')?.staleImageSince).to.equal(undefined);
+
+        const refreshed = await orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
+        expect(refreshed.containerId).to.not.equal(kept.containerId);
+        const concurrent = await Promise.all([
+            orchestrator.ensureTenantBackend('Alice', environment.tenantRoot),
+            orchestrator.ensureTenantBackend('alice', environment.tenantRoot),
+        ]);
+        expect(concurrent.map(target => target.containerId)).to.deep.equal([refreshed.containerId, refreshed.containerId]);
+        expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
+        expect(store.list().map(record => record.tenantLogin)).to.deep.equal(['alice']);
     });
 });
 
