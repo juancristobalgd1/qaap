@@ -56,7 +56,8 @@ const DISABLED_DETAIL = 'The Qaaq Devices plugin is turned off for this account.
 
 /**
  * Routes the Device panel calls (signed-in user). Every route is same-origin only: a cross-site `Sec-Fetch-Site`, a
- * foreign `Origin`, or a non-loopback `Host` is refused before anything else happens.
+ * foreign `Origin`, or a non-loopback `Host` is refused before anything else happens. The one exception is `/config`
+ * on a backend where devices are off (the web app): any `Host` may read that they are off.
  */
 @injectable()
 export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
@@ -73,8 +74,9 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
     configure(app: Application): void {
         const base = QAAP_USER_DEVICE_API_PATH;
         app.get(`${base}${QAAP_USER_DEVICE_ROUTES.config}`, (req, res) => {
-            // Not gated: the panel learns from `enabled:false` that the plugin is off for this account.
-            this.respond(req, res, () => this.configFor(req), false);
+            // Not gated: the panel learns from `enabled:false` that the plugin is off for this account. The web app asks
+            // too, from its public host: where devices never run there is nothing to protect, so it gets the same answer.
+            this.respond(req, res, () => this.configFor(req), false, !this.devices.isEnabled());
         });
         app.get(`${base}${QAAP_USER_DEVICE_ROUTES.list}`, (req, res) => {
             this.respond(req, res, () => this.devices.list(this.panelCaller(), {
@@ -179,10 +181,10 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
 
     /**
      * Authentication and same-origin checks, then the operation. Gated operations first check that the plugin is
-     * on for the account. Errors become `{error:{code,message}}`.
+     * on for the account. `anyHost` accepts a non-loopback `Host`. Errors become `{error:{code,message}}`.
      */
-    protected respond(req: Request, res: Response, operation: () => unknown | Promise<unknown>, gated = true): void {
-        if (!this.allow(req, res)) {
+    protected respond(req: Request, res: Response, operation: () => unknown | Promise<unknown>, gated = true, anyHost = false): void {
+        if (!this.allow(req, res, anyHost)) {
             return;
         }
         if (req.method === 'POST' && !req.is('application/json')) {
@@ -301,26 +303,26 @@ export class QaapUserDeviceEndpoint implements BackendApplicationContribution {
     }
 
     /** Authenticated (signed-in) and same-origin. Writes the refusal itself and returns false otherwise. */
-    protected allow(req: Request, res: Response): boolean {
+    protected allow(req: Request, res: Response, anyHost = false): boolean {
         const context = this.auth.authenticate(req);
         if (context.kind === 'unauthorized') {
             this.fail(res, new QaapDeviceError('unauthorized', 'Not signed in.'));
             return false;
         }
-        if (!this.isSameOrigin(req)) {
+        if (!this.isSameOrigin(req, anyHost)) {
             this.fail(res, new QaapDeviceError('forbidden', 'Device requests must come from the Qaaq window.'));
             return false;
         }
         return true;
     }
 
-    protected isSameOrigin(req: Request): boolean {
+    protected isSameOrigin(req: Request, anyHost = false): boolean {
         const fetchSite = headerValue(req, 'sec-fetch-site');
         if (fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
             return false;
         }
         const host = headerValue(req, 'host');
-        if (host === undefined || !LOOPBACK_HOST_PATTERN.test(host)) {
+        if (host === undefined || (!anyHost && !LOOPBACK_HOST_PATTERN.test(host))) {
             return false;
         }
         const origin = headerValue(req, 'origin');

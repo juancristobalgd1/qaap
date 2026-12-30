@@ -33,10 +33,11 @@ describe('QaapUserDeviceEndpoint', () => {
     let server: http.Server;
     let port: number;
 
-    async function startWith(signedIn: boolean, pluginOn = true): Promise<void> {
+    async function startWith(signedIn: boolean, pluginOn = true, devicesOn = true): Promise<void> {
         const endpoint = new QaapUserDeviceEndpoint();
         const auth = { authenticate: () => (signedIn ? { kind: 'user' } : { kind: 'unauthorized' }) };
         const devices = {
+            isEnabled: () => devicesOn,
             config: async () => ({ enabled: false, platforms: [] }),
             list: async () => ({ enabled: true, hosts: [], devices: [], open: [] }),
             open: async () => ({ session: {}, device: {} }),
@@ -134,6 +135,27 @@ describe('QaapUserDeviceEndpoint', () => {
         await startWith(true);
         const response = await request('GET', '/config', { host: 'evil.example' });
         expect(response.status).to.equal(403);
+    });
+
+    it('tells the web app, on its public host, that devices are off', async () => {
+        await startWith(true, true, false);
+        const response = await request('GET', '/config', { host: 'qaaq.example', 'sec-fetch-site': 'same-origin' });
+        expect(response.status).to.equal(200);
+        expect((response.body as { enabled: boolean }).enabled).to.equal(false);
+    });
+
+    it('still refuses cross-site, foreign-origin and signed-out config requests where devices are off', async () => {
+        await startWith(true, true, false);
+        expect((await request('GET', '/config', { host: 'qaaq.example', 'sec-fetch-site': 'cross-site' })).status).to.equal(403);
+        expect((await request('GET', '/config', { host: 'qaaq.example', origin: 'https://evil.example' })).status).to.equal(403);
+        await new Promise<void>(resolve => server.close(() => resolve()));
+        await startWith(false, true, false);
+        expect((await request('GET', '/config', { host: 'qaaq.example' })).status).to.equal(401);
+    });
+
+    it('keeps the other routes loopback-only where devices are off', async () => {
+        await startWith(true, true, false);
+        expect((await request('GET', '/list', { host: 'qaaq.example' })).status).to.equal(403);
     });
 
     it('refuses a request that is not signed in', async () => {
