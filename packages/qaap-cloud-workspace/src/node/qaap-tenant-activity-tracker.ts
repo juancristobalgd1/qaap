@@ -15,6 +15,8 @@ interface ActiveOperation {
     readonly operationId: string;
     readonly reason: QaapTenantActivityReason;
     readonly startedAt: number;
+    /** Whether this operation is by now just an open connection waiting for news (see {@link hasOnlyOpenConnections}). */
+    readonly isOpenConnection: () => boolean;
 }
 
 /** Central activity/lease tracker used by HTTP, WebSocket, agent and terminal seams. */
@@ -34,14 +36,18 @@ export class QaapTenantActivityTracker {
         this.store.touch(ownerLogin, reason, at);
     }
 
-    beginOperation(ownerLogin: string | undefined, operationId: string, reason: QaapTenantActivityReason): () => void {
+    /** @param isOpenConnection for a request that may turn into a stream of events; WebSockets always count as open connections. */
+    beginOperation(
+        ownerLogin: string | undefined, operationId: string, reason: QaapTenantActivityReason,
+        isOpenConnection: () => boolean = () => reason === 'websocket',
+    ): () => void {
         if (!ownerLogin?.trim()) {
             return () => undefined;
         }
         const tenantLogin = canonicalQaapTenantLogin(ownerLogin);
         const key = `${tenantLogin}\u0000${operationId}\u0000${this.operationSequence++}`;
         this.touch(tenantLogin, reason);
-        this.operations.set(key, { tenantLogin, operationId, reason, startedAt: Date.now() });
+        this.operations.set(key, { tenantLogin, operationId, reason, startedAt: Date.now(), isOpenConnection });
         let released = false;
         return () => {
             if (released) {
@@ -79,14 +85,14 @@ export class QaapTenantActivityTracker {
     }
 
     /**
-     * True when nothing but open connections holds this tenant: a page left open, with no request, agent, preview or
+     * True when nothing but open connections holds this tenant: a page left open (sockets and event streams), with no request, agent, preview or
      * job in flight and no protection window. It does not say whether somebody is looking at that page.
      */
     hasOnlyOpenConnections(ownerLogin: string, now = Date.now()): boolean {
         const tenantLogin = canonicalQaapTenantLogin(ownerLogin);
         const protectedUntil = this.store.get(tenantLogin)?.protectedUntil;
         return !(protectedUntil && Date.parse(protectedUntil) > now)
-            && [...this.operations.values()].every(operation => operation.tenantLogin !== tenantLogin || operation.reason === 'websocket');
+            && [...this.operations.values()].every(operation => operation.tenantLogin !== tenantLogin || operation.isOpenConnection());
     }
 
     activeOperationCount(ownerLogin: string): number {

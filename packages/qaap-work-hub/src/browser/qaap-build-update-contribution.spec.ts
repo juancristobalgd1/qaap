@@ -20,15 +20,15 @@ class FakeUpdate {
     readonly onDidStartApplying = this.starting.event;
     toastWhileApplying: string | undefined;
 
-    async readBackendUpdate(): Promise<QaapTenantBackendUpdate | undefined> {
+    async readBackendUpdateSoon(): Promise<QaapTenantBackendUpdate | undefined> {
         if (this.status instanceof Error) {
             throw this.status;
         }
         return this.status;
     }
 
-    async updateNow(runningTasks: number): Promise<QaapTenantUpdateOutcome> {
-        this.asked.push(runningTasks);
+    async updateNow(update: QaapTenantBackendUpdate): Promise<QaapTenantUpdateOutcome> {
+        this.asked.push(update.runningTasks);
         if (this.outcome !== 'cancelled') {
             this.starting.fire();
             this.toastWhileApplying = toast();
@@ -75,7 +75,7 @@ describe('QaapBuildUpdateContribution', () => {
         ['nothing is pending', { updatePending: false, runningTasks: 0 }],
         ['an update waits but the switch is off, even with turns running', { updatePending: true, runningTasks: 2, reason: 'agent-turns-running' }],
         ['the control plane is older and says nothing', undefined],
-        ['the status cannot be read', new Error('offline')],
+        ['the status cannot be read in time', new Error('took too long')],
     ];
     for (const [label, status] of plainReloads) {
         it(`only reloads when ${label}`, async () => {

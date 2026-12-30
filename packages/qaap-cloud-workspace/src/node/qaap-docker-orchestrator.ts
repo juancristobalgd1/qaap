@@ -7,7 +7,6 @@ import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { FileUri } from '@theia/core/lib/node';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
-import * as http from 'http';
 import * as path from 'path';
 import * as Dockerode from 'dockerode';
 import {
@@ -41,11 +40,12 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-agent-preview-protocol';
 import { QAAP_TENANT_PUSH_OUTBOX_PATH, QAAP_TENANT_RUNTIME_API_PATH, QAAP_TENANT_SELF_REPAIR_OUTBOX_PATH, type QaapTenantBackendUpdateStatus } from '../common/qaap-cloud-api-types';
 import { isQaapSandboxDirectExecEnabled, QAAP_SANDBOX_DIRECT_EXEC_ENV } from './qaap-task-sandbox-direct-exec';
-import { QAAP_TENANT_BUSY_PROBE_HEADER, QaapTenantBusyProbe, type QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
+import { QaapTenantBusyProbe, type QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
 import { computeTenantBackendUpdateStatus } from './qaap-tenant-backend-update';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
 import { isQaapRunscConfigured, QAAP_RUNSC_BACKEND_READY_TIMEOUT_MS, QAAP_RUNSC_PIDS_FACTOR, QAAP_RUNSC_RUNTIME_NAME, QAAP_TENANT_AGENT_ACCESS_ENV, QAAP_TENANT_AGENT_ACCESS_GROUP, QAAP_TENANT_AGENT_GID, qaapRunscDaemonProblem, qaapTenantCgroupParent, resolveQaapTenantRuntime, type QaapDockerRuntimeInfo, type QaapTenantRuntime } from './qaap-tenant-runtime';
-import { QaapTenantBackendContract, QAAP_TENANT_BACKEND_CONTRACT_ENV } from './qaap-tenant-backend-contract';
+import { QaapTenantBackendChannel, type QaapTenantBackendHealthAnswer } from './qaap-tenant-backend-channel';
+import { QaapTenantBackendContract, QAAP_TENANT_BACKEND_SPEC_LABEL } from './qaap-tenant-backend-contract';
 import { QaapTenantBackendWakeTimeline } from './qaap-tenant-backend-wake-timeline';
 import { QAAP_TENANT_EGRESS_SQUID_DIR, QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
 import { QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
@@ -267,11 +267,28 @@ export interface QaapTenantBackendRefreshResult {
     readonly error?: string;
 }
 
+/** What {@link QaapDockerOrchestrator} needs to describe a tenant backend container. */
+interface QaapTenantBackendContainerContext {
+    readonly ownerLogin: string;
+    readonly name: string;
+    readonly secret: string;
+    readonly segment: string;
+    readonly dockerMounts: QaapTenantMountSet;
+    readonly dockerTenantDataRoot: string;
+    readonly dockerTheiaHome: string;
+    readonly networkMode: string;
+    readonly directEgressNetwork: string | undefined;
+    readonly extraHosts: readonly string[];
+}
+
 /** The image the serving tag resolves to; `id` is `undefined` when Docker cannot inspect it. */
 export interface QaapTenantServingImage {
     readonly reference: string;
     readonly id: string | undefined;
 }
+
+/** The update status is asked by a person who is waiting on a button; a slower backend reports its turns as unknown. */
+const UPDATE_STATUS_BUSY_TIMEOUT_MS = 2_000;
 
 /** How long the "running container uses the serving image" answer is reused before Docker is inspected again. */
 const TENANT_IMAGE_STALE_CACHE_MS = 5_000;
@@ -326,6 +343,8 @@ export class QaapDockerOrchestrator {
     protected readonly tenantBackendConnectionTokens = new Map<string, string>();
     /** Tenants whose stale backend was kept because agent turns were running at recreation time. */
     protected readonly deferredTenantBackendRecreations = new Set<string>();
+    /** Image id of each backend kept on a previous release, so its task sandboxes run the agent CLIs it was built for. */
+    protected readonly keptBackendImages = new Map<string, string>();
     /** `QAAP_BUILD_SHA` each ready tenant backend reported in its health payload (see {@link predictTenantBackendBuild}). */
     protected readonly tenantBackendBuilds = new Map<string, string>();
     /** Short-lived cache of the build baked into the tenant serving image, keyed by image reference. */
@@ -548,7 +567,7 @@ export class QaapDockerOrchestrator {
         }
         return {
             ...status,
-            runningTasks: await this.tenantRunningTaskCount(ownerLogin),
+            ...await this.tenantRunningTasks(ownerLogin),
             ...(QaapTenantBackendContract.isKeepServingEnabled() ? { reloadKeepsBuild: true as const } : {}),
         };
     }
@@ -759,12 +778,23 @@ export class QaapDockerOrchestrator {
             || this.tenantEnsureOperations.has(`backend:${key}`);
     }
 
-    protected async tenantRunningTaskCount(ownerLogin: string): Promise<number> {
+    /** Turns running in the backend. When a running backend does not say, they are unknown, which is not zero. */
+    protected async tenantRunningTasks(ownerLogin: string): Promise<Pick<QaapTenantBackendUpdateStatus, 'runningTasks' | 'runningTasksUnknown'>> {
         try {
-            return (await this.probeTenantBackendBusy(ownerLogin))?.runningTasks ?? 0;
-        } catch {
-            return 0;
+            const status = await this.probeTenantBackendBusy(ownerLogin, UPDATE_STATUS_BUSY_TIMEOUT_MS);
+            if (status) {
+                return { runningTasks: status.runningTasks };
+            }
+            const { State } = await (await this.getDocker(ownerLogin)).getContainer(this.backendContainerNameForTenant(ownerLogin)).inspect();
+            if (!State.Running || State.Paused) {
+                return { runningTasks: 0 };
+            }
+        } catch (error) {
+            if (this.isDockerNotFound(error)) {
+                return { runningTasks: 0 };
+            }
         }
+        return { runningTasks: 0, runningTasksUnknown: true };
     }
 
     /**
@@ -1170,7 +1200,7 @@ export class QaapDockerOrchestrator {
         }
         return {
             docker,
-            image: this.getTenantImage(),
+            image: this.keptBackendImages.get(tenant) ?? this.getTenantImage(),
             user: '1001:1001',
             network: networkMode,
             directEgressNetwork: this.tenantDirectEgressNetworkFor(networkMode, ownerLogin),
@@ -1649,12 +1679,6 @@ export class QaapDockerOrchestrator {
         return value && /^[A-Za-z0-9_.:,+/=-]+$/.test(value) ? [`QAAP_SECRETS_KEYS=${value}`] : [];
     }
 
-    /** Stamps the backend with the protocol of this build; another protocol recreates it like any configuration change. */
-    protected tenantBackendContractEnv(): string[] {
-        const fingerprint = QaapTenantBackendContract.fingerprint();
-        return fingerprint ? [`${QAAP_TENANT_BACKEND_CONTRACT_ENV}=${fingerprint}`] : [];
-    }
-
     protected tenantBackendPublicUrlEnv(env: NodeJS.ProcessEnv = process.env): string[] {
         return ['QAAP_OAUTH_PUBLIC_URL', 'QAAP_PREVIEW_BASE_DOMAIN', 'QAAP_PREVIEW_ALLOW_SAME_SITE', 'QAAP_PREVIEW_SHARE_TTL_HOURS']
             .map(key => [key, env[key]?.trim()] as const)
@@ -1937,6 +1961,9 @@ export class QaapDockerOrchestrator {
             fs.mkdirSync(root, { recursive: true });
         }
         const secret = this.tenantBackendSecret(ownerLogin);
+        const containerOptions = (): Dockerode.ContainerCreateOptions => this.tenantBackendContainerOptions({
+            ownerLogin, name, secret, segment: expectedSegment, dockerMounts, dockerTenantDataRoot, dockerTheiaHome, networkMode, directEgressNetwork, extraHosts,
+        });
         wake.mark('prepare');
         let container: Dockerode.Container;
         let inspect: Dockerode.ContainerInspectInfo;
@@ -1987,10 +2014,9 @@ export class QaapDockerOrchestrator {
                 if (options.keepServingStaleImage && runningTarget && busy
                     && this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode,
                         directEgressNetwork, extraHosts, inspect.Config.Image)
-                    && await this.keepsServingStaleImage(docker, inspect, ownerLogin)) {
+                    && (inspect.Config.Labels ?? {})[QAAP_TENANT_BACKEND_SPEC_LABEL] === containerOptions().Labels?.[QAAP_TENANT_BACKEND_SPEC_LABEL]
+                    && await this.keepsServingStaleImage(docker, inspect, ownerLogin, runningTarget)) {
                     wake.action = 'kept';
-                    wake.mark('container');
-                    await this.waitForTenantBackendReady(runningTarget);
                     wake.mark('ready');
                     return runningTarget;
                 }
@@ -2036,121 +2062,13 @@ export class QaapDockerOrchestrator {
                 throw error;
             }
             wake.action = 'created';
-            const env = [
-                'NODE_ENV=development',
-                'QAAP_CLOUD_MODE=local',
-                'QAAP_SKIP_AUTH=false',
-                'QAAP_AGENT_UID_PER_USER=0',
-                'QAAP_AGENT_UID=1001',
-                'QAAP_AGENT_GID=1001',
-                ...this.tenantBackendAgentDropEnv(ownerLogin),
-                `QAAP_REPOS_ROOT=${TENANT_BACKEND_REPOS_ROOT}`,
-                `QAAP_TENANT_CONFIG_ROOT=${TENANT_BACKEND_QAAP_HOME_MOUNT}`,
-                'QAAP_TENANT_BACKEND_MODE=1',
-                `QAAP_TENANT_BACKEND_SECRET=${secret}`,
-                `QAAP_TENANT_LOGIN=${ownerLogin}`,
-                `QAAP_SQLITE_STORE_PATH=${TENANT_BACKEND_SQLITE_STORE_PATH}`,
-                // Agent processes use the image's private non-root HOME and put package caches and
-                // harness databases on this tenant's disk-backed config mount.
-                `${QAAP_TENANT_AGENT_STORAGE_ROOT_ENV}=${this.getTenantBackendAgentStorageRoot()}`,
-                `HOME=${TENANT_BACKEND_QAAP_HOME_MOUNT.replace('/.qaap', '')}`,
-                'USER=theia',
-                'LOGNAME=theia',
-                ...Object.entries(this.tenantEgressProxyEnv()).map(([key, value]) => `${key}=${value}`),
-                'HOST=0.0.0.0',
-                `PORT=${TENANT_BACKEND_PORT}`,
-                'SHELL=/bin/bash',
-                'THEIA_SHELL=/bin/bash',
-                'THEIA_PLUGINS_DIR=/app/plugins',
-                'QAAP_SYSTEM_SKILLS_DIR=/opt/qaap/system-skills',
-                ...this.tenantBackendPublicUrlEnv(),
-                ...this.tenantBackendContractEnv(),
-                ...this.tenantBackendTaskSandboxEnv(),
-                ...this.tenantBackendDelegationEnv(),
-                ...this.tenantBackendPreviewToolsEnv(),
-                ...this.tenantBackendHarnessAcpEnv(),
-                ...this.tenantBackendExternalTaskEnv(),
-                ...this.tenantBackendPrAutofixEnv(),
-                ...this.tenantBackendPluginsEnv(),
-                ...this.tenantBackendCloudHandoffEnv(),
-                ...this.tenantBackendLimitsEnv(),
-                ...this.tenantBackendSecretsEnv(),
-            ];
-            const repoMount =`${dockerMounts.reposRoot}:${TENANT_BACKEND_REPOS_MOUNT}/${expectedSegment}:rw`;
-            const worktreeMount = `${dockerMounts.worktreesRoot}:${TENANT_BACKEND_WORKTREES_MOUNT}/${expectedSegment}:rw`;
-            const parallelMount = `${dockerMounts.parallelRoot}:${TENANT_BACKEND_PARALLEL_MOUNT}/${expectedSegment}:rw`;
-            container = await docker.createContainer({
-                name,
-                Image: this.getTenantImage(),
-                User: this.getTenantContainerUser(),
-                // Keep Node's cwd in the immutable application tree. The tenant repo is exposed
-                // through QAAP_REPOS_ROOT and must never replace the image's application cwd.
-                WorkingDir: '/app/examples/browser',
-                Cmd: [
-                    'node',
-                    tenantBackendEntry(),
-                    '--hostname=0.0.0.0',
-                    `--port=${TENANT_BACKEND_PORT}`,
-                    '--no-cluster',
-                    '--plugins=local-dir:/app/plugins',
-                    '--ovsx-router-config=/app/examples/ovsx-router-config.json',
-                ],
-                Env: env,
-                ExposedPorts: { [`${TENANT_BACKEND_PORT}/tcp`]: {} },
-                Labels: {
-                    'com.qaap.managed': 'true',
-                    ...qaapDockerNamespaceLabels(),
-                    'com.qaap.tenant-backend': 'true',
-                    'com.qaap.tenant-name': name,
-                    'com.qaap.tenant-login': ownerLogin.toLowerCase(),
-                },
-                HostConfig: {
-                    LogConfig: resolveQaapDockerLogConfig(),
-                    // The backend (node) would otherwise be PID 1 and never reap orphaned
-                    // grandchildren such as OOM-killed `next-server` processes; each zombie
-                    // counts against PidsLimit. Same contract as `init: true` in docker-compose.yml.
-                    Init: true,
-                    Binds: [
-                        repoMount,
-                        worktreeMount,
-                        parallelMount,
-                        `${dockerTenantDataRoot}:${TENANT_BACKEND_QAAP_HOME_MOUNT}:rw`,
-                        `${dockerTheiaHome}:${TENANT_BACKEND_THEIA_HOME_MOUNT}:rw`,
-                    ],
-                    Memory: this.getTenantMemoryLimitFor(ownerLogin),
-                    MemorySwap: this.getTenantMemoryLimitFor(ownerLogin),
-                    NanoCpus: this.getTenantCpuLimitFor(ownerLogin),
-                    PidsLimit: this.getTenantPidsLimitFor(ownerLogin),
-                    SecurityOpt: ['no-new-privileges:true'],
-                    CapDrop: ['ALL'],
-                    // The backend needs only credential switching so setpriv can drop each agent
-                    // child to uid 1001. The rootless user namespace and no-new-privileges keep
-                    // those children unprivileged after the drop.
-                    CapAdd: ['SETUID', 'SETGID'],
-                    ReadonlyRootfs: true,
-                    Tmpfs: {
-                        '/tmp': this.getTenantTmpfsOptions(),
-                        [TENANT_BACKEND_LOGS_MOUNT]: TENANT_BACKEND_LOGS_TMPFS_OPTIONS,
-                    },
-                    NetworkMode: networkMode,
-                    // Restart a backend that crashed (OOM, node exit) on its own. Create-time only: not part of
-                    // tenantBackendContainerMatches, so live containers are never recreated over this setting.
-                    RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 3 },
-                    AutoRemove: false,
-                    ...this.tenantRuntimeHostConfig(ownerLogin, extraHosts),
-                    ...this.getTenantRuntime(ownerLogin) === 'runsc' ? { GroupAdd: [String(QAAP_TENANT_AGENT_GID)] } : {},
-                },
-            });
+            container = await docker.createContainer(containerOptions());
             if (directEgressNetwork) {
                 // Keep the internal tenant bridge for backend/worker/relay traffic and add the
                 // tenant-only non-internal bridge for the container's default outbound route.
                 await docker.getNetwork(directEgressNetwork).connect({ Container: name });
             }
             await container.start();
-            const record = this.runtimeStore?.get(ownerLogin);
-            if (record?.staleImageSince) {
-                this.runtimeStore?.setState(ownerLogin, record.state, { staleImageSince: undefined });
-            }
         }
         inspect = await container.inspect();
         if (!inspect.State.Running || !this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode, directEgressNetwork, extraHosts)) {
@@ -2167,23 +2085,145 @@ export class QaapDockerOrchestrator {
         }
         await this.waitForTenantBackendReady(target);
         wake.mark('ready');
+        // It runs the serving image now, recreated or not (a rollback can end on the image it already had).
+        this.keptBackendImages.delete(ownerLogin.trim().toLowerCase());
+        const record = this.runtimeStore?.get(ownerLogin);
+        if (record?.staleImageSince) {
+            this.runtimeStore?.setState(ownerLogin, record.state, { staleImageSince: undefined });
+        }
         return target;
+    }
+
+    /**
+     * Everything a tenant backend is created with. The label carries a keyed hash of all of it but the image, plus the
+     * protocol of this build, so {@link keepsServingStaleImage} sees any difference, a removed setting included.
+     */
+    protected tenantBackendContainerOptions(context: QaapTenantBackendContainerContext): Dockerode.ContainerCreateOptions {
+        const { ownerLogin, name, secret, segment, dockerMounts, dockerTenantDataRoot, dockerTheiaHome, networkMode, directEgressNetwork, extraHosts } = context;
+        const env = [
+            'NODE_ENV=development',
+            'QAAP_CLOUD_MODE=local',
+            'QAAP_SKIP_AUTH=false',
+            'QAAP_AGENT_UID_PER_USER=0',
+            'QAAP_AGENT_UID=1001',
+            'QAAP_AGENT_GID=1001',
+            ...this.tenantBackendAgentDropEnv(ownerLogin),
+            `QAAP_REPOS_ROOT=${TENANT_BACKEND_REPOS_ROOT}`,
+            `QAAP_TENANT_CONFIG_ROOT=${TENANT_BACKEND_QAAP_HOME_MOUNT}`,
+            'QAAP_TENANT_BACKEND_MODE=1',
+            `QAAP_TENANT_BACKEND_SECRET=${secret}`,
+            `QAAP_TENANT_LOGIN=${ownerLogin}`,
+            `QAAP_SQLITE_STORE_PATH=${TENANT_BACKEND_SQLITE_STORE_PATH}`,
+            // Agent processes use the image's private non-root HOME and put package caches and
+            // harness databases on this tenant's disk-backed config mount.
+            `${QAAP_TENANT_AGENT_STORAGE_ROOT_ENV}=${this.getTenantBackendAgentStorageRoot()}`,
+            `HOME=${TENANT_BACKEND_QAAP_HOME_MOUNT.replace('/.qaap', '')}`,
+            'USER=theia',
+            'LOGNAME=theia',
+            ...Object.entries(this.tenantEgressProxyEnv()).map(([key, value]) => `${key}=${value}`),
+            'HOST=0.0.0.0',
+            `PORT=${TENANT_BACKEND_PORT}`,
+            'SHELL=/bin/bash',
+            'THEIA_SHELL=/bin/bash',
+            'THEIA_PLUGINS_DIR=/app/plugins',
+            'QAAP_SYSTEM_SKILLS_DIR=/opt/qaap/system-skills',
+            ...this.tenantBackendPublicUrlEnv(),
+            ...this.tenantBackendTaskSandboxEnv(),
+            ...this.tenantBackendDelegationEnv(),
+            ...this.tenantBackendPreviewToolsEnv(),
+            ...this.tenantBackendHarnessAcpEnv(),
+            ...this.tenantBackendExternalTaskEnv(),
+            ...this.tenantBackendPrAutofixEnv(),
+            ...this.tenantBackendPluginsEnv(),
+            ...this.tenantBackendCloudHandoffEnv(),
+            ...this.tenantBackendLimitsEnv(),
+            ...this.tenantBackendSecretsEnv(),
+        ];
+        const repoMount =`${dockerMounts.reposRoot}:${TENANT_BACKEND_REPOS_MOUNT}/${segment}:rw`;
+        const worktreeMount = `${dockerMounts.worktreesRoot}:${TENANT_BACKEND_WORKTREES_MOUNT}/${segment}:rw`;
+        const parallelMount = `${dockerMounts.parallelRoot}:${TENANT_BACKEND_PARALLEL_MOUNT}/${segment}:rw`;
+        const options: Dockerode.ContainerCreateOptions = {
+            name,
+            Image: this.getTenantImage(),
+            User: this.getTenantContainerUser(),
+            // Keep Node's cwd in the immutable application tree. The tenant repo is exposed
+            // through QAAP_REPOS_ROOT and must never replace the image's application cwd.
+            WorkingDir: '/app/examples/browser',
+            Cmd: [
+                'node',
+                tenantBackendEntry(),
+                '--hostname=0.0.0.0',
+                `--port=${TENANT_BACKEND_PORT}`,
+                '--no-cluster',
+                '--plugins=local-dir:/app/plugins',
+                '--ovsx-router-config=/app/examples/ovsx-router-config.json',
+            ],
+            Env: env,
+            ExposedPorts: { [`${TENANT_BACKEND_PORT}/tcp`]: {} },
+            Labels: {
+                'com.qaap.managed': 'true',
+                ...qaapDockerNamespaceLabels(),
+                'com.qaap.tenant-backend': 'true',
+                'com.qaap.tenant-name': name,
+                'com.qaap.tenant-login': ownerLogin.toLowerCase(),
+            },
+            HostConfig: {
+                LogConfig: resolveQaapDockerLogConfig(),
+                // The backend (node) would otherwise be PID 1 and never reap orphaned
+                // grandchildren such as OOM-killed `next-server` processes; each zombie
+                // counts against PidsLimit. Same contract as `init: true` in docker-compose.yml.
+                Init: true,
+                Binds: [
+                    repoMount,
+                    worktreeMount,
+                    parallelMount,
+                    `${dockerTenantDataRoot}:${TENANT_BACKEND_QAAP_HOME_MOUNT}:rw`,
+                    `${dockerTheiaHome}:${TENANT_BACKEND_THEIA_HOME_MOUNT}:rw`,
+                ],
+                Memory: this.getTenantMemoryLimitFor(ownerLogin),
+                MemorySwap: this.getTenantMemoryLimitFor(ownerLogin),
+                NanoCpus: this.getTenantCpuLimitFor(ownerLogin),
+                PidsLimit: this.getTenantPidsLimitFor(ownerLogin),
+                SecurityOpt: ['no-new-privileges:true'],
+                CapDrop: ['ALL'],
+                // The backend needs only credential switching so setpriv can drop each agent
+                // child to uid 1001. The rootless user namespace and no-new-privileges keep
+                // those children unprivileged after the drop.
+                CapAdd: ['SETUID', 'SETGID'],
+                ReadonlyRootfs: true,
+                Tmpfs: {
+                    '/tmp': this.getTenantTmpfsOptions(),
+                    [TENANT_BACKEND_LOGS_MOUNT]: TENANT_BACKEND_LOGS_TMPFS_OPTIONS,
+                },
+                NetworkMode: networkMode,
+                // Restart a backend that crashed (OOM, node exit) on its own. Create-time only: not part of
+                // tenantBackendContainerMatches, so live containers are never recreated over this setting.
+                RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 3 },
+                AutoRemove: false,
+                ...this.tenantRuntimeHostConfig(ownerLogin, extraHosts),
+                ...this.getTenantRuntime(ownerLogin) === 'runsc' ? { GroupAdd: [String(QAAP_TENANT_AGENT_GID)] } : {},
+            },
+        };
+        const fingerprint = QaapTenantBackendContract.fingerprint();
+        if (fingerprint) {
+            const withoutImage = { ...options, Image: undefined };
+            options.Labels![QAAP_TENANT_BACKEND_SPEC_LABEL] = crypto.createHmac('sha256', secret)
+                .update(JSON.stringify([fingerprint, directEgressNetwork ?? '', withoutImage])).digest('hex');
+        }
+        return options;
     }
 
     /**
      * Whether a running, answering backend that differs from the expected one only in its image may go on serving
      * the user who just reconnected after a deploy. The refresher replaces it once the user is quiet, or when
      * {@link QaapTenantBackendContract.keepServingMaxMs} is used up. Anything uncertain answers no, which
-     * recreates it at once. The caller has already compared the configuration, which carries the protocol fingerprint.
+     * recreates it at once. The caller has already compared everything the backend was created with.
      */
-    protected async keepsServingStaleImage(docker: Dockerode, inspect: Dockerode.ContainerInspectInfo, ownerLogin: string): Promise<boolean> {
-        const env = new Set(inspect.Config.Env ?? []);
-        // The sealing key is not part of the configuration check, so a rotation would go unnoticed here.
-        if (!this.runtimeStore || !QaapTenantBackendContract.fingerprint() || !this.tenantBackendSecretsEnv().every(entry => env.has(entry))) {
-            return false;
-        }
-        const record = this.runtimeStore.get(ownerLogin);
-        if (!record || QaapTenantBackendContract.isOverdue(record.staleImageSince)) {
+    protected async keepsServingStaleImage(
+        docker: Dockerode, inspect: Dockerode.ContainerInspectInfo, ownerLogin: string, target: QaapTenantBackendTarget,
+    ): Promise<boolean> {
+        const record = this.runtimeStore?.get(ownerLogin);
+        if (!this.runtimeStore || !record || !QaapTenantBackendContract.fingerprint() || QaapTenantBackendContract.isOverdue(record.staleImageSince)) {
             return false;
         }
         try {
@@ -2195,6 +2235,11 @@ export class QaapDockerOrchestrator {
         } catch {
             return false;
         }
+        // Once, without waiting: a backend too slow to answer its health would lock its user out.
+        if (await this.tenantBackendReadyFailure(target)) {
+            return false;
+        }
+        this.keptBackendImages.set(ownerLogin.trim().toLowerCase(), inspect.Image);
         if (!record.staleImageSince) {
             this.runtimeStore.setState(ownerLogin, record.state, { staleImageSince: new Date().toISOString() });
         }
@@ -2459,12 +2504,12 @@ export class QaapDockerOrchestrator {
      * lease inside the tenant container, so the control-plane reaper cannot see them otherwise.
      * `undefined` means the backend could not be asked (not running, unreachable, older image).
      */
-    async probeTenantBackendBusy(ownerLogin: string): Promise<QaapTenantBusyStatus | undefined> {
+    async probeTenantBackendBusy(ownerLogin: string, timeoutMs?: number): Promise<QaapTenantBusyStatus | undefined> {
         if (!this.isBackendPerTenantEnabled() || !ownerLogin.trim()) {
             return undefined;
         }
         const target = this.getTenantBackendTarget(ownerLogin) ?? await this.inspectRunningTenantBackendTarget(ownerLogin);
-        return target ? this.fetchTenantBusyStatus(target) : undefined;
+        return target ? this.fetchTenantBusyStatus(target, timeoutMs) : undefined;
     }
 
     /**
@@ -2603,8 +2648,8 @@ export class QaapDockerOrchestrator {
         }
     }
 
-    protected fetchTenantBusyStatus(target: QaapTenantBackendTarget): Promise<QaapTenantBusyStatus | undefined> {
-        return this.fetchSignedTenantJson(target, `${QAAP_TENANT_RUNTIME_API_PATH}/busy`, 5_000)
+    protected fetchTenantBusyStatus(target: QaapTenantBackendTarget, timeoutMs = 5_000): Promise<QaapTenantBusyStatus | undefined> {
+        return this.fetchSignedTenantJson(target, `${QAAP_TENANT_RUNTIME_API_PATH}/busy`, timeoutMs)
             .then(body => QaapTenantBusyProbe.parseStatus(body));
     }
 
@@ -2631,42 +2676,15 @@ export class QaapDockerOrchestrator {
 
     /** GET a tenant runtime path with the tenant-scoped signed probe; `undefined` on any failure or non-200. */
     protected fetchSignedTenantJson(target: QaapTenantBackendTarget, requestPath: string, timeoutMs: number): Promise<unknown> {
-        let probe: string;
+        let secret: string;
         try {
-            probe = QaapTenantBusyProbe.create(target.tenantLogin, this.tenantBackendSecret(target.tenantLogin));
+            secret = this.tenantBackendSecret(target.tenantLogin);
         } catch {
             return Promise.resolve(undefined);
         }
-        const token = this.tenantBackendConnectionTokens.get(target.tenantLogin.toLowerCase());
-        return new Promise(resolve => {
-            const request = http.get({
-                host: target.host,
-                port: target.port,
-                path: requestPath,
-                timeout: timeoutMs,
-                headers: {
-                    [QAAP_TENANT_BUSY_PROBE_HEADER]: probe,
-                    ...(token ? { cookie: `theia-connection-token=${encodeURIComponent(token)}` } : {}),
-                },
-            }, response => {
-                let body = '';
-                response.setEncoding('utf8');
-                response.on('data', chunk => body += chunk);
-                response.on('end', () => {
-                    if (response.statusCode !== 200) {
-                        resolve(undefined);
-                        return;
-                    }
-                    try {
-                        resolve(JSON.parse(body));
-                    } catch {
-                        resolve(undefined);
-                    }
-                });
-            });
-            request.on('timeout', () => request.destroy(new Error('tenant signed request timeout')));
-            request.on('error', () => resolve(undefined));
-        });
+        return QaapTenantBackendChannel.getSignedJson(
+            target, secret, this.tenantBackendConnectionTokens.get(target.tenantLogin.toLowerCase()), requestPath, timeoutMs,
+        );
     }
 
     protected isManagedTenantBackendFor(
@@ -2701,70 +2719,42 @@ export class QaapDockerOrchestrator {
         const deadline = Date.now() + timeoutMs;
         let lastFailure = 'no response';
         while (Date.now() < deadline) {
-            try {
-                const response = await this.requestTenantBackendHealth(target);
-                const token = this.extractTenantBackendConnectionToken(response.setCookie);
-                if (token) {
-                    this.tenantBackendConnectionTokens.set(target.tenantLogin.toLowerCase(), token);
-                }
-                if (response.statusCode === 200) {
-                    const payload = JSON.parse(response.body) as { ready?: boolean; build?: unknown };
-                    if (payload.ready === true) {
-                        // Lets the proxy serve the static frontend from the control plane only
-                        // when both run the same build (see predictTenantBackendBuild).
-                        const build = typeof payload.build === 'string' ? payload.build.trim() : '';
-                        if (build) {
-                            this.tenantBackendBuilds.set(target.tenantLogin.toLowerCase(), build);
-                        } else {
-                            this.tenantBackendBuilds.delete(target.tenantLogin.toLowerCase());
-                        }
-                        return;
-                    }
-                    lastFailure = `health.ready=${String(payload.ready)}`;
-                } else {
-                    lastFailure = `HTTP ${response.statusCode}`;
-                }
-            } catch (error) {
-                lastFailure = error instanceof Error ? error.message : String(error);
+            const failure = await this.tenantBackendReadyFailure(target);
+            if (!failure) {
+                return;
             }
+            lastFailure = failure;
             await new Promise(resolve => setTimeout(resolve, TENANT_BACKEND_READY_POLL_MS));
         }
         throw new Error(`Tenant backend ${target.containerName} did not become ready within ${timeoutMs}ms (${lastFailure}).`);
     }
 
-    protected requestTenantBackendHealth(target: QaapTenantBackendTarget): Promise<{ statusCode?: number; body: string; setCookie?: string[] }> {
-        return new Promise((resolve, reject) => {
-            const token = this.tenantBackendConnectionTokens.get(target.tenantLogin.toLowerCase());
-            const request = http.get({
-                host: target.host,
-                port: target.port,
-                // Liveness only: a storage problem must not keep the tenant from waking up.
-                path: '/qaap/api/health?probe=liveness',
-                timeout: 2_000,
-                headers: token ? { cookie: `theia-connection-token=${encodeURIComponent(token)}` } : undefined,
-            }, response => {
-                let body = '';
-                response.setEncoding('utf8');
-                response.on('data', chunk => body += chunk);
-                response.on('end', () => resolve({
-                    statusCode: response.statusCode,
-                    body,
-                    setCookie: response.headers['set-cookie'],
-                }));
-            });
-            request.on('timeout', () => request.destroy(new Error('tenant backend health timeout')));
-            request.on('error', reject);
-        });
+    protected requestTenantBackendHealth(target: QaapTenantBackendTarget): Promise<QaapTenantBackendHealthAnswer> {
+        return QaapTenantBackendChannel.requestHealth(target, this.tenantBackendConnectionTokens.get(target.tenantLogin.toLowerCase()));
     }
 
-    protected extractTenantBackendConnectionToken(setCookie: string[] | undefined): string | undefined {
-        for (const header of setCookie ?? []) {
-            const match = /^theia-connection-token=([^;]+)/.exec(header);
-            if (match?.[1]) {
-                return decodeURIComponent(match[1]);
+    /** Asks the backend's health once and keeps its connection token and build; `undefined` when it is ready. */
+    protected async tenantBackendReadyFailure(target: QaapTenantBackendTarget): Promise<string | undefined> {
+        const key = target.tenantLogin.toLowerCase();
+        try {
+            const health = QaapTenantBackendChannel.parseHealth(await this.requestTenantBackendHealth(target));
+            if (health.connectionToken) {
+                this.tenantBackendConnectionTokens.set(key, health.connectionToken);
             }
+            if (!health.ready) {
+                return health.failure ?? 'not ready';
+            }
+            // Lets the proxy serve the static frontend from the control plane only
+            // when both run the same build (see predictTenantBackendBuild).
+            if (health.build) {
+                this.tenantBackendBuilds.set(key, health.build);
+            } else {
+                this.tenantBackendBuilds.delete(key);
+            }
+            return undefined;
+        } catch (error) {
+            return error instanceof Error ? error.message : String(error);
         }
-        return undefined;
     }
 
     protected tenantBackendContainerMatches(
@@ -2840,7 +2830,6 @@ export class QaapDockerOrchestrator {
             'THEIA_PLUGINS_DIR=/app/plugins',
             'QAAP_SYSTEM_SKILLS_DIR=/opt/qaap/system-skills',
             ...this.tenantBackendPublicUrlEnv(),
-            ...this.tenantBackendContractEnv(),
             ...this.tenantBackendTaskSandboxEnv(),
             ...this.tenantBackendDelegationEnv(),
             ...this.tenantBackendPreviewToolsEnv(),

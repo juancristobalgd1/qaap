@@ -46,6 +46,8 @@ describe('QaapTenantUpdateClient', () => {
         });
 
         it('treats anything but an explicit true as nothing pending, and bad counts as zero turns', () => {
+            expect(QaapTenantUpdateClient.parseUpdate({ updatePending: true, runningTasks: 0, runningTasksUnknown: true, reloadKeepsBuild: true }))
+                .to.deep.equal({ updatePending: true, runningTasks: 0, runningTasksUnknown: true, reloadKeepsBuild: true });
             expect(QaapTenantUpdateClient.parseUpdate({ updatePending: 'yes', runningTasks: -4 }))
                 .to.deep.equal({ updatePending: false, runningTasks: 0 });
             expect(QaapTenantUpdateClient.parseUpdate({ updatePending: true, runningTasks: Number.NaN }))

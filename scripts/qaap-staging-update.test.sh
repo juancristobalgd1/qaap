@@ -94,6 +94,9 @@ case "$1" in
             fi
             if [[ "${5:-}" == "{{.Id}}" ]]; then
                 echo "sha256:hostid"
+            elif [[ "${5:-}" == "{{.Created}}" ]]; then
+                # The candidate is newer than the previous image unless a test says otherwise.
+                if [[ "$3" == *"$FAKE_PROD_DIGEST" ]]; then echo '2026-01-01T10:00:00.5Z'; else echo "${FAKE_CANDIDATE_CREATED:-2026-01-01T10:00:00.75+00:00}"; fi
             fi
             exit 0
         fi
@@ -410,11 +413,19 @@ CHECK="$ROOT/scripts/qaap-staging-keep-serving-check.sh"
 export QAAP_STAGING_UPDATE_SCRIPT="$REPO/scripts/qaap-staging-update.sh"
 unset STAGING_CLIENT_ID STAGING_CLIENT_SECRET
 printf 'QAAP_OTHER=1\n' > "$STAGE/staging.extra.env"
-bash "$CHECK" first "$IMG_PREV" >"$FAKE_STATE/out" 2>&1 || fail "first: $(cat "$FAKE_STATE/out")"
+if FAKE_CANDIDATE_CREATED=2026-01-01T10:00:00.5Z bash "$CHECK" first "$IMG_PREV" "$IMG_CAND" >"$FAKE_STATE/out" 2>&1; then
+    fail "first accepted an image B that is not newer"
+else
+    ! grep -qE 'KEEP_SERVING' "$STAGE/staging.env" "$STAGE/staging.extra.env" && ! grep -q 'docker compose' "$FAKE_STATE/calls" \
+        && pass "first: refuses an image B that is not newer, before touching staging" || fail "first touched staging before refusing"
+fi
+if FAKE_UNHEALTHY=1 bash "$CHECK" first "$IMG_PREV" "$IMG_CAND" >"$FAKE_STATE/out" 2>&1; then fail "first ignored a failed deploy"; fi
+if grep -qE 'KEEP_SERVING|BACKEND_REFRESH' "$STAGE/staging.env" "$STAGE/staging.extra.env"; then fail "a failed first left the flags on"; else pass "a failed first leaves no flag"; fi
+QAAP_CHECK_LIMIT_MINUTES=10 bash "$CHECK" first "$IMG_PREV" "$IMG_CAND" >"$FAKE_STATE/out" 2>&1 || fail "first: $(cat "$FAKE_STATE/out")"
 grep -q '^QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY=1' "$STAGE/staging.env" && grep -q '^QAAP_TENANT_BACKEND_REFRESH=1' "$STAGE/staging.env" \
-    && pass "first: flags reach staging.env" || fail "first: flags missing"
+    && grep -q '^QAAP_TENANT_KEEP_SERVING_MAX_MS=600000' "$STAGE/staging.env" && pass "first: flags reach staging.env" || fail "first: flags missing"
 : > "$FAKE_STATE/calls"
-bash "$CHECK" second "$IMG_CAND" >"$FAKE_STATE/out" 2>&1 || fail "second: $(cat "$FAKE_STATE/out")"
+bash "$CHECK" second "$IMG_PREV" "$IMG_CAND" >"$FAKE_STATE/out" 2>&1 || fail "second: $(cat "$FAKE_STATE/out")"
 [[ "$(cat "$STAGE/.current-image")" == "$IMG_CAND" ]] && ! grep -q 'ps -aq' "$FAKE_STATE/calls" \
     && pass "second: deploys B without removing the tenants" || fail "second removed the tenants"
 : > "$FAKE_STATE/calls"
@@ -424,7 +435,7 @@ grep -q '^QAAP_OTHER=1' "$STAGE/staging.extra.env" && pass "restore keeps the op
 [[ "$(cat "$STAGE/.current-image")" == "$IMG_PREV" ]] && grep -q 'ps -aq' "$FAKE_STATE/calls" \
     && pass "restore: production's image, tenants clean" || fail "restore did not go back to production's image"
 printf 'QAAP_TENANT_BACKEND_REFRESH=1\n' >> "$STAGE/staging.extra.env"
-if bash "$CHECK" first "$IMG_PREV" >/dev/null 2>&1; then fail "took over an operator's flag"; else pass "refuses to take over an operator's flag"; fi
+if bash "$CHECK" first "$IMG_PREV" "$IMG_CAND" >/dev/null 2>&1; then fail "took over an operator's flag"; else pass "refuses to take over an operator's flag"; fi
 grep -q '^QAAP_TENANT_BACKEND_REFRESH=1' "$STAGE/staging.extra.env" && pass "and leaves it alone" || fail "removed an operator's flag"
 
 echo

@@ -16,8 +16,12 @@
  * - a listed file no longer exists (renamed or removed): the fingerprint would be unknown and nothing would be kept;
  * - a file uses the channel (signs or verifies its messages, or opens a connection with its credentials) and is neither
  *   listed nor in EXEMPT_FILES;
- * - an `x-qaap-*` header is declared and is neither in a listed file nor in OTHER_HEADERS;
+ * - an `x-*` header is written that is neither in a listed file nor in OTHER_HEADERS, or its name is built in a template;
+ * - a file that is exempt because it sends no request of its own sends one;
  * - an exemption is no longer needed.
+ *
+ * What it cannot see: a header without the `x-` prefix, a changed meaning of a field, or the shape of a payload built in a
+ * file that signs nothing. Those need a line in resources/qaap-recreate-tenant-backends.txt.
  *
  * No npm dependency: it runs before `npm ci`.
  */
@@ -29,26 +33,41 @@ const path = require('path');
 
 const CONTRACT = 'packages/qaap-cloud-workspace/src/node/qaap-tenant-backend-contract.ts';
 
-/** Everything that authenticates a message between both sides goes through one of these. */
+/** Whoever signs or verifies a message between both sides, or asks for the address of a tenant backend, goes through one of these. */
 const CHANNEL = new RegExp([
     'createQaapTenantBackendAssertion', 'verifyQaapTenantBackendAssertion', 'QaapTenantBusyProbe\\.(?:create|verify)',
     'QaapTaskSandboxBrokerAuth\\.', 'getTenantBackendAssertionSecret', 'getTenantBackendConnectionToken', 'fetchSignedTenantJson',
+    'ensureTenantBackend(?:Ready)?\\(', 'getTenantBackendTarget\\(', 'createHmac\\(',
 ].map(name => `\\b${name}`).join('|'));
 
-/** Files that use the channel without defining any of it, and why. */
+/** A request of its own: files exempt because they define nothing of the protocol must not send any. */
+const HTTP_REQUEST = /\bhttps?\.(?:get|request)\(|\bfetch\(/;
+
+/**
+ * Files that match and are not part of the protocol, and why. `noRequests` files only pass addresses on: the requests
+ * themselves live in listed files (qaap-tenant-backend-channel.ts for the orchestrator).
+ */
 const EXEMPT_FILES = {
-    'packages/qaap-cloud-workspace/src/node/qaap-billing-endpoint.ts': 'reads the plan of the assertion, whose format is listed',
-    'packages/qaap-cloud-workspace/src/node/qaap-docker-orchestrator.ts': 'creates the backend: its configuration is compared in full',
-    'packages/qaap-cloud-workspace/src/node/qaap-tenant-backend-proxy.ts': 'forwards browser traffic; the assertion and route headers are listed',
-    'packages/qaap-shared-core/src/node/qaap-github-auth-guard.ts': 'verifies the assertion, whose format is listed',
+    'packages/qaap-cloud-workspace/src/node/qaap-billing-endpoint.ts': { reason: 'tenant side: reads the plan of the assertion, whose format is listed' },
+    'packages/qaap-cloud-workspace/src/node/qaap-docker-orchestrator.ts': { reason: 'creates the backend: everything it is created with is compared', noRequests: true },
+    'packages/qaap-cloud-workspace/src/node/qaap-tenant-container-reaper.ts': { reason: 'only wakes a backend', noRequests: true },
+    'packages/qaap-cloud-workspace/src/node/qaap-tool-gate-token-service.ts': { reason: 'signs for agents, inside one backend' },
+    'packages/qaap-cloud-workspace/src/node/qaap-whop-billing.ts': { reason: 'verifies the payment provider' },
+    'packages/qaap-remote-electron/src/electron-node/qaap-known-hosts.ts': { reason: 'SSH known hosts of the desktop app' },
+    'packages/qaap-shared-core/src/node/qaap-github-inbox-endpoint.ts': { reason: 'verifies GitHub' },
 };
 
 /** Signed requests of the orchestrator (exempt above): each path constant must be known here. */
 const ORCHESTRATOR = 'packages/qaap-cloud-workspace/src/node/qaap-docker-orchestrator.ts';
 const SIGNED_PATHS = ['QAAP_TENANT_RUNTIME_API_PATH', 'QAAP_TENANT_PUSH_OUTBOX_PATH', 'QAAP_TENANT_SELF_REPAIR_OUTBOX_PATH'];
 
-/** `x-qaap-*` headers that never travel between the control plane and a tenant backend. */
+/** Standard headers and those of other services. */
+const KNOWN_HEADERS = /^x-(?:forwarded-|content-type-options$|frame-options$|powered-by$|ratelimit-|hub-signature|github-|api-key$|accel-buffering$|xss-protection$|requested-with$|real-ip$)/;
+
+/** Other `x-*` headers that never travel between the control plane and a tenant backend. */
 const OTHER_HEADERS = {
+    'x-ai': 'a model provider, not a header', 'x-client-ip': 'dropped from preview shares',
+    'x-mcp-lockdown': 'GitHub MCP', 'x-mcp-readonly': 'GitHub MCP',
     'x-qaap-attachment-name': 'browser', 'x-qaap-attachment-type': 'browser', 'x-qaap-bg-token': 'agent', 'x-qaap-delegation-token': 'agent',
     'x-qaap-gate-arm-nonce': 'agent', 'x-qaap-gate-client-errors': 'agent', 'x-qaap-gate-token': 'agent', 'x-qaap-git-token': 'agent',
     'x-qaap-live-epoch': 'browser', 'x-qaap-live-seq': 'browser', 'x-qaap-static-origin': 'control plane to browser',
@@ -71,9 +90,9 @@ function sources(root, directory) {
     return found;
 }
 
-/** Comments do not count: they mention the channel all over the place. */
+/** Comment lines do not count: they mention the channel all over the place. Whole lines only, so a string cannot hide code. */
 function code(text) {
-    return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
+    return text.split(/\r?\n/).filter(line => !/^\s*(?:\/\/|\/\*|\*)/.test(line)).join('\n');
 }
 
 /** @returns {string[]} the problems found under `root`, empty when the list is right. */
@@ -103,18 +122,27 @@ function check(root, options = {}) {
             if (CHANNEL.test(text) && !listed.has(file)) {
                 if (exemptFiles[file]) {
                     usedExemptions.add(file);
+                    if (exemptFiles[file].noRequests && HTTP_REQUEST.test(text)) {
+                        problems.push(`${file} sends a request of its own: move it to a file of CONTRACT_FILES (for example qaap-tenant-backend-channel.ts)`);
+                    }
                 } else {
                     problems.push(`${file} uses the control plane <-> tenant backend channel but is not in CONTRACT_FILES (${CONTRACT}).`
                         + ' Add it, or exempt it with a reason in scripts/qaap-tenant-contract-check.js if it defines nothing of the protocol');
                 }
             }
-            for (const [, header] of text.matchAll(/['"`](x-qaap-[a-z0-9-]+)['"`]/gi)) {
+            for (const [, header] of text.matchAll(/['"`](x-[a-z0-9-]*[a-z0-9])['"`]/gi)) {
                 const key = header.toLowerCase();
+                if (KNOWN_HEADERS.test(key)) {
+                    continue;
+                }
                 seenHeaders.add(key);
                 if (!listed.has(file) && !otherHeaders[key] && !declaredInList(root, listed, key)) {
                     problems.push(`${file} uses the header ${key}: declare it in a file of CONTRACT_FILES if it travels between the control plane`
                         + ' and a tenant backend, or add it to OTHER_HEADERS in scripts/qaap-tenant-contract-check.js');
                 }
+            }
+            if (!listed.has(file) && /`x-[a-z0-9-]*\$\{/i.test(text)) {
+                problems.push(`${file} builds the name of an x-* header: write it out, so it can be checked`);
             }
             if (file === ORCHESTRATOR) {
                 for (const [, argument] of text.matchAll(/\.fetchSignedTenantJson\(\s*\w+,\s*([^,]+),/g)) {

@@ -87,6 +87,9 @@ const QAAP_STATIC_ORIGIN_HEADER = 'X-Qaap-Static-Origin';
  */
 const CONTROL_PLANE_STATIC_REQUESTS = new WeakSet<http.IncomingMessage>();
 
+/** Responses that turned out to be an event stream: from then on, an open connection and not a request being served. */
+const EVENT_STREAM_RESPONSES = new WeakSet<http.ServerResponse>();
+
 type QaapAuthenticatedContext = Extract<QaapGithubAuthContext, { kind: 'authenticated' }>;
 type QaapStaticOrigin = 'control-plane' | 'tenant';
 
@@ -371,7 +374,8 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
         // busy for the lifetime of each proxied request so the reaper never stops a backend that
         // is streaming an agent run, a long poll or a preview.
         const release = this.activity.beginOperation(userLogin,
-            `http:${request.method}:${(request.url ?? '/').split('?', 1)[0]}:${Date.now()}`, this.activityReasonFor(request.url));
+            `http:${request.method}:${(request.url ?? '/').split('?', 1)[0]}:${Date.now()}`, this.activityReasonFor(request.url),
+            () => this.isSocketIoPath(request.url) || EVENT_STREAM_RESPONSES.has(response));
         response.once('finish', release);
         response.once('close', release);
         const deadline = Date.now() + this.getTenantProxyIdleTimeoutMs();
@@ -976,6 +980,9 @@ export class QaapTenantBackendProxyContribution implements BackendApplicationCon
             // Headers arrived: streaming / long-lived bodies must not be cut by the wait deadline.
             responseStarted = true;
             clearTimeout(responseTimer);
+            if (/^text\/event-stream\b/i.test(String(response.headers['content-type'] ?? ''))) {
+                EVENT_STREAM_RESPONSES.add(res as http.ServerResponse);
+            }
             if (!publicRoute && tenantLogin && this.isSocketIoPath(req.url) && this.isStaleTenantConnectionTokenResponse(response.statusCode)) {
                 // The 403 is still forwarded to the browser; engine.io's next poll re-ensures the target
                 // and captures the restarted backend's fresh connection token.

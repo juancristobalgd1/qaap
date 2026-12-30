@@ -88,20 +88,19 @@ export class QaapWorkHubSurfaceRedirectContribution implements FrontendApplicati
             this.messageService.info(nls.localize('qaap/workHubUpdate/upToDate', 'Qaap is up to date.'));
             return;
         }
-        const runningTasks = update.runningTasks;
         const updateNowLabel = nls.localize('qaap/workHubUpdate/updateNow', 'Update now');
         // Not awaited: the command returns at once, and the notification stays until the user answers it.
         this.messageService.info(nls.localize('qaap/workHubUpdate/available', 'Update available'), updateNowLabel)
             .then(answer => {
                 if (answer === updateNowLabel) {
-                    return this.applyUpdate(runningTasks);
+                    return this.applyUpdate();
                 }
                 return undefined;
             });
     }
 
-    protected async applyUpdate(runningTasks: number): Promise<void> {
-        const outcome = await this.tenantUpdate.updateNow(runningTasks);
+    protected async applyUpdate(): Promise<void> {
+        const outcome = await this.tenantUpdate.updateNow();
         if (outcome === 'failed') {
             this.messageService.error(nls.localize('qaap/sessionsSidebar/backendUpdateFailed',
                 'Could not update Qaap. Check your connection and try again.'));

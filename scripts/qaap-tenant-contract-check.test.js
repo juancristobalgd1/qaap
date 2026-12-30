@@ -70,12 +70,39 @@ test('fails on an unknown header, whatever its case, until it is classified', ()
 
 test('fails when the orchestrator signs a request to an unknown path', () => {
     const file = `${NODE}/qaap-docker-orchestrator.ts`;
-    const options = { exemptFiles: { [file]: 'reason' }, otherHeaders: {} };
+    const options = { exemptFiles: { [file]: { reason: 'reason', noRequests: true } }, otherHeaders: {} };
     assert.deepStrictEqual(problems({ [file]: 'this.fetchSignedTenantJson(target, QAAP_TENANT_PUSH_OUTBOX_PATH, 5);\n' }, options), []);
     assert.match(problems({ [file]: 'this.fetchSignedTenantJson(target, QAAP_NEW_PATH, 5);\n' }, options).join('\n'), /signed request to QAAP_NEW_PATH/);
 });
 
+test('fails when the orchestrator reads an answer of a backend itself', () => {
+    const file = `${NODE}/qaap-docker-orchestrator.ts`;
+    const options = { exemptFiles: { [file]: { reason: 'reason', noRequests: true } }, otherHeaders: {} };
+    const text = 'ensureTenantBackend(login);\n';
+    assert.deepStrictEqual(problems({ [file]: text }, options), []);
+    assert.match(problems({ [file]: `${text}http.get({ host: target.host }, read);\n` }, options).join('\n'), /sends a request of its own/);
+});
+
+const BLIND_BEFORE = {
+    'a new signer': 'crypto.createHmac(\'sha256\', secret);',
+    'a plain request to the backend': 'const t = await docker.ensureTenantBackend(l, r); http.request({ host: t.host, path: \'/new\' });',
+    'a header without the qaap prefix': 'res.setHeader(\'x-tenant-plan\', v);',
+    'a header built in a template': 'res.setHeader(`x-qaap-${kind}`, v);',
+    'a header in double quotes': 'res.setHeader("x-qaap-new2", v);',
+    'a header after a string that looks like a comment': 'const u = \'http://x\'; res.setHeader(\'x-qaap-new3\', v);',
+    'a header between strings that look like a block comment': 'const g = \'packages/*\'; res.setHeader(\'x-qaap-new4\', v); const h = \'a*/b\';',
+};
+for (const [label, text] of Object.entries(BLIND_BEFORE)) {
+    test(`fails on ${label}`, () => {
+        assert.strictEqual(problems({ [`${NODE}/new-file.ts`]: `${text}\n` }).length, 1);
+    });
+}
+
+test('accepts standard headers', () => {
+    assert.deepStrictEqual(problems({ [`${NODE}/new-file.ts`]: 'req.headers[\'x-forwarded-for\']; res.setHeader(\'X-Frame-Options\', \'DENY\');\n' }), []);
+});
+
 test('fails on an exemption that is no longer needed', () => {
-    const found = problems({}, { exemptFiles: { [`${NODE}/gone.ts`]: 'reason' }, otherHeaders: { 'x-qaap-gone': 'browser' } });
+    const found = problems({}, { exemptFiles: { [`${NODE}/gone.ts`]: { reason: 'reason' } }, otherHeaders: { 'x-qaap-gone': 'browser' } });
     assert.strictEqual(found.length, 2);
 });

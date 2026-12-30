@@ -9,123 +9,21 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { QaapDockerOrchestrator, type QaapTenantBackendTarget } from './qaap-docker-orchestrator';
-import { QaapTenantBackendContract, QAAP_TENANT_BACKEND_CONTRACT_ENV } from './qaap-tenant-backend-contract';
+import { QaapTenantBackendContract, QAAP_TENANT_BACKEND_SPEC_LABEL } from './qaap-tenant-backend-contract';
 import type { QaapTenantBusyStatus } from './qaap-tenant-busy-probe';
-import type { QaapTenantRuntimePatch, QaapTenantRuntimeRecord } from './qaap-tenant-runtime-store';
+import type { QaapTenantBackendHealthAnswer } from './qaap-tenant-backend-channel';
+import { QaapFakeTenantDocker, QaapFakeTenantRuntimeStore, useQaapFakeTenantEnvironment } from './test/qaap-fake-tenant-docker';
 
 const OWNER = 'alice';
 const HOUR = 60 * 60 * 1000;
 
-interface FakeContainer {
-    readonly Id: string;
-    Image: string;
-    readonly State: { Running: boolean; Paused: boolean };
-    readonly Config: { Image: string; Env: string[] } & Record<string, unknown>;
-    readonly HostConfig: Record<string, unknown>;
-    readonly NetworkSettings: { Networks: Record<string, unknown>; Ports: Record<string, unknown> };
-    readonly Mounts: unknown[];
-}
-
-/** Docker with one image tag per release; `created` counts the backends booted. */
-class FakeDocker {
-    readonly containers = new Map<string, FakeContainer>();
-    readonly networks = new Map<string, Record<string, unknown>>();
-    /** Creation date per image id. */
-    readonly images = new Map<string, string>();
-    readonly created: string[] = [];
-    readonly removed: string[] = [];
-    private sequence = 0;
-
-    protected missing(): never {
-        throw Object.assign(new Error('no such object'), { statusCode: 404 });
-    }
-
-    getImage(reference: string): unknown {
-        return {
-            inspect: async () => {
-                const id = reference.startsWith('sha256:') ? reference : `sha256:${reference.split(':')[1]}`;
-                const Created = this.images.get(id);
-                return Created ? { Id: id, Created } : this.missing();
-            },
-        };
-    }
-
-    getContainer(name: string): unknown {
-        const find = (): FakeContainer => this.containers.get(name) ?? this.missing();
-        return {
-            inspect: async () => find(),
-            start: async () => { find().State.Running = true; },
-            unpause: async () => { find().State.Paused = false; },
-            update: async () => undefined,
-            remove: async () => { find(); this.containers.delete(name); this.removed.push(name); },
-        };
-    }
-
-    getNetwork(name: string): unknown {
-        const find = (): Record<string, unknown> => this.networks.get(name) ?? this.missing();
-        return {
-            inspect: async () => find(),
-            connect: async (options: { Container: string }) => { this.containers.get(options.Container)!.NetworkSettings.Networks[name] = {}; },
-            disconnect: async (options: { Container: string }) => { delete this.containers.get(options.Container)!.NetworkSettings.Networks[name]; },
-        };
-    }
-
-    async createNetwork(options: Record<string, unknown>): Promise<unknown> {
-        this.networks.set(String(options.Name), { Driver: 'bridge', Internal: false, Labels: {}, Options: {}, ...options });
-        return this.getNetwork(String(options.Name));
-    }
-
-    async createContainer(options: Record<string, unknown>): Promise<unknown> {
-        const { name, HostConfig, Image, ...config } = options as { name: string; HostConfig: Record<string, unknown>; Image: string };
-        const network = String(HostConfig.NetworkMode);
-        const bindings = HostConfig.PortBindings as Record<string, Array<{ HostIp: string }>> | undefined;
-        const Ports = Object.fromEntries(Object.keys((config as { ExposedPorts?: object }).ExposedPorts ?? {}).map(port =>
-            // eslint-disable-next-line no-null/no-null
-            [port, bindings?.[port]?.map(binding => ({ HostIp: binding.HostIp, HostPort: '43123' })) ?? null]));
-        this.containers.set(name, {
-            Id: `${name}-${++this.sequence}`,
-            Image: `sha256:${Image.split(':')[1]}`,
-            State: { Running: false, Paused: false },
-            Config: { ...config, Image } as unknown as FakeContainer['Config'],
-            HostConfig: { ...HostConfig, PidMode: 'private', IpcMode: 'private' },
-            NetworkSettings: { Networks: { [network]: {} }, Ports },
-            Mounts: ((HostConfig.Binds as string[] | undefined) ?? []).map(bind => {
-                // From the right: a Windows source has a colon of its own.
-                const parts = bind.split(':');
-                parts.pop();
-                const Destination = parts.pop();
-                return { Source: parts.join(':'), Destination, RW: true };
-            }),
-        });
-        if (name.includes('qaap-backend-')) {
-            this.created.push(Image);
-        }
-        return this.getContainer(name);
-    }
-
-    get backend(): FakeContainer {
-        return [...this.containers].find(([name]) => name.includes('qaap-backend-'))![1];
-    }
-}
-
-class FakeStore {
-    record: QaapTenantRuntimeRecord | undefined;
-
-    get(): QaapTenantRuntimeRecord | undefined {
-        return this.record;
-    }
-
-    setState(tenantLogin: string, state: QaapTenantRuntimeRecord['state'], patch: QaapTenantRuntimePatch = {}): QaapTenantRuntimeRecord {
-        return this.record = { reaperEnabled: true, ...this.record, ...patch, tenantLogin, state, updatedAt: '' } as QaapTenantRuntimeRecord;
-    }
-}
-
 class TestOrchestrator extends QaapDockerOrchestrator {
+    healthy = true;
     busy: QaapTenantBusyStatus | undefined = { busy: false, runningTasks: 0 };
-    readonly fakeStore = new FakeStore();
+    readonly fakeStore = new QaapFakeTenantRuntimeStore();
     protected override readonly runtimeStore = this.fakeStore as never;
 
-    constructor(readonly fake: FakeDocker) {
+    constructor(readonly fake: QaapFakeTenantDocker) {
         super();
     }
 
@@ -137,45 +35,23 @@ class TestOrchestrator extends QaapDockerOrchestrator {
         return this.busy;
     }
 
+    protected override async requestTenantBackendHealth(): Promise<QaapTenantBackendHealthAnswer> {
+        if (!this.healthy) {
+            throw new Error('tenant backend health timeout');
+        }
+        return { statusCode: 200, body: '{"ready":true,"build":"abc"}', setCookie: ['theia-connection-token=t; Path=/'] };
+    }
+
     protected override async waitForTenantBackendReady(): Promise<void> { }
 }
 
 describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
 
-    const ENV: Record<string, string | undefined> = {
-        QAAP_BACKEND_PER_TENANT: '1',
-        QAAP_TENANT_NETWORK_MODE: 'isolated-bridge',
-        QAAP_TENANT_BACKEND_MASTER_SECRET: 'x'.repeat(32),
-        QAAP_DOCKER_PUBLISH_HOST_IP: '127.0.0.1',
-        QAAP_DOCKER_ROOTLESS: '1',
-        QAAP_TENANT_CONTAINER_UID: '0',
-        QAAP_TENANT_CONTAINER_GID: '0',
-        QAAP_TENANT_EGRESS_PROXY_IMAGE: undefined,
-        QAAP_DOCKER_NODES: undefined,
-        QAAP_SECRETS_KEYS: undefined,
-        QAAP_MAX_CONCURRENT_AGENTS: undefined,
-        QAAP_TENANT_KEEP_SERVING_MAX_MS: undefined,
-        QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY: '1',
-        QAAP_TENANT_BACKEND_REFRESH: '1',
-        QAAP_TENANT_DOCKER_IMAGE: 'qaap:v1',
-        QAAP_REPOS_ROOT: undefined,
-        QAAP_TENANT_CONFIG_ROOT: undefined,
-    };
-    const saved: Record<string, string | undefined> = {};
     const savedConsole = { info: console.info, warn: console.warn };
-    let specRoot: string;
-    let root: string;
-    let docker: FakeDocker;
+    let environment: ReturnType<typeof useQaapFakeTenantEnvironment>;
+    let docker: QaapFakeTenantDocker;
     let orchestrator: TestOrchestrator;
     let first: QaapTenantBackendTarget;
-
-    const setEnv = (key: string, value: string | undefined): void => {
-        if (value === undefined) {
-            delete process.env[key];
-        } else {
-            process.env[key] = value;
-        }
-    };
 
     /** A new control plane (no memory of its own) that serves `release`; the runtime store is on disk and survives. */
     const deploy = (release: string): void => {
@@ -184,19 +60,12 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
         orchestrator = new TestOrchestrator(docker);
         orchestrator.fakeStore.record = record;
     };
-    const reconnect = (): Promise<QaapTenantBackendTarget> => orchestrator.ensureTenantBackend(OWNER, root);
+    const reconnect = (): Promise<QaapTenantBackendTarget> => orchestrator.ensureTenantBackend(OWNER, environment.tenantRoot);
 
     beforeEach(async () => {
-        specRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-keep-serving-'));
-        root = path.join(specRoot, 'repos', 'users', OWNER);
-        for (const key of Object.keys(ENV)) {
-            saved[key] = process.env[key];
-            setEnv(key, ENV[key]);
-        }
-        process.env.QAAP_REPOS_ROOT = path.join(specRoot, 'repos');
-        process.env.QAAP_TENANT_CONFIG_ROOT = path.join(specRoot, 'config');
+        environment = useQaapFakeTenantEnvironment();
         console.info = console.warn = () => undefined;
-        docker = new FakeDocker();
+        docker = new QaapFakeTenantDocker();
         docker.images.set('sha256:v1', '2026-01-01T00:00:00Z').set('sha256:v2', '2026-01-02T00:00:00Z').set('sha256:v3', '2026-01-03T00:00:00Z');
         orchestrator = new TestOrchestrator(docker);
         first = await reconnect();
@@ -205,10 +74,7 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
 
     afterEach(() => {
         Object.assign(console, savedConsole);
-        for (const key of Object.keys(ENV)) {
-            setEnv(key, saved[key]);
-        }
-        fs.rmSync(specRoot, { recursive: true, force: true });
+        environment.restore();
     });
 
     const expectKept = async (label?: string): Promise<void> => {
@@ -259,7 +125,7 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
     it('recreates once the limit is used up, and starts a new one', async () => {
         deploy('v2');
         await expectKept();
-        orchestrator.fakeStore.setState(OWNER, 'active', { staleImageSince: new Date(Date.now() - 13 * HOUR).toISOString() });
+        orchestrator.fakeStore.setState(OWNER, 'active', { staleImageSince: new Date(Date.now() - 3 * HOUR).toISOString() });
         deploy('v3');
         await expectRecreated('v3');
         expect(orchestrator.fakeStore.record?.staleImageSince).to.equal(undefined);
@@ -287,12 +153,15 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
         ['the sealing key was rotated', () => { process.env.QAAP_SECRETS_KEYS = 'k2:bmV3'; }],
         ['a limit changed', () => { process.env.QAAP_MAX_CONCURRENT_AGENTS = '2'; }],
         ['the hardening differs', () => { docker.backend.HostConfig.SecurityOpt = []; }],
-        ['the protocol differs', () => {
-            const env = docker.backend.Config.Env;
-            env[env.findIndex(entry => entry.startsWith(`${QAAP_TENANT_BACKEND_CONTRACT_ENV}=`))] = `${QAAP_TENANT_BACKEND_CONTRACT_ENV}=another`;
+        ['the backend is too slow for its health check', () => { orchestrator.healthy = false; }],
+        ['nothing may be kept (limit 0)', () => { process.env.QAAP_TENANT_KEEP_SERVING_MAX_MS = '0'; }],
+        ['the backend was created without the hash of its configuration', () => {
+            delete (docker.backend.Config.Labels as Record<string, string>)[QAAP_TENANT_BACKEND_SPEC_LABEL];
         }],
-        ['the backend predates the protocol stamp', () => {
-            docker.backend.Config.Env = docker.backend.Config.Env.filter(entry => !entry.startsWith(`${QAAP_TENANT_BACKEND_CONTRACT_ENV}=`));
+        ['a release created it with one more capability', () => {
+            const labels = docker.backend.Config.Labels as Record<string, string>;
+            (docker.backend.HostConfig.CapAdd as string[]).push('NET_ADMIN');
+            labels[QAAP_TENANT_BACKEND_SPEC_LABEL] = 'hash-of-a-configuration-with-net-admin';
         }],
         ['its image can no longer be read', () => { docker.images.delete('sha256:v1'); }],
         ['the deploy is a rollback', () => { docker.images.set('sha256:v1', '2026-02-01T00:00:00Z'); }],
@@ -304,6 +173,54 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
             await expectRecreated();
         });
     }
+
+    const settings: Array<[string, string]> = [
+        ['QAAP_SECRETS_KEYS', 'k1:AAAA'], ['QAAP_PREVIEW_BASE_DOMAIN', 'previews.example'], ['QAAP_RPC_COMPRESSION', '0'],
+        ['QAAP_MAX_CONCURRENT_AGENTS', '9'], ['QAAP_TENANT_MEMORY_LIMIT', '1073741824'],
+    ];
+    for (const [key, value] of settings) {
+        it(`recreates at once when ${key} is removed`, async () => {
+            docker.containers.delete([...docker.containers.keys()].find(name => name.includes('qaap-backend-'))!);
+            process.env[key] = value;
+            deploy('v1');
+            first = await reconnect();
+            docker.created.splice(0, 1);
+            docker.removed.length = 0;
+            deploy('v2');
+            await expectKept('with the setting');
+            delete process.env[key];
+            deploy('v2');
+            await expectRecreated();
+        });
+    }
+
+    it('starts a new limit after a rollback that ends on the image it already ran', async () => {
+        deploy('v2');
+        await expectKept();
+        deploy('v1');
+        await expectKept();
+        expect(orchestrator.fakeStore.record?.staleImageSince).to.equal(undefined);
+    });
+
+    it('starts the task sandboxes of a kept backend from its own image, and from the serving one afterwards', async () => {
+        const image = async (): Promise<string> => (await orchestrator.taskSandboxPlacement(OWNER)).image;
+        deploy('v2');
+        await reconnect();
+        expect(await image()).to.equal('sha256:v1');
+        await orchestrator.applyTenantUpdateNow(OWNER);
+        expect(await image()).to.equal('qaap:v2');
+    });
+
+    it('reports the turns of a running backend that does not answer as unknown, not as none', async () => {
+        deploy('v2');
+        orchestrator.busy = { busy: true, runningTasks: 2 };
+        await expectKept();
+        expect(await orchestrator.getTenantBackendUpdateStatus(OWNER)).to.deep.include({ runningTasks: 2 });
+        orchestrator.busy = undefined;
+        expect((await orchestrator.getTenantBackendUpdateStatus(OWNER)).runningTasksUnknown).to.equal(true);
+        docker.backend.State.Running = false;
+        expect(await orchestrator.getTenantBackendUpdateStatus(OWNER)).to.not.have.property('runningTasksUnknown');
+    });
 
     it('defers, as before, a backend with a running turn whose configuration also changed', async () => {
         deploy('v2');

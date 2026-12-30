@@ -88,7 +88,7 @@ activity; the next request (normally the `GET /` that loads the page) starts the
 | `QAAP_TENANT_BACKEND_REFRESH_QUIET_MS` | `1800000` (30 min) | A tenant must have had no activity for this long before its backend is refreshed. |
 | `QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS` | `86400000` (24 h) | A tenant idle for longer than this is not refreshed. A tenant whose record is due to be destroyed within the quiet window is skipped as well. |
 | `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY` | `0` (off) | Set to `1`, together with `QAAP_TENANT_BACKEND_REFRESH=1`, to keep connected users on their running backend after a deploy. See "Tenant backends after a deploy". |
-| `QAAP_TENANT_KEEP_SERVING_MAX_MS` | `43200000` (12 h) | How long a backend may serve an older image, counted from the first deploy it missed. |
+| `QAAP_TENANT_KEEP_SERVING_MAX_MS` | `7200000` (2 h) | How long a backend may serve an older image, counted from the first deploy it missed. `0` keeps none. |
 | `QAAP_TENANT_BACKEND_READY_TIMEOUT_MS` | `30000` | How long a wake waits for the tenant backend's `/qaap/api/health`. |
 
 The production `docker-compose.yml` passes an explicit environment list to the `theia` service.
@@ -279,22 +279,40 @@ agent turn is running. With `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY=1` and `QAAP_
 | Stopped, missing or not answering | Recreated at once | Recreated at once |
 
 A kept backend is replaced by "Update now"; by the refresher, 30 min after the last activity once no page is open; or
-after `QAAP_TENANT_KEEP_SERVING_MAX_MS`, even under an open page. That last replacement interrupts the page for a
-backend boot and ends its terminals and previews, but waits for running turns and background jobs. Frozen backends are
-refreshed from the first sweep after the deploy, without the 30 min.
+after `QAAP_TENANT_KEEP_SERVING_MAX_MS`, even under an open page (at the next sweep, every 5 min). That last replacement
+reloads the page and ends its terminals and previews, but waits for running turns, background jobs and requests being
+answered. Open sockets and event streams do not hold it. Frozen backends are refreshed from the first sweep after the
+deploy, without the 30 min.
 
-Never kept: a rollback (the serving image is not newer), a rotated `QAAP_TENANT_BACKEND_MASTER_SECRET` or
-`QAAP_SECRETS_KEYS`, another hardening, network, mount, limit or feature flag, and another control plane ↔ backend
-protocol. The protocol is a fingerprint of the compiled files listed in `qaap-tenant-backend-contract.ts`, so changing one
-of them is enough. `scripts/qaap-tenant-contract-check.js` (required, `qaap-guards`) fails when a file that uses that
-channel, or a new `x-qaap-*` header, is missing from the list.
+Why 2 h: with the merges of December 2026 (about 9 deploys a day), somebody connected for 8 h was interrupted 3.3 times
+a day. With a limit of 60 min it would be 2.1 times, 2 h 1.3 and 4 h 0.7; sessions of up to 2 h are not interrupted at
+all with 2 h. A shorter limit mostly moves the interruption instead of removing it.
 
-While a backend is kept, "Reload to get the latest version" runs "Update now": it asks first when agent turns run, and
-reloads once the new backend answers. If the update fails the page stays and says so. Unsaved editor text is kept for
+Never kept: a rollback (the serving image was not created later), a backend that does not answer its health check within
+2 s, and any difference in what the backend is created with. Its label `com.qaap.tenant-backend-spec` is a keyed hash of
+all of it but the image (environment, secrets, limits, mounts, networks, hardening), so a setting that was removed counts
+as much as one that was added or changed. The hash includes the control plane ↔ backend protocol: a fingerprint of the
+compiled files listed in `qaap-tenant-backend-contract.ts`. `scripts/qaap-tenant-contract-check.js` (required,
+`qaap-guards`) fails when a file that uses that channel, or a new `x-*` header, is missing from the list. It cannot see a
+field whose meaning changed, nor a payload built in a file that signs nothing.
+
+**Compatibility while a backend is kept.** For up to the limit, a new control plane works with the previous release in
+three places:
+
+- *Backend:* covered by the fingerprint.
+- *Page:* a page of the previous build calls routes that only the control plane serves (sign-in, billing, runtime status,
+  handoff, push, feedback; `isControlPlanePath`). **Those answers may only gain fields for one release**: removing or
+  renaming a route or a field needs the line described below. Nothing checks this. Before this switch the page
+  was reloaded seconds after a deploy, so the rule is new.
+- *Task sandboxes:* the control plane starts them for a backend that builds the command lines of the agent CLIs. A kept
+  backend gets sandboxes of its **own** image, so a new CLI version never meets the arguments of an older backend.
+
+While a backend is kept, "Reload to get the latest version" runs "Update now": it asks first when agent turns run or the
+backend does not say whether they do, and reloads once the new backend answers. If the update fails the page stays and says so. Unsaved editor text is kept for
 the page that comes back.
 
 **This release must replace every backend at once** (a security fix, or a serious bug, in code that runs inside the
-tenant backend): add one line at the end of `packages/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt`, in
+tenant backend, or an incompatible change for an open page): add one line at the end of `packages/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt`, in
 the same pull request. The file is part of the fingerprint, so it travels with the release and needs nothing in the
 server's `.env`. Running turns still finish first. Nothing detects a release that needed it: ask it in the review of
 every fix to backend code.

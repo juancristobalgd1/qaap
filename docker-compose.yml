@@ -276,7 +276,7 @@ x-theia: &theia-service
       # After a deploy, keep routing connected users to their running backend instead of recreating it while they wait
       # (needs the refresh above, which replaces it once they are quiet). 0 recreates at once. The limit is in ms.
       QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY: ${QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY:-0}
-      QAAP_TENANT_KEEP_SERVING_MAX_MS: ${QAAP_TENANT_KEEP_SERVING_MAX_MS:-43200000}
+      QAAP_TENANT_KEEP_SERVING_MAX_MS: ${QAAP_TENANT_KEEP_SERVING_MAX_MS:-7200000}
       # Bytes per tenant container (backend + its agents, verification builds, dev servers and /tmp
       # tmpfs). 3 GiB fits 3 agents + 1 verification pass; Node sizes the tenant backend heap to half
       # of it on its own. Changing it recreates idle tenant backends (busy ones once their turns end).

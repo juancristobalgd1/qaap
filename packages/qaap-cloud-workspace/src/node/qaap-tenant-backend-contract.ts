@@ -8,10 +8,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
 
-/** Environment variable that stamps a tenant backend with the contract of the control plane that created it. */
-export const QAAP_TENANT_BACKEND_CONTRACT_ENV = 'QAAP_TENANT_BACKEND_CONTRACT';
+/** Label with a keyed hash of everything a tenant backend was created with, except its image, and of its protocol. */
+export const QAAP_TENANT_BACKEND_SPEC_LABEL = 'com.qaap.tenant-backend-spec';
 
-const DEFAULT_KEEP_SERVING_MAX_MS = 12 * 60 * 60 * 1000;
+const DEFAULT_KEEP_SERVING_MAX_MS = 2 * 60 * 60 * 1000;
 
 /**
  * Files that define the channel between the control plane and a tenant backend: signatures, headers, routes and messages.
@@ -19,21 +19,35 @@ const DEFAULT_KEEP_SERVING_MAX_MS = 12 * 60 * 60 * 1000;
  * channel is missing from it. The last entry is where a release says that it must replace every backend at once.
  */
 const CONTRACT_FILES: readonly string[] = [
+    '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-client.js',
+    '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol.js',
+    '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol.js',
+    '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol.js',
     '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth.js',
     '@theia/qaap-adapters/lib/common/qaap-tenant-backend-mode.js',
     '@theia/qaap-remote/lib/common/qaap-remote-ssh-protocol.js',
     '@theia/qaap-remote/lib/node/qaap-remote-ssh-proxy-credential.js',
     '@theia/qaap-remote/lib/node/qaap-remote-ssh-tenant-endpoint.js',
+    '@theia/qaap-remote/lib/node/qaap-remote-ssh-tenant-request.js',
     '@theia/qaap-shared-core/lib/common/qaap-preview-route.js',
+    '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard.js',
+    '@theia/qaap-shared-core/lib/node/qaap-handoff-framing.js',
     '@theia/qaap-cloud-workspace/lib/common/qaap-cloud-api-types.js',
     '@theia/qaap-cloud-workspace/lib/common/qaap-external-task.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-external-task-endpoint.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-external-task-intake.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-external-task-intake-signature.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-handoff-conversation-endpoint.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-push-drainer.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-push-outbox.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-push-outbox-endpoint.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-push-payload.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-remote-ssh-egress-writer.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-remote-ssh-tenant-channel.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-self-repair-drainer.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-self-repair-outbox.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-self-repair-outbox-endpoint.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-self-repair-report.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-broker.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-broker-client.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-broker-protocol.js',
@@ -41,6 +55,8 @@ const CONTRACT_FILES: readonly string[] = [
     '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-exec-client-main.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-exec-protocol.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-task-sandbox-exec-server.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-backend-channel.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-backend-proxy.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-busy-probe.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-runtime-endpoint.js',
     '@theia/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt',
@@ -102,10 +118,10 @@ export namespace QaapTenantBackendContract {
      * (`QAAP_TENANT_BACKEND_REFRESH`), which is what replaces a kept backend once its user is quiet.
      */
     export function isKeepServingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-        return isOn(env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY) && isOn(env.QAAP_TENANT_BACKEND_REFRESH);
+        return isOn(env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY) && isOn(env.QAAP_TENANT_BACKEND_REFRESH) && keepServingMaxMs(env) > 0;
     }
 
-    /** `QAAP_TENANT_KEEP_SERVING_MAX_MS`: how long a backend may serve a stale image (12 h). */
+    /** `QAAP_TENANT_KEEP_SERVING_MAX_MS`: how long a backend may serve a stale image (2 h). `0` keeps none. */
     export function keepServingMaxMs(env: NodeJS.ProcessEnv = process.env): number {
         const raw = env.QAAP_TENANT_KEEP_SERVING_MAX_MS?.trim() ?? '';
         return /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : DEFAULT_KEEP_SERVING_MAX_MS;
@@ -113,8 +129,9 @@ export namespace QaapTenantBackendContract {
 
     /** True once a backend first kept at `staleImageSince` has used up {@link keepServingMaxMs}. */
     export function isOverdue(staleImageSince: string | undefined, now = Date.now()): boolean {
-        const since = Date.parse(staleImageSince ?? '');
-        return Number.isFinite(since) && now - since >= keepServingMaxMs();
+        const age = now - Date.parse(staleImageSince ?? '');
+        // A date in the future (the clock went back) says nothing about the age: treat it as used up.
+        return Number.isFinite(age) && (age >= keepServingMaxMs() || age < -60_000);
     }
 
     function isOn(value: string | undefined): boolean {

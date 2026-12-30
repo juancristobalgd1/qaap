@@ -23,9 +23,9 @@ export class QaapBuildUpdateContribution extends QaapBuildFreshnessContribution 
     protected override async reload(): Promise<void> {
         let update: QaapTenantBackendUpdate | undefined;
         try {
-            update = await this.tenantUpdate.readBackendUpdate();
+            update = await this.tenantUpdate.readBackendUpdateSoon();
         } catch {
-            // Not known: reload, as always.
+            // Not known, or not in time: reload, as always.
         }
         if (!update?.updatePending || !update.reloadKeepsBuild) {
             this.reloadPage();
@@ -34,7 +34,7 @@ export class QaapBuildUpdateContribution extends QaapBuildFreshnessContribution 
         const started = this.tenantUpdate.onDidStartApplying(() =>
             MobileSnackbar.show(nls.localize('qaap/sessionsSidebar/backendUpdating', 'Updating…'), { kind: 'loading', duration: 0 }));
         try {
-            const outcome = await this.tenantUpdate.updateNow(update.runningTasks);
+            const outcome = await this.tenantUpdate.updateNow(update);
             if (outcome === 'failed') {
                 MobileSnackbar.show(nls.localize('qaap/sessionsSidebar/backendUpdateFailed',
                     'Could not update Qaap. Check your connection and try again.'));

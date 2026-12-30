@@ -15,7 +15,7 @@ import { TheiaWorkspace } from '../theia-workspace';
  * build (`QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY`). The control plane is faked at its three routes; the page is the real one.
  */
 const RELOAD_TEXT = /Qaap was updated \(def5678\)\. Reload to get the latest version\./;
-const TURNS_TEXT = 'This will stop 2 running agent turn(s). Update anyway?';
+const TURNS_TEXT = 'This will stop 2 running agent turn(s) and close open terminals and previews. Update anyway?';
 const FAILED_TEXT = 'Could not update Qaap. Check your connection and try again.';
 const APPLY_DELAY_MS = 1_000;
 const SCREENSHOT_DIR = path.resolve(__dirname, '../../update-now-screenshots');
@@ -28,7 +28,10 @@ interface ControlPlane {
     /** Whether a deploy happened since the page loaded. */
     deployed: boolean;
     kept: boolean;
-    runningTasks: number;
+    /** `undefined`: the backend does not say. */
+    runningTasks: number | undefined;
+    /** The status route never answers. */
+    mute?: boolean;
     failApply: boolean;
     posts: number;
     /** When the new backend answered (epoch ms). */
@@ -42,10 +45,14 @@ async function fakeControlPlane(page: Page): Promise<ControlPlane> {
         await route.fulfill({ status: 200, contentType: 'application/json', json: { ...await real.json(), build: state.deployed ? 'def5678' : 'abc1234' } });
     });
     await page.route('**/qaap/api/cloud/runtime/status', async route => {
+        if (state.mute) {
+            return;
+        }
         const pending = state.deployed && !state.appliedAt;
         await route.fulfill({
             status: 200, contentType: 'application/json', json: {
-                update: { updatePending: pending, runningTasks: pending ? state.runningTasks : 0, ...(pending && state.kept ? { reloadKeepsBuild: true } : {}) },
+                update: { updatePending: pending, runningTasks: pending && state.runningTasks || 0,
+                    ...(pending && state.runningTasks === undefined ? { runningTasksUnknown: true } : {}), ...(pending && state.kept ? { reloadKeepsBuild: true } : {}) },
             },
         });
     });
@@ -151,6 +158,35 @@ for (const device of ['desktop', 'phone'] as const) {
                 await reloaded;
                 await expect(page.getByText(TURNS_TEXT)).toHaveCount(0);
                 expect([state.posts, loads()]).toEqual([0, 1]);
+            } finally {
+                await context.close();
+            }
+        });
+
+        test('asks when the backend does not say which turns run, and only reloads when the status never comes', async ({ playwright, browser }) => {
+            const { page, context, state, loads } = await open({ playwright, browser }, device);
+            try {
+                state.runningTasks = undefined;
+                await deployAndReturn(page, state);
+                await page.evaluate(() => {
+                    const now = Date.now.bind(Date);
+                    Date.now = () => now() + 120_000;
+                });
+                await clickReload(page);
+                await expect(page.getByText('Could not check whether agent turns are running.', { exact: false })).toBeVisible({ timeout: 15_000 });
+                await screenshot(page, `${device}-confirm-unknown`);
+                await page.locator('.dialogControl button', { hasText: 'Cancel' }).click();
+                expect([state.posts, loads()]).toEqual([0, 0]);
+
+                state.mute = true;
+                await deployAndReturn(page, state);
+                const reloaded = page.waitForEvent('load', { timeout: 60_000 });
+                const clickedAt = Date.now();
+                const left = page.waitForEvent('framenavigated', { timeout: 60_000 }).then(() => Date.now());
+                await clickReload(page);
+                expect(await left - clickedAt).toBeLessThan(6_000);
+                await reloaded;
+                expect(state.posts).toBe(0);
             } finally {
                 await context.close();
             }

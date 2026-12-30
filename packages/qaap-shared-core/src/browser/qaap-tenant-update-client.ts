@@ -22,8 +22,10 @@ export interface QaapTenantBackendUpdate {
     readonly updatePending: boolean;
     /** Only `agent-turns-running`: the stale backend waits for the running turns to finish. */
     readonly reason?: 'agent-turns-running';
-    /** Agent turns running in the backend now (0 when the backend cannot be asked). */
+    /** Agent turns running in the backend now; meaningless while `runningTasksUnknown`. */
     readonly runningTasks: number;
+    /** The backend runs but did not say which turns it has: ask before ending them. */
+    readonly runningTasksUnknown?: true;
     /** The page would load the running backend's build again: only the update brings the new one. */
     readonly reloadKeepsBuild?: true;
 }
@@ -67,6 +69,7 @@ export class QaapTenantUpdateClient {
             updatePending: record.updatePending === true,
             ...(record.reason === 'agent-turns-running' ? { reason: 'agent-turns-running' as const } : {}),
             runningTasks,
+            ...(record.runningTasksUnknown === true ? { runningTasksUnknown: true as const } : {}),
             ...(record.reloadKeepsBuild === true ? { reloadKeepsBuild: true as const } : {}),
         };
     }

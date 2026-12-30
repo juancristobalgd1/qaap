@@ -277,15 +277,15 @@ describe('mobile-work-hub-sessions-sidebar', () => {
             return { sidebar, chip: sidebar.node.querySelector<HTMLButtonElement>('.theia-mobile-work-hub-sessions-sidebar-update') };
         }
 
-        /** Replaces the update service with a double that records the turns it was asked about. */
+        /** Replaces the update service with a double that records what it was told about the update. */
         function stubUpdateService(sidebar: MobileWorkHubSessionsSidebar, behaviour: {
             update?: object;
-            outcome?: (runningTasks: number) => Promise<string>;
+            outcome?: () => Promise<string>;
             /** The user declined the interruption: the service never reports that the request started. */
             declined?: boolean;
-        }): { asked: number[]; readCount(): number } {
+        }): { asked: unknown[]; readCount(): number } {
             const emitter = new Emitter<void>();
-            const asked: number[] = [];
+            const asked: unknown[] = [];
             let reads = 0;
             (sidebar as unknown as { tenantUpdate: unknown }).tenantUpdate = {
                 onDidStartApplying: emitter.event,
@@ -293,12 +293,12 @@ describe('mobile-work-hub-sessions-sidebar', () => {
                     reads += 1;
                     return behaviour.update;
                 },
-                updateNow: async (runningTasks: number) => {
-                    asked.push(runningTasks);
+                updateNow: async (known?: unknown) => {
+                    asked.push(known);
                     if (!behaviour.declined) {
                         emitter.fire();
                     }
-                    return behaviour.outcome ? behaviour.outcome(runningTasks) : 'applied';
+                    return behaviour.outcome ? behaviour.outcome() : 'applied';
                 },
             };
             return { asked, readCount: () => reads };
@@ -334,14 +334,14 @@ describe('mobile-work-hub-sessions-sidebar', () => {
             expect(chip?.hidden).to.not.equal(false);
         });
 
-        it('applies the update on click, passing the running turns the status reported', async () => {
+        it('applies the update on click without vouching for its own status, which may be minutes old', async () => {
             const update = { backendBuild: 'old5678', controlPlaneBuild: 'abc1234', updatePending: true, runningTasks: 2 };
             const { sidebar, chip } = await openSidebarWithUpdate(update);
             const stub = stubUpdateService(sidebar, { update, outcome: async () => 'applied' });
             await (sidebar as unknown as { loadBackendUpdateStatus(): Promise<void> }).loadBackendUpdateStatus();
             chip?.click();
             await flushAsync();
-            expect(stub.asked).to.deep.equal([2]);
+            expect(stub.asked).to.deep.equal([undefined]);
         });
 
         it('shows "Updating…" disabled while the update is sent, and keeps it until the page reloads', async () => {
