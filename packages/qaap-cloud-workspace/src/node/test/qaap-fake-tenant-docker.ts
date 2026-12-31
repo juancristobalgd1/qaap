@@ -142,6 +142,7 @@ const ENVIRONMENT: Record<string, string | undefined> = {
     QAAP_SECRETS_KEYS: undefined,
     QAAP_MAX_CONCURRENT_AGENTS: undefined,
     QAAP_TENANT_KEEP_SERVING_MAX_MS: undefined,
+    QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS: undefined,
     QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY: '1',
     QAAP_TENANT_BACKEND_REFRESH: '1',
     QAAP_TENANT_DOCKER_IMAGE: 'qaap:v1',

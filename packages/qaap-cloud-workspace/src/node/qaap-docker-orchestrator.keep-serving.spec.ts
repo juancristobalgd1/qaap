@@ -454,6 +454,23 @@ describe('QaapDockerOrchestrator keep-serving with the durable runtime store', (
 
 describe('QaapTenantBackendContract', () => {
 
+    it('the absolute cap falls back to 12 h on an empty or invalid value, and never comes before the 2 h keep limit', () => {
+        const cap = (value: string | undefined): number => QaapTenantBackendContract.absoluteCapMs({
+            QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS: value, QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY: '1', QAAP_TENANT_BACKEND_REFRESH: '1',
+        } as NodeJS.ProcessEnv);
+        const HOUR_MS = 60 * 60 * 1000;
+        expect(cap(undefined)).to.equal(12 * HOUR_MS);
+        expect(cap('')).to.equal(12 * HOUR_MS);
+        expect(cap('  ')).to.equal(12 * HOUR_MS);
+        expect(cap('12h')).to.equal(12 * HOUR_MS);
+        expect(cap('-5')).to.equal(12 * HOUR_MS);
+        expect(cap('43200000')).to.equal(12 * HOUR_MS);
+        expect(cap('14400000')).to.equal(4 * HOUR_MS);
+        // Below the keep limit (2 h) the cap would end the backend before it is overdue: it is raised to the limit.
+        expect(cap('3600000')).to.equal(2 * HOUR_MS);
+        expect(cap('0')).to.equal(2 * HOUR_MS);
+    });
+
     it('is off when the reaper is switched off, because then nothing refreshes a kept backend (point 2)', () => {
         const env = { QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY: '1', QAAP_TENANT_BACKEND_REFRESH: '1', QAAP_TENANT_REAPER_ENABLED: '0' } as NodeJS.ProcessEnv;
         expect(QaapTenantBackendContract.isKeepServingEnabled(env)).to.equal(false);

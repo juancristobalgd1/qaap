@@ -171,7 +171,26 @@ export namespace QaapTenantBackendContract {
      */
     export function absoluteCapMs(env: NodeJS.ProcessEnv = process.env): number {
         const raw = env.QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS?.trim() ?? '';
-        return /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : DEFAULT_ABSOLUTE_CAP_MS;
+        if (raw !== '' && !/^\d+$/.test(raw)) {
+            warnOnce('invalid', `QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS=${raw} is not a number of milliseconds: using 12 h`);
+        }
+        const configured = /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : DEFAULT_ABSOLUTE_CAP_MS;
+        // A cap below the keep limit would replace a backend before it is even overdue (and cut its turns with no
+        // grace): it is raised to the keep limit instead.
+        const keepLimit = keepServingMaxMs(env);
+        if (configured < keepLimit) {
+            warnOnce('low', `QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS=${configured} is below the keep limit ${keepLimit}: using ${keepLimit}`);
+            return keepLimit;
+        }
+        return configured;
+    }
+
+    const warned = new Set<string>();
+    function warnOnce(key: string, message: string): void {
+        if (!warned.has(key)) {
+            warned.add(key);
+            console.warn(`[qaap-tenant] ${message}`);
+        }
     }
 
     /**
