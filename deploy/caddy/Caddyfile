@@ -4,8 +4,30 @@
 #   QAAP_OAUTH_PUBLIC_URL=https://161.97.69.219.sslip.io
 # Extra hostnames go in QAAP_PUBLIC_ALIAS_HOSTS (comma-separated), never in QAAP_PUBLIC_HOST.
 
+# Access log for incident review, in the caddy_data volume: who asked for which path, and the status and size.
+# Query strings, public preview tokens and all headers are removed: they carry OAuth codes, tokens and cookies.
+# Isolated preview hosts are not logged, because their host name is itself the capability.
+(qaap_access_log) {
+	@unlogged path /socket.io/* *.js *.css *.map *.woff *.woff2
+	log_skip @unlogged
+	log {
+		output file /data/logs/access.log {
+			roll_size 50MiB
+			roll_keep 10
+			roll_keep_for 720h
+		}
+		format filter {
+			request>uri regexp "(/qaap-dev/public/)[^/?]+|[?].*$" "$1"
+			request>headers delete
+			resp_headers delete
+			wrap json
+		}
+	}
+}
+
 # Shared site body: the canonical host and its optional aliases serve the same app.
 (qaap_app) {
+	import qaap_access_log
 	encode zstd gzip
 	# Keep baseline browser hardening on local and public deployments.
 	header {

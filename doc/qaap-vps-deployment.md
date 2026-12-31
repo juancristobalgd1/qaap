@@ -473,6 +473,11 @@ Update the GitHub OAuth app callback to
 `https://<QAAP_PUBLIC_HOST>/qaap/oauth/github/callback`.
 
 Caddy obtains a Let’s Encrypt certificate for the sslip.io hostname automatically.
+
+**Access log.** Caddy records every request to the main site (IP, path, status, size) in
+`/data/logs/access.log` of the `caddy_data` volume, for 30 days and at most 500 MB. Query strings,
+public preview tokens and headers are removed; isolated preview hosts are not logged. To read it:
+`docker compose exec caddy tail -n 200 /data/logs/access.log`.
 If you later buy a real domain, point DNS at the VPS and change `QAAP_PUBLIC_HOST`.
 
 Set the GitHub Actions secret `QAAP_VPS_PUBLIC_URL` to that same HTTPS origin
