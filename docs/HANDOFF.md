@@ -2,13 +2,15 @@
 
 ## 2026-12-31 — Mantener backends tras el deploy, al día con master (rama `perf/10wh-r9-keep-serving`)
 
-**Hecho:** la rama `perf/10wh-r6-keep-serving-after-deploy` está fusionada con `origin/master` (bb683e5eb2, Theia 1.74). El único conflicto textual, `createOrValidateTenantBackend`, se resolvió con el orden de master: la decisión de mantener va antes del relay y del contenedor, y un backend mantenido devuelve su destino sin tocar ninguna de las dos fases. Con el flag apagado, el orquestador crea el contenedor sin etiqueta de especificación y un backend que no responde cuenta cero turnos, como en master. Línea nueva en `qaap-recreate-tenant-backends.txt` por el fix de rutas de archivos (916fa0fdde).
+**Hecho:** la rama `perf/10wh-r6-keep-serving-after-deploy` está fusionada con `origin/master` (bb683e5eb2, Theia 1.74). El único conflicto textual, `createOrValidateTenantBackend`, se resolvió con el orden de master: la decisión de mantener va antes del relay y del contenedor, y un backend mantenido devuelve su destino sin tocar ninguna de las dos fases. Con el flag apagado, el orquestador crea el contenedor sin etiqueta de especificación y un backend que no responde cuenta cero turnos, como en master. La línea de `qaap-recreate-tenant-backends.txt` que se había añadido por el fix de rutas de archivos (916fa0fdde) se quitó por decisión del dueño: ese fix ya está en producción en todos los backends, así que ningún backend mantenido puede tener las reglas viejas. La regla general está en `doc/qaap-vps-deployment.md`.
 
 **Validado:** `tsc -b` de qaap-cloud-workspace, qaap-shared-core y qaap-work-hub; `npm test` de los tres (7 729, 3 930 y 2 101 en verde); lint de los ficheros cambiados sin errores; drift (0 nuevos); grafo de paquetes; `qaap-tenant-contract-check` y sus 16 tests; `qaap-staging-update.test.sh` (0 fallos).
 
 **No verificado:** los recorridos de staging (`qaap-staging-keep-serving-check.sh`, dos deploys seguidos con un usuario conectado), los specs `examples/playwright`, y cualquier build de navegador o imagen.
 
-**Pendiente:** con el flag apagado, el Reload del frontend espera hasta 3 s al estado antes de recargar, y «Actualizar ahora» vuelve a leer el estado; ambos cambian respecto a master y no están detrás del flag. Decidir si se aceptan o se gatean.
+**Decisiones del dueño (aceptadas):** con el flag apagado, el Reload del frontend espera hasta 3 s al estado antes de recargar, y «Actualizar ahora» vuelve a leer el estado (aceptado tal cual). Los límites en vivo de un backend que luego se mantiene se aplican antes de la decisión, como en master (aceptado).
+
+**Bug de master, fuera de esta rama:** `tenantRunningTaskCount` (`qaap-docker-orchestrator.ts`, línea 749 en master) y `getTenantBackendUpdateStatus` (línea 540) convierten «sin respuesta» en cero turnos: `probeTenantBackendBusy` devuelve `undefined` y `?? 0` lo cuenta como nada en marcha, así que «Actualizar ahora» no pregunta aunque haya un turno. La rama lo corrige solo con el flag activo. Candidato a PR pequeño propio. Prueba que lo fijaría: en el spec de keep-serving, con un turno diferido (`busy: true`) y después `busy = undefined`, `getTenantBackendUpdateStatus` debe devolver `runningTasksUnknown: true` y no `runningTasks: 0` sin marca.
 
 ## 2026-12-30 — Dirección corta de los proyectos (rama `feat/short-project-url`)
 
