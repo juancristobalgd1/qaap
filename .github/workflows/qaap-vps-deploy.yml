@@ -446,7 +446,8 @@ jobs:
   stage_and_verify:
     name: Validate candidate image on staging
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # A new base image is pulled whole by both Docker daemons of the VPS: 27 min measured for Node 24.
+    timeout-minutes: 60
     needs: [gate, ci_tests, publish_image, verify_image]
     if: >-
       always()
@@ -533,7 +534,7 @@ jobs:
           username: ${{ secrets.QAAP_VPS_USER }}
           key: ${{ secrets.QAAP_VPS_SSH_KEY }}
           port: ${{ secrets.QAAP_VPS_SSH_PORT }}
-          command_timeout: 25m
+          command_timeout: 45m
           envs: GHCR_USERNAME,GHCR_TOKEN,QAAP_STAGING_IMAGE,STAGE_OP_ID,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64,QAAP_STAGING_CONFIG_B64
           script: |
             set -euo pipefail
