@@ -10,7 +10,7 @@ import * as React from '@theia/core/shared/react';
 import { parseSkillFile, Skill } from '@theia/ai-core/lib/common/skill';
 import { PreferenceService } from '@theia/core/lib/common';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { AISkillsConfigurationWidget } from '@theia/ai-ide/lib/browser/ai-configuration/skills-configuration-widget';
+import { AISkillsConfigurationWidget } from './legacy-ai-configuration/skills-configuration-widget';
 import { QaapSkillService } from './qaap-skill-service';
 import { QaapSkillMarkdownDialog } from './qaap-skill-markdown-dialog';
 import { QAAP_DISABLED_SKILLS_PREF } from './qaap-skills-preferences';

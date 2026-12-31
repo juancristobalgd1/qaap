@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { MCPOAuthAuthorizationRequiredError, MCPOAuthAuthorizationServerError } from '@theia/ai-mcp/lib/node/mcp-oauth-errors';
 import { QaapGithubMcpCredentialResolver, QaapGithubMcpRejectionVerdict } from '@theia/qaap-shared-core/lib/node/qaap-github-mcp-credential-resolver';
 import { QaapGithubMcpAuthProvider } from './qaap-github-mcp-auth-provider';
@@ -193,6 +194,7 @@ describe('QaapGithubMcpServerManagerImpl', () => {
         managedFactory = { managed: true };
         const manager = new QaapGithubMcpServerManagerImpl();
         Object.assign(manager, {
+            logger: new MockLogger(),
             credentialResolver: stub,
             oauthClientProviderFactory: upstreamFactory,
             managedProviderFactory: managedFactory,
@@ -201,6 +203,7 @@ describe('QaapGithubMcpServerManagerImpl', () => {
         // The real MCPServer object, with tools stubbed so no network is involved.
         const create = (manager as unknown as { createManagedServer(): unknown }).createManagedServer.bind(manager);
         Object.assign(manager, {
+            logger: new MockLogger(),
             createManagedServer: () => {
                 const server = create() as { getTools(): Promise<{ tools: FakeTool[] }> };
                 server.getTools = async () => ({ tools });

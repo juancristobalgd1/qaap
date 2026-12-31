@@ -1,11 +1,11 @@
 {
   "name": "@theia/qaap-devices",
-  "version": "1.74.0",
+  "version": "1.76.0",
   "description": "Qaaq iOS Simulator / Android Emulator support: device service, agent tools backend and the Work Hub Device panel",
   "dependencies": {
-    "@theia/core": "1.74.0",
-    "@theia/qaap-adapters": "1.74.0",
-    "@theia/qaap-shared-core": "1.74.0",
+    "@theia/core": "1.76.0",
+    "@theia/qaap-adapters": "1.76.0",
+    "@theia/qaap-shared-core": "1.76.0",
     "agent-device": "0.22.0",
     "tslib": "^2.8.1"
   },
@@ -38,7 +38,7 @@
     "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.74.0"
+    "@theia/ext-scripts": "1.76.0"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

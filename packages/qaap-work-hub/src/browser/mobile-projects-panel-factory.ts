@@ -29,7 +29,7 @@ import type { Event } from '@theia/core/lib/common/event';
 import type { FileService } from '@theia/filesystem/lib/browser/file-service';
 import type { EditorManager } from '@theia/editor/lib/browser';
 import type { MonacoEditorProvider } from '@theia/monaco/lib/browser/monaco-editor-provider';
-import type { MarkdownPreviewHandler } from '@theia/preview/lib/browser/markdown/markdown-preview-handler';
+import type { MarkdownPreviewHandler } from '@theia/qaap-markdown-preview/lib/browser/markdown/markdown-preview-handler';
 import type { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
 import type { WidgetManager } from '@theia/core/lib/browser/widget-manager';
 import type { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';

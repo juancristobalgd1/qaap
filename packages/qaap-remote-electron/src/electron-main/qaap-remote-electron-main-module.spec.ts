@@ -15,6 +15,9 @@ import { WriteBuffer } from '@theia/core/lib/common/message-rpc/message-buffer';
 import * as electronApi from '@theia/core/lib/electron-common/electron-api';
 import { ElectronSecurityToken } from '@theia/core/lib/electron-common/electron-token';
 import { ElectronMainWindowService, electronMainWindowServicePath } from '@theia/core/lib/electron-common/electron-main-window-service';
+import { ILogger } from '@theia/core/lib/common/logger';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { LaunchArgsStore } from '@theia/core/lib/electron-main/launch-args-store';
 import { ElectronMainApplicationGlobals } from '@theia/core/lib/electron-main/electron-main-constants';
 import * as filesystemApi from '@theia/filesystem/lib/electron-common/electron-api';
 import { QaapRemoteWindowContentsPolicy } from './qaap-remote-window-contents-policy';
@@ -217,6 +220,8 @@ describe('Electron main: the window of an SSH server against Theia\'s real IPC h
         Object.assign(opener, { policy });
         container = new Container({ defaultScope: 'Singleton' });
         container.bind(ElectronSecurityToken).toConstantValue({ value: REAL_TOKEN });
+        container.bind(LaunchArgsStore).toSelf();
+        container.bind(ILogger).to(MockLogger);
         container.bind(QaapRemoteWindowIpcPolicy).toConstantValue(policy);
         container.bind(QaapRemoteWindowSystemOpener).toConstantValue(opener);
         container.bind(guardModule.QaapRemoteWindowIpcGuard).toSelf();
@@ -226,6 +231,7 @@ describe('Electron main: the window of an SSH server against Theia\'s real IPC h
         return {
             backendPort: Promise.resolve(LOCAL_PORT),
             getTitleBarStyleAtStartup: () => 'native',
+            getLaunchArgs: () => undefined,
             setTitleBarStyle: (_wc: unknown, style: string) => applicationCalls.push(`titleStyle ${style}`),
             setBackgroundColor: (_wc: unknown, color: string) => applicationCalls.push(`background ${color}`),
             setTheme: (theme: string) => applicationCalls.push(`theme ${theme}`),

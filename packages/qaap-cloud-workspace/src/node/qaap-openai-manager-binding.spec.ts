@@ -4,6 +4,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { ILogger } from '@theia/core/lib/common/logger';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { ModelDiscoveryFetcher } from '@theia/ai-core/lib/node/model-discovery-fetcher';
 import { Container, ContainerModule } from '@theia/core/shared/inversify';
 import { LanguageModelRegistry } from '@theia/ai-core';
 import { OpenAiModelUtils } from '@theia/ai-openai/lib/node/openai-language-model';
@@ -18,6 +21,8 @@ describe('qaap OpenAI manager binding (same code as the backend module)', () => 
     /** Upstream ai-openai binds the impl in a connection scope; its heavy collaborators are stubbed. */
     const upstreamLikeModule = new ContainerModule(bind => {
         bind(LanguageModelRegistry).toConstantValue({} as LanguageModelRegistry);
+        bind(ILogger).to(MockLogger);
+        bind(ModelDiscoveryFetcher).toConstantValue({} as ModelDiscoveryFetcher);
         bind(OpenAiModelUtils).toConstantValue({} as OpenAiModelUtils);
         bind(OpenAiResponseApiUtils).toConstantValue({} as OpenAiResponseApiUtils);
         bind(OpenAiLanguageModelsManagerImpl).toSelf().inSingletonScope();

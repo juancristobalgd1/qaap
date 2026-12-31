@@ -35,6 +35,8 @@ const QAAP_WARN_BACKLOG = [
     '@theia/runtime-import-check',
     '@theia/no-src-import',
     'no-unused-expressions',
+    // New in Theia 1.75, after the qaap packages were written with `console`.
+    '@theia/named-logger-check',
 ];
 
 module.exports = {

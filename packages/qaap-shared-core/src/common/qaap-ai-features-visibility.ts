@@ -40,6 +40,9 @@ export const QAAP_HIDDEN_AI_FEATURES_PREF_KEYS: readonly string[] = [
     'ai-features.orchestrator.excludedAgents',
     'ai-features.agentMode.enabled',
     'ai-features.notifications.default',
+    // Theia Chat's model picker (1.76); the composer has its own.
+    'ai-features.modelSettings.favoriteModels',
+    'ai-features.modelSettings.hiddenModels',
     'ai-features.ollama',
 ];
 
@@ -60,7 +63,6 @@ export const QAAP_HIDDEN_AI_CONFIGURATION_AGENT_IDS: readonly string[] = [
 
 /**
  * AI Configuration tabs omitted from the shared container (Theia Chat–only).
- * Never mounted in {@link QaapAiConfigurationContainerWidget}.
  */
 export const QAAP_HIDDEN_AI_CONFIGURATION_TAB_IDS: readonly string[] = [
     'ai-variable-configuration-container-widget',

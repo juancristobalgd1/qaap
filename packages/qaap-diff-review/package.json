@@ -1,16 +1,16 @@
 {
   "name": "@theia/qaap-diff-review",
-  "version": "1.74.0",
+  "version": "1.76.0",
   "description": "Qaap — diff review: review widget, pull-request panel, git-review endpoint, commit helpers (product layer)",
   "dependencies": {
-    "@theia/ai-core": "1.74.0",
-    "@theia/core": "1.74.0",
-    "@theia/filesystem": "1.74.0",
-    "@theia/qaap-adapters": "1.74.0",
-    "@theia/qaap-mobile-shell": "1.74.0",
-    "@theia/qaap-shared-core": "1.74.0",
-    "@theia/qaap-transcript-overlay": "1.74.0",
-    "@theia/scm": "1.74.0"
+    "@theia/ai-core": "1.76.0",
+    "@theia/core": "1.76.0",
+    "@theia/filesystem": "1.76.0",
+    "@theia/qaap-adapters": "1.76.0",
+    "@theia/qaap-mobile-shell": "1.76.0",
+    "@theia/qaap-shared-core": "1.76.0",
+    "@theia/qaap-transcript-overlay": "1.76.0",
+    "@theia/scm": "1.76.0"
   },
   "publishConfig": {
     "access": "public"
@@ -42,7 +42,7 @@
     "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.74.0"
+    "@theia/ext-scripts": "1.76.0"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

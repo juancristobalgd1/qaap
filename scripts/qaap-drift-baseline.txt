@@ -34,13 +34,11 @@ examples/browser/package.json
 examples/browser/scripts/copy-frontend-static.mjs
 examples/browser/scripts/with-build-version.mjs
 examples/browser/tsconfig.json
-examples/browser/webpack.config.js
 examples/electron/.env.example
 examples/electron/package.json
 examples/electron/resources/qaap-logo.png
 examples/electron/resources/qaap-logo.svg
 examples/electron/tsconfig.json
-examples/electron/webpack.config.js
 examples/playwright/configs/playwright.qaap-mobile.config.ts
 examples/playwright/package.json
 examples/playwright/scripts/mock-opencode-rioja-agent

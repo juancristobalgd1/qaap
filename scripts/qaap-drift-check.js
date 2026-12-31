@@ -285,7 +285,7 @@ const ALLOWED = [
     // Single-root policy: AI workspace functions/search/task/launch scope to the
     // primary workspace root (deliberate vs upstream's multi-root investment).
     /^packages\/ai-ide\/src\/browser\/workspace-(functions|search-provider|task-provider|launch-provider)(\.spec)?\.tsx?$/,
-    /^packages\/ai-ide\/src\/common\/workspace-(preferences|search-provider-util)\.ts$/,
+    /^packages\/ai-ide\/src\/common\/workspace-(preferences|search-provider-util)(?:\.spec)?\.ts$/,
     /^packages\/ai-ide\/src\/browser\/context-file-validation-service-impl(\.spec)?\.ts$/,
     /^packages\/ai-ide\/src\/browser\/(context-functions|file-changeset-functions)\.spec\.ts$/,
     /^packages\/ai-ide\/src\/browser\/github-repo-variable-contribution\.ts$/,

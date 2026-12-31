@@ -37,7 +37,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
-          node-version: '22.x'
+          node-version: '24.x'
 
       # No npm install: the script uses only Node built-ins and the public, keyless OpenRouter API.
       - name: Check default free models

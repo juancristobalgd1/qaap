@@ -19,7 +19,7 @@ import { MonacoEditorProvider } from '@theia/monaco/lib/browser/monaco-editor-pr
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileChangeType } from '@theia/filesystem/lib/common/files';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
-import { MarkdownPreviewHandler } from '@theia/preview/lib/browser/markdown/markdown-preview-handler';
+import { MarkdownPreviewHandler } from '@theia/qaap-markdown-preview/lib/browser/markdown/markdown-preview-handler';
 import type { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import type { WidgetManager } from '@theia/core/lib/browser/widget-manager';
 import type { ScmService } from '@theia/scm/lib/browser/scm-service';

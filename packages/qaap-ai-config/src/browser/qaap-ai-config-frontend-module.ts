@@ -19,6 +19,9 @@ import { QaapTerminalPreferenceContribution } from './qaap-terminal-preferences'
 import { QaapSkillsPreferenceContribution } from './qaap-skills-preferences';
 import { QaapHarnessPreferenceContribution } from './qaap-harness-preferences';
 import { QaapAgentApprovalPreferenceContribution } from './qaap-agent-approval-preferences';
+import { FilterContribution } from '@theia/core/lib/common/contribution-filter';
+import { AIMCPConfigurationWidget } from './legacy-ai-configuration/mcp-configuration-widget';
+import { QaapVisibleAiPreferencesFilter } from './qaap-visible-ai-preferences-filter';
 import { QaapHarnessConfigurationWidget } from './qaap-harness-configuration-widget';
 import { QaapMcpFrontendApplicationContribution } from './qaap-mcp-frontend-application-contribution';
 import { QaapGithubMcpDefaultMigration } from './qaap-github-mcp-default-migration';
@@ -96,6 +99,16 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
 
     bind(QaapAgentApprovalPreferenceContribution).toSelf().inSingletonScope();
     bind(PreferenceContribution).toService(QaapAgentApprovalPreferenceContribution);
+
+    bind(FilterContribution).to(QaapVisibleAiPreferencesFilter).inSingletonScope();
+
+    bind(AIMCPConfigurationWidget).toSelf();
+    bind(WidgetFactory)
+        .toDynamicValue(ctx => ({
+            id: AIMCPConfigurationWidget.ID,
+            createWidget: () => ctx.container.get(AIMCPConfigurationWidget)
+        }))
+        .inSingletonScope();
 
     bind(QaapHarnessConfigurationWidget).toSelf();
     bind(WidgetFactory)

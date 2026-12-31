@@ -5,16 +5,16 @@
 // *****************************************************************************
 
 /**
- * Local macOS CI leg runner for when GitHub Actions cancels `Build and Test (macos-15, node-22/24)`
+ * Local macOS CI leg runner for when GitHub Actions cancels `Build and Test (macos-15, node-24/26)`
  * due to shared macOS runner scarcity.
  *
  * Problem:
  *   When GitHub's `macos-15` runners time out waiting for capacity, agents manually run serial
- *   Mocha across Node 22 and Node 24 (observed up to 1,097 s = 18.3 min in history) and often
+ *   Mocha across Node 24 and Node 26 (observed up to 1,097 s = 18.3 min in history) and often
  *   forget package-local `mocha.require` flags or saturate 18 GB RAM.
  *
  * Solution:
- *   1. Resolve local Node 22 / Node 24 binaries (from `--nodes`, `$NVM_DIR`, or current `node`).
+ *   1. Resolve local Node 24 / Node 26 binaries (from `--nodes`, `$NVM_DIR`, or current `node`).
  *   2. Compute affected packages vs `--base` (`origin/master`) via `scripts/qaap-affected-test-scopes.js`
  *      (or accept explicit `--packages`). As in CI, a change outside packages/ and the docs tests every package.
  *   3. Compile once with single-process `tsc -b` (instead of per-package Lerna spawns).
@@ -23,7 +23,7 @@
  *      `mocha.require` loading — no `nyc` overhead).
  *
  * Usage:
- *   node scripts/qaap-macos-ci-local.mjs [--base origin/master] [--nodes 22,24] [--workers 2] [--packages pkg1,pkg2] [--dry-run]
+ *   node scripts/qaap-macos-ci-local.mjs [--base origin/master] [--nodes 24,26] [--workers 2] [--packages pkg1,pkg2] [--dry-run]
  */
 'use strict';
 
@@ -106,7 +106,7 @@ function hasTestScript(pkgDir) {
 export function parseArgs(argv) {
     const opts = {
         base: 'origin/master',
-        nodes: [22, 24],
+        nodes: [24, 26],
         workers: 2,
         packages: [],
         skipCompile: false,
@@ -137,7 +137,7 @@ export function parseArgs(argv) {
         throw new Error(`Invalid --workers: ${opts.workers}`);
     }
     if (opts.nodes.length === 0) {
-        throw new Error('At least one Node major version is required via --nodes (e.g. 22,24).');
+        throw new Error('At least one Node major version is required via --nodes (e.g. 24,26).');
     }
     return opts;
 }
@@ -194,8 +194,8 @@ function main() {
     const opts = parseArgs(process.argv.slice(2));
     if (opts.help) {
         console.log([
-            'Usage: node scripts/qaap-macos-ci-local.mjs [--base origin/master] [--nodes 22,24] [--workers 2] [--packages p1,p2] [--skip-compile] [--dry-run]',
-            'Runs affected package tests locally across Node 22 & 24 with bounded sharded Mocha workers.',
+            'Usage: node scripts/qaap-macos-ci-local.mjs [--base origin/master] [--nodes 24,26] [--workers 2] [--packages p1,p2] [--skip-compile] [--dry-run]',
+            'Runs affected package tests locally across Node 24 & 26 with bounded sharded Mocha workers.',
         ].join('\n'));
         return;
     }

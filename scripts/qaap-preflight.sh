@@ -7,7 +7,7 @@
 #
 # Required checks mirrored (doc/qaap-ci-invariants.md, "Required checks"):
 #   qaap-guards (qaap-guards.yml), qaap:drift-check (qaap-drift-check.yml), Lint and
-#   Build and Test ubuntu node-22/24 (ci-cd.yml), Playwright Tests (playwright.yml, only with
+#   Build and Test ubuntu node-24/26 (ci-cd.yml), Playwright Tests (playwright.yml, only with
 #   --with-upstream-playwright), Smoke Test for Browser Example Production Build
 #   (production-smoke-test.yml).
 # Keep the commands in sync with those workflows when they change.
@@ -107,7 +107,7 @@ print_summary() {
     echo "Total: $(fmt_secs "$total")"
     echo
     echo "Not covered locally (CI still decides):"
-    echo "  - one Node version here ($(node -v 2>/dev/null || echo 'node missing')); CI Build and Test runs node 22.x AND 24.x."
+    echo "  - one Node version here ($(node -v 2>/dev/null || echo 'node missing')); CI Build and Test runs node 24.x AND 26.x."
     if [ "$OS_NAME" != Linux ]; then
         echo "  - ${OS_NAME} host: Linux-only specs (e.g. the rlimit fallback spec) and the Linux-only bash/GNU guard tests"
         echo "    marked SKIP above run only on the ubuntu runners."

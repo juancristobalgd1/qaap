@@ -48,7 +48,7 @@ function makeMockFetch({ runs, jobsByRunId }) {
     };
 }
 
-test('passes when push CI/CD run has real success on Linux Node 22 and 24 for exact SHA', async () => {
+test('passes when push CI/CD run has real success on Linux Node 24 and 26 for exact SHA', async () => {
     const fetchImpl = makeMockFetch({
         runs: [{
             id: 101,
@@ -288,7 +288,7 @@ test('passes as soon as the required Linux jobs succeeded, while advisory legs s
         repo: REPO, sha: SHA, log: () => {}, sleepImpl: async () => { slept++; },
         fetchImpl: makeMockFetch({
             runs: [pushRun('in_progress')],
-            jobsByRunId: { 900: [...DEFAULT_REQUIRED_JOBS.map(name => makeJob(name)), makeJob('Build and Test (windows-2022, node-24.x)', { status: 'in_progress', conclusion: undefined })] },
+            jobsByRunId: { 900: [...DEFAULT_REQUIRED_JOBS.map(name => makeJob(name)), makeJob('Build and Test (windows-2022, node-26.x)', { status: 'in_progress', conclusion: undefined })] },
         }),
     });
     assert.equal(res.runId, 900);

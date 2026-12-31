@@ -5,6 +5,7 @@
 
 import { AnthropicLanguageModelsManagerImpl } from '@theia/ai-anthropic/lib/node/anthropic-language-models-manager-impl';
 import { ClaudeCodeServiceImpl } from '@theia/ai-claude-code/lib/node/claude-code-service-impl';
+import { CopilotRuntimeEnv } from '@theia/ai-copilot/lib/node/copilot-runtime-env';
 import { GoogleLanguageModelsManagerImpl } from '@theia/ai-google/lib/node/google-language-models-manager-impl';
 import { HuggingFaceLanguageModelsManagerImpl } from '@theia/ai-huggingface/lib/node/huggingface-language-models-manager-impl';
 import { OllamaLanguageModelsManagerImpl } from '@theia/ai-ollama/lib/node/ollama-language-models-manager-impl';
@@ -47,6 +48,13 @@ const ENV_BACKED_GETTERS: readonly QaapEnvBackedGetter[] = [
     { prototype: OllamaLanguageModelsManagerImpl.prototype, property: 'host', field: '_host' },
 ];
 
+/** Managers whose `getApiKeySource()` tells the browser whether the backend env holds a key. */
+const ENV_KEY_SOURCES: readonly object[] = [
+    OpenAiLanguageModelsManagerImpl.prototype,
+    AnthropicLanguageModelsManagerImpl.prototype,
+    GoogleLanguageModelsManagerImpl.prototype,
+];
+
 let installed = false;
 
 export function installQaapAiProviderEnvTenantScope(registry: QaapWebsocketAuthRegistry): void {
@@ -69,6 +77,28 @@ export function installQaapAiProviderEnvTenantScope(registry: QaapWebsocketAuthR
             },
         });
     }
+
+    for (const prototype of ENV_KEY_SOURCES as { getApiKeySource?: () => Promise<string> }[]) {
+        const originalSource = prototype.getApiKeySource;
+        if (typeof originalSource !== 'function') {
+            console.warn(`[qaap-ai-provider-env] ${prototype.constructor.name}.getApiKeySource not found; operator env stays visible.`);
+            continue;
+        }
+        prototype.getApiKeySource = async function patchedGetApiKeySource(this: { _apiKey?: string }): Promise<string> {
+            return hide() ? (this._apiKey ? 'preference' : 'none') : originalSource.call(this);
+        };
+    }
+
+    // Copilot spawns its CLI with the backend env minus the GitHub tokens: drop the operator's other secrets too.
+    const originalWithoutTokens = CopilotRuntimeEnv.withoutTokens;
+    CopilotRuntimeEnv.withoutTokens = env => {
+        const result = originalWithoutTokens(env);
+        const login = registry.getCurrentLogin();
+        if (shouldHideOperatorProviderEnv(login)) {
+            stripSharedProviderEnv(result, login);
+        }
+        return result;
+    };
 
     // Vercel AI: `getApiKeyBasedOnProvider` (private upstream) falls back to OPENAI_API_KEY / ANTHROPIC_API_KEY.
     const vercelPrototype = VercelAiLanguageModelFactory.prototype as unknown as {

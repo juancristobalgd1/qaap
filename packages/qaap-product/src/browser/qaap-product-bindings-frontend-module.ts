@@ -17,7 +17,6 @@ import { QaapUserStorageContribution } from './qaap-user-storage-contribution';
 import { QaapWorkspaceSafetyDefaultsContribution } from './qaap-workspace-safety-defaults-contribution';
 import { UserStorageContribution } from '@theia/userstorage/lib/browser/user-storage-contribution';
 import { rebindQaapPreferenceTreeGenerator } from '@theia/qaap-shared-core/lib/browser/qaap-preference-tree-generator';
-import { rebindQaapPreferencesContribution } from '@theia/qaap-shared-core/lib/browser/qaap-preferences-contribution';
 import { bindQaapSecretPreferenceInputRenderer } from '@theia/qaap-shared-core/lib/browser/qaap-secret-preference-input-renderer';
 import { WorkspaceTrustDialogFactory } from '@theia/workspace/lib/browser/workspace-trust-dialog-factory';
 import { QaapWorkspaceTrustDialogFactory } from './qaap-workspace-trust-dialog';
@@ -70,7 +69,6 @@ export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     // Settings tree keeps the curated QaapPreferenceLayoutProvider order instead of upstream's id sort.
     rebindQaapPreferenceTreeGenerator(bind, rebind);
     // The Settings editor is built on first open, not while collecting commands behind the splash.
-    rebindQaapPreferencesContribution(bind, rebind);
     // API keys and tokens in the settings editor (Settings, BYOK, IDE) are masked with a show/hide toggle.
     bindQaapSecretPreferenceInputRenderer(bind);
 });

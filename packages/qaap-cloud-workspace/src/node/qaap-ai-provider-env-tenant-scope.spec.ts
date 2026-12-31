@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import { AnthropicLanguageModelsManagerImpl } from '@theia/ai-anthropic/lib/node/anthropic-language-models-manager-impl';
+import { CopilotRuntimeEnv } from '@theia/ai-copilot/lib/node/copilot-runtime-env';
 import { GoogleLanguageModelsManagerImpl } from '@theia/ai-google/lib/node/google-language-models-manager-impl';
 import { HuggingFaceLanguageModelsManagerImpl } from '@theia/ai-huggingface/lib/node/huggingface-language-models-manager-impl';
 import { OllamaLanguageModelsManagerImpl } from '@theia/ai-ollama/lib/node/ollama-language-models-manager-impl';
@@ -59,7 +60,8 @@ describe('qaap-ai-provider-env-tenant-scope', () => {
     }
 
     function managers(pushed?: string): Record<string, { apiKey?: string; host?: string }> {
-        const create = <T extends object>(prototype: T, field: string): T => Object.assign(Object.create(prototype), { [field]: pushed });
+        const create = <T extends object>(prototype: T, field: string): T => // The user consented to environment keys, so only the tenant scope can hide them.
+            Object.assign(Object.create(prototype), { [field]: pushed, _allowEnvironmentApiKey: true });
         return {
             openai: Object.assign(create(OpenAiLanguageModelsManagerImpl.prototype, '_apiKey'), { _apiVersion: pushed }),
             anthropic: create(AnthropicLanguageModelsManagerImpl.prototype, '_apiKey'),
@@ -116,6 +118,26 @@ describe('qaap-ai-provider-env-tenant-scope', () => {
         expect(shouldHideOperatorProviderEnv(undefined)).to.equal(false);
         expect(shouldHideOperatorProviderEnv('alice')).to.equal(true);
     });
+
+    it('does not tell a tenant that the operator env holds a key', async () => {
+        type KeySource = { getApiKeySource(): Promise<string> };
+        const sources = (login: string | undefined, pushed?: string): Promise<string[]> => registry.runWithLogin(login, () => {
+            const { openai, anthropic, google } = managers(pushed);
+            return Promise.all([openai, anthropic, google].map(manager => (manager as unknown as KeySource).getApiKeySource()));
+        });
+        expect(await sources('alice')).to.deep.equal(['none', 'none', 'none']);
+        expect(await sources('alice', 'mine')).to.deep.equal(['preference', 'preference', 'preference']);
+        expect(await sources(undefined)).to.deep.equal(['environment', 'environment', 'environment']);
+    });
+
+    it('spawns the Copilot CLI of a tenant without the operator secrets', () => {
+        const env = (login: string | undefined): Record<string, string | undefined> =>
+            registry.runWithLogin(login, () => CopilotRuntimeEnv.withoutTokens({ ...process.env, GH_TOKEN: 'operator-gh' }));
+        expect(env('alice')).to.not.have.any.keys('OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GH_TOKEN');
+        expect(env('alice').PATH).to.equal(process.env.PATH);
+        expect(env(undefined).OPENAI_API_KEY).to.equal(OPERATOR_ENV.OPENAI_API_KEY);
+    });
+
     it('hides the operator Hugging Face key from tenants but keeps the pushed one', () => {
         const hf = (login: string | undefined, pushed?: string): unknown => registry.runWithLogin(login, () =>
             (Object.assign(Object.create(HuggingFaceLanguageModelsManagerImpl.prototype), { _apiKey: pushed }) as { apiKey?: string }).apiKey);

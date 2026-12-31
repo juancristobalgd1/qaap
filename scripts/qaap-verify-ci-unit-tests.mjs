@@ -2,7 +2,7 @@
 // Copyright (C) 2026 Qaap contributors.
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 //
-// Verify that CI/CD Linux Node 22 and Node 24 unit test jobs completed with a real `success`
+// Verify that CI/CD Linux Node 24 and Node 26 unit test jobs completed with a real `success`
 // for the exact commit SHA on this repository (never skipped, failed, PR-scoped, or from another repo).
 
 import process from 'node:process';
@@ -10,8 +10,8 @@ import { pathToFileURL } from 'node:url';
 
 export const DEFAULT_WORKFLOW = 'ci-cd.yml';
 export const DEFAULT_REQUIRED_JOBS = [
-    'Build and Test (ubuntu-22.04, node-22.x)',
     'Build and Test (ubuntu-22.04, node-24.x)',
+    'Build and Test (ubuntu-22.04, node-26.x)',
 ];
 export const DEFAULT_ALLOWED_EVENTS = ['push', 'workflow_dispatch'];
 export const DEFAULT_REQUIRED_STEP = 'Test (headless)';

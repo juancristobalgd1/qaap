@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import * as React from '@theia/core/shared/react';
 import { createRoot, type Root } from '@theia/core/shared/react-dom/client';
 import { type OrbSize, type OrbState, type OrbTheme } from 'thinking-orbs';
 import {

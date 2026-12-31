@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { ILogger, MessageService, QuickInputService } from '@theia/core';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { ApplicationPackage } from '@theia/core/shared/@theia/application-package';
 import { RequestService } from '@theia/core/shared/@theia/request';
 import { Container } from '@theia/core/shared/inversify';
@@ -68,9 +69,7 @@ describe('qaap remote electron backend module', () => {
     /** What the guards of the backend inject from Theia's application module. */
     function bindBackendStubs(container: Container): void {
         container.bind(EarlyExpressMiddleware).toConstantValue(new EarlyExpressMiddleware());
-        for (const name of ['qaap-remote-electron:QaapRemoteWindowGuard', 'qaap-remote-electron:QaapRemoteConnectionGuard']) {
-            container.bind(ILogger).toConstantValue({ warn: () => undefined, error: () => undefined } as unknown as ILogger).whenTargetNamed(name);
-        }
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
     }
 
     it('validates the WebSocket origin with the Qaap validator when core\'s Electron hosting module is loaded', () => {
@@ -114,7 +113,6 @@ describe('qaap remote electron backend module', () => {
         const connection = root.createChild();
         connection.bind(QuickInputService).toConstantValue({} as QuickInputService);
         connection.bind(MessageService).toConstantValue({} as MessageService);
-        connection.bind(ILogger).toConstantValue({} as ILogger).whenTargetNamed('remote:RemoteSSHConnectionProviderImpl');
         connection.load(...root.getAll<never>(ConnectionContainerModule));
         // The module binds the RPC proxy to the frontend's prompt service (`bindFrontendService`); a stub stands in for it here.
         expect(connection.isBound(QaapRemoteSshPromptClient), 'the frontend prompt service is bound per connection').to.equal(true);
@@ -138,9 +136,6 @@ describe('qaap remote electron backend module', () => {
             container.bind(RequestService).toConstantValue({} as RequestService);
             container.bind(ContributionProvider).toConstantValue({ getContributions: () => [] }).whenTargetNamed(RemoteCliContribution);
             container.bind(WsRequestValidator).toConstantValue({ allowWsUpgrade: async () => true } as unknown as WsRequestValidator);
-            for (const name of ['core:DefaultMessagingService', 'core:WebsocketEndpoint']) {
-                container.bind(ILogger).toConstantValue({} as ILogger).whenTargetNamed(name);
-            }
             bindBackendStubs(container);
             container.load(messagingBackendModule, remoteBackendModule, qaapRemoteBackendModule);
             // The origin check itself is tested on its own; here only what the container builds matters.
@@ -188,7 +183,6 @@ describe('qaap remote electron backend module', () => {
             const connection = root.createChild();
             connection.bind(QuickInputService).toConstantValue({} as QuickInputService);
             connection.bind(MessageService).toConstantValue({} as MessageService);
-            connection.bind(ILogger).toConstantValue({} as ILogger).whenTargetNamed('remote:RemoteSSHConnectionProviderImpl');
             connection.bind(MainChannelIdentifier).toConstantValue({});
             connection.load(...root.getAll<never>(ConnectionContainerModule));
 

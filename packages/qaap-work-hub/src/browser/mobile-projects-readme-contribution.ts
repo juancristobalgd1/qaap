@@ -10,7 +10,7 @@ import { FrontendApplication } from '@theia/core/lib/browser/frontend-applicatio
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { OpenerService, open } from '@theia/core/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { PreviewContribution } from '@theia/preview/lib/browser/preview-contribution';
+import { PreviewContribution } from '@theia/qaap-markdown-preview/lib/browser/preview-contribution';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import {
     clearMobileProjectReadmeOpenRequest,

@@ -200,18 +200,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Required checks: ubuntu-22.04 (node-22.x, node-24.x).
-        # Standard PRs and master pushes run 3 legs: ubuntu-22.04 (22.x, 24.x) + windows-2022 (24.x).
-        # `ci:full` PRs add windows-2022 (22.x).
+        # Required checks: ubuntu-22.04 (node-24.x, node-26.x).
+        # Standard PRs and master pushes run 3 legs: ubuntu-22.04 (24.x, 26.x) + windows-2022 (26.x).
+        # `ci:full` PRs add windows-2022 (24.x).
         # macOS switch: GitHub rarely has a macos-15 runner and cancels the job, so on PRs and master pushes the
         #   macOS legs are OFF and run on a Mac with `npm run qaap:ci:macos-local`. To turn them back on, set the
         #   repository variable QAAP_CI_MACOS to `on` (`gh variable set QAAP_CI_MACOS --body on`): no commit needed.
-        # Nightly schedule and workflow_dispatch always run all 6 legs (all 3 OSes x 22.x, 24.x).
+        # Nightly schedule and workflow_dispatch always run all 6 legs (all 3 OSes x 24.x, 26.x).
         # Redundant PR runs (gate) stay ubuntu-only with the same job names so required checks end SUCCESS.
         # Keep the job name "Build and Test (<os>, node-<node>)": branch protection and #748 require it.
         os: ${{ fromJSON((needs.gate.outputs.redundant == 'true' && '["ubuntu-22.04"]') || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || vars.QAAP_CI_MACOS == 'on') && '["windows-2022", "ubuntu-22.04", "macos-15"]') || '["windows-2022", "ubuntu-22.04"]') }}
-        node: [22.x, 24.x]
-        exclude: ${{ fromJSON((needs.gate.outputs.redundant != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) && '[]' || '[{"os":"windows-2022","node":"22.x"},{"os":"macos-15","node":"22.x"}]') }}
+        node: [24.x, 26.x]
+        exclude: ${{ fromJSON((needs.gate.outputs.redundant != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full')))) && '[]' || '[{"os":"windows-2022","node":"24.x"},{"os":"macos-15","node":"24.x"}]') }}
 
     runs-on: ${{ (matrix.os == 'ubuntu-22.04' && (vars.QAAP_RUNNER_LINUX || 'ubuntu-22.04')) || (matrix.os == 'windows-2022' && (vars.QAAP_RUNNER_WINDOWS || 'windows-2022')) || (matrix.os == 'macos-15' && (vars.QAAP_RUNNER_MACOS || 'macos-15')) || matrix.os }}
     timeout-minutes: 60

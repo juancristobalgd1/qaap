@@ -1,12 +1,12 @@
 {
   "name": "@theia/qaap-agents-ui",
-  "version": "1.74.0",
+  "version": "1.76.0",
   "description": "Qaap — agents UI: agent picker, sign-in dialogs and CLI update notices (product layer)",
   "dependencies": {
-    "@theia/core": "1.74.0",
-    "@theia/qaap-adapters": "1.74.0",
-    "@theia/qaap-mobile-shell": "1.74.0",
-    "@theia/qaap-shared-core": "1.74.0"
+    "@theia/core": "1.76.0",
+    "@theia/qaap-adapters": "1.76.0",
+    "@theia/qaap-mobile-shell": "1.76.0",
+    "@theia/qaap-shared-core": "1.76.0"
   },
   "publishConfig": {
     "access": "public"
@@ -34,7 +34,7 @@
     "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.74.0"
+    "@theia/ext-scripts": "1.76.0"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

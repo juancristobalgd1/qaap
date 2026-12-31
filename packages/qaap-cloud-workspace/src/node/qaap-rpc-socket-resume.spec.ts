@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import * as http from 'http';
 import * as net from 'net';
 import { io, Socket as ClientSocket } from 'socket.io-client';
@@ -92,7 +93,7 @@ describe('RPC socket resume after a cut', function (): void {
         backend.bind(ReconnectableSocketChannel).toSelf();
         backend.bind(QaapResumableSocketChannel).toSelf();
         const service = new serviceClass() as QaapWebsocketFrontendConnectionService;
-        Object.assign(service, { websocketServer: endpoint, container: backend });
+        Object.assign(service, { websocketServer: endpoint, container: backend, logger: new MockLogger() });
         const toBackend: string[] = [];
         const toPage: string[] = [];
         const ends: Partial<Record<'page' | 'backend', Channel>> = {};

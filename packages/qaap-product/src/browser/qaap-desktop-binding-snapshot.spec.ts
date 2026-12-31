@@ -59,6 +59,7 @@ const DESKTOP_QAAP_MODULES: readonly string[] = [
     'qaap-cloud-workspace/lib/browser/qaap-login-preload-module',
     'qaap-product/lib/browser/preload/qaap-product-preload-module',
     'qaap-element-inspector/lib/browser/qaap-element-inspector-frontend-module',
+    'qaap-markdown-preview/lib/browser/preview-frontend-module',
     'qaap-adapters/lib/browser/qaap-adapters-frontend-module',
     'qaap-ai-nvidia/lib/browser/nvidia-frontend-module',
     'qaap-ai-openrouter/lib/browser/openrouter-frontend-module',
