@@ -43,7 +43,9 @@ QAAP_DESKTOP_DOWNLOAD_URL_WIN=https://github.com/juancristobalgd1/qaap/releases/
 QAAP_DESKTOP_DOWNLOAD_URL_LINUX=https://github.com/juancristobalgd1/qaap/releases/download/desktop-v0.1.115/Qaap-linux-x86_64.AppImage
 ```
 
-(`Qaap-mac-x64.dmg` y `.deb` existen pero la landing solo admite una URL por plataforma.)
+El instalador de Mac con Intel no necesita variable: acompaña al enlace de Mac cuando este apunta a nuestras releases. Chrome y
+Edge dicen qué chip tiene el Mac y el botón ofrece el suyo; Safari y Firefox no, así que el botón dice «Apple silicon» y el de
+Intel sale justo debajo. El `.deb` no se ofrece en la landing.
 
 ## Actualizaciones automáticas
 

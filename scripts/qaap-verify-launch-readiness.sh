@@ -47,12 +47,12 @@ else
     bad "production readiness or release identity is invalid"
 fi
 
-# Retry each legal page a few times: right after a container swap the proxy can
-# briefly answer one request with an empty body, which made deploys fail at random.
+# The page is read whole before it is searched: `fetch | grep -q` closes the pipe at the first match, and under
+# `pipefail` a curl still writing then dies of SIGPIPE, which failed deploys at random over a page served in full.
 legal_page_ok() {
-    local page="$1" attempt
+    local page="$1" attempt html
     for attempt in 1 2 3 4 5; do
-        if fetch_page "/legal/${page}.html" | grep -q '<h1>'; then
+        if html="$(fetch_page "/legal/${page}.html")" && [[ "$html" == *'<h1>'* ]]; then
             return 0
         fi
         sleep 3

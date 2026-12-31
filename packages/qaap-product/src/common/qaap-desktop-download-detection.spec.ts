@@ -9,8 +9,9 @@ import * as path from 'path';
 
 // The landing page ships this file as-is, so the spec runs the shipped detection code.
 const detectionPath = path.resolve(__dirname, '../../resources/landing/qaap-desktop-download.js');
-const { detectDesktopDownloadPlatform } = require('../../resources/landing/qaap-desktop-download.js') as {
+const { detectDesktopDownloadPlatform, listDesktopDownloads } = require('../../resources/landing/qaap-desktop-download.js') as {
     detectDesktopDownloadPlatform(hints: { userAgent?: string; userAgentDataPlatform?: string; maxTouchPoints?: number }): 'mac' | 'windows' | 'linux' | undefined;
+    listDesktopDownloads(platform: string | undefined, links: Record<string, unknown>, architecture?: string): Array<{ url: string; label: string }>;
 };
 
 const MAC_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15';
@@ -65,5 +66,33 @@ describe('Qaap desktop download detection', () => {
 
     it('ships the detection file the landing page loads', () => {
         expect(fs.existsSync(detectionPath)).to.equal(true);
+    });
+});
+
+describe('Qaap desktop download list', () => {
+
+    const LINKS = { mac: 'arm.dmg', macIntel: 'x64.dmg', windows: 'win.exe', linux: 'linux.AppImage' };
+    const labels = (platform: string, architecture?: string, links: Record<string, unknown> = LINKS): string[] =>
+        listDesktopDownloads(platform, links, architecture).map(download => download.label);
+
+    it('names both chips when the browser does not tell which Mac it is', () => {
+        expect(labels('mac')).to.deep.equal(['macOS (Apple silicon)', 'macOS (Intel)', 'Windows', 'Linux']);
+        expect(labels('mac', '')).to.deep.equal(labels('mac'));
+        expect(listDesktopDownloads('mac', LINKS)[0].url).to.equal('arm.dmg');
+    });
+
+    it('puts the installer of the reported chip first', () => {
+        expect(listDesktopDownloads('mac', LINKS, 'x86')[0]).to.deep.equal({ url: 'x64.dmg', label: 'macOS (Intel)' });
+        expect(labels('mac', 'x86')[1]).to.equal('macOS (Apple silicon)');
+        expect(labels('mac', 'arm')).to.deep.equal(['macOS', 'macOS (Intel)', 'Windows', 'Linux']);
+    });
+
+    it('keeps the plain list without an Intel installer', () => {
+        expect(labels('mac', 'x86', { mac: 'arm.dmg', linux: 'l' })).to.deep.equal(['macOS', 'Linux']);
+    });
+
+    it('offers the other platforms after the visitor\'s own, and nothing without one for it', () => {
+        expect(labels('windows')).to.deep.equal(['Windows', 'macOS', 'macOS (Intel)', 'Linux']);
+        expect(labels('windows', undefined, { mac: 'arm.dmg' })).to.deep.equal([]);
     });
 });

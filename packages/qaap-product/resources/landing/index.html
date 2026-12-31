@@ -1224,49 +1224,54 @@ footer { border-top: 1px solid var(--line); }
         windows: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 5.55 10.35 4.5v7.1H3V5.55Zm8.2-1.17L21 3v8.6h-9.8V4.38ZM3 12.45h7.35v7.1L3 18.5v-6.05Zm8.2 0H21V21l-9.8-1.38v-7.17Z"/></svg>',
         linux: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v9.59l3.3-3.3a1 1 0 1 1 1.4 1.42l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.42l3.3 3.3V4a1 1 0 0 1 1-1Zm-7 15a1 1 0 0 1 1 1v1h12v-1a1 1 0 1 1 2 0v2a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1Z"/></svg>'
     };
-    var ORDER = ['mac', 'windows', 'linux'];
     try {
         var detect = window.QaapDesktopDownload && window.QaapDesktopDownload.detectDesktopDownloadPlatform;
-        var labels = window.QaapDesktopDownload && window.QaapDesktopDownload.LABELS;
+        var hints = navigator.userAgentData;
         var platform = detect && detect({
             userAgent: navigator.userAgent,
-            userAgentDataPlatform: navigator.userAgentData && navigator.userAgentData.platform,
+            userAgentDataPlatform: hints && hints.platform,
             maxTouchPoints: navigator.maxTouchPoints
         });
         if (platform) {
-            fetch('/qaap/desktop-downloads.json', { cache: 'no-store', credentials: 'omit' })
-                .then(function (res) { return res.ok ? res.json() : {}; })
-                .then(function (links) {
-                    if (!links || typeof links[platform] !== 'string') { return; }
+            var architecture = platform === 'mac' && hints && hints.getHighEntropyValues
+                ? hints.getHighEntropyValues(['architecture']).then(function (v) { return v.architecture; }, function () { return undefined; })
+                : undefined;
+            Promise.all([
+                fetch('/qaap/desktop-downloads.json', { cache: 'no-store', credentials: 'omit' })
+                    .then(function (res) { return res.ok ? res.json() : {}; }),
+                architecture
+            ])
+                .then(function (answers) {
+                    var downloads = window.QaapDesktopDownload.listDesktopDownloads(platform, answers[0], answers[1]);
+                    var main = downloads[0];
+                    if (!main) { return; }
                     var planBtn = document.getElementById('qaap-plan-desktop-download');
-                    if (planBtn) { planBtn.href = links[platform]; planBtn.textContent = 'Download for ' + labels[platform]; }
+                    if (planBtn) { planBtn.href = main.url; planBtn.textContent = 'Download for ' + main.label; }
                     var heroBtn = document.getElementById('qaap-hero-desktop-download');
                     if (heroBtn) {
-                        heroBtn.href = links[platform];
-                        heroBtn.innerHTML = (PLATFORM_ICONS[platform] || PLATFORM_ICONS.linux) + 'Download for ' + labels[platform];
+                        heroBtn.href = main.url;
+                        heroBtn.innerHTML = (PLATFORM_ICONS[platform] || PLATFORM_ICONS.linux) + 'Download for ' + main.label;
                         heroBtn.hidden = false;
                     }
                     var alts = document.getElementById('qaap-hero-desktop-alts');
-                    if (alts) {
-                        var others = ORDER.filter(function (p) { return p !== platform && typeof links[p] === 'string'; });
-                        if (others.length) {
-                            alts.textContent = 'Desktop app also available for ';
-                            others.forEach(function (p, idx) {
-                                if (idx > 0) { alts.appendChild(document.createTextNode(' · ')); }
-                                var a = document.createElement('a');
-                                a.href = links[p];
-                                a.target = '_blank';
-                                a.rel = 'noopener noreferrer';
-                                a.textContent = labels[p];
-                                alts.appendChild(a);
-                            });
-                            alts.hidden = false;
-                        }
+                    var others = downloads.slice(1);
+                    if (alts && others.length) {
+                        alts.textContent = 'Desktop app also available for ';
+                        others.forEach(function (other, idx) {
+                            if (idx > 0) { alts.appendChild(document.createTextNode(' · ')); }
+                            var a = document.createElement('a');
+                            a.href = other.url;
+                            a.target = '_blank';
+                            a.rel = 'noopener noreferrer';
+                            a.textContent = other.label;
+                            alts.appendChild(a);
+                        });
+                        alts.hidden = false;
                     }
                     var link = document.getElementById('qaap-desktop-download');
                     if (link) {
-                        link.href = links[platform];
-                        link.textContent = 'Download the desktop app for ' + labels[platform];
+                        link.href = main.url;
+                        link.textContent = 'Download the desktop app for ' + main.label;
                         link.hidden = false;
                     }
                 })

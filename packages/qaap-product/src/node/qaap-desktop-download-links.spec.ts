@@ -85,9 +85,15 @@ describe('QaapDesktopDownloadLinksService', () => {
         const service = new TestService();
         expect(await service.getLinks({ ...OWN_ENV, QAAP_DESKTOP_DOWNLOAD_URL_LINUX: 'https://downloads.example.com/Qaap.AppImage' })).to.deep.equal({
             mac: `${BASE}/download/desktop-v0.1.115/Qaap-mac-arm64.dmg`,
+            macIntel: `${BASE}/download/desktop-v0.1.115/Qaap-mac-x64.dmg`,
             windows: `${BASE}/download/desktop-v0.1.115/Qaap-win-x64.exe`,
             linux: 'https://downloads.example.com/Qaap.AppImage',
         });
+    });
+
+    it('offers no Intel installer next to a Mac link hosted elsewhere', async () => {
+        const links = await new TestService().getLinks({ ...OWN_ENV, QAAP_DESKTOP_DOWNLOAD_URL_MAC: 'https://downloads.example.com/Qaap.dmg' });
+        expect(Object.keys(links)).to.have.members(['mac', 'windows']);
     });
 
     it('never asks GitHub when no link points to our releases', async () => {
@@ -114,7 +120,9 @@ describe('QaapDesktopDownloadLinksService', () => {
     it('serves the configured links when GitHub fails or is slow, and does not retry on every visit', async () => {
         const failing = new TestService();
         failing.answer = async () => { throw new Error('offline'); };
-        expect((await failing.getLinks(OWN_ENV)).mac).to.equal(OWN_ENV.QAAP_DESKTOP_DOWNLOAD_URL_MAC);
+        const configured = await failing.getLinks(OWN_ENV);
+        expect(configured.mac).to.equal(OWN_ENV.QAAP_DESKTOP_DOWNLOAD_URL_MAC);
+        expect(configured.macIntel, 'not promised for an unknown release').to.equal(undefined);
         await failing.getLinks(OWN_ENV);
         expect(failing.calls).to.equal(1);
 
