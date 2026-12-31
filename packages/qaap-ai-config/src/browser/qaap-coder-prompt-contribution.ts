@@ -11,7 +11,6 @@ import {
     getCoderAgentModeNextPromptTemplate,
     getCoderAgentModePromptTemplate,
     getCoderPromptTemplateEdit,
-    getCoderPromptTemplateEditNext,
 } from '@theia/ai-ide/lib/common/coder-replace-prompt-template';
 import {
     QAAP_BOOTSTRAP_INSTALL_TOOL_ID,
@@ -27,6 +26,11 @@ import { QAAP_CODER_PLAN_MODE_FRAGMENT_ID } from '../common/qaap-plan-prompt-ids
 const WORKFLOW_APPEND = `\n\n{{prompt:${QAAP_CODER_DEV_WORKFLOW_FRAGMENT_ID}}}\n`;
 const PLAN_APPEND = `\n\n{{prompt:${QAAP_CODER_PLAN_MODE_FRAGMENT_ID}}}\n`;
 const ANALYZE_THINK_PREPEND = `{{prompt:${QAAP_CODER_ANALYZE_THINK_FRAGMENT_ID}}}\n\n`;
+
+function getQaapCoderPromptTemplateEditNext(): BasePromptFragment {
+    const edit = getCoderPromptTemplateEdit();
+    return { ...edit, id: 'coder-system-edit-next' };
+}
 
 const QAAP_CODER_PLAN_MODE_TEMPLATE = `## Qaap plan mode (visible before multi-file edits)
 
@@ -115,7 +119,7 @@ export class QaapCoderPromptContribution implements FrontendApplicationContribut
             getCoderAgentModePromptTemplate(),
             getCoderAgentModeNextPromptTemplate(),
             getCoderPromptTemplateEdit(),
-            getCoderPromptTemplateEditNext(),
+            getQaapCoderPromptTemplateEditNext(),
         ];
         for (const variant of variants) {
             const patched: BasePromptFragment = {

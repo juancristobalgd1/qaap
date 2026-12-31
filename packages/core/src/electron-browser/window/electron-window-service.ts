@@ -15,14 +15,14 @@
 // *****************************************************************************
 
 import { injectable, inject, postConstruct } from 'inversify';
-import { NewWindowOptions } from '../../common/window';
-import { DefaultWindowService } from '../../browser/window/default-window-service';
-import { ElectronMainWindowService } from '../../electron-common/electron-main-window-service';
-import { ElectronWindowPreferences, PREF_WINDOW_ZOOM_LEVEL } from '../../electron-common/electron-window-preferences';
-import { ConnectionCloseService } from '../../common/messaging/connection-management';
-import { FrontendIdProvider } from '../../browser/messaging/frontend-id-provider';
-import { WindowReloadOptions } from '../../browser/window/window-service';
-import { Listener, ListenerList } from '../../common/listener';
+import { NewWindowOptions } from '../../common/window.js';
+import { DefaultWindowService } from '../../browser/window/default-window-service.js';
+import { ElectronMainWindowService } from '../../electron-common/electron-main-window-service.js';
+import { ElectronWindowPreferences, PREF_WINDOW_ZOOM_LEVEL } from '../../electron-common/electron-window-preferences.js';
+import { ConnectionCloseService } from '../../common/messaging/connection-management.js';
+import { FrontendIdProvider } from '../../browser/messaging/frontend-id-provider.js';
+import { WindowReloadOptions } from '../../browser/window/window-service.js';
+import { Listener, ListenerList } from '../../common/listener.js';
 
 @injectable()
 export class ElectronWindowService extends DefaultWindowService {
@@ -89,9 +89,9 @@ export class ElectronWindowService extends DefaultWindowService {
             }
             return willShutDown;
         });
-        window.addEventListener('unload', () => {
-            this.onUnloadEmitter.fire();
-        });
+        // Intentionally not calling `super`: in Electron the close request handler above takes the role of
+        // `beforeunload`, and there is no back/forward cache, so only the `pagehide` listener is shared.
+        this.registerPageHideListener();
     }
 
     /**

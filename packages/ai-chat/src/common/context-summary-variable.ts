@@ -17,12 +17,13 @@
 import { MaybePromise, nls } from '@theia/core';
 import { injectable } from '@theia/core/shared/inversify';
 import { AIVariable, ResolvedAIVariable, AIVariableContribution, AIVariableResolver, AIVariableService, AIVariableResolutionRequest, AIVariableContext } from '@theia/ai-core';
-import { dataToJsonCodeBlock } from './chat-string-utils';
-import { ChatSessionContext } from './chat-agents';
+import { dataToJsonCodeBlock } from './chat-string-utils.js';
+import { ChatSessionContext } from './chat-agents.js';
 
 export const CONTEXT_SUMMARY_VARIABLE: AIVariable = {
     id: 'contextSummary',
-    description: nls.localize('theia/ai/core/contextSummaryVariable/description', 'Describes files in the context for a given session.'),
+    description: nls.localize('theia/ai/chat/contextSummaryVariable/description',
+        'A JSON summary of every element in the current chat session context, listing each element\'s type and identifiers.'),
     name: 'contextSummary',
 };
 

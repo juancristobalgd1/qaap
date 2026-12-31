@@ -26,7 +26,7 @@ import {
     ClaudeCodeService,
     ToolApprovalRequestMessage,
     ToolApprovalResponseMessage
-} from '../common/claude-code-service';
+} from '../common/claude-code-service.js';
 
 interface ToolApprovalResult {
     behavior: 'allow' | 'deny';
@@ -37,8 +37,8 @@ interface ToolApprovalResult {
 @injectable()
 export class ClaudeCodeServiceImpl implements ClaudeCodeService {
 
-    @inject(ILogger) @named('ClaudeCode')
-    private logger: ILogger;
+    @inject(ILogger) @named('ai-claude-code:ClaudeCodeServiceImpl')
+    protected readonly logger: ILogger;
 
     private client: ClaudeCodeClient;
     private abortControllers = new Map<string, AbortController>();

@@ -20,12 +20,12 @@ import { ILogger } from '@theia/core';
 import {
     PluginDeployerHandler, PluginDeployerEntry, PluginEntryPoint, DeployedPlugin,
     PluginDependencies, PluginType, PluginIdentifiers
-} from '../../common/plugin-protocol';
-import { HostedPluginReader } from './plugin-reader';
+} from '../../common/plugin-protocol.js';
+import { HostedPluginReader } from './plugin-reader.js';
 import { Deferred } from '@theia/core/lib/common/promise-util';
-import { HostedPluginLocalizationService } from './hosted-plugin-localization-service';
+import { HostedPluginLocalizationService } from './hosted-plugin-localization-service.js';
 import { Stopwatch } from '@theia/core/lib/common';
-import { PluginUninstallationManager } from '../../main/node/plugin-uninstallation-manager';
+import { PluginUninstallationManager } from '../../main/node/plugin-uninstallation-manager.js';
 
 @injectable()
 export class PluginDeployerHandlerImpl implements PluginDeployerHandler {
@@ -94,9 +94,10 @@ export class PluginDeployerHandlerImpl implements PluginDeployerHandler {
 
     getDeployedPluginsById(pluginId: string): DeployedPlugin[] {
         const matches: DeployedPlugin[] = [];
+        const id = pluginId.toLowerCase();
         const handle = (plugins: Iterable<DeployedPlugin>): void => {
             for (const plugin of plugins) {
-                if (PluginIdentifiers.componentsToVersionWithId(plugin.metadata.model).id === pluginId) {
+                if (PluginIdentifiers.componentsToUnversionedId(plugin.metadata.model).toLowerCase() === id) {
                     matches.push(plugin);
                 }
             }
@@ -210,8 +211,12 @@ export class PluginDeployerHandlerImpl implements PluginDeployerHandler {
             if (!sourceLocations) {
                 return false;
             }
-            await Promise.all(Array.from(sourceLocations,
-                location => fs.remove(location).catch(err => this.logger.error(`Failed to remove source for ${pluginId} at ${location}`, err))));
+            // The source of a built-in extension is part of the application, so it stays on disk.
+            // This happens when a user extension with another version of a built-in extension is deployed.
+            if (!this.isBuiltIn(pluginId)) {
+                await Promise.all(Array.from(sourceLocations,
+                    location => fs.remove(location).catch(err => this.logger.error(`Failed to remove source for ${pluginId} at ${location}`, err))));
+            }
             this.sourceLocations.delete(pluginId);
             this.localizationService.undeployLocalizations(pluginId);
             this.uninstallationManager.markAsUninstalled(pluginId);
@@ -220,6 +225,11 @@ export class PluginDeployerHandlerImpl implements PluginDeployerHandler {
             this.logger.error('Error uninstalling plugin', e);
             return false;
         }
+    }
+
+    protected isBuiltIn(pluginId: PluginIdentifiers.VersionedId): boolean {
+        const deployed = this.deployedFrontendPlugins.get(pluginId) ?? this.deployedBackendPlugins.get(pluginId);
+        return !!deployed && deployed.type !== PluginType.User;
     }
 
     protected markAsInstalled(id: PluginIdentifiers.VersionedId): void {
@@ -245,6 +255,7 @@ export class PluginDeployerHandlerImpl implements PluginDeployerHandler {
     async undeployPlugin(pluginId: PluginIdentifiers.VersionedId): Promise<boolean> {
         this.deployedBackendPlugins.delete(pluginId);
         this.deployedFrontendPlugins.delete(pluginId);
+        this.localizationService.undeployLocalizations(pluginId);
         const deployedLocations = this.deployedLocations.get(pluginId);
         if (!deployedLocations) {
             return false;

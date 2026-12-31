@@ -39,8 +39,8 @@ import {
 import { ArrayUtils, CancellationToken, CancellationTokenSource, Command, Disposable, DisposableCollection, Emitter, Event, generateUuid, URI } from '@theia/core';
 import { MarkdownString, MarkdownStringImpl } from '@theia/core/lib/common/markdown-rendering';
 import { Position } from '@theia/core/shared/vscode-languageserver-protocol';
-import { ChangeSet, ChangeSetElement, ChangeSetImpl, ChatUpdateChangeSetEvent } from './change-set';
-import { ChatAgentLocation } from './chat-agents';
+import { ChangeSet, ChangeSetElement, ChangeSetImpl, ChatUpdateChangeSetEvent } from './change-set.js';
+import { ChatAgentLocation } from './chat-agents.js';
 import {
     SerializedChatModel,
     SerializableChatRequestData,
@@ -52,7 +52,7 @@ import {
     SerializableChangeSetElement,
     SerializableParsedRequest,
     SerializableParsedRequestPart
-} from './chat-model-serialization';
+} from './chat-model-serialization.js';
 import {
     ParsedChatRequest,
     ParsedChatRequestTextPart,
@@ -60,8 +60,8 @@ import {
     ParsedChatRequestFunctionPart,
     ParsedChatRequestAgentPart,
     ParsedChatRequestPart
-} from './parsed-chat-request';
-import debounce = require('@theia/core/shared/lodash.debounce');
+} from './parsed-chat-request.js';
+import debounce from '@theia/core/shared/lodash.debounce';
 export { ChangeSet, ChangeSetElement, ChangeSetImpl };
 
 /**********************
@@ -287,6 +287,19 @@ export type ChatSessionStatus =
 
 export namespace ChatSessionStatus {
     /**
+     * All {@link ChatSessionStatus} values, e.g. for schema declarations. Derived from an
+     * exhaustive record so that adding a status without listing it here fails to compile.
+     */
+    export const VALUES: readonly ChatSessionStatus[] = Object.keys({
+        idle: true,
+        running: true,
+        awaitingApproval: true,
+        awaitingToolCall: true,
+        awaitingInput: true,
+        failed: true
+    } satisfies Record<ChatSessionStatus, true>) as ChatSessionStatus[];
+
+    /**
      * Whether a request is in progress in this status, including the states waiting on the user or a tool.
      */
     export function isInProgress(status: ChatSessionStatus): boolean {
@@ -502,6 +515,13 @@ export interface InteractiveContent {
     readonly isResolved: boolean;
     /** Resolves when the interaction is resolved. Used for cleanup in delegation chains. */
     readonly whenResolved: Promise<void>;
+    /**
+     * Whether the interaction currently requires user action. Unlike {@link isResolved},
+     * this reflects the momentary state: e.g. a tool call whose confirmation was granted
+     * is not yet resolved (the tool is still executing) but no longer awaits interaction.
+     * When `undefined`, consumers should fall back to `!isResolved`.
+     */
+    readonly isAwaitingInteraction?: boolean;
 }
 
 export namespace InteractiveContent {
@@ -596,7 +616,6 @@ export interface ToolCallContentData {
     id?: string;
     name?: string;
     arguments?: string;
-    finished?: boolean;
     result?: ToolCallResult;
     data?: Record<string, string>;
 }
@@ -680,6 +699,8 @@ export interface ToolCallChatResponseContent extends Required<ChatResponseConten
     result?: ToolCallResult;
     /** Timeout in seconds for confirmation dialogs. 0 means no timeout. */
     confirmationTimeout?: number;
+    /** Absolute timestamp in milliseconds when the pending confirmation will time out. */
+    confirmationDeadline?: number;
     confirmed: Promise<boolean>;
     /** Resolves when the tool call requires user confirmation (show Allow/Deny UI). */
     needsUserConfirmation: Promise<void>;
@@ -689,6 +710,11 @@ export interface ToolCallChatResponseContent extends Required<ChatResponseConten
      */
     readonly isAwaitingUserConfirmation: boolean;
     whenFinished: Promise<void>;
+    /**
+     * Provider-specific metadata about the tool call that the language model needs back on
+     * subsequent turns (e.g. Google's `thoughtSignature`, cache pointers). The full record is
+     * passed to the model via {@link toLanguageModelMessage} as `ToolUseMessage.data`.
+     */
     data?: Record<string, string>;
     /**
      * Fires when the serialized form of this tool call changes outside of the agent's stream
@@ -702,6 +728,16 @@ export interface ToolCallChatResponseContent extends Required<ChatResponseConten
     cancelConfirmation(reason?: unknown): void;
     /** Signal that this tool call needs user confirmation. Resolves the needsUserConfirmation promise. */
     requestUserConfirmation(): void;
+    /**
+     * Whether the tool execution is currently blocked waiting for user input provided
+     * through the tool's own UI (e.g. an interactive wizard). Cleared when the tool
+     * call finishes or {@link userInputHandled} is called.
+     */
+    readonly isAwaitingUserInput: boolean;
+    /** Signal that the tool execution is blocked waiting for user input. */
+    requestUserInput(): void;
+    /** Signal that the tool execution is no longer waiting for user input. */
+    userInputHandled(): void;
     /**
      * Update the tool call's result without marking it finished. Use this to persist
      * intermediate state for long-running tools (e.g. the user-interaction wizard) so
@@ -1069,6 +1105,13 @@ export interface ChatResponseModel {
      * The content part that needs interaction is provided as the event payload.
      */
     readonly onInteractionNeeded: Event<InteractiveContent & ChatResponseContent>;
+    /**
+     * Content parts announced via {@link onInteractionNeeded} that currently await user
+     * interaction (see {@link InteractiveContent.isAwaitingInteraction}). Lets late
+     * subscribers (e.g. a remounted delegation renderer) rebuild pending interaction
+     * state instead of relying solely on the push event.
+     */
+    readonly pendingInteractions: ReadonlyArray<InteractiveContent & ChatResponseContent>;
     /**
      * The unique identifier of the response model
      */
@@ -2571,18 +2614,28 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
     protected _result?: ToolCallResult;
     protected _data?: Record<string, string>;
     protected _confirmationTimeout?: number;
+    protected _confirmationDeadline?: number;
     protected _needsUserConfirmation: Promise<void>;
     protected _needsUserConfirmationResolver?: () => void;
     protected _isAwaitingUserConfirmation = false;
+    protected _isAwaitingUserInput = false;
     protected _confirmed: Promise<boolean>;
     protected _confirmationResolver?: (value: boolean) => void;
     protected _confirmationRejecter?: (reason?: unknown) => void;
     protected _whenFinished: Promise<void>;
     protected _finishedResolver?: () => void;
+
     protected readonly _onDidChangeEmitter = new Emitter<void>();
     readonly onDidChange: Event<void> = this._onDidChangeEmitter.event;
 
-    constructor(id?: string, name?: string, arg_string?: string, finished?: boolean, result?: ToolCallResult, data?: Record<string, string>) {
+    constructor(
+        id?: string,
+        name?: string,
+        arg_string?: string,
+        finished?: boolean,
+        result?: ToolCallResult,
+        data?: Record<string, string>
+    ) {
         this._id = id;
         this._name = name;
         this._arguments = arg_string;
@@ -2627,6 +2680,14 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
         this._confirmationTimeout = value;
     }
 
+    get confirmationDeadline(): number | undefined {
+        return this._confirmationDeadline;
+    }
+
+    set confirmationDeadline(value: number | undefined) {
+        this._confirmationDeadline = value;
+    }
+
     get interactionId(): string | undefined {
         return this._id;
     }
@@ -2645,6 +2706,14 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
 
     get isAwaitingUserConfirmation(): boolean {
         return this._isAwaitingUserConfirmation && !this.finished;
+    }
+
+    get isAwaitingUserInput(): boolean {
+        return this._isAwaitingUserInput && !this.finished;
+    }
+
+    get isAwaitingInteraction(): boolean {
+        return this.isAwaitingUserConfirmation || this.isAwaitingUserInput;
     }
 
     get whenFinished(): Promise<void> {
@@ -2703,6 +2772,14 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
             this._needsUserConfirmationResolver();
             this._needsUserConfirmationResolver = undefined;
         }
+    }
+
+    requestUserInput(): void {
+        this._isAwaitingUserInput = true;
+    }
+
+    userInputHandled(): void {
+        this._isAwaitingUserInput = false;
     }
 
     updateResult(result: ToolCallResult): void {
@@ -2784,14 +2861,8 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
     }
 
     toLanguageModelMessage(): [ToolUseMessage, ToolResultMessage] {
-        // Format denial results as a human-readable message for the LLM
-        let content = this.result;
-        if (ToolCallChatResponseContent.isDenialResult(this.result)) {
-            content = this.result.reason
-                ? `The user denied the tool with reason: ${this.result.reason}.`
-                : 'The user denied the tool.';
-        }
-
+        // Replay the result exactly as the tool loop sent it, denials included. Rewriting it here would change
+        // an earlier turn, and providers such as Anthropic reject the thinking blocks that followed it.
         return [{
             actor: 'ai',
             type: 'tool_use',
@@ -2803,24 +2874,25 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
             actor: 'user',
             type: 'tool_result',
             tool_use_id: this.id ?? '',
-            content,
+            content: this.result,
             name: this.name ?? ''
         }];
     }
 
     toSerializable(): SerializableChatResponseContentData<ToolCallContentData> {
-        return {
-            kind: 'toolCall',
-            data: {
-                id: this._id,
-                name: this._name,
-                arguments: this._arguments,
-                finished: this._finished,
-                result: this._result,
-                // Provider metadata the model needs back on later turns (e.g. Google's `thoughtSignature`).
-                ...(this._data && Object.keys(this._data).length > 0 ? { data: this._data } : {})
-            }
+        // `finished` is intentionally not persisted: on restore there is no live handler,
+        // so every restored tool call is necessarily finished. Whether the result is
+        // partial or final must be encoded in the result itself.
+        const data: ToolCallContentData = {
+            id: this._id,
+            name: this._name,
+            arguments: this._arguments,
+            result: this._result
         };
+        if (this._data && Object.keys(this._data).length > 0) {
+            data.data = this._data;
+        }
+        return { kind: 'toolCall', data };
     }
 }
 
@@ -3091,6 +3163,12 @@ export class QuestionResponseContentImpl implements QuestionResponseContent, Int
         return this.selectedOption !== undefined;
     }
 
+    get isAwaitingInteraction(): boolean {
+        // A skipped question resolves with an empty selection: isResolved stays false,
+        // but the question no longer awaits interaction.
+        return !this.isReadOnly && this._selectedOptions === undefined;
+    }
+
     set selectedOption(option: { text: string; value?: string } | undefined) {
         this._selectedOptions = option ? [option] : undefined;
         this._resolvedResolver?.();
@@ -3151,6 +3229,7 @@ class ChatResponseImpl implements ChatResponse {
     protected _content: ChatResponseContent[];
     protected _responseRepresentation: string;
     protected _responseRepresentationForDisplay: string;
+    protected readonly contentChangeListeners = new Map<ChatResponseContent, Disposable>();
 
     constructor() {
         this._content = [];
@@ -3161,6 +3240,8 @@ class ChatResponseImpl implements ChatResponse {
     }
 
     clearContent(): void {
+        this.contentChangeListeners.forEach(listener => listener.dispose());
+        this.contentChangeListeners.clear();
         this._content = [];
         this._updateResponseRepresentation();
         this._onDidChangeEmitter.fire();
@@ -3196,7 +3277,11 @@ class ChatResponseImpl implements ChatResponse {
                 // Forward content-level change events (e.g. partial-result updates from a
                 // renderer) so auto-save can persist them. Without this, mutations that
                 // don't go through addContent/merge are invisible to listeners.
-                nextContent.onDidChange(() => this._onDidChangeEmitter.fire());
+                // The subscription is tracked so that clearContent() can dispose it: the stream
+                // parser clears and re-adds the content per token, which would otherwise stack
+                // up one listener per token on the same content object (#17858).
+                this.contentChangeListeners.get(nextContent)?.dispose();
+                this.contentChangeListeners.set(nextContent, nextContent.onDidChange(() => this._onDidChangeEmitter.fire()));
             }
         } else if (ServerToolCallChatResponseContent.is(nextContent) && nextContent.id !== undefined) {
             // Server tool calls are matched by id (the start and result blocks arrive as separate stream parts).
@@ -3271,6 +3356,8 @@ export class MutableChatResponseModel implements ChatResponseModel {
 
     protected readonly _onInteractionNeededEmitter = new Emitter<InteractiveContent & ChatResponseContent>();
     readonly onInteractionNeeded: Event<InteractiveContent & ChatResponseContent> = this._onInteractionNeededEmitter.event;
+
+    protected _pendingInteractions: (InteractiveContent & ChatResponseContent)[] = [];
 
     data = {};
 
@@ -3454,16 +3541,22 @@ export class MutableChatResponseModel implements ChatResponseModel {
         this._agentId = agentId;
     }
 
+    /** Reset all pending-input state; the response no longer accepts user interaction. */
+    protected resetPendingInput(): void {
+        this._waitingForInputCount = 0;
+        this._pendingInteractions = [];
+    }
+
     complete(): void {
         this._isComplete = true;
-        this._waitingForInputCount = 0;
+        this.resetPendingInput();
         this._onDidChangeEmitter.fire();
     }
 
     cancel(): void {
         this._cancellationToken.cancel();
         this._isComplete = true;
-        this._waitingForInputCount = 0;
+        this.resetPendingInput();
 
         // Ensure any pending tool confirmations are canceled when the chat is canceled
         try {
@@ -3496,7 +3589,23 @@ export class MutableChatResponseModel implements ChatResponseModel {
         this._onDidChangeEmitter.fire();
     }
 
+    get pendingInteractions(): ReadonlyArray<InteractiveContent & ChatResponseContent> {
+        // Filter by the momentary awaiting state so consumers never see interactions
+        // whose actionable phase has passed (e.g. a confirmed tool call that is still
+        // executing and therefore not yet resolved).
+        return this._pendingInteractions.filter(part => part.isAwaitingInteraction ?? !part.isResolved);
+    }
+
     fireInteractionNeeded(contentPart: InteractiveContent & ChatResponseContent): void {
+        if (!this._isComplete && !contentPart.isResolved && !this._pendingInteractions.includes(contentPart)) {
+            this._pendingInteractions = [...this._pendingInteractions, contentPart];
+            // Stop tracking on settlement either way: custom InteractiveContent implementations
+            // may reject whenResolved, and the rejection must not escape the model unhandled.
+            const stopTracking = (): void => {
+                this._pendingInteractions = this._pendingInteractions.filter(part => part !== contentPart);
+            };
+            contentPart.whenResolved.then(stopTracking, stopTracking);
+        }
         this._onInteractionNeededEmitter.fire(contentPart);
     }
 
@@ -3506,7 +3615,7 @@ export class MutableChatResponseModel implements ChatResponseModel {
 
     error(error: Error): void {
         this._isComplete = true;
-        this._waitingForInputCount = 0;
+        this.resetPendingInput();
         this._isError = true;
         this._errorObject = error;
         this._onDidChangeEmitter.fire();

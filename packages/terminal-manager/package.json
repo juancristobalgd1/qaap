@@ -1,7 +1,8 @@
 {
   "name": "@theia/terminal-manager",
-  "version": "1.74.0",
+  "version": "1.78.1",
   "description": "Theia - Terminal Manager Extension",
+  "type": "module",
   "keywords": [
     "theia-extension"
   ],
@@ -24,16 +25,25 @@
     "watch": "theiaext watch"
   },
   "dependencies": {
-    "@theia/core": "1.74.0",
-    "@theia/preferences": "1.74.0",
-    "@theia/terminal": "1.74.0"
+    "@theia/core": "1.78.1",
+    "@theia/preferences": "1.78.1",
+    "@theia/terminal": "1.78.1",
+    "tslib": "^2.9.1"
   },
   "theiaExtensions": [
     {
-      "frontend": "lib/browser/terminal-manager-frontend-module"
+      "frontend": "lib/browser/terminal-manager-frontend-module",
+      "secondaryWindow": "lib/browser/terminal-manager-frontend-module"
     }
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
   }
 }

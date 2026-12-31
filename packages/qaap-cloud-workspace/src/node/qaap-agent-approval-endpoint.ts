@@ -83,7 +83,7 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
             return;
         }
         try {
-            const result = await this.store.submitSecret(ctx, req.params.id, req.body);
+            const result = await this.store.submitSecret(ctx, req.params.id as string, req.body);
             res.status(result.ok ? 200 : result.expired ? 409 : 400).json(result);
         } catch {
             res.status(500).json({ ok: false, error: SECRET_FAILED_MESSAGE });
@@ -100,7 +100,7 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
             return;
         }
         try {
-            const result = await this.store.cancelSecret(ctx, req.params.id);
+            const result = await this.store.cancelSecret(ctx, req.params.id as string);
             res.status(result.ok ? 200 : result.expired ? 409 : 400).json(result);
         } catch {
             res.status(500).json({ ok: false, error: SECRET_FAILED_MESSAGE });
@@ -146,7 +146,7 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
         }
         try {
             const answers = (req.body as { answers?: unknown } | undefined)?.answers;
-            const result = await this.store.answer(ctx, req.params.id, Array.isArray(answers) ? answers : undefined);
+            const result = await this.store.answer(ctx, req.params.id as string, Array.isArray(answers) ? answers : undefined);
             res.status(result.ok ? 200 : result.expired ? 409 : 400).json(result);
         } catch (error) {
             res.status(500).json({ ok: false, error: this.errorMessage(error) });
@@ -177,7 +177,7 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
             return;
         }
         try {
-            const result = await this.store.approve(ctx, req.params.id);
+            const result = await this.store.approve(ctx, req.params.id as string);
             res.status(result.ok ? 200 : 400).json(result);
         } catch (error) {
             res.status(500).json({ ok: false, error: this.errorMessage(error) });
@@ -190,7 +190,7 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
             return;
         }
         try {
-            const result = await this.store.approveConversation(ctx, req.params.id);
+            const result = await this.store.approveConversation(ctx, req.params.id as string);
             res.status(result.ok ? 200 : 400).json(result);
         } catch (error) {
             res.status(500).json({ ok: false, error: this.errorMessage(error) });
@@ -203,7 +203,7 @@ export class QaapAgentApprovalEndpoint implements BackendApplicationContribution
             return;
         }
         try {
-            const result = await this.store.reject(ctx, req.params.id);
+            const result = await this.store.reject(ctx, req.params.id as string);
             res.status(result.ok ? 200 : 400).json(result);
         } catch (error) {
             res.status(500).json({ ok: false, error: this.errorMessage(error) });

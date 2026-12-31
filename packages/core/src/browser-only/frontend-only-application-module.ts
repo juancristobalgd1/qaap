@@ -15,15 +15,16 @@
 // *****************************************************************************
 
 import { ContainerModule } from 'inversify';
-import { BackendStopwatch, CommandRegistry, Emitter, MeasurementOptions, OS } from '../common';
-import { ApplicationInfo, ApplicationServer, ExtensionInfo } from '../common/application-protocol';
-import { EnvVariable, EnvVariablesServer } from './../common/env-variables';
-import { bindMessageService } from '../browser/frontend-application-bindings';
-import { KeyStoreService } from '../common/key-store';
-import { QuickPickService } from '../common/quick-pick-service';
-import { QuickPickServiceImpl } from '../browser/quick-input';
+import { BackendStopwatch, CommandRegistry, Emitter, MeasurementOptions, OS } from '../common/index.js';
+import { ApplicationInfo, ApplicationServer, ExtensionInfo } from '../common/application-protocol.js';
+import { EnvVariable, EnvVariablesServer } from './../common/env-variables/index.js';
+import { bindMessageService } from '../browser/frontend-application-bindings.js';
+import { KeyStoreService } from '../common/key-store.js';
+import { InMemoryKeyStoreService } from './in-memory-key-store-service.js';
+import { QuickPickService } from '../common/quick-pick-service.js';
+import { QuickPickServiceImpl } from '../browser/quick-input/index.js';
 import { BackendRequestService, RequestService } from '@theia/request';
-import { ConnectionStatus, ConnectionStatusService } from '../browser/connection-status-service';
+import { ConnectionStatus, ConnectionStatusService } from '../browser/connection-status-service.js';
 
 export { bindMessageService };
 
@@ -52,8 +53,32 @@ export const frontendOnlyApplicationModule = new ContainerModule((bind, unbind, 
         bind(QuickPickService).to(QuickPickServiceImpl).inSingletonScope();
     }
 
+    let extensionsCache: Promise<ExtensionInfo[]> | undefined;
+
     const mockedApplicationServer: ApplicationServer = {
-        getExtensionsInfos: async (): Promise<ExtensionInfo[]> => [],
+        getExtensionsInfos: async (): Promise<ExtensionInfo[]> => {
+            if (extensionsCache === undefined) {
+                extensionsCache = (async () => {
+                    try {
+                        const res = await fetch('./extensions.json');
+                        if (!res.ok) {
+                            extensionsCache = undefined;
+                            return [];
+                        }
+                        const raw = await res.json();
+                        if (!Array.isArray(raw)) {
+                            extensionsCache = undefined;
+                            return [];
+                        }
+                        return raw as ExtensionInfo[];
+                    } catch {
+                        extensionsCache = undefined;
+                        return [];
+                    }
+                })();
+            }
+            return extensionsCache;
+        },
         getApplicationInfo: async (): Promise<ApplicationInfo | undefined> => undefined,
         getApplicationRoot: async (): Promise<string> => '',
         getApplicationPlatform: () => Promise.resolve('web'),
@@ -69,8 +94,11 @@ export const frontendOnlyApplicationModule = new ContainerModule((bind, unbind, 
         getExecPath: async (): Promise<string> => '',
         getVariables: async (): Promise<EnvVariable[]> => [],
         getValue: async (_key: string): Promise<EnvVariable | undefined> => undefined,
-        getConfigDirUri: async (): Promise<string> => '',
-        getHomeDirUri: async (): Promise<string> => '',
+        // Matches the backend's default '.theia' configuration folder.
+        getConfigDirUri: async (): Promise<string> => 'file:///.theia',
+        // Has to be a directory that already exists: consumers such as the file dialog only
+        // resolve this, they never create it, and nothing seeds a home folder in OPFS.
+        getHomeDirUri: async (): Promise<string> => 'file:///',
         getDrives: async (): Promise<string[]> => []
     };
     if (isBound(EnvVariablesServer)) {
@@ -79,18 +107,11 @@ export const frontendOnlyApplicationModule = new ContainerModule((bind, unbind, 
         bind(EnvVariablesServer).toConstantValue(varServer);
     }
 
-    const keyStoreService: KeyStoreService = {
-        deletePassword: () => Promise.resolve(false),
-        findCredentials: () => Promise.resolve([]),
-        findPassword: () => Promise.resolve(undefined),
-        setPassword: () => Promise.resolve(),
-        getPassword: () => Promise.resolve(undefined),
-        keys: () => Promise.resolve([]),
-    };
+    bind(InMemoryKeyStoreService).toSelf().inSingletonScope();
     if (isBound(KeyStoreService)) {
-        rebind<KeyStoreService>(KeyStoreService).toConstantValue(keyStoreService);
+        rebind(KeyStoreService).toService(InMemoryKeyStoreService);
     } else {
-        bind<KeyStoreService>(KeyStoreService).toConstantValue(keyStoreService);
+        bind(KeyStoreService).toService(InMemoryKeyStoreService);
     }
 
     const requestService: RequestService = {

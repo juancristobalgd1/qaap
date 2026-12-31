@@ -19,7 +19,7 @@ import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposa
 import { ThemeService } from '@theia/core/lib/browser/theming';
 import * as monaco from '@theia/monaco-editor-core';
 import { injectable } from '@theia/core/shared/inversify';
-import type { ThemeMix } from './textmate/monaco-theme-types';
+import type { ThemeMix } from './textmate/monaco-theme-types.js';
 import { Theme } from '@theia/core/lib/common/theme';
 import { Emitter, Event, isObject } from '@theia/core';
 
@@ -90,7 +90,7 @@ export async function deleteTheme(id: string): Promise<void> {
 
 export function stateToTheme(state: MonacoThemeState): Theme {
     const { id, label, description, uiTheme, data } = state;
-    const type = uiTheme === 'vs' ? 'light' : uiTheme === 'vs-dark' ? 'dark' : 'hc';
+    const type = uiTheme === 'vs' ? 'light' : uiTheme === 'vs-dark' ? 'dark' : uiTheme === 'hc-light' ? 'hcLight' : 'hc';
     return {
         type,
         id,

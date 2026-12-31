@@ -16,38 +16,37 @@
 
 import { injectable, inject, postConstruct } from 'inversify';
 import { Message } from '@lumino/messaging';
-import { Disposable, MenuPath, SelectionService, Event as TheiaEvent, Emitter } from '../../common';
-import { Key, KeyCode, KeyModifier } from '../keyboard/keys';
-import { ContextMenuRenderer } from '../context-menu-renderer';
-import { StatefulWidget } from '../shell';
+import { Disposable, MenuPath, SelectionService, Event as TheiaEvent, Emitter } from '../../common/index.js';
+import { Key, KeyCode, KeyModifier } from '../keyboard/keys.js';
+import { ContextMenuRenderer } from '../context-menu-renderer.js';
+import { StatefulWidget } from '../shell/index.js';
 import {
     EXPANSION_TOGGLE_CLASS, SELECTED_CLASS, COLLAPSED_CLASS, FOCUS_CLASS, BUSY_CLASS, CODICON_TREE_ITEM_CLASSES, CODICON_LOADING_CLASSES, Widget, UnsafeWidgetUtilities,
     addEventListener
-} from '../widgets';
-import { TreeNode, CompositeTreeNode } from './tree';
-import { TreeModel } from './tree-model';
-import { ExpandableTreeNode } from './tree-expansion';
-import { SelectableTreeNode, TreeSelection } from './tree-selection';
-import { TreeDecoratorService, TreeDecoration, DecoratedTreeNode } from './tree-decorator';
-import { notEmpty } from '../../common/objects';
-import { isOSX } from '../../common/os';
-import { ReactWidget } from '../widgets/react-widget';
+} from '../widgets/index.js';
+import { TreeNode, CompositeTreeNode } from './tree.js';
+import { TreeModel } from './tree-model.js';
+import { ExpandableTreeNode } from './tree-expansion.js';
+import { SelectableTreeNode, TreeSelection } from './tree-selection.js';
+import { TreeDecoratorService, TreeDecoration, DecoratedTreeNode } from './tree-decorator.js';
+import { notEmpty } from '../../common/objects.js';
+import { isOSX } from '../../common/os.js';
+import { ReactWidget } from '../widgets/react-widget.js';
 import * as React from 'react';
 import { Virtuoso, VirtuosoHandle, VirtuosoProps } from 'react-virtuoso';
-import { TopDownTreeIterator } from './tree-iterator';
-import { SearchBox, SearchBoxFactory, SearchBoxProps } from './search-box';
-import { TreeSearch } from './tree-search';
+import { TopDownTreeIterator } from './tree-iterator.js';
+import { SearchBox, SearchBoxFactory, SearchBoxProps } from './search-box.js';
+import { TreeSearch } from './tree-search.js';
 import { ElementExt } from '@lumino/domutils';
-import { TreeWidgetSelection } from './tree-widget-selection';
-import { MaybePromise } from '../../common/types';
-import { LabelProvider } from '../label-provider';
-import { CorePreferences } from '../../common/core-preferences';
-import { TreeFocusService } from './tree-focus-service';
+import { TreeWidgetSelection } from './tree-widget-selection.js';
+import { MaybePromise } from '../../common/types.js';
+import { LabelProvider } from '../label-provider.js';
+import { CorePreferences } from '../../common/core-preferences.js';
+import { TreeFocusService } from './tree-focus-service.js';
 import { useEffect } from 'react';
-import { PREFERENCE_NAME_TREE_INDENT } from '../../common/tree-preference';
-import { PreferenceService, PreferenceChange } from '../../common/preferences';
-
-const debounce = require('lodash.debounce');
+import { PREFERENCE_NAME_TREE_INDENT } from '../../common/tree-preference.js';
+import { PreferenceService, PreferenceChange } from '../../common/preferences/index.js';
+import debounce from '../../../shared/lodash.debounce/index.cjs';
 
 export const TREE_CLASS = 'theia-Tree';
 export const TREE_CONTAINER_CLASS = 'theia-TreeContainer';
@@ -120,7 +119,7 @@ export interface TreeProps {
     /**
      * Props that are forwarded to the virtuoso list rendered. Defaults to `{}`.
      */
-    readonly viewProps?: VirtuosoProps<unknown, unknown>;
+    readonly viewProps?: Omit<VirtuosoProps<unknown, unknown>, 'width' | 'height' | 'rows'>;
 }
 
 /**
@@ -270,8 +269,8 @@ export class TreeWidget extends ReactWidget implements StatefulWidget {
             this.onAtBottomStateChangeEmitter,
             this.model,
             this.model.onChanged(() => this.updateRows()),
-            this.model.onSelectionChanged(() => this.scheduleUpdateScrollToRow({ resize: false })),
-            this.focusService.onDidChangeFocus(() => this.scheduleUpdateScrollToRow({ resize: false })),
+            this.model.onSelectionChanged(() => this.scheduleUpdateScrollToRow()),
+            this.focusService.onDidChangeFocus(() => this.scheduleUpdateScrollToRow()),
             this.model.onDidChangeBusy(() => this.update()),
             this.model.onDidUpdate(() => this.update()),
             this.model.onNodeRefreshed(() => this.updateDecorations()),
@@ -373,7 +372,9 @@ export class TreeWidget extends ReactWidget implements StatefulWidget {
         }
         this.rows = new Map(rowsToUpdate);
         this.update();
-        this.scheduleUpdateScrollToRow();
+        if (this.scrollToRowPending) {
+            this.scheduleUpdateScrollToRow();
+        }
     }
 
     protected getDepthForNode(node: TreeNode, depths: Map<CompositeTreeNode | undefined, number>): number {
@@ -395,11 +396,24 @@ export class TreeWidget extends ReactWidget implements StatefulWidget {
      */
     protected scrollToRow: number | undefined;
     /**
-     * Update the `scrollToRow`.
-     * @param updateOptions the tree widget force update options.
+     * Identifies the latest scroll request, so that the view scrolls to `scrollToRow` once per request
+     * rather than on every render.
+     */
+    protected scrollToRowRequestId = 0;
+    /**
+     * `true` while the latest scroll request has no target row yet, for example when a reveal selects a node
+     * whose parent is still collapsed. The request is served on the first rows update that contains the target.
+     */
+    protected scrollToRowPending = false;
+    /**
+     * Update the `scrollToRow` and request the view to scroll to it.
      */
     protected updateScrollToRow(): void {
         this.scrollToRow = this.getScrollToRow();
+        this.scrollToRowPending = this.scrollToRow === undefined;
+        if (!this.scrollToRowPending) {
+            this.scrollToRowRequestId++;
+        }
         this.update();
     }
 
@@ -510,8 +524,8 @@ export class TreeWidget extends ReactWidget implements StatefulWidget {
         return this.model.root;
     }
 
-    protected ScrollingRowRenderer: React.FC<{ rows: TreeWidget.NodeRow[] }> = ({ rows }) => {
-        useEffect(() => this.scrollToSelected());
+    protected ScrollingRowRenderer: React.FC<{ rows: TreeWidget.NodeRow[], scrollToRowRequestId?: number }> = ({ rows, scrollToRowRequestId }) => {
+        useEffect(() => this.scrollToSelected(), [scrollToRowRequestId]);
         return <>{rows.map(row => <div key={row.index}>{this.renderNodeRow(row)}</div>)}</>;
     };
 
@@ -524,7 +538,7 @@ export class TreeWidget extends ReactWidget implements StatefulWidget {
         if (model.root) {
             const rows = Array.from(this.rows.values());
             if (this.props.virtualized === false) {
-                return <this.ScrollingRowRenderer rows={rows} />;
+                return <this.ScrollingRowRenderer rows={rows} scrollToRowRequestId={this.scrollToRowRequestId} />;
             }
             return <TreeWidget.View
                 ref={view => { this.view = (view || undefined); }}
@@ -533,6 +547,7 @@ export class TreeWidget extends ReactWidget implements StatefulWidget {
                 rows={rows}
                 renderNodeRow={this.renderNodeRow}
                 scrollToRow={this.scrollToRow}
+                scrollToRowRequestId={this.scrollToRowRequestId}
                 onAtBottomStateChangeEmitter={this.onAtBottomStateChangeEmitter}
                 {...this.props.viewProps}
             />;
@@ -958,7 +973,7 @@ export class TreeWidget extends ReactWidget implements StatefulWidget {
                 } else {
                     classNames.push(renderIndentGuides === 'onHover' ? 'hover' : 'always');
                 }
-                const paddingLeft = this.getDepthPadding(depth);
+                const paddingLeft = this.getIndentGuidePadding(depth);
                 indentDivs.unshift(<div key={depth} className={classNames.join(' ')} style={{
                     paddingLeft: `${paddingLeft}px`
                 }} />);
@@ -1492,9 +1507,8 @@ export class TreeWidget extends ReactWidget implements StatefulWidget {
         if (node.selected) {
             node.selected = false;
         }
-        if (parent) {
-            node.parent = parent;
-        }
+        // Also the root, as a node without a `parent` is not a `TreeNode`.
+        node.parent = parent;
         if (Array.isArray(node.children)) {
             for (const child of node.children as TreeNode[]) {
                 this.inflateFromStorage(child, node);
@@ -1564,6 +1578,9 @@ export class TreeWidget extends ReactWidget implements StatefulWidget {
         }
         return depth * this.treeIndent;
     }
+    protected getIndentGuidePadding(depth: number): number {
+        return this.getDepthPadding(depth);
+    }
 }
 export namespace TreeWidget {
     /**
@@ -1586,7 +1603,7 @@ export namespace TreeWidget {
     /**
      * Representation of the tree view properties.
      */
-    export interface ViewProps extends VirtuosoProps<unknown, unknown> {
+    export interface ViewProps extends Omit<VirtuosoProps<unknown, unknown>, 'width' | 'height' | 'rows'> {
         /**
          * The width property.
          */
@@ -1599,6 +1616,10 @@ export namespace TreeWidget {
          * The scroll to row value.
          */
         scrollToRow?: number
+        /**
+         * Changes with every scroll request, so that the view scrolls to `scrollToRow` again even if the row did not change.
+         */
+        scrollToRowRequestId?: number
         /**
          * The list of node rows.
          */
@@ -1616,6 +1637,13 @@ export namespace TreeWidget {
         list: VirtuosoHandle | undefined;
 
         /**
+         * Only stores the handle. A new callback on every render would make React detach and re-attach the ref on every commit.
+         */
+        protected readonly setList = (list: VirtuosoHandle | null): void => {
+            this.list = list || undefined;
+        };
+
+        /**
          * Ensure the selected row is scrolled into view when virtualization finishes updating.
          */
         protected readonly scrollIntoViewIfNeeded = () => {
@@ -1628,23 +1656,80 @@ export namespace TreeWidget {
             }
         };
 
+        /**
+         * `true` once Virtuoso has measured the list. Before that, `scrollIntoView` sees every row as visible and does nothing.
+         */
+        protected measured = false;
+        /**
+         * `true` while a scroll request made before the list was measured waits to be served.
+         */
+        protected scrollHeld = false;
+        /**
+         * The latest list height reported by Virtuoso. It can still change after the first report, as more rows are measured.
+         */
+        protected listHeight = 0;
+        /**
+         * How many frames a held scroll request waits for the list to be rendered at its height, about half a second at 60 Hz.
+         */
+        protected readonly maxRenderWaitFrames = 30;
+        protected scroller: HTMLElement | undefined;
+
+        /**
+         * Scroll now, or hold the request until the list is measured, e.g. for the focus restored when the view mounts.
+         */
+        protected requestScroll(): void {
+            if (this.measured) {
+                this.scrollIntoViewIfNeeded();
+            } else {
+                this.scrollHeld = this.props.scrollToRow !== undefined;
+            }
+        }
+
+        protected readonly onTotalListHeightChanged = (height: number): void => {
+            this.listHeight = height;
+            if (!this.measured && height > 0) {
+                this.measured = true;
+                if (this.scrollHeld) {
+                    this.scrollHeld = false;
+                    this.scrollWhenRendered();
+                }
+            }
+            this.props.totalListHeightChanged?.(height);
+        };
+
+        protected readonly setScroller = (scroller: HTMLElement | Window | null): void => {
+            this.scroller = scroller instanceof HTMLElement ? scroller : undefined;
+            this.props.scrollerRef?.(scroller);
+        };
+
+        /**
+         * Virtuoso reports the list height before React renders the list at it, and a scroll before that is clamped
+         * to the old height. Wait for the rendered height, at most `maxRenderWaitFrames` frames.
+         */
+        protected scrollWhenRendered(framesLeft = this.maxRenderWaitFrames): void {
+            window.requestAnimationFrame(() => {
+                if (this.scroller && this.scroller.scrollHeight < this.listHeight && framesLeft > 0) {
+                    this.scrollWhenRendered(framesLeft - 1);
+                } else {
+                    this.scrollIntoViewIfNeeded();
+                }
+            });
+        }
+
         override componentDidMount(): void {
-            this.scrollIntoViewIfNeeded();
+            this.requestScroll();
         }
 
         override componentDidUpdate(prevProps: ViewProps): void {
-            if (this.props.scrollToRow !== prevProps.scrollToRow) {
-                this.scrollIntoViewIfNeeded();
+            if (this.props.scrollToRow !== prevProps.scrollToRow || this.props.scrollToRowRequestId !== prevProps.scrollToRowRequestId) {
+                this.requestScroll();
             }
         }
 
         override render(): React.ReactNode {
-            const { rows, width, height, scrollToRow, renderNodeRow, onAtBottomStateChangeEmitter, ...other } = this.props;
+            const { rows, width, height, scrollToRow, scrollToRowRequestId, renderNodeRow, onAtBottomStateChangeEmitter, ...other } = this.props;
             return <Virtuoso
-                ref={(list: VirtuosoHandle | null) => {
-                    this.list = (list || undefined);
-                    this.scrollIntoViewIfNeeded();
-                }}
+                ref={this.setList}
                 atBottomStateChange={(atBottom: boolean) => {
                     onAtBottomStateChangeEmitter?.fire(atBottom);
                 }}
@@ -1657,6 +1742,8 @@ export namespace TreeWidget {
                 // Higher value provides smoother scrolling experience especially during inference, but uses more memory
                 overscan={800}
                 {...other}
+                totalListHeightChanged={this.onTotalListHeightChanged}
+                scrollerRef={this.setScroller}
             />;
         }
     }

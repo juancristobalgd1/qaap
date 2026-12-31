@@ -6,7 +6,6 @@
 import esbuild from 'esbuild';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -15,31 +14,29 @@ import { createExternalOnigWasmPlugin } from './qaap-onig-wasm-plugin.mjs';
 
 const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const esbuildConfigPath = path.join(repoRoot, 'examples', 'browser', 'esbuild.mjs');
-const require = createRequire(import.meta.url);
 
-test('esbuild.mjs shims token-usage-configuration-widget date-fns import to formatDistanceToNow subpath', () => {
+test('esbuild.mjs shims markdown-preview-handler highlight.js import to highlight.js/lib/core', () => {
     const source = fs.readFileSync(esbuildConfigPath, 'utf8');
     assert.match(
         source,
-        /'token-usage-configuration-widget\|date-fns':\s*"module\.exports = \{ formatDistanceToNow: require\('date-fns\/formatDistanceToNow'\)\.formatDistanceToNow \};"/,
+        /'markdown-preview-handler\|highlight\.js':\s*"const hljs = require\('highlight\.js\/lib\/core'\);\\n"/,
     );
 });
 
-test('date-fns/formatDistanceToNow subpath matches date-fns barrel output', () => {
-    const { formatDistanceToNow: barrelFn } = require('date-fns');
-    const { formatDistanceToNow: shimFn } = require('date-fns/formatDistanceToNow');
-    const now = Date.now();
-    const samples = [
-        new Date(now - 5_000),
-        new Date(now - 120_000),
-        new Date(now - 3_600_000 * 3),
-        new Date(now - 86_400_000 * 5),
-        new Date(now + 120_000),
-    ];
-    for (const date of samples) {
-        assert.equal(shimFn(date, { addSuffix: true }), barrelFn(date, { addSuffix: true }));
-        assert.equal(shimFn(date), barrelFn(date));
+test('no workspace package depends on date-fns (removed in Theia 1.78)', () => {
+    const packagesDir = path.join(repoRoot, 'packages');
+    const dependents = [];
+    for (const dir of fs.readdirSync(packagesDir)) {
+        const manifest = path.join(packagesDir, dir, 'package.json');
+        if (!fs.existsSync(manifest)) {
+            continue;
+        }
+        const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+        if (pkg.dependencies?.['date-fns'] || pkg.peerDependencies?.['date-fns']) {
+            dependents.push(pkg.name);
+        }
     }
+    assert.deepEqual(dependents, []);
 });
 
 /**

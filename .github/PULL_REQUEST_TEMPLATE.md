@@ -3,6 +3,7 @@ Thank you for your Pull Request. Please provide a description and review
 the requirements below.
 
 Contributors guide: https://github.com/theia-ide/theia/blob/master/CONTRIBUTING.md
+Review flow: https://github.com/eclipse-theia/theia/blob/master/doc/pull-requests.md#review-flow
 
 Note: Security vulnerabilities should not be disclosed on GitHub, through a PR or any
 other means. See SECURITY.md at the root of this repository, to learn how to report
@@ -19,11 +20,13 @@ vulnerabilities.
 
 #### Follow-ups
 
-<!-- Please list potential follow-up work, including known issues, possible future work, identified technical debt, and potentially introduced technical debt. If the PR introduces technical debt, specify the reason why this is acceptable. Please create tickets and link them here. Please use the label "technical debt" for new issues when it applies. -->
+<!-- Please list potential follow-up work, including known issues, possible future work, identified technical debt, and potentially introduced technical debt. If the PR introduces technical debt, specify the reason why this is acceptable. -->
 
 #### Breaking changes
 
 - [ ] This PR introduces breaking changes and requires careful review. If yes, the breaking changes section in the [changelog](https://github.com/eclipse-theia/theia/blob/master/CHANGELOG.md) has been updated.
+
+<!-- Only breaking changes need a manual changelog entry. Non-breaking changes do not need an entry, they are collected at release time. See https://github.com/eclipse-theia/theia/blob/master/doc/pull-requests.md#changelog-entry -->
 
 #### Attribution
 

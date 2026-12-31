@@ -38,7 +38,7 @@ export class QaapKeybindingRegistry extends KeybindingRegistry {
         if (this.shouldPassthroughNativeShortcut(event) || this.shouldPassthroughComposerDeliveryShortcut(event)) {
             // Reset the chord sequence so a stale partial match doesn't carry
             // over to the next keystroke.
-            this.keySequence = [];
+            this.keySequenceCandidates = [[]];
             return;
         }
         super.run(event);

@@ -14,19 +14,19 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 import * as Docker from 'dockerode';
-import { inject, injectable, interfaces } from '@theia/core/shared/inversify';
-import { ContainerCreationContribution } from '../docker-container-service';
-import { DevContainerConfiguration, DockerfileContainer, ImageContainer, NonComposeContainerBase } from '../devcontainer-file';
+import { inject, injectable, interfaces, named } from '@theia/core/shared/inversify';
+import { ContainerCreationContribution } from '../docker-container-service.js';
+import { DevContainerConfiguration, DockerfileContainer, ImageContainer, NonComposeContainerBase } from '../devcontainer-file.js';
 import { ILogger, Path } from '@theia/core';
-import { ContainerOutputProvider } from '../../electron-common/container-output-provider';
+import { ContainerOutputProvider } from '../../electron-common/container-output-provider.js';
 import * as fs from '@theia/core/shared/fs-extra';
 import * as os from 'os';
 import * as path from 'path';
 import * as cp from 'child_process';
 import { ForwardedPort, RemotePortForwardingProvider } from '@theia/remote/lib/electron-common/remote-port-forwarding-provider';
-import { RemoteDockerContainerConnection } from '../remote-docker-container-connection';
-import { WorkspaceCreationContribution } from './workspace-creation-contribution';
-import { parseWorkspaceMount } from '../dockerode-utils';
+import { RemoteDockerContainerConnection } from '../remote-docker-container-connection.js';
+import { WorkspaceCreationContribution } from './workspace-creation-contribution.js';
+import { parseWorkspaceMount } from '../dockerode-utils.js';
 
 export function registerContainerCreationContributions(bind: interfaces.Bind): void {
     bind(ContainerCreationContribution).to(ImageFileContribution).inSingletonScope();
@@ -233,7 +233,7 @@ export class HostConfigSharingContribution implements ContainerCreationContribut
 
     protected static readonly ISOLATED_SSH_DIR = path.join(os.homedir(), '.theia', 'dev-container', 'ssh');
 
-    @inject(ILogger)
+    @inject(ILogger) @named('dev-container:HostConfigSharingContribution')
     protected readonly logger: ILogger;
 
     async handleContainerCreation(createOptions: Docker.ContainerCreateOptions, containerConfig: DevContainerConfiguration): Promise<void> {

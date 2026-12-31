@@ -1,2 +1,2 @@
-import yargs = require('yargs');
-export = yargs;
+export * from 'yargs';
+export { default } from 'yargs';

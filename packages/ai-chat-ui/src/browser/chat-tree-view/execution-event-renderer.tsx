@@ -16,7 +16,7 @@
 
 import { ChatResponseContent, ToolCallChatResponseContent } from '@theia/ai-chat';
 import * as React from '@theia/core/shared/react';
-import { ExecutionEvent, ExecutionEventKind, ExecutionTool, formatEventSummary, formatToolLabel, getFileIconClass } from './execution-event-model';
+import { ExecutionEvent, ExecutionEventKind, ExecutionTool, formatEventSummary, formatToolLabel, getFileIconClass } from './execution-event-model.js';
 
 // ─── AgentExecution ──────────────────────────────────────────────────────────
 // Top-level container for the entire agent response.

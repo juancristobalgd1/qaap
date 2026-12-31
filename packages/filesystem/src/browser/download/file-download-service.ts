@@ -16,12 +16,11 @@
 
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import URI from '@theia/core/lib/common/uri';
-import { ILogger } from '@theia/core/lib/common/logger';
 import { Endpoint } from '@theia/core/lib/browser/endpoint';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { addClipboardListener } from '@theia/core/lib/browser/widgets';
-import { nls } from '@theia/core';
-import type { FileDownloadData, FileDownloadService } from '../../common/download/file-download';
+import { ILogger, nls } from '@theia/core';
+import type { FileDownloadData, FileDownloadService } from '../../common/download/file-download.js';
 
 @injectable()
 export class FileDownloadServiceImpl implements FileDownloadService {
@@ -29,8 +28,7 @@ export class FileDownloadServiceImpl implements FileDownloadService {
     protected anchor: HTMLAnchorElement | undefined;
     protected downloadCounter: number = 0;
 
-    @inject(ILogger)
-    @named('file-download')
+    @inject(ILogger) @named('filesystem:FileDownloadServiceImpl')
     protected readonly logger: ILogger;
 
     @inject(MessageService)
@@ -154,7 +152,6 @@ export class FileDownloadServiceImpl implements FileDownloadService {
     protected url(uris: URI[]): string {
         const endpoint = this.endpoint();
         if (uris.length === 1) {
-            // tslint:disable-next-line:whitespace
             const [uri,] = uris;
             return `${endpoint}/?uri=${uri.toString()}`;
         }

@@ -21,13 +21,13 @@ import {
     CodexBackendRequest,
     CodexClient,
     CodexService
-} from '../common/codex-service';
+} from '../common/codex-service.js';
 
 @injectable()
 export class CodexServiceImpl implements CodexService {
 
-    @inject(ILogger) @named('Codex')
-    private logger: ILogger;
+    @inject(ILogger) @named('ai-codex:CodexServiceImpl')
+    protected readonly logger: ILogger;
 
     private client: CodexClient;
     private sessionThreads = new Map<string, Thread>();

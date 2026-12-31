@@ -27,7 +27,7 @@ describe('a follow-up whose send fails is not lost', () => {
     let queue: TranscriptFollowUpQueue;
     let globalEvent: typeof globalThis.Event;
     let liveStatus: typeof import('./mobile-projects-transcript-sticky-composer-ui-live-status');
-    let paidModel: { resolveSendAgentModel: unknown; confirmPaidModelSend: unknown };
+    let paidModel: typeof import('./qaap-paid-model-send-confirm');
 
     const summary = (status: 'settled' | 'idle'): QaapAgentConversationSummaryDTO =>
         ({ id, cwd: '/repo', agentId: 'claude', title: 'T', status, createdAt: 1, updatedAt: 1, messageCount: 2 }) as unknown as QaapAgentConversationSummaryDTO;
@@ -52,8 +52,8 @@ describe('a follow-up whose send fails is not lost', () => {
         input.addEventListener('input', () => { host.transcriptComposerDraft = input.value; });
         post = sinon.stub().rejects(new TypeError('Failed to fetch'));
         queue = new TranscriptFollowUpQueue();
-        sinon.stub(paidModel, 'resolveSendAgentModel' as never).resolves({ ok: true, model: undefined } as never);
-        sinon.stub(paidModel, 'confirmPaidModelSend' as never).resolves(true as never);
+        sinon.stub(paidModel, 'resolveSendAgentModel').resolves({ ok: true, model: undefined });
+        sinon.stub(paidModel, 'confirmPaidModelSend').resolves(true);
         host = {
             transcriptComposerHost: composer,
             transcriptComposerSummary: summary('idle'),

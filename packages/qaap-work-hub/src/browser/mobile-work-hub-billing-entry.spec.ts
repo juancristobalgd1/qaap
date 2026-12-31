@@ -64,7 +64,7 @@ describe('Billing entries open Settings > Billing', () => {
         const fakeChatView = {
             openWorkHubPreferencesSheet: async (query?: string): Promise<void> => { shown.push(query); },
         };
-        const { QaapWorkHubChatViewWidget } = await import('./qaap-work-hub-chat-view-widget');
+        const { QaapWorkHubChatViewWidget } = await import('./qaap-work-hub-chat-view-widget.js');
         await (QaapWorkHubChatViewWidget.prototype as unknown as { openWorkHubBillingSheet(): Promise<void> })
             .openWorkHubBillingSheet.call(fakeChatView);
         expect(shown).to.deep.equal([workHubSettingsSectionQuery('plan-usage')]);

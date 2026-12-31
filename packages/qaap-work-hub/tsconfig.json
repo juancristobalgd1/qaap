@@ -19,9 +19,6 @@
       "path": "../ai-claude-code"
     },
     {
-      "path": "../ai-copilot"
-    },
-    {
       "path": "../ai-core"
     },
     {
@@ -64,9 +61,6 @@
       "path": "../preferences"
     },
     {
-      "path": "../preview"
-    },
-    {
       "path": "../qaap-adapters"
     },
     {
@@ -86,6 +80,9 @@
     },
     {
       "path": "../qaap-element-inspector"
+    },
+    {
+      "path": "../qaap-markdown-preview"
     },
     {
       "path": "../qaap-mobile-shell"

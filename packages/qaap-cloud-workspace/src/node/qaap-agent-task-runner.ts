@@ -2728,15 +2728,19 @@ export class QaapAgentTaskRunner implements QaapAgentTaskRunnerContext {
         applyProviderPreferenceEnvExtracted(this, env, ownerLogin);
     }
 
-    /** Remove backend secrets, and operator provider API keys whenever `ownerLogin` must not use them
-     *  (signed-in tenants; every owner on a multi-user backend). Each user configures their own keys. */
+    /**
+     * Remove backend secrets, and operator provider API keys whenever `ownerLogin` must not use them
+     *  (signed-in tenants; every owner on a multi-user backend). Each user configures their own keys.
+     */
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public stripSharedProviderEnv(env: NodeJS.ProcessEnv, ownerLogin: string | undefined): void {
         stripSharedProviderEnvHelper(env, ownerLogin);
     }
 
-    /** Fallback when the backend PreferenceService has no User provider (common in VPS containers).
-     *  Authenticated ownerLogin reads only the per-user settings file. */
+    /**
+     * Fallback when the backend PreferenceService has no User provider (common in VPS containers).
+     *  Authenticated ownerLogin reads only the per-user settings file.
+     */
     /** @internal Used by the extracted qaap-agent-task-runner-* modules. */
     public readUserSettingsFromDisk(ownerLogin?: string): Record<string, unknown> {
         return readUserSettingsFromDiskHelper(ownerLogin);

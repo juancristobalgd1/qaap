@@ -9,6 +9,24 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { test } = require('node:test');
 
+const versionTuple = (value, prefix) => {
+    assert.equal(typeof value, 'string');
+    const match = value.match(prefix === '^' ? /^\^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/ : /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
+    assert.ok(match, `Expected a strict ${prefix ? 'caret range' : 'exact version'}: ${value}`);
+    return match.slice(1).map(Number);
+};
+
+const atLeastVersion = (value, minimum, prefix) => {
+    const actual = versionTuple(value, prefix);
+    const required = versionTuple(minimum, '');
+    for (let index = 0; index < actual.length; index++) {
+        if (actual[index] !== required[index]) {
+            return actual[index] > required[index];
+        }
+    }
+    return true;
+};
+
 const fixture = t => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-drift-test-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -103,9 +121,15 @@ test('security-bumped allowlisted manifests only differ from upstream in justifi
 
     const allowedFields = {
         'dev-packages/ffmpeg/package.json': ['dependencies.unzipper'],
-        'packages/electron/package.json': ['peerDependencies.electron'],
-        'packages/ai-ide/package.json': ['dependencies.@theia/file-search', 'dependencies.simple-git'],
+        'packages/ai-ide/package.json': ['dependencies.simple-git'],
     };
+
+    const ffmpeg = JSON.parse(fs.readFileSync(path.join(repoRoot, 'dev-packages/ffmpeg/package.json'), 'utf8'));
+    const aiIde = JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/ai-ide/package.json'), 'utf8'));
+    const electron = JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/electron/package.json'), 'utf8'));
+    assert.ok(atLeastVersion(ffmpeg.dependencies.unzipper, '0.12.5', '^'));
+    assert.ok(atLeastVersion(aiIde.dependencies['simple-git'], '4.3.0', '^'));
+    assert.ok(atLeastVersion(electron.peerDependencies.electron, '45.4.1', ''));
 
     for (const [manifestPath, expected] of Object.entries(allowedFields)) {
         const upstreamJson = JSON.parse(

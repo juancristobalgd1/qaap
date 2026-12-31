@@ -16,13 +16,13 @@
 
 import { injectable } from '@theia/core/shared/inversify';
 import { BackendApplicationServer } from '@theia/core/lib/node';
-import express = require('@theia/core/shared/express');
+import * as express from '@theia/core/shared/express';
 
 @injectable()
 export class SampleBackendApplicationServer implements BackendApplicationServer {
 
     configure(app: express.Application): void {
-        app.get('*', (req, res) => {
+        app.get('/{*splat}', (req, res) => {
             res.status(200).send('SampleBackendApplicationServer OK');
         });
     }

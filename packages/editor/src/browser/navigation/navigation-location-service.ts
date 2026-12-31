@@ -17,10 +17,10 @@
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core/lib/common/logger';
 import { OpenerService, OpenerOptions, open } from '@theia/core/lib/browser/opener-service';
-import { EditorOpenerOptions } from '../editor-manager';
-import { NavigationLocationUpdater } from './navigation-location-updater';
-import { NavigationLocationSimilarity } from './navigation-location-similarity';
-import { NavigationLocation, Range, ContentChangeLocation, RecentlyClosedEditor } from './navigation-location';
+import { EditorOpenerOptions } from '../editor-manager.js';
+import { NavigationLocationUpdater } from './navigation-location-updater.js';
+import { NavigationLocationSimilarity } from './navigation-location-similarity.js';
+import { NavigationLocation, Range, ContentChangeLocation, RecentlyClosedEditor } from './navigation-location.js';
 import URI from '@theia/core/lib/common/uri';
 
 /**
@@ -40,7 +40,7 @@ export class NavigationLocationService {
     private static MAX_STACK_ITEMS = 30;
     private static readonly MAX_RECENTLY_CLOSED_EDITORS = 20;
 
-    @inject(ILogger) @named('NavigationLocationService')
+    @inject(ILogger) @named('editor:NavigationLocationService')
     protected readonly logger: ILogger;
 
     @inject(OpenerService)

@@ -9,12 +9,14 @@ import * as path from 'path';
 import { extractAgentTextFromLog, extractAgentTurnError } from './qaap-research-agent-log';
 import { parseExperimentProposal } from './qaap-research-ledger';
 
-/** Real QAIQ/Claude Code stream-json log captured from a smoke test of the auto-researcher
+/**
+ * Real QAIQ/Claude Code stream-json log captured from a smoke test of the auto-researcher
  *  (agent-task id f22eb985-9fb5-4e6b-9626-df533170ed76). The whole point of this fixture is that
  *  it is NOT hand-idealized: the `[QAAP experiment]` block only exists JSON-escaped inside a
  *  `stream_event`/`content_block_delta`/`text_delta` envelope, and the final `result` event's
  *  `result` field is empty — exactly the shape that made the parser silently fall back to
- *  `(not declared)` on every round before this fix. */
+ *  `(not declared)` on every round before this fix.
+ */
 function loadRealFixture(): string {
     return fs.readFileSync(path.resolve(__dirname, '../../test-resources/qaap-research-agent-log-real.jsonl'), 'utf8');
 }
@@ -117,9 +119,11 @@ describe('extractAgentTurnError', () => {
         expect(extractAgentTurnError(log)).to.equal('unexpected status 401 Unauthorized: Incorrect API key provided: sk-proj-***dUA');
     });
 
-    /** The real 8-line stream-json log from an auth-expired smoke test (agent-task id
+    /**
+     * The real 8-line stream-json log from an auth-expired smoke test (agent-task id
      *  405e956e-13c7-4e28-87cc-d833f49b002b): the CLI exits having authenticated nothing, and the
-     *  only signal is the final `result` event's `is_error: true`. */
+     *  only signal is the final `result` event's `is_error: true`.
+     */
     function authFailureLog(): string {
         return [
             '{"type":"system","subtype":"init","session_id":"s1"}',

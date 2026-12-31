@@ -26,8 +26,11 @@ import { bindQaapLazyPlugins } from './qaap-lazy-plugin-bindings';
 import { HostedPluginLocalizationService } from '@theia/plugin-ext/lib/hosted/node/hosted-plugin-localization-service';
 import { QaapHostedPluginLocalizationService } from './qaap-hosted-plugin-localization-service';
 import { QaapTenantPluginHostEnvironment } from './qaap-tenant-plugin-host-environment';
+import { bindQaapArchiveExtractor } from '@theia/qaap-plugins/lib/node/qaap-archive-extractor-bindings';
 
 export default new ContainerModule((bind, _unbind, isBound, rebind) => {
+    // Keep archive limits available even when the optional plugin backend module is disabled.
+    bindQaapArchiveExtractor(bind, isBound, rebind);
     bind(QaapLocalizationContribution).toSelf().inSingletonScope();
     bind(LocalizationContribution).toService(QaapLocalizationContribution);
     // Lazy flattening of the bundled nls packs (upstream flattens them all during boot).

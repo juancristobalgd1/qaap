@@ -13,12 +13,12 @@
 //
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
-import { Event, Emitter, ListenerList, Listener } from '@theia/core';
+import { Event, Emitter, ListenerList, Listener, ILogger } from '@theia/core';
 import { MonacoEditorModel, WillSaveMonacoModelEvent } from '@theia/monaco/lib/browser/monaco-editor-model';
-import { injectable, inject } from '@theia/core/shared/inversify';
+import { injectable, inject, named } from '@theia/core/shared/inversify';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
-import { Schemes } from '../../common/uri-components';
+import { Schemes } from '../../common/uri-components.js';
 import URI from '@theia/core/lib/common/uri';
 import { Reference } from '@theia/core/lib/common/reference';
 
@@ -40,17 +40,16 @@ export class EditorModelService {
     readonly onModelModeChanged = this.modelModeChangedEmitter.event;
     readonly onModelRemoved = this.onModelRemovedEmitter.event;
 
+    @inject(ILogger) @named('plugin-ext:EditorModelService')
+    protected readonly logger: ILogger;
+
     constructor(@inject(MonacoTextModelService) monacoModelService: MonacoTextModelService,
         @inject(MonacoWorkspace) monacoWorkspace: MonacoWorkspace) {
 
         this.monacoModelService = monacoModelService;
         monacoModelService.models.forEach(model => this.modelCreated(model));
         monacoModelService.onDidCreate(this.modelCreated, this);
-        monacoWorkspace.onDidCloseTextDocument(model => {
-            setTimeout(() => {
-                this.onModelRemovedEmitter.fire(model);
-            }, 1);
-        });
+        monacoWorkspace.onDidCloseTextDocument(model => this.onModelRemovedEmitter.fire(model));
     }
 
     private modelCreated(model: MonacoEditorModel): void {
@@ -102,7 +101,7 @@ export class EditorModelService {
                         await model.save();
                         return true;
                     } catch (e) {
-                        console.error('Failed to save ', uri.toString(), e);
+                        this.logger.error('Failed to save ', uri.toString(), e);
                         return false;
                     }
                 })());

@@ -28,8 +28,8 @@ import { ReactNode } from '@theia/core/shared/react';
 import { IMouseEvent } from '@theia/monaco-editor-core';
 import { MonacoEditorProvider } from '@theia/monaco/lib/browser/monaco-editor-provider';
 import type { Mermaid } from 'mermaid';
-import { CodeWrapper } from './code-part-renderer';
-import { MarkdownRender } from './markdown-part-renderer';
+import { CodeWrapper } from './code-part-renderer.js';
+import { MarkdownRender } from './markdown-part-renderer.js';
 
 /**
  * Mermaid pulls in a large dependency tree (d3, dagre, ...), so it is loaded lazily on first use.
@@ -206,7 +206,6 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ code, themeMode,
     }, [code, themeMode]);
 
     if (svg) {
-        // eslint-disable-next-line react/no-danger
         return <div className='theia-MermaidViewer-diagram' dangerouslySetInnerHTML={{ __html: svg }} />;
     }
     // Only show the error once the content is complete and rendering actually failed. Before that (initial async

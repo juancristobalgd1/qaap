@@ -47,7 +47,7 @@ describe('Undo, Redo and Select All', function () {
     const preferenceService = container.get(PreferenceService)
 
     const rootUri = workspaceService.tryGetRoots()[0].resource;
-    const fileUri = rootUri.resolve('webpack.config.js');
+    const fileUri = rootUri.resolve('esbuild.mjs');
 
     const toTearDown = new DisposableCollection();
 
@@ -73,7 +73,7 @@ describe('Undo, Redo and Select All', function () {
         } while (true);
     }
 
-    const originalValue = preferenceService.get('files.autoSave', undefined, rootUri.toString());
+    const originalValue = preferenceService.get('files.autoSave', { resource: rootUri.toString() });
     before(async () => {
         await preferenceService.set('files.autoSave', 'off', undefined, rootUri.toString());
         await preferenceService.set('git.autoRepositoryDetection', true);

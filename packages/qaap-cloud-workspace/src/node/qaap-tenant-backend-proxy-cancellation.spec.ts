@@ -8,7 +8,7 @@ import * as http from 'http';
 import * as os from 'os';
 import type { AddressInfo } from 'net';
 import { spawn, type ChildProcess } from 'child_process';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { QaapGithubOauthEndpoint } from '@theia/qaap-shared-core/lib/node/qaap-github-oauth-endpoint';
 import { QaapTenantBackendProxyContribution } from './qaap-tenant-backend-proxy';
 

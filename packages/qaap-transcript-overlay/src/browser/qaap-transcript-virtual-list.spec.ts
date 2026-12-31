@@ -9,6 +9,9 @@ import { ensureTranscriptScrollController } from './qaap-transcript-scroll-contr
 import { formatTranscriptGpuLayerTransform, TRANSCRIPT_GPU_LAYER_CLASS } from '../common/qaap-transcript-gpu-compositor';
 import { TranscriptVirtualList } from './qaap-transcript-virtual-list';
 
+/** jsdom serialises a unitless zero in `translate3d()` as `0px`, as browsers do: compare the value, not the spelling. */
+const transformValue = (transform: string | undefined): string | undefined => transform?.replace(/\b0px\b/g, '0');
+
 describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
     let disableJSDOM: () => void;
     let host: HTMLElement;
@@ -330,12 +333,12 @@ describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
         const footerEl = host.querySelector<HTMLElement>('.theia-transcript-virtual-footer');
         expect(windowEl?.classList.contains(TRANSCRIPT_GPU_LAYER_CLASS)).to.equal(true);
         expect(footerEl?.classList.contains(TRANSCRIPT_GPU_LAYER_CLASS)).to.equal(true);
-        expect(windowEl?.style.transform).to.equal(formatTranscriptGpuLayerTransform(0));
-        expect(footerEl?.style.transform).to.equal(formatTranscriptGpuLayerTransform(8 * 200));
+        expect(transformValue(windowEl?.style.transform)).to.equal(transformValue(formatTranscriptGpuLayerTransform(0)));
+        expect(transformValue(footerEl?.style.transform)).to.equal(transformValue(formatTranscriptGpuLayerTransform(8 * 200)));
         host.scrollTop = 400;
         host.dispatchEvent(new window.Event('scroll'));
         flushRaf();
-        expect(windowEl?.style.transform).to.match(/^translate3d\(0, \d+px, 0\)$/);
+        expect(windowEl?.style.transform).to.match(/^translate3d\(0(?:px)?, \d+px, 0(?:px)?\)$/);
         list.dispose();
     });
 
@@ -361,9 +364,9 @@ describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
             host.scrollTop = top;
             host.dispatchEvent(new window.Event('scroll'));
             flushRaf();
-            expect(windowEl?.style.transform).to.match(/^translate3d\(0, \d+px, 0\)$/);
+            expect(windowEl?.style.transform).to.match(/^translate3d\(0(?:px)?, \d+px, 0(?:px)?\)$/);
             expect(windowEl?.style.transform).to.not.include('translateY(');
-            expect(footerEl?.style.transform).to.equal(formatTranscriptGpuLayerTransform(80 * 200));
+            expect(transformValue(footerEl?.style.transform)).to.equal(transformValue(formatTranscriptGpuLayerTransform(80 * 200)));
             const rows = [...(windowEl?.children ?? [])] as HTMLElement[];
             expect(rows.length).to.be.greaterThan(0);
             expect(rows.every(row => /^row-\d+$/.test(row.textContent ?? ''))).to.equal(true);
@@ -373,7 +376,7 @@ describe('TranscriptVirtualList follow-tail after spacer thrash', () => {
         host.dispatchEvent(new window.Event('scroll'));
         flushRaf();
         expect(host.scrollTop).to.equal(Math.max(0, host.scrollHeight - host.clientHeight));
-        expect(windowEl?.style.transform).to.match(/^translate3d\(0, \d+px, 0\)$/);
+        expect(windowEl?.style.transform).to.match(/^translate3d\(0(?:px)?, \d+px, 0(?:px)?\)$/);
         list.dispose();
     });
 

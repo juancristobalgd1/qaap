@@ -14,9 +14,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import type { FrontendApplication } from './frontend-application';
-import { MaybePromise, isObject } from '../common/types';
-import { StopReason } from '../common/frontend-application-state';
+import type { FrontendApplication } from './frontend-application.js';
+import { MaybePromise, isObject } from '../common/types.js';
+import { StopReason } from '../common/frontend-application-state.js';
 import { injectable } from 'inversify';
 
 /**
@@ -52,7 +52,7 @@ export interface FrontendApplicationContribution {
     /**
      * Called when an application is stopped or unloaded.
      *
-     * Note that this is implemented using `window.beforeunload` which doesn't allow any asynchronous code anymore.
+     * Note that this is implemented using `window.pagehide` which doesn't allow any asynchronous code anymore.
      * I.e. this is the last tick.
      */
     onStop?(app: FrontendApplication): void;

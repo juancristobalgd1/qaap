@@ -23,9 +23,10 @@ import { expect } from 'chai';
 import { MessageService } from '@theia/core';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { PromptService, ToolInvocationRegistry, ToolRequest } from '@theia/ai-core';
-import { MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/mcp-server-manager';
-import type { MCPFrontendServiceImpl } from './mcp-frontend-service';
-const MCPFrontendServiceImplConstructor: new () => MCPFrontendServiceImpl = require('./mcp-frontend-service').MCPFrontendServiceImpl;
+import { MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/mcp-server-manager.js';
+import type { MCPFrontendServiceImpl } from './mcp-frontend-service.js';
+// Loaded after the frontend application config has been set above, as imports are evaluated first.
+const { MCPFrontendServiceImpl: MCPFrontendServiceImplConstructor, mapCallContent } = await import('./mcp-frontend-service.js');
 
 disableJSDOM();
 
@@ -86,6 +87,39 @@ describe('MCPFrontendServiceImpl', () => {
                 }]
             })
         };
+    });
+
+    describe('sanitizeMCPName', () => {
+        it('keeps valid names', () => {
+            expect(service['sanitizeMCPName']('my_server-123')).to.equal('my_server-123');
+        });
+
+        it('trims the name and replaces invalid characters with underscores', () => {
+            expect(service['sanitizeMCPName'](' My Server! ')).to.equal('My_Server_');
+        });
+    });
+
+    it('uses the sanitized server name for tool IDs, provider and prompt fragment', async () => {
+        const toolCalls: string[] = [];
+        const serverManager = (service as unknown as { mcpServerManager: Partial<MCPServerManager> }).mcpServerManager;
+        serverManager.callTool = async (serverName: string, toolName: string) => {
+            toolCalls.push(`${serverName}:${toolName}`);
+            return { content: [] };
+        };
+
+        await service.registerTools('My Server');
+
+        expect(toolRegistry.unregisteredProviders).to.deep.equal(['mcp_My_Server']);
+        expect(promptService.removed).to.deep.equal(['mcp_My_Server_tools']);
+        expect(toolRegistry.registered.map(tool => ({ id: tool.id, name: tool.name, providerName: tool.providerName }))).to.deep.equal([{
+            id: 'mcp_My_Server_create_project_confirm',
+            name: 'mcp_My_Server_create_project_confirm',
+            providerName: 'mcp_My_Server'
+        }]);
+        expect(promptService.added).to.deep.equal(['mcp_My_Server_tools']);
+
+        await toolRegistry.registered[0].handler('{}');
+        expect(toolCalls).to.deep.equal(['My Server:create_project_confirm']);
     });
 
     it('starts the server and registers tools', async () => {
@@ -245,5 +279,57 @@ describe('MCPFrontendServiceImpl', () => {
             expect(await target.signIn('asana')).to.be.false;
             expect(calls).to.deep.equal(['stop:asana', 'start:asana:true']);
         });
+    });
+});
+
+describe('MCPFrontendServiceImpl html content mapping', () => {
+
+    it('maps html content with title', () => {
+        const result = mapCallContent({ type: 'html', html: '<div>App</div>', title: 'My App' });
+        expect(result).to.deep.equal({ type: 'html', html: '<div>App</div>', title: 'My App' });
+    });
+
+    it('maps html content without title', () => {
+        const result = mapCallContent({ type: 'html', html: '<p>Hello</p>' });
+        expect(result).to.deep.equal({ type: 'html', html: '<p>Hello</p>', title: undefined });
+    });
+
+    it('falls back to text for unknown type without html field', () => {
+        const result = mapCallContent({ type: 'unknown', data: 'foo' });
+        expect(result.type).to.equal('text');
+        expect((result as { text: string }).text).to.equal(JSON.stringify({ type: 'unknown', data: 'foo' }));
+    });
+
+    it('still maps text content normally', () => {
+        const result = mapCallContent({ type: 'text', text: 'hello world' });
+        expect(result).to.deep.equal({ type: 'text', text: 'hello world' });
+    });
+
+    it('still maps image content normally', () => {
+        const result = mapCallContent({ type: 'image', data: 'base64data', mimeType: 'image/png' });
+        expect(result).to.deep.equal({ type: 'image', base64data: 'base64data', mimeType: 'image/png' });
+    });
+
+    it('parses JSON text with type=html into an html result', () => {
+        const jsonText = JSON.stringify({ type: 'html', html: '<div>Chart</div>', title: 'My Chart' });
+        const result = mapCallContent({ type: 'text', text: jsonText });
+        expect(result).to.deep.equal({ type: 'html', html: '<div>Chart</div>', title: 'My Chart' });
+    });
+
+    it('does not misclassify plain JSON text without type=html', () => {
+        const jsonText = JSON.stringify({ type: 'data', values: [1, 2, 3] });
+        const result = mapCallContent({ type: 'text', text: jsonText });
+        expect(result).to.deep.equal({ type: 'text', text: jsonText });
+    });
+
+    it('does not misclassify text that starts with { but is not valid JSON', () => {
+        const result = mapCallContent({ type: 'text', text: '{not valid json' });
+        expect(result).to.deep.equal({ type: 'text', text: '{not valid json' });
+    });
+
+    it('maps resource type to stringified text', () => {
+        const result = mapCallContent({ type: 'resource', resource: { uri: 'file:///test', text: 'hello' } });
+        expect(result.type).to.equal('text');
+        expect((result as { text: string }).text).to.equal(JSON.stringify({ uri: 'file:///test', text: 'hello' }));
     });
 });

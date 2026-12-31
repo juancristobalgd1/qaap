@@ -14,18 +14,18 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ContributionProvider, MaybePromise, URI } from '@theia/core';
-import { VariableContext } from './devcontainer-contributions/variable-resolver-contribution';
+import { ContributionProvider, MaybePromise, URI, ILogger } from '@theia/core';
+import { VariableContext } from './devcontainer-contributions/variable-resolver-contribution.js';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { WorkspaceServer } from '@theia/workspace/lib/common';
 import * as fs from '@theia/core/shared/fs-extra';
 import * as Docker from 'dockerode';
-import { ContainerConnectionOptions } from '../electron-common/remote-container-connection-provider';
-import { DevContainerConfiguration, NonComposeContainerBase } from './devcontainer-file';
-import { DevContainerFileService } from './dev-container-file-service';
-import { ContainerOutputProvider } from '../electron-common/container-output-provider';
-import { RemoteDockerContainerConnection } from './remote-docker-container-connection';
-import { DockerComposeService } from './docker-compose/compose-service';
+import { ContainerConnectionOptions } from '../electron-common/remote-container-connection-provider.js';
+import { DevContainerConfiguration, NonComposeContainerBase } from './devcontainer-file.js';
+import { DevContainerFileService } from './dev-container-file-service.js';
+import { ContainerOutputProvider } from '../electron-common/container-output-provider.js';
+import { RemoteDockerContainerConnection } from './remote-docker-container-connection.js';
+import { DockerComposeService } from './docker-compose/compose-service.js';
 
 export const ContainerCreationContribution = Symbol('ContainerCreationContributions');
 
@@ -65,6 +65,9 @@ export class DockerContainerService {
     @inject(DockerComposeService)
     protected readonly dockerComposeService: DockerComposeService;
 
+    @inject(ILogger) @named('dev-container:DockerContainerService')
+    protected readonly logger: ILogger;
+
     async getOrCreateContainer(docker: Docker, options: ContainerConnectionOptions, outputProvider?: ContainerOutputProvider): Promise<Docker.Container> {
         let container;
 
@@ -80,7 +83,7 @@ export class DockerContainerService {
                 }
             } catch (e) {
                 container = undefined;
-                console.warn('DevContainer: could not find last used container');
+                this.logger.warn('DevContainer: could not find last used container');
             }
         }
         if (!container) {

@@ -17,8 +17,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as temp from 'temp';
-import * as yargs from 'yargs';
-import yargsFactory = require('yargs/yargs');
+import yargs from 'yargs';
+import { hideBin } from 'yargs/helpers';
 import { ApplicationPackageManager, rebuild } from '@theia/application-manager';
 import { ApplicationProps, DEFAULT_SUPPORTED_API_VERSION } from '@theia/application-package';
 import checkDependencies from './check-dependencies';
@@ -106,15 +106,14 @@ function defineCommonOptions<T>(cli: yargs.Argv<T>): yargs.Argv<T & {
 
 async function theiaCli(): Promise<void> {
     const { version } = await fs.promises.readFile(path.join(__dirname, '../package.json'), 'utf8').then(JSON.parse);
-    yargs.scriptName('theia').version(version);
     const projectPath = process.cwd();
     // Create a sub `yargs` parser to read `app-target` without
-    // affecting the global `yargs` instance used by the CLI.
-    const { appTarget } = await defineCommonOptions(yargsFactory()).help(false).parse();
+    // affecting the main `yargs` instance used by the CLI.
+    const { appTarget } = await defineCommonOptions(yargs(hideBin(process.argv))).help(false).version(false).parse();
     const manager = new ApplicationPackageManager({ projectPath, appTarget });
     const localizationManager = new LocalizationManager();
     const { target } = manager.pck;
-    defineCommonOptions(yargs)
+    defineCommonOptions(yargs(hideBin(process.argv)).scriptName('theia').version(version))
         .command<{
             theiaArgs?: (string | number)[]
         }>({
@@ -156,26 +155,28 @@ async function theiaCli(): Promise<void> {
         })
         .command<{
             mode: 'development' | 'production',
-            webpackHelp: boolean
+            bundlerHelp: boolean
             splitFrontend?: boolean
-            webpackArgs?: (string | number)[]
+            bundlerArgs?: (string | number)[]
         }>({
-            command: 'build [webpack-args...]',
-            describe: `Generate and bundle the ${target} frontend using webpack`,
+            command: 'build [bundler-args...]',
+            describe: `Generate and bundle the ${target} frontend using esbuild`,
             builder: cli => ApplicationPackageManager.defineGeneratorOptions(cli)
-                .option('webpack-help' as 'webpackHelp', {
+                .option('bundler-help' as 'bundlerHelp', {
                     boolean: true,
-                    description: 'Display Webpack\'s help',
-                    default: false
+                    description: 'Display the bundler\'s help',
+                    default: false,
+                    // Deprecated alias, kept so that scripts written for the webpack bundler keep working.
+                    alias: 'webpack-help'
                 }),
-            handler: async ({ mode, splitFrontend, webpackHelp, webpackArgs = [] }) => {
+            handler: async ({ mode, splitFrontend, bundlerHelp, bundlerArgs = [] }) => {
                 await manager.build(
-                    webpackHelp
+                    bundlerHelp
                         ? ['--help']
                         : [
-                            // Forward the `mode` argument to Webpack too:
+                            // Forward the `mode` argument to the bundler too:
                             '--mode', mode,
-                            ...toStringArray(webpackArgs)
+                            ...toStringArray(bundlerArgs)
                         ],
                     { mode, splitFrontend }
                 );
@@ -435,13 +436,16 @@ async function theiaCli(): Promise<void> {
                 if (!client) {
                     client = new OVSXHttpClient(apiUrl, requestService, rateLimiter);
                 }
+                // This handler must not call `process.exit`: on Windows that aborts the
+                // process, because Node calls `uv_async_send` on an already-closing handle
+                // while undici tears down the connections used to fetch the plugins
+                // (nodejs/node#56645). Let the event loop drain instead.
                 try {
                     await downloadPlugins(client, rateLimiter, requestService, options);
                 } catch (error) {
                     console.error(error);
-                    process.exit(1);
+                    process.exitCode = 1;
                 }
-                process.exit(0);
             },
         })
         .command<{

@@ -14,9 +14,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
-import { TreeViewsExt, TreeViewItemCollapsibleState, TreeViewItem, TreeViewItemReference, ThemeIcon, DataTransferFileDTO } from '../../../common/plugin-api-rpc';
-import { Command } from '../../../common/plugin-api-rpc-model';
+import { injectable, inject, postConstruct, named } from '@theia/core/shared/inversify';
+import { TreeViewsExt, TreeViewItemCollapsibleState, TreeViewItem, TreeViewItemReference, ThemeIcon, DataTransferFileDTO } from '../../../common/plugin-api-rpc.js';
+import { Command } from '../../../common/plugin-api-rpc-model.js';
 import {
     TreeNode,
     NodeProps,
@@ -37,11 +37,11 @@ import {
 } from '@theia/core/lib/browser';
 import { MenuPath, MenuModelRegistry, CommandMenu, AcceleratorSource } from '@theia/core/lib/common/menu';
 import * as React from '@theia/core/shared/react';
-import { PluginSharedStyle } from '../plugin-shared-style';
+import { PluginSharedStyle } from '../plugin-shared-style.js';
 import { ACTION_ITEM, Widget } from '@theia/core/lib/browser/widgets/widget';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { MessageService } from '@theia/core/lib/common/message-service';
-import { View } from '../../../common/plugin-protocol';
+import { View } from '../../../common/plugin-protocol.js';
 import { URI } from '@theia/core/lib/common/uri';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { MarkdownString } from '@theia/core/lib/common/markdown-rendering';
@@ -50,9 +50,10 @@ import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
 import { DecoratedTreeNode } from '@theia/core/lib/browser/tree/tree-decorator';
 import { WidgetDecoration } from '@theia/core/lib/browser/widget-decoration';
 import { CancellationTokenSource, CancellationToken, Mutable } from '@theia/core/lib/common';
-import { mixin } from '../../../common/types';
+import { mixin } from '../../../common/types.js';
 import { Deferred } from '@theia/core/lib/common/promise-util';
-import { DnDFileContentStore } from './dnd-file-content-store';
+import { DnDFileContentStore } from './dnd-file-content-store.js';
+import { ILogger } from '@theia/core';
 
 export const TREE_NODE_HYPERLINK = 'theia-TreeNodeHyperlink';
 export const VIEW_ITEM_CONTEXT_MENU: MenuPath = ['view-item-context-menu'];
@@ -183,6 +184,9 @@ export class PluginTree extends TreeImpl {
     @inject(MessageService)
     protected readonly notification: MessageService;
 
+    @inject(ILogger) @named('plugin-ext:PluginTree')
+    protected override readonly logger: ILogger;
+
     protected readonly onDidChangeWelcomeStateEmitter: Emitter<void> = new Emitter<void>();
     readonly onDidChangeWelcomeState = this.onDidChangeWelcomeStateEmitter.event;
 
@@ -235,7 +239,7 @@ export class PluginTree extends TreeImpl {
             return children || [];
         } catch (e) {
             if (e) {
-                console.error(`Failed to fetch children for '${this.options.id}'`, e);
+                this.logger.error(`Failed to fetch children for '${this.options.id}'`, e);
                 const label = this._viewInfo ? this._viewInfo.name : this.options.id;
                 this.notification.error(`${label}: ${e.message}`);
             }
@@ -473,6 +477,9 @@ export class TreeViewWidget extends TreeViewWelcomeWidget {
     @inject(DnDFileContentStore)
     protected readonly dndFileContentStore: DnDFileContentStore;
 
+    @inject(ILogger) @named('plugin-ext:TreeViewWidget')
+    protected readonly logger: ILogger;
+
     protected treeDragType: string;
     protected readonly expansionTimeouts: Map<string, number> = new Map();
 
@@ -633,17 +640,17 @@ export class TreeViewWidget extends TreeViewWelcomeWidget {
     handleDragLeave(node: TreeViewNode, event: React.DragEvent<HTMLElement>): void {
         const timeout = this.expansionTimeouts.get(node.id);
         if (typeof timeout !== 'undefined') {
-            console.debug(`dragleave ${node.id} canceling timeout`);
+            this.logger.debug(`dragleave ${node.id} canceling timeout`);
             clearTimeout(timeout);
             this.expansionTimeouts.delete(node.id);
         }
     }
     handleDragEnter(node: TreeViewNode, event: React.DragEvent<HTMLElement>): void {
-        console.debug(`dragenter ${node.id}`);
+        this.logger.debug(`dragenter ${node.id}`);
         if (ExpandableTreeNode.is(node)) {
-            console.debug(`dragenter ${node.id} starting timeout`);
+            this.logger.debug(`dragenter ${node.id} starting timeout`);
             this.expansionTimeouts.set(node.id, window.setTimeout(() => {
-                console.debug(`dragenter ${node.id} timeout reached`);
+                this.logger.debug(`dragenter ${node.id} timeout reached`);
                 this.model.expandNode(node);
             }, 500));
         }
@@ -804,7 +811,7 @@ export class TreeViewWidget extends TreeViewWelcomeWidget {
         }
         const className = [TREE_NODE_SEGMENT_CLASS, TREE_NODE_TAIL_CLASS, actionMenuNode.icon, ACTION_ITEM, 'theia-tree-view-inline-action'].join(' ');
         const tabIndex = tabbable ? 0 : undefined;
-        const titleString = actionMenuNode.label + (AcceleratorSource.is(actionMenuNode) ? actionMenuNode.getAccelerator(undefined).join('+') : '');
+        const titleString = actionMenuNode.label + (AcceleratorSource.is(actionMenuNode) ? actionMenuNode.getAccelerator(undefined, 'logical').join('+') : '');
 
         return <div key={index} className={className} title={titleString} tabIndex={tabIndex} onClick={e => {
             e.stopPropagation();
@@ -870,7 +877,7 @@ export class TreeViewWidget extends TreeViewWelcomeWidget {
             const allResolved = Promise.all(treeNodes.map(maybeNeedsResolve => {
                 if (!maybeNeedsResolve.command && maybeNeedsResolve instanceof ResolvableTreeViewNode && !maybeNeedsResolve.resolved) {
                     return maybeNeedsResolve.resolve(cancellationToken).catch(err => {
-                        console.error(`Failed to resolve tree item '${maybeNeedsResolve.id}'`, err);
+                        this.logger.error(`Failed to resolve tree item '${maybeNeedsResolve.id}'`, err);
                     });
                 }
                 return Promise.resolve(maybeNeedsResolve);

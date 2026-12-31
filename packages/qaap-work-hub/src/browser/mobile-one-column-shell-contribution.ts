@@ -70,7 +70,7 @@ import { KeybindingRegistry } from '@theia/core/lib/browser/keybinding';
 import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
 import { DecorationsService } from '@theia/core/lib/browser/decorations-service';
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
-import { MarkdownPreviewHandler } from '@theia/preview/lib/browser/markdown/markdown-preview-handler';
+import { MarkdownPreviewHandler } from '@theia/qaap-markdown-preview/lib/browser/markdown/markdown-preview-handler';
 import { ScmService } from '@theia/scm/lib/browser/scm-service';
 import { MobileProjectsReadmeContribution } from './mobile-projects-readme-contribution';
 import { MobileProjectEntry, type MobileProjectsHubView } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';

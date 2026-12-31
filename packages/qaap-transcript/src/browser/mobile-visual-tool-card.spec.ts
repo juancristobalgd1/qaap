@@ -107,7 +107,7 @@ describe('mobile-visual-tool-card', () => {
         const card = createMobileVisualToolCard(visualSegment());
         document.body.append(card.element);
         const frame = card.element.querySelector('iframe')!;
-        frame.dispatchEvent(new window.Event('load'));
+        // Inserting the frame fires its first load (the document itself, as in browsers); jsdom 31 does it on append.
         expect(card.element.querySelector('iframe')).to.equal(frame);
         frame.dispatchEvent(new window.Event('load'));
         expect(card.element.querySelector('iframe')).to.equal(null);

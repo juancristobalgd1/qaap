@@ -15,35 +15,36 @@
 // *****************************************************************************
 
 import { inject, injectable, named, postConstruct } from 'inversify';
-import { escapeRegExpCharacters } from '../../common/strings';
-import { Emitter, Event } from '../../common/event';
-import { CorePreferences } from '../../common/core-preferences';
-import { FrontendApplicationConfigProvider } from '../frontend-application-config-provider';
-import { ContributionProvider } from '../../common';
+import { escapeRegExpCharacters } from '../../common/strings.js';
+import { Emitter, Event } from '../../common/event.js';
+import { CorePreferences } from '../../common/core-preferences.js';
+import { FrontendApplicationConfigProvider } from '../frontend-application-config-provider.js';
+import { ContributionProvider } from '../../common/index.js';
 
 export const WindowTitleContribution = Symbol('WindowTitleAddOnContribution');
 export interface WindowTitleContribution {
     enhanceTitle(title: string, parts: Map<string, string | undefined>): string;
 }
 
-export function createInitialWindowTitleParts(): Record<string, string | undefined> {
-    return {
-        activeEditorShort: undefined,
-        activeEditorMedium: undefined,
-        activeEditorLong: undefined,
-        activeFolderShort: undefined,
-        activeFolderMedium: undefined,
-        activeFolderLong: undefined,
-        folderName: undefined,
-        folderPath: undefined,
-        rootName: undefined,
-        rootPath: undefined,
-        appName: FrontendApplicationConfigProvider.get().applicationName,
-        remoteName: undefined,
-        dirty: undefined,
-        developmentHost: undefined
-    };
-}
+export const InitialWindowTitleParts = {
+    activeEditorShort: undefined,
+    activeEditorMedium: undefined,
+    activeEditorLong: undefined,
+    activeFolderShort: undefined,
+    activeFolderMedium: undefined,
+    activeFolderLong: undefined,
+    folderName: undefined,
+    folderPath: undefined,
+    rootName: undefined,
+    rootPath: undefined,
+    // A getter, so that the configuration is read when the title is created rather than when this module is loaded.
+    get appName(): string {
+        return FrontendApplicationConfigProvider.get().applicationName;
+    },
+    remoteName: undefined,
+    dirty: undefined,
+    developmentHost: undefined
+};
 
 @injectable()
 export class WindowTitleService {
@@ -58,12 +59,11 @@ export class WindowTitleService {
     protected titleTemplate?: string;
 
     protected onDidChangeTitleEmitter = new Emitter<string>();
-    protected titleParts = new Map<string, string | undefined>();
+    protected titleParts = new Map<string, string | undefined>(Object.entries(InitialWindowTitleParts));
     protected separator = ' - ';
 
     @postConstruct()
     protected init(): void {
-        this.titleParts = new Map<string, string | undefined>(Object.entries(createInitialWindowTitleParts()));
         this.titleTemplate = this.preferences['window.title'];
         this.separator = this.preferences['window.titleSeparator'];
         this.updateTitle();

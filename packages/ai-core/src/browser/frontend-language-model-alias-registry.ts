@@ -16,11 +16,11 @@
 
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { Emitter, Event, nls } from '@theia/core';
-import { LanguageModelAlias, LanguageModelAliasRegistry } from '../common/language-model-alias';
+import { LanguageModelAlias, LanguageModelAliasRegistry } from '../common/language-model-alias.js';
 import { PreferenceScope } from '@theia/core/lib/common';
-import { LANGUAGE_MODEL_ALIASES_PREFERENCE } from '../common/ai-core-preferences';
+import { LANGUAGE_MODEL_ALIASES_PREFERENCE } from '../common/ai-core-preferences.js';
 import { Deferred } from '@theia/core/lib/common/promise-util';
-import { AiConfigurationService } from '../common/ai-configuration-service';
+import { AiConfigurationService } from '../common/ai-configuration-service.js';
 
 @injectable()
 export class DefaultLanguageModelAliasRegistry implements LanguageModelAliasRegistry {
@@ -29,45 +29,45 @@ export class DefaultLanguageModelAliasRegistry implements LanguageModelAliasRegi
         {
             id: 'default/code',
             defaultModelIds: [
-                'anthropic/claude-opus-5',
-                'openai/gpt-5.6-sol',
-                'google/gemini-3.1-pro-preview'
+                'anthropic/claude-opus-5-5',
+                'openai/gpt-6.2-sol',
+                'google/gemini-4-neon'
             ],
             description: nls.localize('theia/ai/core/defaultModelAliases/code/description', 'Optimized for code understanding and generation tasks.')
         },
         {
             id: 'default/universal',
             defaultModelIds: [
-                'anthropic/claude-opus-5',
-                'openai/gpt-5.6-sol',
-                'google/gemini-3.1-pro-preview'
+                'anthropic/claude-opus-5-5',
+                'openai/gpt-6.2-sol',
+                'google/gemini-4-neon'
             ],
             description: nls.localize('theia/ai/core/defaultModelAliases/universal/description', 'Well-balanced for both code and general language use.')
         },
         {
             id: 'default/code-completion',
             defaultModelIds: [
-                'anthropic/claude-sonnet-5',
-                'openai/gpt-5.6-sol',
-                'google/gemini-3.1-pro-preview'
+                'anthropic/claude-sonnet-5-5',
+                'openai/gpt-6.2-sol',
+                'google/gemini-4-neon'
             ],
             description: nls.localize('theia/ai/core/defaultModelAliases/code-completion/description', 'Best suited for code autocompletion scenarios.')
         },
         {
             id: 'default/summarize',
             defaultModelIds: [
-                'anthropic/claude-opus-5',
-                'openai/gpt-5.6-sol',
-                'google/gemini-3.1-pro-preview'
+                'anthropic/claude-opus-5-5',
+                'openai/gpt-6.2-sol',
+                'google/gemini-4-neon'
             ],
             description: nls.localize('theia/ai/core/defaultModelAliases/summarize/description', 'Models prioritized for summarization and condensation of content.')
         },
         {
             id: 'default/fast',
             defaultModelIds: [
-                'anthropic/claude-haiku-4-5',
-                'openai/gpt-5.6-luna',
-                'google/gemini-3.6-flash'
+                'anthropic/claude-haiku-5-5',
+                'openai/gpt-6-luna',
+                'google/gemini-4-hydrogen'
             ],
             description: nls.localize('theia/ai/core/defaultModelAliases/fast/description',
                 'Faster and cheaper models for simpler tasks like exploration or basic tool calling, where deep reasoning is not required.')
@@ -90,8 +90,9 @@ export class DefaultLanguageModelAliasRegistry implements LanguageModelAliasRegi
             this.loadFromPreference();
             this.aiConfigurationService.onDidChange(change => {
                 if (change.affectsPreference(LANGUAGE_MODEL_ALIASES_PREFERENCE)) {
+                    const previous = JSON.stringify(this.aliases);
                     this.loadFromPreference();
-                    if (!change.preferenceName) {
+                    if (JSON.stringify(this.aliases) !== previous) {
                         this.onDidChangeEmitter.fire();
                     }
                 }

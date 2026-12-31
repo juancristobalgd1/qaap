@@ -21,7 +21,7 @@ import { Deferred } from '@theia/core/lib/common/promise-util';
 import { Event, Emitter, DisposableCollection, Disposable, MaybePromise } from '@theia/core';
 import { OutputChannel } from '@theia/output/lib/browser/output-channel';
 
-import { DebugChannel } from '../common/debug-service';
+import { DebugChannel } from '../common/debug-service.js';
 
 export type DebugRequestHandler = (request: DebugProtocol.Request) => MaybePromise<any>;
 
@@ -151,6 +151,15 @@ export class DebugSessionConnection implements Disposable {
         return this.toDispose.disposed;
     }
 
+    /**
+     * Whether the underlying channel has been closed, so that no further request can be sent.
+     *
+     * This becomes `true` as soon as the channel closes, which is before the connection itself is disposed.
+     */
+    get closed(): boolean {
+        return this.isClosed;
+    }
+
     protected checkDisposed(): void {
         if (this.disposed) {
             throw new Error('the debug session connection is disposed, id: ' + this.sessionId);
@@ -232,7 +241,10 @@ export class DebugSessionConnection implements Disposable {
                         pendingRequest.reject(error);
                     }
                 }, timeout);
-                result.promise.finally(() => clearTimeout(handle));
+                result.promise.then(
+                    () => clearTimeout(handle),
+                    () => clearTimeout(handle)
+                );
             }
             this.send(request);
         }

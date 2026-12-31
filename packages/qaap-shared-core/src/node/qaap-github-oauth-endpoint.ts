@@ -1772,8 +1772,8 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             return;
         }
         const stored = auth.session;
-        const owner = this.cleanGithubPathSegment(req.params.owner);
-        const repoName = this.cleanGithubPathSegment(req.params.repo);
+        const owner = this.cleanGithubPathSegment(req.params.owner as string);
+        const repoName = this.cleanGithubPathSegment(req.params.repo as string);
         if (!owner || !repoName) {
             res.status(400).json({ error: 'Invalid repository path' });
             return;
@@ -1820,8 +1820,8 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
      * never sees a token here. Web/VPS never reach this (doc/qaap-github-token-boundary.md).
      */
     protected async openDesktopRepositoryWithLocalGit(req: Request, res: Response, userLogin: string, signal: AbortSignal): Promise<void> {
-        const owner = this.cleanGithubPathSegment(req.params.owner);
-        const repoName = this.cleanGithubPathSegment(req.params.repo);
+        const owner = this.cleanGithubPathSegment(req.params.owner as string);
+        const repoName = this.cleanGithubPathSegment(req.params.repo as string);
         if (!owner || !repoName) {
             res.status(400).json({ error: 'Invalid repository path' });
             return;
@@ -1935,7 +1935,7 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             res.status(401).json({ error: 'Not signed in' });
             return;
         }
-        const slug = this.cleanGithubPathSegment(req.params.slug);
+        const slug = this.cleanGithubPathSegment(req.params.slug as string);
         if (!slug) {
             res.status(400).json({ error: 'Invalid worktree' });
             return;
@@ -1962,8 +1962,8 @@ export class QaapGithubOauthEndpoint implements BackendApplicationContribution {
             res.status(401).json({ error: 'Not signed in' });
             return;
         }
-        const owner = this.cleanGithubPathSegment(req.params.owner);
-        const repoName = this.cleanGithubPathSegment(req.params.repo);
+        const owner = this.cleanGithubPathSegment(req.params.owner as string);
+        const repoName = this.cleanGithubPathSegment(req.params.repo as string);
         if (!owner || !repoName) {
             res.status(400).json({ error: 'Invalid repository path' });
             return;

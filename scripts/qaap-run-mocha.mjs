@@ -33,6 +33,16 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_SPEC_GLOB = './lib/**/*.*spec.js';
 
+/**
+ * - Node 25+ has its own global `localStorage` and `sessionStorage`. Specs of browser code expect those globals only
+ *   from jsdom, as on Node 24.
+ * - React work that outlives a spec's jsdom must not fail the next test: see `qaap-spec-react-scheduler.cjs`.
+ */
+export const SPEC_NODE_FLAGS = [
+    '--no-experimental-webstorage',
+    '--require', path.join(ROOT, 'scripts', 'qaap-spec-react-scheduler.cjs'),
+];
+
 export function hasCompiledSpecs(pkgDir) {
     const libDir = path.join(pkgDir, 'lib');
     if (!fs.existsSync(libDir)) {
@@ -107,7 +117,7 @@ function main() {
         console.log(`[qaap-run-mocha] No compiled spec files in ${path.relative(ROOT, pkgDir) || '.'}; skipping.`);
         return;
     }
-    const result = spawnSync(spec.command, spec.args, {
+    const result = spawnSync(spec.command, [...SPEC_NODE_FLAGS, ...spec.args], {
         cwd: pkgDir,
         stdio: 'inherit',
         env: process.env,

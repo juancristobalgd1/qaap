@@ -1,13 +1,14 @@
 {
   "name": "@theia/ai-mcp-server",
-  "version": "1.74.0",
+  "version": "1.78.1",
   "description": "Theia - MCP Server",
+  "type": "module",
   "dependencies": {
-    "@hono/node-server": "^2.1.0",
-    "@modelcontextprotocol/sdk": "^1.30.0",
-    "@theia/core": "1.74.0",
-    "@theia/workspace": "1.74.0",
-    "zod": "^4.4.3"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@theia/core": "1.78.1",
+    "@theia/workspace": "1.78.1",
+    "tslib": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "publishConfig": {
     "access": "public"
@@ -35,6 +36,17 @@
     "src"
   ],
   "main": "lib/common",
+  "exports": {
+    ".": "./lib/common/index.js",
+    "./package.json": "./package.json",
+    "./lib/browser": "./lib/browser/index.js",
+    "./lib/common": "./lib/common/index.js",
+    "./lib/node": "./lib/node/index.js",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
+  },
   "scripts": {
     "build": "theiaext build",
     "clean": "theiaext clean",
@@ -44,7 +56,7 @@
     "watch": "theiaext watch"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.74.0"
+    "@theia/ext-scripts": "1.78.1"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

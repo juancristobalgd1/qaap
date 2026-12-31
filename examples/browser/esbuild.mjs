@@ -142,25 +142,15 @@ function pruneStaleFrontendChunks(metafile) {
 
 /**
  * Vendor barrels imported whole through `require()` (TS output), so esbuild cannot tree-shake them:
- * - `@theia/ai-chat-ui` chat-date-utils uses only `formatDistance`, yet pulled all of date-fns
- *   plus all ~100 locales (~1 MB). Its `locales[nls.locale]` lookup can only ever match a
- *   VS Code language pack id, so exposing exactly those locales keeps the behaviour identical.
- * - `@theia/ai-ide` token-usage-configuration-widget uses only `formatDistanceToNow`, yet pulled
- *   the entire `date-fns` barrel (364 files / ~733 KB source).
- * - `@theia/preview` (Work Hub README, markdown preview) pulled highlight.js with all 190
- *   languages (~1 MB). Common languages only; any other fence renders as plain escaped code,
+ * - `@theia/qaap-markdown-preview` (Work Hub README, markdown preview) pulls highlight.js with all
+ *   190 languages (~1 MB). Common languages only; any other fence renders as plain escaped code,
  *   the handler's existing fallback for unknown languages.
  */
-const DATE_FNS_LOCALES = { enUS: 'en-US', cs: 'cs', de: 'de', es: 'es', fr: 'fr', it: 'it', ja: 'ja', ko: 'ko', pl: 'pl', ru: 'ru', tr: 'tr' };
 const HIGHLIGHT_LANGUAGES = ['bash', 'c', 'cpp', 'csharp', 'css', 'diff', 'dockerfile', 'go', 'ini', 'java', 'javascript', 'json', 'kotlin',
     'less', 'makefile', 'markdown', 'php', 'plaintext', 'powershell', 'python', 'ruby', 'rust', 'scss', 'shell', 'sql', 'swift', 'typescript',
     'xml', 'yaml'];
 const VENDOR_SHIM_NAMESPACE = 'qaap-vendor-shim';
 const VENDOR_SHIMS = {
-    'chat-date-utils|date-fns': "module.exports = { formatDistance: require('date-fns/formatDistance').formatDistance };",
-    'chat-date-utils|date-fns/locale': 'module.exports = {\n' + Object.entries(DATE_FNS_LOCALES)
-        .map(([name, file]) => `    ${name}: require('date-fns/locale/${file}').${name},`).join('\n') + '\n};',
-    'token-usage-configuration-widget|date-fns': "module.exports = { formatDistanceToNow: require('date-fns/formatDistanceToNow').formatDistanceToNow };",
     'markdown-preview-handler|highlight.js': "const hljs = require('highlight.js/lib/core');\n" + HIGHLIGHT_LANGUAGES
         .map(language => `hljs.registerLanguage('${language}', require('highlight.js/lib/languages/${language}'));`).join('\n')
         + '\nmodule.exports = hljs;',
@@ -184,12 +174,14 @@ const LAZY_DYNAMIC_IMPORT_REWRITES = [
         filter: /[\\/]packages[\\/]ai-chat-ui[\\/]lib[\\/]browser[\\/]chat-response-renderer[\\/]mermaid-rendering\.js$/,
         moduleName: '@theia/ai-chat-ui/lib/browser/chat-response-renderer/mermaid-rendering',
         target: "Promise.resolve().then(() => require('mermaid'))",
+        nativeImport: "import('mermaid')",
         replacement: "import('mermaid').then(m => (m && m.default && typeof m.default.initialize === 'function' ? m : { default: (m && m.default && m.default.default) || (m && m.default) || m }))",
     },
     {
         filter: /[\\/]packages[\\/]core[\\/]lib[\\/]common[\\/]encoding-service\.js$/,
         moduleName: '@theia/core/lib/common/encoding-service',
         target: "Promise.resolve().then(() => require('jschardet'))",
+        nativeImport: "import('jschardet')",
         replacement: "import('jschardet').then(m => (m && typeof m.detect === 'function' ? m : (m && m.default) || m))",
     },
 ];
@@ -200,10 +192,11 @@ const restoreLazyDynamicImportsPlugin = {
         for (const rule of LAZY_DYNAMIC_IMPORT_REWRITES) {
             build.onLoad({ filter: rule.filter }, async args => {
                 const source = await fs.promises.readFile(args.path, 'utf8');
-                if (!source.includes(rule.target)) {
+                if (!source.includes(rule.target) && !source.includes(rule.nativeImport)) {
                     return { errors: [{ text: `[qaap] expected lazy require pattern not found in ${args.path}: ${rule.target}` }] };
                 }
-                const contents = source.replace(rule.target, rule.replacement) + theiaExposeSuffix(rule.moduleName);
+                const contents = (source.includes(rule.target) ? source.replace(rule.target, rule.replacement) : source)
+                    + theiaExposeSuffix(rule.moduleName);
                 return { contents, loader: 'js', resolveDir: path.dirname(args.path) };
             });
         }
@@ -248,14 +241,19 @@ const englishOnlyNlsMetadataPlugin = {
             if (!normalized.includes(target)) {
                 return { errors: [{ text: `[qaap] expected localizeByDefault pattern not found in ${args.path}` }] };
             }
+            const localizationImport = normalized.match(/\bimport\s*\{\s*Localization(?:\s+as\s+([\w$]+))?\s*\}\s*from\s*['"]\.\/i18n\/localization\.js['"]/);
+            if (!localizationImport) {
+                return { errors: [{ text: `[qaap] expected ESM Localization import in ${args.path}` }] };
+            }
+            const localizationName = localizationImport[1] || 'Localization';
             const replacement = [
                 'if (nls.localization) {',
                 '            const replacement = nls.localization.replacements?.[defaultValue];',
                 "            if (typeof replacement === 'string') {",
-                '                return localization_1.Localization.format(replacement, args);',
+                `                return ${localizationName}.format(replacement, args);`,
                 '            }',
                 '            if (!nls.localization.languagePack) {',
-                '                return localization_1.Localization.format(defaultValue, args);',
+                `                return ${localizationName}.format(defaultValue, args);`,
                 '            }',
                 '            const key = getDefaultKey(defaultValue);',
             ].join('\n');
@@ -268,7 +266,7 @@ const englishOnlyNlsMetadataPlugin = {
 const vendorShimPlugin = {
     name: 'qaap-vendor-shims',
     setup(build) {
-        build.onResolve({ filter: /^(date-fns(\/locale)?|highlight\.js)$/ }, args => {
+        build.onResolve({ filter: /^highlight\.js$/ }, args => {
             const importer = path.basename(args.importer, '.js');
             const key = `${importer}|${args.path}`;
             // Resolve the vendor from the importing package: npm may install it there instead of hoisting it.

@@ -14,17 +14,18 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
+import { injectable, inject, postConstruct, named } from '@theia/core/shared/inversify';
 import { FileSystemLocking } from '@theia/core/lib/node';
 import * as fs from '@theia/core/shared/fs-extra';
 import * as path from 'path';
 import { FileUri } from '@theia/core/lib/common/file-uri';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
-import { PluginPaths } from './paths/const';
-import { PluginPathsService } from '../common/plugin-paths-protocol';
-import { KeysToAnyValues, KeysToKeysToAnyValue } from '../../common/types';
-import { PluginStorageKind } from '../../common';
+import { PluginPaths } from '../common/paths/const.js';
+import { PluginPathsService } from '../common/plugin-paths-protocol.js';
+import { KeysToAnyValues, KeysToKeysToAnyValue } from '../../common/types.js';
+import { PluginStorageKind } from '../../common/index.js';
+import { ILogger } from '@theia/core';
 
 export interface Store {
     fsPath: string
@@ -49,10 +50,13 @@ export class PluginsKeyValueStorage {
     @inject(FileSystemLocking)
     private fsLocking: FileSystemLocking;
 
+    @inject(ILogger) @named('plugin-ext:PluginsKeyValueStorage')
+    protected readonly logger: ILogger;
+
     @postConstruct()
     protected init(): void {
         this.deferredGlobalDataPath.resolve(this.getGlobalDataPath().catch(error => {
-            console.error('Failed to initialize global state path:', error);
+            this.logger.error('Failed to initialize global state path:', error);
             return undefined;
         }));
         process.once('beforeExit', () => this.dispose());
@@ -62,7 +66,7 @@ export class PluginsKeyValueStorage {
     async set(key: string, value: KeysToAnyValues, kind: PluginStorageKind): Promise<boolean> {
         const store = await this.getStore(kind);
         if (!store) {
-            console.warn('Cannot save data: no opened workspace');
+            this.logger.warn('Cannot save data: no opened workspace');
             return false;
         }
         if (value === undefined || Object.keys(value).length === 0) {
@@ -88,7 +92,7 @@ export class PluginsKeyValueStorage {
         const configDirUri = await this.envServer.getConfigDirUri();
         const globalStorageFsPath = path.join(FileUri.fsPath(configDirUri), PluginPaths.PLUGINS_GLOBAL_STORAGE_DIR);
         await fs.ensureDir(globalStorageFsPath);
-        return path.join(globalStorageFsPath, 'global-state.json');
+        return path.join(globalStorageFsPath, PluginPaths.PLUGINS_GLOBAL_STATE_FILE);
     }
 
     private async initializeStore(storePath: string): Promise<Store> {
@@ -133,7 +137,7 @@ export class PluginsKeyValueStorage {
         }
         const storagePath = await this.pluginPathsService.getHostStoragePath(kind.workspace, kind.roots);
         if (storagePath) {
-            return path.join(storagePath, 'workspace-state.json');
+            return path.join(storagePath, PluginPaths.PLUGINS_WORKSPACE_STATE_FILE);
         }
     }
 
@@ -144,7 +148,7 @@ export class PluginsKeyValueStorage {
         try {
             return await fs.readJSON(pathToFile);
         } catch (error) {
-            console.error('Failed to parse data from "', pathToFile, '". Reason:', error);
+            this.logger.error('Failed to parse data from "', pathToFile, '". Reason:', error);
             return {};
         }
     }

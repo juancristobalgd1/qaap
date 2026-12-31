@@ -305,6 +305,7 @@ export async function openDesktopIdeExtracted(ctx: MobileOneColumnShellContribut
     // Read before the surface switches: the chat is no longer on screen afterwards.
     const conversation = projectsPanel?.resolveVisibleConversation();
     ctx.ideFallback.openDesktopIde();
+    ctx.sideSheetController.releaseSidePanelsToIde();
     let reloading = false;
     try {
         reloading = await ctx.prepareDesktopIdeWorkspaceFromHub(selected, conversation);
@@ -703,11 +704,15 @@ export async function mountSideSheetWidgetExtracted(ctx: MobileOneColumnShellCon
  */
 export async function openConversationInWorkHubExtracted(ctx: MobileOneColumnShellContributionContext, conversationId: string, cwd?: string): Promise<void> {
     try {
+        const conversationClientImport = await import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client.js');
+        const conversationClientModule = (conversationClientImport as unknown as {
+            default?: typeof conversationClientImport;
+        }).default ?? conversationClientImport;
         const {
             getConversation,
             conversationToSummary,
             QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
-        } = await import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client');
+        } = conversationClientModule;
         const dto = await getConversation(conversationId, {
             limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
             compact: true,

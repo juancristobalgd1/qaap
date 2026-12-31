@@ -1406,7 +1406,7 @@ export class QaapAgentTaskEndpoint implements BackendApplicationContribution {
         if (!ctx) {
             return;
         }
-        const detail = await this.runner.detail(req.params.id);
+        const detail = await this.runner.detail(req.params.id as string);
         if (!detail) {
             res.status(404).json({ error: 'Task not found.' });
             return;

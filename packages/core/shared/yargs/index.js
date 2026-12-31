@@ -1,1 +1,2 @@
-module.exports = require('yargs');
+export * from 'yargs';
+export { default } from 'yargs';

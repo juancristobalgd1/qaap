@@ -86,7 +86,7 @@ describe('QaapTenantAiUserPreferenceProvider', () => {
         expect(provider.get(POLICY)).to.equal('Architect');
         expect(shared.values[POLICY]).to.equal('Coder');
         expect(pushed).to.deep.equal([POLICY]);
-        expect(events).to.deep.equal([{ [POLICY]: { preferenceName: POLICY, oldValue: 'Coder', newValue: 'Architect', scope: PreferenceScope.User } }]);
+        expect(events).to.deep.equal([[{ preferenceName: POLICY, oldValue: 'Coder', newValue: 'Architect', scope: PreferenceScope.User }]]);
     });
 
     it('tracks resets for deletion and falls back again', async () => {
@@ -94,7 +94,7 @@ describe('QaapTenantAiUserPreferenceProvider', () => {
         await provider.setPreference(API_KEY, undefined as unknown as JSONValue);
         expect(provider.get(API_KEY)).to.equal(undefined);
         expect([...provider.tenantResetKeys()]).to.deep.equal([API_KEY]);
-        expect(events.map(change => change[API_KEY].newValue)).to.deep.equal(['sk-alice', undefined]);
+        expect(events.map(change => change[0].newValue)).to.deep.equal(['sk-alice', undefined]);
     });
 
     it('hydrates stored settings with events but keeps edits made before hydration', async () => {
@@ -103,15 +103,15 @@ describe('QaapTenantAiUserPreferenceProvider', () => {
         expect(provider.get(POLICY)).to.equal('Architect');
         expect(provider.get(API_KEY)).to.equal('sk-alice');
         expect(provider.get('editor.fontSize')).to.equal(14);
-        expect(events.map(Object.keys)).to.deep.equal([[POLICY], [API_KEY]]);
+        expect(events.map(changes => changes.map(change => change.preferenceName))).to.deep.equal([[POLICY], [API_KEY]]);
     });
 
     it('drops shared-file change events for keys the tenant does not read from it', () => {
-        shared.emitter.fire({
-            [API_KEY]: { preferenceName: API_KEY, newValue: 'sk-leak', scope: PreferenceScope.User },
-            'editor.fontSize': { preferenceName: 'editor.fontSize', newValue: 16, scope: PreferenceScope.User },
-        });
-        expect(events.map(Object.keys)).to.deep.equal([['editor.fontSize']]);
+        shared.emitter.fire([
+            { preferenceName: API_KEY, newValue: 'sk-leak', scope: PreferenceScope.User },
+            { preferenceName: 'editor.fontSize', newValue: 16, scope: PreferenceScope.User },
+        ]);
+        expect(events.map(changes => changes.map(change => change.preferenceName))).to.deep.equal([['editor.fontSize']]);
     });
 
     it('is a pass-through for local / anonymous users', async () => {

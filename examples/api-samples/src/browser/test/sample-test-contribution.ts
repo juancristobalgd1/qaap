@@ -23,7 +23,7 @@ import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileSearchService } from '@theia/file-search/lib/common/file-search-service';
 import { FileStatWithMetadata } from '@theia/filesystem/lib/common/files';
-import { TestControllerImpl, TestItemImpl, TestRunImpl } from './test-controller';
+import { TestControllerImpl, TestItemImpl, TestRunImpl } from './test-controller.js';
 
 function stringifyTransformer(key: string, value: any): any {
     if (value instanceof URI) {
@@ -58,8 +58,8 @@ export class SampleTestContribution implements TestContribution, CommandContribu
     @inject(FileService)
     private fileService: FileService;
 
-    @inject(ILogger) @named('api-samples')
-    private logger: ILogger;
+    @inject(ILogger) @named('api-samples:SampleTestContribution')
+    protected readonly logger: ILogger;
 
     private testController = new TestControllerImpl('SampleTestController', 'Sample Test Controller');
     private usedUris = new Set<string>();

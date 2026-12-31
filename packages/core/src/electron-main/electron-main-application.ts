@@ -17,38 +17,42 @@
 import { inject, injectable, named } from 'inversify';
 import {
     screen, app, BrowserWindow, WebContents, Event as ElectronEvent, BrowserWindowConstructorOptions, nativeImage,
-    nativeTheme, shell, dialog
-} from '../../electron-shared/electron';
+    nativeTheme, shell, dialog, session
+} from '../../electron-shared/electron/index.cjs';
 import * as path from 'path';
-import { Argv } from 'yargs';
+import { Argv } from '../../shared/yargs/index.js';
+import yargsFactory from 'yargs/yargs';
 import { AddressInfo } from 'net';
 import { promises as fs } from 'fs';
-import { existsSync, mkdirSync } from 'fs-extra';
+import { existsSync, mkdirSync } from '../../shared/fs-extra/index.cjs';
 import { fork, ForkOptions } from 'child_process';
 import { DefaultTheme, ElectronFrontendApplicationConfig, FrontendApplicationConfig } from '@theia/application-package/lib/application-props';
-import URI from '../common/uri';
-import { FileUri } from '../common/file-uri';
-import { Deferred, timeout } from '../common/promise-util';
-import { MaybePromise } from '../common/types';
-import { Stopwatch } from '../common/performance';
-import { ContributionProvider } from '../common/contribution-provider';
-import { ElectronSecurityTokenService } from './electron-security-token-service';
-import { ElectronSecurityToken } from '../electron-common/electron-token';
-import Storage = require('electron-store');
-import { CancellationTokenSource, Disposable, DisposableCollection, Path, isOSX, isWindows } from '../common';
-import { DEFAULT_WINDOW_HASH, WindowSearchParams } from '../common/window';
-import { TheiaBrowserWindowOptions, TheiaElectronWindow, TheiaElectronWindowFactory } from './theia-electron-window';
-import { ElectronMainApplicationGlobals } from './electron-main-constants';
-import { createDisposableListener } from './event-utils';
-import { TheiaRendererAPI } from './electron-api-main';
-import { StopReason } from '../common/frontend-application-state';
-import { dynamicRequire } from '../node/dynamic-require';
-import { ThemeMode } from '../common/theme';
-import { backendGlobal } from '../node/backend-global';
+import URI from '../common/uri.js';
+import { FileUri } from '../common/file-uri.js';
+import { Deferred, timeout } from '../common/promise-util.js';
+import { MaybePromise } from '../common/types.js';
+import { Stopwatch } from '../common/performance/index.js';
+import { ContributionProvider } from '../common/contribution-provider.js';
+import { ElectronSecurityTokenService } from './electron-security-token-service.js';
+import { ElectronSecurityToken } from '../electron-common/electron-token.js';
+import Storage from '../../electron-shared/electron-store/index.js';
+import { CancellationTokenSource, Disposable, DisposableCollection, Path, isOSX, isWindows } from '../common/index.js';
+import { DEFAULT_WINDOW_HASH, WindowSearchParams } from '../common/window.js';
+import { LaunchArguments } from '../common/launch-arguments.js';
+import { LaunchArgvParser } from './launch-argv-parser.js';
+import { LaunchArgsStore } from './launch-args-store.js';
+import { TheiaBrowserWindowOptions, TheiaElectronWindow, TheiaElectronWindowFactory } from './theia-electron-window.js';
+import { ElectronMainApplicationGlobals } from './electron-main-constants.js';
+import { createDisposableListener } from './event-utils.js';
+import { TheiaRendererAPI } from './electron-api-main.js';
+import { StopReason } from '../common/frontend-application-state.js';
+import { dynamicRequire } from '../node/dynamic-require.js';
+import { ThemeMode } from '../common/theme.js';
+import { backendGlobal } from '../node/backend-global.js';
 
 export { ElectronMainApplicationGlobals };
 
-const createYargs: (argv?: string[], cwd?: string) => Argv = require('yargs/yargs');
+const createYargs: (argv?: string[], cwd?: string) => Argv = yargsFactory;
 
 const ELECTRON_TIMER_WARNING_THRESHOLD = 50;
 
@@ -69,6 +73,25 @@ export interface ElectronMainCommandOptions {
      * If the app is already running but user relaunches it, `secondInstance` is true.
      */
     readonly secondInstance: boolean;
+
+    /**
+     * The parsed CLI options of a forwarded launch. Set for `second-instance` launches so that
+     * per-window options (e.g. `--attach-container`, `--session-preference`) are carried to the
+     * newly created window rather than being dropped.
+     *
+     * @experimental
+     */
+    readonly launchArgs?: LaunchArguments;
+
+    /**
+     * Whether an {@link ElectronMainApplicationContribution} has *claimed* this launch via its
+     * `claimsWindow` hook (e.g. a `--attach-container` launch claimed by `@theia/dev-container`).
+     * When set, an empty window is opened instead of restoring the last workspace, since the window
+     * is about to be replaced by whatever the claiming contribution attaches to.
+     *
+     * @experimental
+     */
+    readonly claimed?: boolean;
 }
 
 /**
@@ -103,6 +126,17 @@ export interface ElectronMainApplicationContribution {
      * The application is stopping. Contributions must perform only synchronous operations.
      */
     onStop?(application: ElectronMainApplication): void;
+    /**
+     * Whether this contribution *claims* responsibility for a window opened for the given launch,
+     * e.g. a `--attach-container` launch claimed by `@theia/dev-container`. A claimed launch opens
+     * an empty window rather than restoring the last workspace, since the window is about to be
+     * replaced by whatever the claiming contribution attaches to. Core itself stays agnostic of the
+     * concrete CLI options. The frontend receives the same options (see `LaunchArgsStore`), so the
+     * corresponding frontend contribution can show a placeholder from the first paint.
+     *
+     * @experimental
+     */
+    claimsWindow?(args: LaunchArguments): MaybePromise<boolean>;
 }
 
 // Extracted and modified the functionality from `yargs@15.4.0-beta.0`.
@@ -177,6 +211,9 @@ export class ElectronMainApplication {
     @inject(Stopwatch)
     protected readonly stopwatch: Stopwatch;
 
+    @inject(LaunchArgsStore)
+    protected readonly launchArgsStore: LaunchArgsStore;
+
     protected isPortable = this.makePortable();
 
     protected readonly electronStore = new Storage<{
@@ -196,6 +233,11 @@ export class ElectronMainApplication {
 
     /** Used to temporarily store the reference to an early created main window */
     protected initialWindow?: BrowserWindow;
+    /**
+     * Settles once the early main window of `showInitialWindow` has been created, so that the main command,
+     * which no longer waits for the backend and may run first, reuses it instead of opening a second window.
+     */
+    protected initialWindowCreated?: Promise<void>;
 
     get config(): FrontendApplicationConfig {
         if (!this._config) {
@@ -243,19 +285,52 @@ export class ElectronMainApplication {
                     }
                     this.hookApplicationEvents();
                     this.showInitialWindow(argv.includes('--open-url') ? argv[argv.length - 1] : undefined);
-                    const port = await this.stopwatch.startAsync('electron-main-start-backend', 'Starting backend', () => this.startBackend());
-                    this._backendPort.resolve(port);
+                    // The backend starts in the background. The window loads its content meanwhile, and its preload
+                    // script asks the main process for the port as soon as it loads (see `TheiaMainApi`), which is
+                    // answered once the backend is listening and the security token cookie for it is set.
+                    const backendStarted = this.stopwatch.startAsync('electron-main-start-backend', 'Starting backend', () => this.startBackend())
+                        .then(async port => {
+                            // The backend may be listening before the app is ready, and Electron provides the session
+                            // that the cookie is set on only once it is.
+                            await app.whenReady();
+                            await this.stopwatch.startAsync('electron-main-security-token', 'Attaching security token',
+                                () => this.attachElectronSecurityToken(port));
+                            this._backendPort.resolve(port);
+                        });
+                    // A failure to start the backend is reported below. Contributions that chain on `backendPort` see
+                    // it as well, but it must not be an unhandled rejection where none does.
+                    this.backendPort.catch(() => { });
+                    // The window cannot connect without its backend, so a failure to start it is reported and ends the
+                    // application, whatever the contributions and the main command do meanwhile. A backend that is
+                    // terminated because the application quits while it starts has not failed.
+                    let quitting = false;
+                    app.once('quit', () => { quitting = true; });
+                    backendStarted.then(
+                        () => startupMeasurement.info('Startup sequence completed'),
+                        async error => {
+                            this._backendPort.reject(error);
+                            // On Linux, the error box is shown only once the app is ready.
+                            await app.whenReady();
+                            if (quitting) {
+                                return;
+                            }
+                            console.error('Failed to start the backend.', error);
+                            const reason = error instanceof Error ? error.message : String(error);
+                            dialog.showErrorBox(config.applicationName, `Failed to start the backend (${reason}).`);
+                            // `app.exit` emits neither `before-quit` nor `will-quit`, so stop the contributions here.
+                            this.stopContributions();
+                            app.exit(1);
+                        });
                     await app.whenReady();
-                    await this.stopwatch.startAsync('electron-main-security-token', 'Attaching security token',
-                        () => this.attachElectronSecurityToken(port));
                     await this.stopwatch.startAsync('electron-main-start-contributions', 'Starting contributions',
                         () => this.startContributions());
-                    startupMeasurement.info('Startup sequence completed');
 
+                    const launchArgs = LaunchArgvParser.parse(argv);
                     this.handleMainCommand({
                         file: args.file,
                         cwd: process.cwd(),
-                        secondInstance: false
+                        secondInstance: false,
+                        claimed: await this.isWindowClaimed(launchArgs)
                     });
                 },
             ).parse();
@@ -340,18 +415,21 @@ export class ElectronMainApplication {
 
     protected showInitialWindow(urlToOpen: string | undefined): void {
         if (this.isShowWindowEarly() || this.isShowSplashScreen()) {
-            app.whenReady().then(async () => {
+            this.initialWindowCreated = app.whenReady().then(async () => {
                 const options = await this.getLastWindowOptions();
                 // If we want to show a splash screen, don't auto open the main window
                 if (this.isShowSplashScreen()) {
                     options.preventAutomaticShow = true;
                 }
                 this.initialWindow = await this.createWindow({ ...options });
-                TheiaRendererAPI.onApplicationStateChanged(this.initialWindow.webContents, state => {
-                    if (state === 'ready' && urlToOpen) {
-                        this.openUrl(urlToOpen);
-                    }
-                });
+                if (urlToOpen) {
+                    const listener = TheiaRendererAPI.onApplicationStateChanged(this.initialWindow.webContents, state => {
+                        if (state === 'ready') {
+                            listener.dispose();
+                            this.openUrl(urlToOpen);
+                        }
+                    });
+                }
                 if (this.isShowSplashScreen()) {
                     console.log('Showing splash screen');
                     this.configureAndShowSplashScreen(this.initialWindow);
@@ -414,8 +492,14 @@ export class ElectronMainApplication {
         return splashScreenWindow;
     }
 
+    /**
+     * Whether a splash screen is shown while the frontend loads: one is configured (`splashScreenOptions`), not
+     * suppressed by `THEIA_NO_SPLASH`, and the configuration does not restrict it to other platforms than this one.
+     */
     protected isShowSplashScreen(): boolean {
-        return !process.env.THEIA_NO_SPLASH && typeof this.config.electron.splashScreenOptions === 'object' && !!this.config.electron.splashScreenOptions.content;
+        const options = this.config.electron.splashScreenOptions;
+        return !process.env.THEIA_NO_SPLASH && typeof options === 'object' && !!options.content
+            && (!options.platforms || options.platforms.some(platform => platform === process.platform));
     }
 
     protected getSplashScreenOptions(): ElectronFrontendApplicationConfig.SplashScreenOptions | undefined {
@@ -443,6 +527,7 @@ export class ElectronMainApplication {
                 this.activeWindowStack.splice(stackIndex, 1);
             }
             this.windows.delete(id);
+            this.launchArgsStore.delete(id);
         });
         electronWindow.window.on('maximize', () => TheiaRendererAPI.sendWindowEvent(electronWindow.window.webContents, 'maximize'));
         electronWindow.window.on('unmaximize', () => TheiaRendererAPI.sendWindowEvent(electronWindow.window.webContents, 'unmaximize'));
@@ -536,21 +621,40 @@ export class ElectronMainApplication {
         }
     }
 
-    async openDefaultWindow(params?: WindowSearchParams): Promise<BrowserWindow> {
+    async openDefaultWindow(params?: WindowSearchParams, launchArgs?: LaunchArguments): Promise<BrowserWindow> {
         const options = this.getDefaultTheiaWindowOptions();
         const [uri, electronWindow] = await Promise.all([this.createWindowUri(params), this.reuseOrCreateWindow(options)]);
+        this.stashLaunchArgs(electronWindow, launchArgs);
         electronWindow.loadURL(uri.withFragment(DEFAULT_WINDOW_HASH).toString(true));
         return electronWindow;
     }
 
-    protected async openWindowWithWorkspace(workspacePath: string): Promise<BrowserWindow> {
+    protected async openWindowWithWorkspace(workspacePath: string, launchArgs?: LaunchArguments): Promise<BrowserWindow> {
         const options = await this.getLastWindowOptions();
         const [uri, electronWindow] = await Promise.all([this.createWindowUri(), this.reuseOrCreateWindow(options)]);
+        this.stashLaunchArgs(electronWindow, launchArgs);
         electronWindow.loadURL(uri.withFragment(encodeURI(workspacePath)).toString(true));
         return electronWindow;
     }
 
+    /**
+     * Associates the parsed options of a forwarded launch with the target window before it loads its
+     * URL, so that the preload script cannot ask for them before they are stored. No-op for a
+     * cold-start launch, which carries none.
+     *
+     * @experimental
+     */
+    protected stashLaunchArgs(window: BrowserWindow, launchArgs?: LaunchArguments): void {
+        if (launchArgs) {
+            this.launchArgsStore.store(window.webContents.id, launchArgs);
+        }
+    }
+
     protected async reuseOrCreateWindow(asyncOptions: MaybePromise<TheiaBrowserWindowOptions>): Promise<BrowserWindow> {
+        if (this.initialWindowCreated) {
+            await this.initialWindowCreated.catch(error => console.error('Failed to create the initial window.', error));
+            this.initialWindowCreated = undefined;
+        }
         if (!this.initialWindow) {
             return this.createWindow(asyncOptions);
         }
@@ -568,6 +672,14 @@ export class ElectronMainApplication {
     }
 
     protected async handleMainCommand(options: ElectronMainCommandOptions): Promise<void> {
+        // A claimed launch (e.g. a CLI attach) opens an empty window rather than restoring the last
+        // workspace: the local workbench would only be discarded when the window reloads into the
+        // claimed target, so loading a real workspace behind the placeholder wastes work and can
+        // trigger side effects.
+        if (options.claimed) {
+            await this.openDefaultWindow(undefined, options.launchArgs);
+            return;
+        }
         let workspacePath: string | undefined;
         if (options.file) {
             try {
@@ -577,14 +689,41 @@ export class ElectronMainApplication {
             }
         }
         if (workspacePath !== undefined) {
-            await this.openWindowWithWorkspace(workspacePath);
+            await this.openWindowWithWorkspace(workspacePath, options.launchArgs);
         } else {
             if (options.secondInstance === false) {
-                await this.openWindowWithWorkspace(''); // restore previous workspace.
+                await this.openWindowWithWorkspace('', options.launchArgs); // restore previous workspace.
             } else if (options.file === undefined) {
-                await this.openDefaultWindow();
+                await this.openDefaultWindow(undefined, options.launchArgs);
             }
         }
+    }
+
+    /**
+     * Returns the parsed launch options stored for the window with the given `webContents` id, or
+     * `undefined` for a cold-start window. Read from the per-window metadata channel, where the
+     * caller is identified by the IPC sender, so a window can only ever see its own options.
+     *
+     * @experimental
+     */
+    getLaunchArgs(windowId: number): LaunchArguments | undefined {
+        return this.launchArgsStore.get(windowId);
+    }
+
+    /**
+     * Whether any {@link ElectronMainApplicationContribution} claims responsibility for a window
+     * opened for the given launch (see its `claimsWindow` hook). Core stays agnostic of the concrete
+     * CLI options; e.g. `@theia/dev-container` claims `--attach-container` launches.
+     *
+     * @experimental
+     */
+    protected async isWindowClaimed(args: LaunchArguments): Promise<boolean> {
+        for (const contribution of this.contributions.getContributions()) {
+            if (await contribution.claimsWindow?.(args)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     async openUrl(url: string): Promise<void> {
@@ -596,10 +735,12 @@ export class ElectronMainApplication {
         }
     }
 
+    /**
+     * The URI of the frontend for a window. It carries the port of the backend only if `params` specify one,
+     * as for a window that connects to a remote backend: a window is loaded before the local backend is
+     * listening and resolves its port from the main process, see `ElectronBackendPortResolver` in the frontend.
+     */
     protected async createWindowUri(params: WindowSearchParams = {}): Promise<URI> {
-        if (!('port' in params)) {
-            params.port = (await this.backendPort).toString();
-        }
         const query = Object.entries(params).map(([name, value]) => `${name}=${value}`).join('&');
         return FileUri.create(this.globals.THEIA_FRONTEND_HTML_PATH)
             .withQuery(query);
@@ -768,15 +909,27 @@ export class ElectronMainApplication {
                 await this.getForkOptions(),
             );
             return new Promise((resolve, reject) => {
-                // The backend server main file is also supposed to send the resolved http(s) server port via IPC.
-                backendProcess.on('message', (address: AddressInfo) => {
-                    resolve(address.port);
+                backendProcess.on('message', (msg: AddressInfo | { type: string, id: string, url: string }) => {
+                    // The backend server main file is supposed to send the resolved proxy via IPC.
+                    if (msg && typeof msg === 'object' && 'type' in msg && msg.type === 'resolve-proxy') {
+                        // The backend may ask before the app is ready, and Electron provides the session only once it is.
+                        app.whenReady().then(() => session.defaultSession.resolveProxy(msg.url)).then(
+                            result => backendProcess.send({ type: 'resolve-proxy-response', id: msg.id, result }),
+                            error => {
+                                console.warn(`Proxy resolution failed for ${msg.url}:`, error);
+                                backendProcess.send({ type: 'resolve-proxy-response', id: msg.id, result: undefined });
+                            }
+                        );
+                        return;
+                    }
+                    // The backend server main file is also supposed to send the resolved http(s) server port via IPC.
+                    resolve((msg as AddressInfo).port);
                 });
                 backendProcess.on('error', error => {
                     reject(error);
                 });
-                backendProcess.on('exit', code => {
-                    reject(code);
+                backendProcess.on('exit', (code, signal) => {
+                    reject(new Error(signal ? `terminated by ${signal}` : `exited with code ${code}`));
                 });
                 app.on('quit', () => {
                     // Only issue a kill signal if the backend process is running.
@@ -815,6 +968,7 @@ export class ElectronMainApplication {
 
     protected async attachElectronSecurityToken(port: number): Promise<void> {
         await this.electronSecurityTokenService.setElectronSecurityTokenCookie(`http://localhost:${port}`);
+        this.electronSecurityTokenService.addElectronSecurityTokenHeader(port);
     }
 
     protected hookApplicationEvents(): void {
@@ -845,16 +999,20 @@ export class ElectronMainApplication {
         if (originalArgv.includes('--open-url')) {
             this.openUrl(originalArgv[originalArgv.length - 1]);
         } else {
-            createYargs(this.processArgv.getProcessArgvWithoutBin(originalArgv), cwd)
+            const argv = this.processArgv.getProcessArgvWithoutBin(originalArgv);
+            createYargs(argv, cwd)
                 .help(false)
                 .command('$0 [file]', false,
                     cmd => cmd
                         .positional('file', { type: 'string' }),
                     async args => {
+                        const launchArgs = LaunchArgvParser.parse(argv);
                         await this.handleMainCommand({
                             file: args.file,
                             cwd: cwd,
-                            secondInstance: true
+                            secondInstance: true,
+                            launchArgs,
+                            claimed: await this.isWindowClaimed(launchArgs)
                         });
                     },
                 ).parse();
@@ -875,23 +1033,22 @@ export class ElectronMainApplication {
                 const defaultOptions = this.getDefaultOptions();
                 const options: BrowserWindowConstructorOptions = {
                     ...this.getDefaultTheiaSecondaryWindowBounds(),
-                    // We always need the native window frame for now because the secondary window does not have Theia's title bar by default.
-                    // In 'custom' title bar mode this would leave the window without any window controls (close, min, max)
-                    // TODO set to this.useNativeWindowFrame when secondary windows support a custom title bar.
-                    frame: true,
+                    frame: this.didUseNativeWindowFrameOnStart.get(webContents.id) ?? this.useNativeWindowFrame,
                     minWidth: defaultOptions.minWidth,
                     minHeight: defaultOptions.minHeight,
                     webPreferences: {
+                        // Must match the opener, otherwise Electron 45+ opens the child in its own process and `window.open` returns `null`.
+                        sandbox: defaultOptions.webPreferences?.sandbox,
                         enableDeprecatedPaste: defaultOptions.webPreferences?.enableDeprecatedPaste
                     }
                 };
 
-                if (!this.useNativeWindowFrame) {
-                    // If the main window does not have a native window frame, do not show  an icon in the secondary window's native title bar.
-                    // The data url is a 1x1 transparent png
-                    options.icon = nativeImage.createFromDataURL(
-                        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQI12P4DwQACfsD/WMmxY8AAAAASUVORK5CYII=');
+                const appIcon = this.config.electron?.windowOptions?.icon;
+                if (appIcon) {
+                    const iconPath = path.resolve(this.globals.THEIA_APP_PROJECT_PATH, appIcon as string);
+                    options.icon = nativeImage.createFromPath(iconPath);
                 }
+
                 return {
                     action: 'allow',
                     overrideBrowserWindowOptions: options,

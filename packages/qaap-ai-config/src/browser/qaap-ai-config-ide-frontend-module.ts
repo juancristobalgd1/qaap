@@ -5,12 +5,9 @@
 
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { WidgetFactory } from '@theia/core/lib/browser';
+import { FilterContribution } from '@theia/core/lib/common/contribution-filter';
 import { LaunchListProvider } from '@theia/ai-ide/lib/browser/workspace-launch-provider';
-import { LanguageModelOptionContribution } from '@theia/ai-ide/lib/browser/ai-configuration/language-model-option-contribution';
-import { AIAgentConfigurationWidget } from '@theia/ai-ide/lib/browser/ai-configuration/agent-configuration-widget';
-import { AIAgentConfigurationViewContribution } from '@theia/ai-ide/lib/browser/ai-configuration/ai-configuration-view-contribution';
-import { AIConfigurationContainerWidget } from '@theia/ai-ide/lib/browser/ai-configuration/ai-configuration-widget';
-import { AISkillsConfigurationWidget } from '@theia/ai-ide/lib/browser/ai-configuration/skills-configuration-widget';
+import { AIConfigurationViewContribution } from '@theia/ai-ide/lib/browser/ai-configuration/ai-configuration-view-contribution';
 import { ShellCommandPermissionService } from '@theia/ai-terminal/lib/browser/shell-command-permission-service';
 import { GitHubChatAgent } from '@theia/ai-ide/lib/browser/github-chat-agent';
 import { QaapGitHubChatAgent } from './qaap-github-chat-agent';
@@ -20,16 +17,17 @@ import { SkillExtensionsContribution } from '@theia/ai-registry/lib/browser/skil
 import { RegistryFetchService } from '@theia/ai-registry/lib/common/registry-fetch-service';
 import { QaapRegistryFetchService } from './qaap-registry-fetch-service';
 import { QaapRegistryDemand } from './qaap-registry-on-demand';
-import { QaapMcpExtensionsContribution, QaapSkillExtensionsContribution } from './qaap-registry-extensions-contributions';
+import { PluginExtensionsContribution } from '@theia/ai-registry/lib/browser/plugin/plugin-extensions-contribution';
+import { RegistryAutoUpdateContribution } from '@theia/ai-registry/lib/browser/auto-update/registry-auto-update-contribution';
+import {
+    QaapMcpExtensionsContribution, QaapPluginExtensionsContribution, QaapRegistryAutoUpdateContribution, QaapSkillExtensionsContribution
+} from './qaap-registry-extensions-contributions';
 import { QaapMcpRegistryUiBridge } from './qaap-mcp-registry-ui-bridge';
 import { QaapLaunchListProvider } from './qaap-launch-list-provider';
-import { QaapLanguageModelOptionContribution } from './qaap-language-model-option-contribution';
-import { QaapAiAgentConfigurationWidget } from './qaap-ai-agent-configuration-widget';
-import { QaapAiConfigurationContainerWidget } from './qaap-ai-configuration-container-widget';
 import { QaapAiConfigurationViewContribution } from './qaap-ai-configuration-view-contribution';
 import { QaapAiSkillsConfigurationWidget } from './qaap-ai-skills-configuration-widget';
-import { QaapAiConfigurationNavigationWidget } from './qaap-ai-configuration-navigation-widget';
 import { QaapShellCommandPermissionService } from './qaap-shell-command-permission-service';
+import { QaapHiddenAiIdeViewsFilter } from './qaap-hidden-ai-ide-views-filter';
 
 /**
  * IDE-only half of the AI configuration bindings: desktop loads it right after
@@ -41,26 +39,17 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(QaapLaunchListProvider).toSelf().inSingletonScope();
     rebind(LaunchListProvider).toService(QaapLaunchListProvider);
 
-    bind(QaapLanguageModelOptionContribution).toSelf().inSingletonScope();
-    bind(LanguageModelOptionContribution).toService(QaapLanguageModelOptionContribution);
-
-    bind(QaapAiAgentConfigurationWidget).toSelf().inSingletonScope();
-    rebind(AIAgentConfigurationWidget).toService(QaapAiAgentConfigurationWidget);
-
-    bind(QaapAiConfigurationContainerWidget).toSelf().inSingletonScope();
-    rebind(AIConfigurationContainerWidget).toService(QaapAiConfigurationContainerWidget);
-
     bind(QaapAiConfigurationViewContribution).toSelf().inSingletonScope();
-    rebind(AIAgentConfigurationViewContribution).toService(QaapAiConfigurationViewContribution);
+    rebind(AIConfigurationViewContribution).toService(QaapAiConfigurationViewContribution);
 
+    bind(FilterContribution).to(QaapHiddenAiIdeViewsFilter).inSingletonScope();
+
+    // Settings embeds the Skills and MCP pages by widget id. Theia 1.75 removed both widgets, so Qaap keeps them.
     bind(QaapAiSkillsConfigurationWidget).toSelf();
-    rebind(AISkillsConfigurationWidget).toService(QaapAiSkillsConfigurationWidget);
-
-    bind(QaapAiConfigurationNavigationWidget).toSelf();
     bind(WidgetFactory)
         .toDynamicValue(ctx => ({
-            id: QaapAiConfigurationNavigationWidget.ID,
-            createWidget: () => ctx.container.get(QaapAiConfigurationNavigationWidget)
+            id: QaapAiSkillsConfigurationWidget.ID,
+            createWidget: () => ctx.container.get(QaapAiSkillsConfigurationWidget)
         }))
         .inSingletonScope();
 
@@ -77,6 +66,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
     bind(QaapRegistryDemand).toSelf().inSingletonScope();
     rebind(MCPExtensionsContribution).to(QaapMcpExtensionsContribution).inSingletonScope();
     rebind(SkillExtensionsContribution).to(QaapSkillExtensionsContribution).inSingletonScope();
+    rebind(PluginExtensionsContribution).to(QaapPluginExtensionsContribution).inSingletonScope();
+    rebind(RegistryAutoUpdateContribution).to(QaapRegistryAutoUpdateContribution).inSingletonScope();
     bind(QaapMcpRegistryUiBridge).toSelf().inSingletonScope();
     rebind(MCPRegistryUiBridge).toService(QaapMcpRegistryUiBridge);
 });

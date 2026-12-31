@@ -5,7 +5,9 @@
 
 import { expect } from 'chai';
 import * as os from 'os';
-import * as path from 'path';
+// Default import: the real `path` module object. A namespace import (`import * as`) is a
+// wrapper, and the property swap below must land on the object the source module reads.
+import path from 'path';
 import {
     resolveQaapTaskWorktreeRoots,
     resolveQaapWorktreesRoot,

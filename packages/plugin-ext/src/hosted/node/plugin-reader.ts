@@ -16,19 +16,20 @@
 
 import * as path from 'path';
 import * as express from '@theia/core/shared/express';
-import * as escape_html from 'escape-html';
+import escape_html from 'escape-html';
 import { realpath, stat } from 'fs/promises';
 import { ILogger } from '@theia/core';
-import { inject, injectable, optional, multiInject } from '@theia/core/shared/inversify';
+import { inject, injectable, optional, multiInject, named } from '@theia/core/shared/inversify';
 import { BackendApplicationContribution } from '@theia/core/lib/node/backend-application';
-import { PluginMetadata, getPluginId, MetadataProcessor, PluginPackage, PluginContribution } from '../../common/plugin-protocol';
-import { MetadataScanner } from './metadata-scanner';
-import { loadManifest } from './plugin-manifest-loader';
+import { PluginMetadata, getPluginId, MetadataProcessor, PluginPackage, PluginContribution } from '../../common/plugin-protocol.js';
+import { MetadataScanner } from './metadata-scanner.js';
+import { loadManifest } from '@theia/plugin-utils/lib/node/plugin-manifest';
+import { PLUGINS_BASE_PATH } from '@theia/plugin-utils/lib/common/constants';
 
 @injectable()
 export class HostedPluginReader implements BackendApplicationContribution {
 
-    @inject(ILogger)
+    @inject(ILogger) @named('plugin-ext:HostedPluginReader')
     protected readonly logger: ILogger;
 
     @inject(MetadataScanner)
@@ -43,9 +44,10 @@ export class HostedPluginReader implements BackendApplicationContribution {
     protected pluginsIdsFiles: Map<string, string> = new Map();
 
     configure(app: express.Application): void {
-        app.get('/hostedPlugin/:pluginId/:path(*)', async (req, res) => {
-            const pluginId = req.params.pluginId;
-            const filePath = req.params.path;
+        app.get(`/${PLUGINS_BASE_PATH}/:pluginId/*path`, async (req, res) => {
+            const pluginId = Array.isArray(req.params.pluginId) ? req.params.pluginId[0] : req.params.pluginId;
+            const rawPath = req.params.path;
+            const filePath = Array.isArray(rawPath) ? rawPath.join('/') : rawPath;
 
             const localPath = this.pluginsIdsFiles.get(pluginId);
             if (localPath) {
@@ -54,12 +56,15 @@ export class HostedPluginReader implements BackendApplicationContribution {
                     res.status(404).send(`No such file found in '${escape_html(pluginId)}' plugin.`);
                     return;
                 }
-                res.sendFile(resolvedFile, e => {
+                // Express 5 (`send@1`) defaults `dotfiles` to `'ignore'` even for absolute paths, which would
+                // reject plugins deployed under hidden directories such as `~/.theia/deployedPlugins`.
+                // `resolveFile` already enforces that `resolvedFile` stays inside `localPath`.
+                res.sendFile(resolvedFile, { dotfiles: 'allow' }, e => {
                     if (!e) {
                         // the file was found and successfully transferred
                         return;
                     }
-                    console.error(`Could not transfer '${filePath}' file from '${pluginId}'`, e);
+                    this.logger.error(`Could not transfer '${filePath}' file from '${pluginId}'`, e);
                     if (res.headersSent) {
                         // the request was already closed
                         return;
@@ -119,7 +124,7 @@ export class HostedPluginReader implements BackendApplicationContribution {
     }
 
     protected async handleMissingResource(req: express.Request, res: express.Response): Promise<void> {
-        const pluginId = req.params.pluginId;
+        const pluginId = Array.isArray(req.params.pluginId) ? req.params.pluginId[0] : req.params.pluginId;
         res.status(404).send(`The plugin with id '${escape_html(pluginId)}' does not exist.`);
     }
 
@@ -141,7 +146,7 @@ export class HostedPluginReader implements BackendApplicationContribution {
             return undefined;
         }
         const resolvedPluginPath = await realpath(pluginPath);
-        const manifest = await loadManifest(resolvedPluginPath);
+        const manifest = await loadManifest<PluginPackage>(resolvedPluginPath);
         if (!manifest) {
             return undefined;
         }

@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { withGlobal, type InstalledClock } from '@sinonjs/fake-timers';
+import { withGlobal, type Clock } from '@sinonjs/fake-timers';
 import { runLoginGate, stubMobileViewport, type LoginGateRun } from './test/qaap-login-gate-harness';
 
 const CONFIG = '/qaap/api/auth/config';
@@ -21,7 +21,7 @@ const FAILED_KEY = 'qaap.boot.mobileEntryFailed';
  */
 describe('Qaap login gate on a slow connection (bundle still downloading)', () => {
     const runs: LoginGateRun[] = [];
-    let clock: InstalledClock | undefined;
+    let clock: Clock | undefined;
 
     afterEach(() => {
         clock?.uninstall();

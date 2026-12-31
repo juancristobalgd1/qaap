@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { Disposable, DisposableCollection, ILogger } from '@theia/core/lib/common/';
+import { Disposable, DisposableCollection, ILogger } from '@theia/core/lib/common';
 import {
     TaskClient,
     TaskExitedEvent,
@@ -25,13 +25,13 @@ import {
     TaskOutputProcessedEvent,
     RunTaskOption,
     BackgroundTaskEndedEvent
-} from '../common';
-import { TaskManager } from './task-manager';
-import { TaskRunnerRegistry } from './task-runner';
-import { Task } from './task';
-import { ProcessTask } from './process/process-task';
-import { ProblemCollector } from './task-problem-collector';
-import { CustomTask } from './custom/custom-task';
+} from '../common/index.js';
+import { TaskManager } from './task-manager.js';
+import { TaskRunnerRegistry } from './task-runner.js';
+import { Task } from './task.js';
+import { ProcessTask } from './process/process-task.js';
+import { ProblemCollector } from './task-problem-collector.js';
+import { CustomTask } from './custom/custom-task.js';
 
 @injectable()
 export class TaskServerImpl implements TaskServer, Disposable {
@@ -45,7 +45,7 @@ export class TaskServerImpl implements TaskServer, Disposable {
     // Currently there is only one property ('isActive'), but in the future we may want to store more properties
     protected readonly backgroundTaskStatusMap = new Map<number, { 'isActive': boolean }>();
 
-    @inject(ILogger) @named('task')
+    @inject(ILogger) @named('task:TaskServerImpl')
     protected readonly logger: ILogger;
 
     @inject(TaskManager)
@@ -179,7 +179,8 @@ export class TaskServerImpl implements TaskServer, Disposable {
     protected fireTaskExitedEvent(event: TaskExitedEvent, task?: Task): void {
         this.logger.debug(log => log('task has exited:', event));
 
-        if (task instanceof ProcessTask) {
+        // A custom execution's pseudoterminal ends like a process, with the exit code the plugin reported, as in VS Code.
+        if (task instanceof ProcessTask || task instanceof CustomTask) {
             this.clients.forEach(client => {
                 client.onDidEndTaskProcess(event);
             });

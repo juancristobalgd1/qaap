@@ -31,21 +31,20 @@ import {
 import { TabBarToolbarContribution, TabBarToolbarRegistry, TabBarToolbarAction } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { CommandRegistry, Command, Disposable, DisposableCollection, CommandService, MenuModelRegistry } from '@theia/core/lib/common';
 import { ContextKeyService, ContextKey } from '@theia/core/lib/browser/context-key-service';
-import { ScmService } from './scm-service';
-import { ScmContextKeyService } from './scm-context-key-service';
-import { ScmWidget } from '../browser/scm-widget';
+import { ScmService } from './scm-service.js';
+import { ScmContextKeyService } from './scm-context-key-service.js';
+import { ScmWidget } from '../browser/scm-widget.js';
 import URI from '@theia/core/lib/common/uri';
-import { ScmQuickOpenService } from './scm-quick-open-service';
+import { ScmQuickOpenService } from './scm-quick-open-service.js';
 import { ColorContribution } from '@theia/core/lib/browser/color-application-contribution';
 import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
-import { Color } from '@theia/core/lib/common/color';
-import { ScmColors } from './scm-colors';
-import { ScmCommand } from './scm-provider';
-import { ScmDecorationsService } from '../browser/decorations/scm-decorations-service';
+import { ScmColors } from './scm-colors.js';
+import { ScmCommand } from './scm-provider.js';
+import { ScmDecorationsService } from '../browser/decorations/scm-decorations-service.js';
 import { nls } from '@theia/core/lib/common/nls';
 import { isHighContrast } from '@theia/core/lib/common/theme';
 import { EditorMainMenu, EditorWidget } from '@theia/editor/lib/browser';
-import { DirtyDiffNavigator } from './dirty-diff/dirty-diff-navigator';
+import { DirtyDiffNavigator } from './dirty-diff/dirty-diff-navigator.js';
 import { MonacoDiffEditor } from '@theia/monaco/lib/browser/monaco-diff-editor';
 
 export const SCM_WIDGET_FACTORY_ID = ScmWidget.ID;
@@ -336,12 +335,12 @@ export class ScmContribution extends AbstractViewContribution<ScmWidget> impleme
         keybindings.registerKeybinding({
             command: SCM_COMMANDS.GOTO_NEXT_CHANGE.id,
             keybinding: 'alt+f5',
-            when: 'editorTextFocus'
+            when: 'editorTextFocus && !multiDiffEditorFocus'
         });
         keybindings.registerKeybinding({
             command: SCM_COMMANDS.GOTO_PREVIOUS_CHANGE.id,
             keybinding: 'shift+alt+f5',
-            when: 'editorTextFocus'
+            when: 'editorTextFocus && !multiDiffEditorFocus'
         });
         keybindings.registerKeybinding({
             command: SCM_COMMANDS.SHOW_NEXT_CHANGE.id,
@@ -552,30 +551,7 @@ export class ScmContribution extends AbstractViewContribution<ScmWidget> impleme
                 },
                 description: 'Foreground color 5 for additional lanes in the SCM history graph.'
             },
-            {
-                id: ScmColors.editorGutterModifiedBackground, defaults: {
-                    dark: '#1B81A8',
-                    light: '#2090D3',
-                    hcDark: '#1B81A8',
-                    hcLight: '#2090D3'
-                }, description: 'Editor gutter background color for lines that are modified.'
-            },
-            {
-                id: ScmColors.editorGutterAddedBackground, defaults: {
-                    dark: '#487E02',
-                    light: '#48985D',
-                    hcDark: '#487E02',
-                    hcLight: '#48985D'
-                }, description: 'Editor gutter background color for lines that are added.'
-            },
-            {
-                id: ScmColors.editorGutterDeletedBackground, defaults: {
-                    dark: 'editorError.foreground',
-                    light: 'editorError.foreground',
-                    hcDark: 'editorError.foreground',
-                    hcLight: 'editorError.foreground'
-                }, description: 'Editor gutter background color for lines that are deleted.'
-            },
+            // The `editorGutter.*Background` and `editorOverviewRuler.*Foreground` colors are registered by `EditorGutterColorContribution` in core
             {
                 id: 'minimapGutter.modifiedBackground', defaults: {
                     dark: 'editorGutter.modifiedBackground',
@@ -599,30 +575,6 @@ export class ScmContribution extends AbstractViewContribution<ScmWidget> impleme
                     hcDark: 'editorGutter.deletedBackground',
                     hcLight: 'editorGutter.deletedBackground'
                 }, description: 'Minimap gutter background color for lines that are deleted.'
-            },
-            {
-                id: 'editorOverviewRuler.modifiedForeground', defaults: {
-                    dark: Color.transparent(ScmColors.editorGutterModifiedBackground, 0.6),
-                    light: Color.transparent(ScmColors.editorGutterModifiedBackground, 0.6),
-                    hcDark: Color.transparent(ScmColors.editorGutterModifiedBackground, 0.6),
-                    hcLight: Color.transparent(ScmColors.editorGutterModifiedBackground, 0.6)
-                }, description: 'Overview ruler marker color for modified content.'
-            },
-            {
-                id: 'editorOverviewRuler.addedForeground', defaults: {
-                    dark: Color.transparent(ScmColors.editorGutterAddedBackground, 0.6),
-                    light: Color.transparent(ScmColors.editorGutterAddedBackground, 0.6),
-                    hcDark: Color.transparent(ScmColors.editorGutterAddedBackground, 0.6),
-                    hcLight: Color.transparent(ScmColors.editorGutterAddedBackground, 0.6)
-                }, description: 'Overview ruler marker color for added content.'
-            },
-            {
-                id: 'editorOverviewRuler.deletedForeground', defaults: {
-                    dark: Color.transparent(ScmColors.editorGutterDeletedBackground, 0.6),
-                    light: Color.transparent(ScmColors.editorGutterDeletedBackground, 0.6),
-                    hcDark: Color.transparent(ScmColors.editorGutterDeletedBackground, 0.6),
-                    hcLight: Color.transparent(ScmColors.editorGutterDeletedBackground, 0.6)
-                }, description: 'Overview ruler marker color for deleted content.'
             },
             {
                 id: 'scmGraph.historyItemHoverAdditionsForeground', defaults: {

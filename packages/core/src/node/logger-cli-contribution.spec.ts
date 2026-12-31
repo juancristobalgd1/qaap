@@ -15,15 +15,15 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import * as yargs from 'yargs';
+import yargs, { Arguments, Argv } from '../../shared/yargs/index.js';
 import * as temp from 'temp';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ContainerModule, Container } from 'inversify';
-import { LogLevel } from '../common/logger';
-import { LogLevelCliContribution } from './logger-cli-contribution';
+import { LogLevel } from '../common/logger.js';
+import { LogLevelCliContribution } from './logger-cli-contribution.js';
 import * as sinon from 'sinon';
-import { Disposable, DisposableCollection } from '../common';
+import { Disposable, DisposableCollection } from '../common/index.js';
 
 // Allow creating temporary files, but remove them when we are done.
 const track = temp.track();
@@ -47,6 +47,7 @@ class TestLogLevelCliContribution extends LogLevelCliContribution {
 }
 
 let cli: TestLogLevelCliContribution;
+let yargsInstance: Argv;
 let consoleErrorSpy: sinon.SinonSpy;
 let container: Container;
 let toDisposeAfter: DisposableCollection;
@@ -73,8 +74,8 @@ describe('log-level-cli-contribution', () => {
         container.load(module);
 
         cli = container.get(TestLogLevelCliContribution);
-        yargs.global([]);
-        cli.configure(yargs);
+        yargsInstance = yargs();
+        cli.configure(yargsInstance);
 
         consoleErrorSpy = sinon.spy(console, 'error');
     });
@@ -86,7 +87,7 @@ describe('log-level-cli-contribution', () => {
     });
 
     it('should use --log-level flag', async () => {
-        const args: yargs.Arguments = await yargs.parse(['--log-level=debug']);
+        const args: Arguments = await yargsInstance.parse(['--log-level=debug']);
         await cli.setArguments(args);
 
         expect(cli.defaultLogLevel).eq(LogLevel.DEBUG);
@@ -104,7 +105,7 @@ describe('log-level-cli-contribution', () => {
         fs.fsyncSync(file.fd);
         fs.closeSync(file.fd);
 
-        const args: yargs.Arguments = await yargs.parse(['--log-config', file.path]);
+        const args: Arguments = await yargsInstance.parse(['--log-config', file.path]);
         await cli.setArguments(args);
 
         expect(cli.defaultLogLevel).eq(LogLevel.INFO);
@@ -115,7 +116,7 @@ describe('log-level-cli-contribution', () => {
     });
 
     it('should use info as default log level', async () => {
-        const args: yargs.Arguments = await yargs.parse([]);
+        const args: Arguments = await yargsInstance.parse([]);
         await cli.setArguments(args);
 
         expect(cli.defaultLogLevel).eq(LogLevel.INFO);
@@ -132,7 +133,7 @@ describe('log-level-cli-contribution', () => {
             }
         }));
 
-        const args: yargs.Arguments = await yargs.parse(['--log-config', file.path]);
+        const args: Arguments = await yargsInstance.parse(['--log-config', file.path]);
         await cli.setArguments(args);
         sinon.assert.calledWithMatch(consoleErrorSpy, 'Unknown default log level in');
     });
@@ -147,13 +148,13 @@ describe('log-level-cli-contribution', () => {
             }
         }));
 
-        const args: yargs.Arguments = await yargs.parse(['--log-config', file.path]);
+        const args: Arguments = await yargsInstance.parse(['--log-config', file.path]);
         await cli.setArguments(args);
         sinon.assert.calledWithMatch(consoleErrorSpy, 'Unknown log level for logger hello in');
     });
 
     it('should reject nonexistent config files', async () => {
-        const args: yargs.Arguments = await yargs.parse(['--log-config', '/tmp/cacaca']);
+        const args: Arguments = await yargsInstance.parse(['--log-config', '/tmp/cacaca']);
         await cli.setArguments(args);
         sinon.assert.calledWithMatch(consoleErrorSpy, 'no such file or directory');
     });
@@ -169,7 +170,7 @@ describe('log-level-cli-contribution', () => {
         });
         fs.writeFileSync(file.fd, '{' + text);
 
-        const args: yargs.Arguments = await yargs.parse(['--log-config', file.path]);
+        const args: Arguments = await yargsInstance.parse(['--log-config', file.path]);
         await cli.setArguments(args);
         sinon.assert.calledWithMatch(consoleErrorSpy, 'Error reading log config file');
     });
@@ -194,7 +195,7 @@ describe('log-level-cli-contribution', () => {
             fs.fsyncSync(file.fd);
             fs.closeSync(file.fd);
 
-            const args: yargs.Arguments = await yargs.parse(['--log-config', file.path]);
+            const args: Arguments = await yargsInstance.parse(['--log-config', file.path]);
             await cli.setArguments(args);
         }
 
@@ -243,7 +244,7 @@ describe('log-level-cli-contribution', () => {
         }));
         fs.fsyncSync(file.fd);
 
-        const args: yargs.Arguments = await yargs.parse(['--log-config', file.path]);
+        const args: Arguments = await yargsInstance.parse(['--log-config', file.path]);
         await cli.setArguments(args);
 
         expect(cli.defaultLogLevel).eq(LogLevel.INFO);
@@ -288,7 +289,7 @@ describe('log-level-cli-contribution', () => {
             fs.fsyncSync(file.fd);
             fs.closeSync(file.fd);
 
-            const args: yargs.Arguments = await yargs.parse(['--log-config', file.path]);
+            const args: Arguments = await yargsInstance.parse(['--log-config', file.path]);
             await cli.setArguments(args);
         }
 

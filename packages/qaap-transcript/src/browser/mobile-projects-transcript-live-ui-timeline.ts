@@ -489,7 +489,7 @@ export function resolveTranscriptPreviewPollIntervalMsExtracted(ctx: MobileProje
         );
 }
 
-export function scheduleTranscriptPreviewOfferRefreshExtracted(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO | undefined ,
+export function scheduleTranscriptPreviewOfferRefreshExtracted(ctx: MobileProjectsTranscriptLiveUiContext, conv: QaapAgentConversationDTO | undefined,
         options?: { readonly restart?: boolean },): void {
         if (!options?.restart && ctx.transcriptPreviewOfferTimer !== undefined) {
             return;

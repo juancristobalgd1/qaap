@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { json } from 'body-parser';
 import { QaapHandoffError } from '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot';
 import { QaapLocalHandoffEndpoint } from './qaap-local-handoff-endpoint';

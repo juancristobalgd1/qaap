@@ -16,31 +16,48 @@
 
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { Deferred } from '@theia/core/lib/common/promise-util';
-import { DisposableCollection, Emitter, Event, ILogger, URI } from '@theia/core';
+import { ContributionProvider, Disposable, DisposableCollection, Emitter, Event, ILogger, MaybePromise, URI } from '@theia/core';
 import { Path } from '@theia/core/lib/common/path';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileChangesEvent, FileChangeType } from '@theia/filesystem/lib/common/files';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
-import { AICorePreferences, PREFERENCE_NAME_SKILL_DIRECTORIES } from '../common/ai-core-preferences';
+import { AICorePreferences, PREFERENCE_NAME_SKILL_DIRECTORIES } from '../common/ai-core-preferences.js';
 import {
     Skill,
     SkillDescription,
+    SkillDirectoryEntry,
     SKILL_FILE_NAME,
     validateSkillDescription,
     parseSkillFile,
     combineSkillDirectories
-} from '../common/skill';
+} from '../common/skill.js';
 
 /** Debounce delay for coalescing rapid file system events */
 const UPDATE_DEBOUNCE_MS = 50;
+
+export const SkillDirectoryContribution = Symbol('SkillDirectoryContribution');
+/**
+ * Contributes further roots to scan for skills. Point this at the *parent* of the skill folders,
+ * never at a skill folder itself. Contributed roots form the lowest-precedence `plugin` tier, so a
+ * directory the user controls always wins a path collision.
+ */
+export interface SkillDirectoryContribution {
+    /** Entries carrying a {@link SkillDirectoryEntry.qualifier} have their skills prefixed with it. */
+    getSkillDirectories(): MaybePromise<SkillDirectoryEntry[]>;
+    readonly onDidChange?: Event<void>;
+}
 
 export const SkillService = Symbol('SkillService');
 export interface SkillService {
     /** Get all discovered skills */
     getSkills(): Skill[];
 
-    /** Get a skill by name */
+    /**
+     * Matched against {@link Skill.qualifiedName} first, then the plain
+     * {@link SkillDescription.name} so unqualified references keep resolving. A plain name shared by
+     * several skills is ambiguous and resolves to `undefined`.
+     */
     getSkill(name: string): Skill | undefined;
 
     /** Event fired when skills change */
@@ -51,15 +68,14 @@ export interface SkillService {
 }
 
 @injectable()
-export class DefaultSkillService implements SkillService {
+export class DefaultSkillService implements SkillService, Disposable {
     @inject(AICorePreferences)
     protected readonly preferences: AICorePreferences;
 
     @inject(FileService)
     protected readonly fileService: FileService;
 
-    @inject(ILogger)
-    @named('SkillService')
+    @inject(ILogger) @named('ai-core:DefaultSkillService')
     protected readonly logger: ILogger;
 
     @inject(EnvVariablesServer)
@@ -68,10 +84,18 @@ export class DefaultSkillService implements SkillService {
     @inject(WorkspaceService)
     protected readonly workspaceService: WorkspaceService;
 
+    @inject(ContributionProvider)
+    @named(SkillDirectoryContribution)
+    protected readonly skillDirectoryContributions: ContributionProvider<SkillDirectoryContribution>;
+
+    /** Keyed by {@link Skill.qualifiedName}. */
     protected skills = new Map<string, Skill>();
+    /** Watchers of the current scan; disposed and rebuilt on every rescan. */
     protected toDispose = new DisposableCollection();
-    protected watchedDirectories = new Set<string>();
-    protected parentWatchers = new Map<string, string>();
+    /** Kept apart from {@link toDispose}, which does not survive a rescan. */
+    protected readonly toDisposeOnServiceDispose = new DisposableCollection();
+    protected watchedDirectories = new Set<URI>();
+    private disposed = false;
 
     protected readonly onSkillsChangedEmitter = new Emitter<void>();
     readonly onSkillsChanged: Event<void> = this.onSkillsChangedEmitter.event;
@@ -91,69 +115,64 @@ export class DefaultSkillService implements SkillService {
 
     @postConstruct()
     protected init(): void {
-        this.fileService.onDidFilesChange(async (event: FileChangesEvent) => {
-            for (const change of event.changes) {
-                if (change.type === FileChangeType.ADDED) {
-                    const changeUri = change.resource.toString();
-                    for (const [, skillsPath] of this.parentWatchers) {
-                        const expectedSkillsUri = URI.fromFilePath(skillsPath).toString();
-                        if (changeUri === expectedSkillsUri) {
-                            this.scheduleUpdate();
-                            return;
-                        }
-                    }
-                }
-                // Check for skills directory deletion - switch back to parent watching
-                if (change.type === FileChangeType.DELETED) {
-                    const changeUri = change.resource.toString();
-                    if (this.watchedDirectories.has(changeUri)) {
-                        this.scheduleUpdate();
-                        return;
-                    }
-                }
+        for (const contribution of this.skillDirectoryContributions.getContributions()) {
+            if (contribution.onDidChange) {
+                this.toDisposeOnServiceDispose.push(contribution.onDidChange(() => this.scheduleUpdate()));
             }
+        }
 
+        this.toDisposeOnServiceDispose.push(this.fileService.onDidFilesChange((event: FileChangesEvent) => {
             const isRelevantChange = event.changes.some(change => {
-                const changeUri = change.resource.toString();
-                const isInWatchedDir = Array.from(this.watchedDirectories).some(dirUri =>
-                    changeUri.startsWith(dirUri)
-                );
-                if (!isInWatchedDir) {
+                const isAddedOrDeleted = change.type === FileChangeType.ADDED || change.type === FileChangeType.DELETED;
+                if (!isAddedOrDeleted && change.resource.path.base !== SKILL_FILE_NAME) {
                     return false;
                 }
-                // Trigger on SKILL.md changes or directory additions/deletions
-                const isSkillFile = change.resource.path.base === SKILL_FILE_NAME;
-                const isDirectoryChange = change.type === FileChangeType.ADDED || change.type === FileChangeType.DELETED;
-                return isSkillFile || isDirectoryChange;
+                // A workspace watch can report an entire tree as added or deleted at its parent.
+                return Array.from(this.watchedDirectories).some(dir => dir.isEqualOrParent(change.resource)
+                    || (isAddedOrDeleted && change.resource.isEqualOrParent(dir)));
             });
             if (isRelevantChange) {
                 this.scheduleUpdate();
             }
+        }));
+
+        this.initializeSkills();
+    }
+
+    /** Runs the initial scan once the skill directory sources are known. {@link ready} always resolves, even if the scan failed. */
+    protected async initializeSkills(): Promise<void> {
+        try {
+            // The workspace contributes the workspace skill directories, the preferences the configured ones.
+            await Promise.all([this.workspaceService.ready, this.preferences.ready]);
+        } catch (error) {
+            this.logger.error('Failed to resolve skill directory sources, scanning the already known directories', error);
+        }
+
+        // Listen for changes before the initial scan, otherwise a change landing while it runs is recorded as
+        // already applied by the snapshot below and dropped. update()'s in-progress guard coalesces the overlap.
+        this.lastSkillDirectoriesValue = JSON.stringify(this.preferences[PREFERENCE_NAME_SKILL_DIRECTORIES]);
+
+        this.preferences.onPreferenceChanged(event => {
+            if (event.preferenceName === PREFERENCE_NAME_SKILL_DIRECTORIES) {
+                const currentValue = JSON.stringify(this.preferences[PREFERENCE_NAME_SKILL_DIRECTORIES]);
+                if (currentValue === this.lastSkillDirectoriesValue) {
+                    return;
+                }
+                this.lastSkillDirectoriesValue = currentValue;
+                this.scheduleUpdate();
+            }
         });
 
-        // Wait for workspace to be ready before initial update
-        this.workspaceService.ready.then(() => {
-            this.update().then(() => {
-                this._ready.resolve();
-                // Only after initial update, start listening for changes
-                this.lastSkillDirectoriesValue = JSON.stringify(this.preferences[PREFERENCE_NAME_SKILL_DIRECTORIES]);
-
-                this.preferences.onPreferenceChanged(event => {
-                    if (event.preferenceName === PREFERENCE_NAME_SKILL_DIRECTORIES) {
-                        const currentValue = JSON.stringify(this.preferences[PREFERENCE_NAME_SKILL_DIRECTORIES]);
-                        if (currentValue === this.lastSkillDirectoriesValue) {
-                            return;
-                        }
-                        this.lastSkillDirectoriesValue = currentValue;
-                        this.scheduleUpdate();
-                    }
-                });
-
-                this.workspaceService.onWorkspaceChanged(() => {
-                    this.scheduleUpdate();
-                });
-            });
+        this.workspaceService.onWorkspaceChanged(() => {
+            this.scheduleUpdate();
         });
+
+        try {
+            await this.update();
+        } catch (error) {
+            this.logger.error('Initial skill scan failed', error);
+        }
+        this._ready.resolve();
     }
 
     getSkills(): Skill[] {
@@ -161,10 +180,26 @@ export class DefaultSkillService implements SkillService {
     }
 
     getSkill(name: string): Skill | undefined {
-        return this.skills.get(name);
+        const qualifiedMatch = this.skills.get(name);
+        if (qualifiedMatch) {
+            return qualifiedMatch;
+        }
+        // Ambiguous plain names resolve to nothing: guessing would silently load a skill the caller
+        // did not ask for.
+        const plainMatches = this.getSkills().filter(skill => skill.name === name);
+        return plainMatches.length === 1 ? plainMatches[0] : undefined;
+    }
+
+    dispose(): void {
+        this.disposed = true;
+        this.toDisposeOnServiceDispose.dispose();
+        this.toDispose.dispose();
     }
 
     protected scheduleUpdate(): void {
+        if (this.disposed) {
+            return;
+        }
         if (this.updateDebounceTimeout) {
             clearTimeout(this.updateDebounceTimeout);
         }
@@ -178,6 +213,9 @@ export class DefaultSkillService implements SkillService {
         if (this.updateDebounceTimeout) {
             clearTimeout(this.updateDebounceTimeout);
             this.updateDebounceTimeout = undefined;
+        }
+        if (this.disposed) {
+            return;
         }
         // Serialise concurrent update() calls: a workspace-ready trigger and a file-change-driven
         // scheduleUpdate() can fire within the same async tick, in which case both runs would
@@ -213,35 +251,43 @@ export class DefaultSkillService implements SkillService {
         const configuredDirectories = (this.preferences[PREFERENCE_NAME_SKILL_DIRECTORIES] ?? [])
             .map(dir => Path.untildify(dir, homePath));
         const defaultSkillsDirs = await this.getDefaultSkillsDirectoryPaths();
+        const pluginSkillsDirs = await this.getContributedSkillDirectories();
 
-        const newWatchedDirectories = new Set<string>();
-        const newParentWatchers = new Map<string, string>();
+        const directories = combineSkillDirectories(workspaceSkillsDirs, configuredDirectories, defaultSkillsDirs, pluginSkillsDirs)
+            .map(entry => ({ ...entry, uri: URI.fromFilePath(entry.path) }));
+        if (this.disposed) {
+            return;
+        }
+        this.toDispose = newDisposables;
+        this.watchedDirectories = new Set(directories.filter(({ tier }) => tier !== 'configured').map(({ uri }) => uri));
 
-        const allDirectories = combineSkillDirectories(workspaceSkillsDirs, configuredDirectories, defaultSkillsDirs);
-        for (const { path: directoryPath, tier } of allDirectories) {
-            if (tier === 'configured') {
-                await this.processConfiguredSkillDirectory(directoryPath, newSkills, newDisposables, newWatchedDirectories);
-            } else {
-                await this.processSkillDirectoryWithParentWatching(
-                    directoryPath,
-                    newSkills,
-                    newDisposables,
-                    newWatchedDirectories,
-                    newParentWatchers
-                );
-            }
+        for (const { uri, tier, qualifier } of directories) {
+            await this.processSkillDirectory(uri, tier === 'configured', newSkills, qualifier);
         }
 
+        if (this.disposed) {
+            return;
+        }
         if (newSkills.size > 0 && newSkills.size !== this.skills.size) {
             this.logger.info(`Loaded ${newSkills.size} skills`);
         }
 
-        this.toDispose = newDisposables;
         this.skills = newSkills;
-        this.watchedDirectories = newWatchedDirectories;
-        this.parentWatchers = newParentWatchers;
 
         this.onSkillsChangedEmitter.fire();
+    }
+
+    /** A failing contribution is skipped: one broken root must not cost every other skill. */
+    protected async getContributedSkillDirectories(): Promise<SkillDirectoryEntry[]> {
+        const entries: SkillDirectoryEntry[] = [];
+        for (const contribution of this.skillDirectoryContributions.getContributions()) {
+            try {
+                entries.push(...await contribution.getSkillDirectories());
+            } catch (error) {
+                this.logger.error(`Failed to collect contributed skill directories: ${error}`);
+            }
+        }
+        return entries;
     }
 
     protected getWorkspaceSkillsDirectoryPaths(): string[] {
@@ -262,83 +308,47 @@ export class DefaultSkillService implements SkillService {
         ];
     }
 
-    protected async processSkillDirectoryWithParentWatching(
-        directoryPath: string,
+    protected async processSkillDirectory(
+        dirURI: URI,
+        configured: boolean,
         skills: Map<string, Skill>,
-        disposables: DisposableCollection,
-        watchedDirectories: Set<string>,
-        parentWatchers: Map<string, string>
+        qualifier?: string
     ): Promise<void> {
-        const dirURI = URI.fromFilePath(directoryPath);
-
         try {
-            const dirExists = await this.fileService.exists(dirURI);
-
-            if (dirExists) {
-                await this.processExistingSkillDirectory(dirURI, skills, disposables, watchedDirectories);
-            } else {
-                const parentPath = dirURI.parent.path.fsPath();
-                const parentURI = URI.fromFilePath(parentPath);
-                const parentExists = await this.fileService.exists(parentURI);
-
-                if (parentExists) {
-                    const parentUriString = parentURI.toString();
-                    disposables.push(this.fileService.watch(parentURI, { recursive: false, excludes: [] }));
-                    parentWatchers.set(parentUriString, directoryPath);
-                    this.logger.debug(`Watching parent directory '${parentPath}' for skills folder creation`);
-                } else {
-                    this.logger.debug(`Cannot watch skills directory '${directoryPath}': parent directory does not exist`);
-                }
+            const exists = await this.fileService.exists(dirURI);
+            if (this.disposed) {
+                return;
             }
-        } catch (error) {
-            this.logger.error(`Error processing directory '${directoryPath}': ${error}`);
-        }
-    }
-
-    protected async processConfiguredSkillDirectory(
-        directoryPath: string,
-        skills: Map<string, Skill>,
-        disposables: DisposableCollection,
-        watchedDirectories: Set<string>
-    ): Promise<void> {
-        const dirURI = URI.fromFilePath(directoryPath);
-
-        try {
-            const dirExists = await this.fileService.exists(dirURI);
-
-            if (!dirExists) {
-                this.logger.warn(`Configured skill directory '${directoryPath}' does not exist`);
+            if (!exists) {
+                if (configured) {
+                    this.logger.warn(`Configured skill directory '${dirURI.path.fsPath()}' does not exist`);
+                } else {
+                    // The backend polls missing targets. If the directory appears between exists() and watch registration,
+                    // the watcher can see it as already present and not emit ADDED. It is then discovered on the next rescan.
+                    this.toDispose.push(this.fileService.watch(dirURI, { recursive: false, excludes: [] }));
+                }
                 return;
             }
 
-            await this.processExistingSkillDirectory(dirURI, skills, disposables, watchedDirectories);
-        } catch (error) {
-            this.logger.error(`Error processing configured directory '${directoryPath}': ${error}`);
-        }
-    }
-
-    protected async processExistingSkillDirectory(
-        dirURI: URI,
-        skills: Map<string, Skill>,
-        disposables: DisposableCollection,
-        watchedDirectories: Set<string>
-    ): Promise<void> {
-        const stat = await this.fileService.resolve(dirURI);
-        if (!stat.children) {
-            return;
-        }
-
-        for (const child of stat.children) {
-            if (child.isDirectory) {
-                const directoryName = child.name;
-                await this.loadSkillFromDirectory(child.resource, directoryName, skills);
+            const stat = await this.fileService.resolve(dirURI);
+            if (this.disposed || !stat.children) {
+                return;
             }
+            if (configured) {
+                this.watchedDirectories.add(dirURI);
+            }
+            this.toDispose.push(this.fileService.watch(dirURI, { recursive: true, excludes: [] }));
+            for (const child of stat.children) {
+                if (child.isDirectory) {
+                    await this.loadSkillFromDirectory(child.resource, child.name, skills, qualifier);
+                }
+            }
+        } catch (error) {
+            this.logger.error(`Error processing directory '${dirURI.path.fsPath()}': ${error}`);
         }
-
-        this.setupDirectoryWatcher(dirURI, disposables, watchedDirectories);
     }
 
-    protected async loadSkillFromDirectory(directoryUri: URI, directoryName: string, skills: Map<string, Skill>): Promise<void> {
+    protected async loadSkillFromDirectory(directoryUri: URI, directoryName: string, skills: Map<string, Skill>, qualifier?: string): Promise<void> {
         const skillFileUri = directoryUri.resolve(SKILL_FILE_NAME);
 
         const fileExists = await this.fileService.exists(skillFileUri);
@@ -366,26 +376,22 @@ export class DefaultSkillService implements SkillService {
                 return;
             }
 
-            const skillName = parsed.metadata.name;
+            const qualifiedName = Skill.qualifyName(parsed.metadata.name, qualifier);
 
-            if (skills.has(skillName)) {
-                this.logger.warn(`Skill '${skillName}': Duplicate skill found in '${directoryName}', using first discovered instance`);
+            if (skills.has(qualifiedName)) {
+                this.logger.warn(`Skill '${qualifiedName}': Duplicate skill found in '${directoryName}', using first discovered instance`);
                 return;
             }
 
             const skill: Skill = {
                 ...parsed.metadata,
-                location: skillFileUri.path.fsPath()
+                location: skillFileUri.path.fsPath(),
+                qualifiedName
             };
 
-            skills.set(skillName, skill);
+            skills.set(qualifiedName, skill);
         } catch (error) {
             this.logger.error(`Failed to load skill from '${directoryName}': ${error}`);
         }
-    }
-
-    protected setupDirectoryWatcher(dirURI: URI, disposables: DisposableCollection, watchedDirectories: Set<string>): void {
-        disposables.push(this.fileService.watch(dirURI, { recursive: true, excludes: [] }));
-        watchedDirectories.add(dirURI.toString());
     }
 }

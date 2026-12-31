@@ -16,8 +16,8 @@
 
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { ToolCallChatResponseContent, ToolCallChatResponseContentImpl } from './chat-model';
-import { raceConfirmationWithTimeout } from './chat-tool-confirmation-timeout';
+import { ToolCallChatResponseContent, ToolCallChatResponseContentImpl } from './chat-model.js';
+import { raceConfirmationWithTimeout } from './chat-tool-confirmation-timeout.js';
 
 describe('ToolCallChatResponseContentImpl', () => {
     let consoleWarnStub: sinon.SinonStub;
@@ -142,6 +142,38 @@ describe('ToolCallChatResponseContentImpl', () => {
 
             expect(toolResultMessage.content).to.equal('Tool execution result');
             expect(toolResultMessage.tool_use_id).to.equal('test-id');
+        });
+
+        it('should replay a denial result as the tool loop sent it', () => {
+            const toolCall = new ToolCallChatResponseContentImpl('test-id', 'test-tool', '{}');
+            toolCall.deny('not now');
+
+            const [, toolResultMessage] = toolCall.toLanguageModelMessage();
+
+            expect(toolResultMessage.content).to.deep.equal({ denied: true, reason: 'not now' });
+        });
+    });
+
+    describe('updateResult', () => {
+        it('should set the result without marking the tool finished', () => {
+            const toolCall = new ToolCallChatResponseContentImpl('id', 'tool', '{}', false);
+
+            toolCall.updateResult('partial');
+
+            expect(toolCall.result).to.equal('partial');
+            expect(toolCall.finished).to.be.false;
+        });
+
+        it('should fire onDidChange so auto-save picks up the partial result', () => {
+            const toolCall = new ToolCallChatResponseContentImpl('id', 'tool', '{}', false);
+            let fireCount = 0;
+            toolCall.onDidChange(() => { fireCount++; });
+
+            toolCall.updateResult('partial-1');
+            toolCall.updateResult('partial-2');
+
+            expect(fireCount).to.equal(2);
+            expect(toolCall.result).to.equal('partial-2');
         });
     });
 
@@ -326,6 +358,21 @@ describe('Tool Confirmation Timeout', () => {
         return new ToolCallChatResponseContentImpl(id, name, '{}');
     }
 
+    it('should expose a stable deadline while waiting without a mounted UI', async () => {
+        const content = createToolCallContent();
+        const resultPromise = raceConfirmationWithTimeout(content, 30);
+        expect(content.confirmationDeadline).to.equal(Date.now() + 30_000);
+        const deadline = content.confirmationDeadline;
+
+        await clock.tickAsync(10_000);
+        expect(content.confirmationDeadline).to.equal(deadline);
+        expect(content.confirmationDeadline! - Date.now()).to.equal(20_000);
+
+        content.confirm();
+        await resultPromise;
+        expect(content.confirmationDeadline).to.be.undefined;
+    });
+
     it('should auto-deny when timeout expires', async () => {
         const content = createToolCallContent();
         const resultPromise = raceConfirmationWithTimeout(content, 30);
@@ -336,6 +383,7 @@ describe('Tool Confirmation Timeout', () => {
         expect(result).to.be.false;
         expect(content.finished).to.be.true;
         expect(content.result).to.deep.equal({ denied: true, reason: 'Confirmation timed out after 30 seconds' });
+        expect(content.confirmationDeadline).to.be.undefined;
     });
 
     it('should return true when user confirms before timeout', async () => {
@@ -419,6 +467,7 @@ describe('Tool Confirmation Timeout', () => {
     it('should await confirmed directly when timeout is 0', async () => {
         const content = createToolCallContent();
         const resultPromise = raceConfirmationWithTimeout(content, 0);
+        expect(content.confirmationDeadline).to.be.undefined;
 
         content.confirm();
         await clock.tickAsync(0);

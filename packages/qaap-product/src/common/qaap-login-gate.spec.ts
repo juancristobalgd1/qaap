@@ -5,7 +5,7 @@
 
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { withGlobal, type InstalledClock } from '@sinonjs/fake-timers';
+import { withGlobal, type Clock } from '@sinonjs/fake-timers';
 import { runLoginGate, stubMobileViewport, type LoginGateOptions, type LoginGateResponder, type LoginGateRun } from './test/qaap-login-gate-harness';
 
 const CONFIG = '/qaap/api/auth/config';
@@ -76,7 +76,7 @@ describe('Qaap login gate', () => {
     });
 
     describe('bundle load watchdog', () => {
-        let bundleClock: InstalledClock | undefined;
+        let bundleClock: Clock | undefined;
 
         afterEach(() => {
             bundleClock?.uninstall();
@@ -105,7 +105,7 @@ describe('Qaap login gate', () => {
     });
 
     describe('mobile boot guard watchdog (8 s)', () => {
-        let guardClock: InstalledClock | undefined;
+        let guardClock: Clock | undefined;
         const PLACEHOLDER_ID = 'qaap-mobile-workhub-connecting';
 
         afterEach(() => {
@@ -169,7 +169,7 @@ describe('Qaap login gate', () => {
     });
 
     it('retries a timed-out auth config probe once and skips auth without showing the gate', async () => {
-        let clock: InstalledClock | undefined;
+        let clock: Clock | undefined;
         const run = start((pathname, call) => {
             if (pathname !== CONFIG) {
                 return undefined;
@@ -210,7 +210,7 @@ describe('Qaap login gate', () => {
         });
 
         it('retries a callback session check that timed out on a slow link instead of showing sign-in again', async () => {
-            let clock: InstalledClock | undefined;
+            let clock: Clock | undefined;
             const run = start(
                 (pathname, call) => pathname === SESSION
                     ? (call === 0 ? new Promise<undefined>(() => undefined) : { ok: true, body: { signedIn: true, user: SIGNED_IN_USER } })
@@ -231,7 +231,7 @@ describe('Qaap login gate', () => {
         });
 
         it('does not report a bundle failure while a slow callback session is still being retried (mobile)', async () => {
-            let clock: InstalledClock | undefined;
+            let clock: Clock | undefined;
             const run = start(
                 (pathname, call) => pathname === SESSION
                     ? (call < 2 ? new Promise<undefined>(() => undefined) : { ok: true, body: { signedIn: true, user: SIGNED_IN_USER } })
@@ -261,7 +261,7 @@ describe('Qaap login gate', () => {
         });
 
         it('shows sign-in only after every longer session attempt timed out', async () => {
-            let clock: InstalledClock | undefined;
+            let clock: Clock | undefined;
             const run = start(
                 pathname => pathname === SESSION ? new Promise<undefined>(() => undefined) : undefined,
                 'http://localhost:3000/?qaap_oauth=github',
@@ -282,7 +282,7 @@ describe('Qaap login gate', () => {
         });
 
         it('keeps a stored sign-in when its first session check times out on a slow link', async () => {
-            let clock: InstalledClock | undefined;
+            let clock: Clock | undefined;
             const run = start(
                 (pathname, call) => pathname === SESSION
                     ? (call === 0 ? new Promise<undefined>(() => undefined) : { ok: true, body: { signedIn: true, user: SIGNED_IN_USER } })
@@ -568,7 +568,7 @@ describe('Qaap login gate', () => {
         });
 
         it('stays on bundle-mobile.js when the download is merely slow (bundle watchdog)', async () => {
-            let clock: InstalledClock | undefined;
+            let clock: Clock | undefined;
             const run = start(pathname => {
                 if (pathname === CONFIG) {
                     return { ok: true, body: { skipAuth: false, githubOAuth: true, mobileEntry: true } };
@@ -672,7 +672,7 @@ describe('Qaap login gate', () => {
         });
 
         it('keeps GitHub sign-in available when auth config times out but health is reachable', async () => {
-            let clock: InstalledClock | undefined;
+            let clock: Clock | undefined;
             const run = start(pathname => {
                 if (pathname === HEALTH) {
                     return { ok: true, body: { ready: true } };
@@ -866,7 +866,7 @@ describe('Qaap login gate', () => {
     });
 
     describe('startup watchdog', () => {
-        let clock: InstalledClock | undefined;
+        let clock: Clock | undefined;
 
         afterEach(() => {
             clock?.uninstall();
@@ -1058,7 +1058,7 @@ describe('Qaap login gate', () => {
             'theia:/:qaap.auth.signedIn': 'true',
             'theia:/:qaap.auth.user': JSON.stringify(SIGNED_IN_USER),
         };
-        let clock: InstalledClock | undefined;
+        let clock: Clock | undefined;
 
         afterEach(() => {
             clock?.uninstall();
@@ -1518,7 +1518,7 @@ describe('Qaap login gate GitHub sign-in return', () => {
     const OPENING = 'Opening GitHub sign-in…';
     const RETURN_EVENTS = ['pageshow', 'focus', 'visibilitychange'];
     const runs: LoginGateRun[] = [];
-    let clock: InstalledClock | undefined;
+    let clock: Clock | undefined;
     let spies: sinon.SinonSpy[] = [];
     let signedIn = false;
 
@@ -1571,6 +1571,9 @@ describe('Qaap login gate GitHub sign-in return', () => {
         }, 'http://localhost:3000/', { beforeRun });
         runs.push(run);
         await run.waitFor(() => run.document.getElementById('qaap-login-github') !== null, 'GitHub sign-in button');
+        // The page's own `pageshow` follows its load. Nobody can press before it, and after a press it would count as a return.
+        await run.waitFor(() => run.document.readyState === 'complete', 'the page load');
+        await settle();
         return run;
     }
 

@@ -1,11 +1,11 @@
 {
   "name": "@theia/qaap-archive",
-  "version": "1.74.0",
+  "version": "1.78.1",
   "description": "Qaap safe archive extraction for plugin and native dependency downloads",
   "dependencies": {
     "adm-zip": "0.6.1",
     "tar-stream": "3.2.0",
-    "tslib": "^2.8.1"
+    "tslib": "^2.9.1"
   },
   "publishConfig": {
     "access": "public"
@@ -35,10 +35,17 @@
     "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.74.0",
+    "@theia/ext-scripts": "1.78.1",
     "@types/tar-stream": "^3.1.4"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
   }
 }

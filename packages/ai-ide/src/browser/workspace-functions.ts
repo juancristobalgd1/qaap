@@ -14,17 +14,20 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 import { AiConfigurationService, ToolInvocationContext, ToolProvider, ToolRequest } from '@theia/ai-core';
-import { CancellationToken, Disposable, OS, PreferenceService, URI, Path } from '@theia/core';
+import { ChatToolContext, FileReadTracker } from '@theia/ai-chat';
+import { CancellationToken, Disposable, OS, PreferenceService, URI, Path, ILogger } from '@theia/core';
+import { ContributionProvider } from '@theia/core/lib/common/contribution-provider';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, named, optional, postConstruct } from '@theia/core/shared/inversify';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileStat, FileOperationError, FileOperationResult } from '@theia/filesystem/lib/common/files';
+import { FileSearchService } from '@theia/file-search/lib/common/file-search-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import {
     FILE_CONTENT_FUNCTION_ID, GET_FILE_DIAGNOSTICS_ID,
     GET_WORKSPACE_DIRECTORY_STRUCTURE_FUNCTION_ID,
     GET_WORKSPACE_FILE_LIST_FUNCTION_ID, FIND_FILES_BY_PATTERN_FUNCTION_ID
-} from '../common/workspace-functions';
+} from '../common/workspace-functions.js';
 import { extractJsonStringField } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/toolcall-utils';
 import ignore from 'ignore';
 import { Minimatch } from 'minimatch';
@@ -33,11 +36,27 @@ import {
     CONSIDER_GITIGNORE_PREF,
     FILE_CONTENT_MAX_SIZE_KB_PREF,
     USER_EXCLUDE_PATTERN_PREF
-} from '../common/workspace-preferences';
+} from '../common/workspace-preferences.js';
 import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { ProblemManager } from '@theia/markers/lib/browser';
 import { DiagnosticSeverity, Range } from '@theia/core/shared/vscode-languageserver-protocol';
+
+export const AccessibleRootContribution = Symbol('AccessibleRootContribution');
+
+/**
+ * Contributes directories outside the workspace roots that the AI workspace tools may access, in
+ * addition to the user-configured `ai-features.workspaceFunctions.allowedExternalPaths`. This is meant
+ * for locations Theia owns and resolves itself, such as the memory store of the current workspace,
+ * whose path is generated and can therefore not be named in a preference by the user.
+ */
+export interface AccessibleRootContribution {
+    /**
+     * The currently accessible roots. Queried on every check rather than once, so that a root which
+     * moves with the workspace is picked up without invalidation.
+     */
+    getRoots(): Promise<URI[]>;
+}
 
 @injectable()
 export class WorkspaceFunctionScope {
@@ -58,32 +77,202 @@ export class WorkspaceFunctionScope {
     @inject(EnvVariablesServer)
     protected readonly envVariablesServer: EnvVariablesServer;
 
-    private gitignoreMatcher: ReturnType<typeof ignore> | undefined;
-    private gitignoreWatcherInitialized = false;
+    @inject(ILogger) @named('ai-ide:WorkspaceFunctionScope')
+    protected readonly logger: ILogger;
+
+    @inject(ContributionProvider) @named(AccessibleRootContribution) @optional()
+    protected readonly accessibleRootContributions: ContributionProvider<AccessibleRootContribution> | undefined;
+
+    private gitignoreMatchers = new Map<string, ReturnType<typeof ignore.default> | undefined>();
+    private gitignoreWatchersInitialized = new Set<string>();
+
+    private _allRootUris: URI[] | undefined;
+
     private homeDirUri: Promise<URI | undefined> | undefined;
 
-    async getWorkspaceRoot(): Promise<URI> {
-        const wsRoots = await this.workspaceService.roots;
-        if (wsRoots.length === 0) {
-            throw new Error('No workspace has been opened yet');
-        }
-        return wsRoots[0].resource;
+    // ── Initialization ──────────────────────────────────────────────────
+
+    @postConstruct()
+    protected init(): void {
+        this.workspaceService.onWorkspaceChanged(() => {
+            this._allRootUris = undefined;
+        });
     }
 
-    ensureWithinWorkspace(targetUri: URI, workspaceRootUri: URI): void {
-        const normalized = targetUri.normalizePath();
-        if (workspaceRootUri.scheme !== normalized.scheme
-            || !workspaceRootUri.isEqualOrParent(normalized, WorkspaceFunctionScope.pathCaseSensitive)) {
-            throw new Error('Access outside of the workspace is not allowed');
+    // ── Multi-root workspace structure ──────────────────────────────────
+
+    /**
+     * Returns all workspace root URIs (synchronous, cached).
+     */
+    private getAllRootUris(): URI[] {
+        if (!this._allRootUris) {
+            this._allRootUris = this.workspaceService.tryGetRoots().map(root => root.resource);
         }
+        return this._allRootUris;
     }
 
     /**
-     * Asserts the target URI is reachable by AI tools that honor the external
-     * allow-list. Allowed when the URI is inside any workspace root, or when it
-     * is covered by an entry of the `ai-features.workspaceFunctions.allowedExternalPaths`
-     * preference. Workspace-scoped overrides of that preference are dropped when
-     * the workspace is not trusted.
+     * Returns a mapping of root names to root URIs, in workspace order.
+     *
+     * Root names are assigned by {@link WorkspaceService.getRootNames}: the directory basename, or for
+     * roots sharing a basename, the shortest tail of the path that tells them apart (e.g. `alice/app`
+     * and `bob/app`). Every root thus has a name, and names are always the ending of the real path.
+     */
+    getRootMapping(): Map<string, URI> {
+        return new Map(this.workspaceService.getRootNames());
+    }
+
+    /**
+     * Returns the root name for a given root URI, see {@link WorkspaceService.getRootName}.
+     */
+    getRootName(rootUri: URI): string | undefined {
+        return this.workspaceService.getRootName(rootUri);
+    }
+
+    /**
+     * Returns the workspace root that contains the given URI.
+     * If nested roots exist, returns the most specific (deepest) one.
+     */
+    getContainingRoot(uri: URI): URI | undefined {
+        const roots = this.getAllRootUris();
+        const matchingRoots: URI[] = [];
+
+        for (const rootUri of roots) {
+            if (rootUri.scheme === uri.scheme && rootUri.isEqualOrParent(uri)) {
+                matchingRoots.push(rootUri);
+            }
+        }
+
+        matchingRoots.sort((a, b) => b.toString().length - a.toString().length);
+        return matchingRoots[0];
+    }
+
+    /**
+     * Converts a URI to a workspace-relative path with root name prefix, see {@link WorkspaceService.getRootPrefixedPath}.
+     * Format: <rootName>/<relativePath>
+     */
+    toWorkspaceRelativePath(uri: URI): string | undefined {
+        return this.getContainingRoot(uri) ? this.workspaceService.getRootPrefixedPath(uri) : undefined;
+    }
+
+    // ── Path resolution ─────────────────────────────────────────────────
+
+    /**
+     * Resolves a relative path to a URI using a deterministic, synchronous algorithm.
+     * No filesystem I/O is performed — the agent is expected to use `<rootName>/<relativePath>`
+     * format. If the path cannot be resolved deterministically, an error is thrown.
+     *
+     * Resolution order:
+     * 1. Root+relative: the path starts with a root name → resolve the rest relative to that root.
+     * 2. Supra-relative: a root's basename appears as a segment, and any preceding material
+     *    matches the preceding path components of the root → resolve the trailing portion.
+     *    If this matches different files in several roots, the path is ambiguous.
+     * 3. Single-root fallback: if exactly one workspace root, resolve relative to it.
+     * 4. Error: tell the agent how to format the path.
+     */
+    resolveRelativePath(relativePath: string): URI {
+        const normalizedPath = new Path(Path.normalizePathSeparator(relativePath)).normalize().toString();
+        const roots = this.getAllRootUris();
+
+        // Phase 1 — Root+relative check:
+        const rootRelative = this.workspaceService.resolveRootPrefixedPath(normalizedPath);
+        if (rootRelative) {
+            return rootRelative;
+        }
+
+        // Phase 2 — Supra-relative check:
+        const candidates = this.workspaceService.resolveSupraRelativePath(normalizedPath);
+        if (candidates.length === 1) {
+            return candidates[0];
+        }
+        if (candidates.length > 1) {
+            throw new Error(
+                `Path '${relativePath}' is ambiguous in this multi-root workspace. ` +
+                `Prefix it with one of the workspace root names: ${this.describeRoots()}`
+            );
+        }
+
+        // Phase 3 — Single-root fallback:
+        if (roots.length === 1) {
+            return roots[0].resolve(normalizedPath);
+        }
+
+        // Phase 4 — Error:
+        throw new Error(
+            `Could not resolve path '${relativePath}'. In a multi-root workspace, prefix paths with the workspace root name ` +
+            `(e.g., 'rootName/path/to/file'). Available roots: ${this.describeRoots()}`
+        );
+    }
+
+    /**
+     * Lists the workspace root names with their locations, for error messages.
+     */
+    protected describeRoots(): string {
+        return Array.from(this.getRootMapping(), ([name, uri]) => `${name} (${uri.path.fsPath()})`).join(', ');
+    }
+
+    async resolveToUri(pathOrUri: string | URI): Promise<URI | undefined> {
+        if (pathOrUri instanceof URI) {
+            return pathOrUri;
+        }
+
+        if (!pathOrUri) {
+            return undefined;
+        }
+
+        if (pathOrUri.includes('://')) {
+            try {
+                const uri = new URI(pathOrUri);
+                return uri;
+            } catch (error) {
+            }
+        }
+
+        const normalizedPath = Path.normalizePathSeparator(pathOrUri);
+
+        // Reject `..` only when it appears as a path SEGMENT. A filename like
+        // `my..file.json` is a legitimate name. `ensureAccessible` normalizes
+        // URI-form inputs separately as defense-in-depth (e.g. against
+        // percent-encoded `%2e%2e` that bypasses the string-form check).
+        if (WorkspaceFunctionScope.hasParentSegment(normalizedPath)) {
+            return undefined;
+        }
+
+        const tilde = await this.resolveTildePath(normalizedPath);
+        if (tilde) {
+            return tilde;
+        }
+
+        if (WorkspaceFunctionScope.isAbsolutePath(normalizedPath)) {
+            return URI.fromFilePath(normalizedPath);
+        }
+
+        return this.resolveRelativePath(normalizedPath);
+    }
+
+    // ── Access control ──────────────────────────────────────────────────
+
+    /**
+     * Resolves a tool argument and asserts that it may be accessed. This is the single entry point every
+     * tool uses, so that a path is subjected to the same parsing and the same boundary check no matter
+     * which tool received it.
+     *
+     * @throws if the path cannot be resolved or points outside the accessible roots.
+     */
+    async resolveAccessiblePath(pathOrUri: string): Promise<URI> {
+        const resolved = await this.resolveToUri(pathOrUri);
+        if (!resolved) {
+            throw new Error(`Invalid path: '${pathOrUri}'`);
+        }
+        await this.ensureAccessible(resolved);
+        return resolved;
+    }
+
+    /**
+     * Asserts the target URI is reachable by the AI tools. Allowed when the URI is inside any workspace
+     * root, below a root contributed by an {@link AccessibleRootContribution}, or covered by an entry of
+     * the `ai-features.workspaceFunctions.allowedExternalPaths` preference. Workspace-scoped overrides of
+     * that preference are dropped when the workspace is not trusted.
      *
      * The target URI is normalized before the check so that literal `..`
      * segments and percent-encoded equivalents (e.g. `%2e%2e`) are resolved
@@ -94,15 +283,9 @@ export class WorkspaceFunctionScope {
      */
     async ensureAccessible(targetUri: URI): Promise<void> {
         const normalized = targetUri.normalizePath();
-        const caseSensitive = WorkspaceFunctionScope.pathCaseSensitive;
-        const roots = (await this.workspaceService.roots) ?? [];
-        for (const root of roots) {
-            if (root.resource.scheme === normalized.scheme && root.resource.isEqualOrParent(normalized, caseSensitive)) {
-                return;
-            }
-        }
-        const allowed = await this.getAllowedExternalUris();
-        if (allowed.some(allowedUri => allowedUri.scheme === normalized.scheme && allowedUri.isEqualOrParent(normalized, caseSensitive))) {
+        if (this.isUnderAny(this.getAllRootUris(), normalized)
+            || this.isUnderAny(await this.getContributedRootUris(), normalized)
+            || this.isUnderAny(await this.getAllowedExternalUris(), normalized)) {
             return;
         }
         throw new Error(
@@ -110,6 +293,66 @@ export class WorkspaceFunctionScope {
             `Path is outside the workspace and not covered by the '${ALLOWED_EXTERNAL_PATHS_PREF}' preference.`
         );
     }
+
+    protected isUnderAny(roots: URI[], normalizedTarget: URI): boolean {
+        const caseSensitive = WorkspaceFunctionScope.pathCaseSensitive;
+        return roots.some(root => root.scheme === normalizedTarget.scheme && root.isEqualOrParent(normalizedTarget, caseSensitive));
+    }
+
+    /**
+     * The roots contributed by {@link AccessibleRootContribution}s, normalized like the allow-list. A
+     * contribution that fails to resolve is skipped rather than allowed to fail every path check.
+     */
+    protected async getContributedRootUris(): Promise<URI[]> {
+        const roots: URI[] = [];
+        for (const contribution of this.accessibleRootContributions?.getContributions() ?? []) {
+            try {
+                for (const root of await contribution.getRoots()) {
+                    roots.push(WorkspaceFunctionScope.withoutTrailingSeparator(root.normalizePath()));
+                }
+            } catch (error) {
+                this.logger.warn('Failed to resolve accessible roots from a contribution.', error);
+            }
+        }
+        return roots;
+    }
+
+    isInWorkspace(uri: URI): boolean {
+        try {
+            const roots = this.getAllRootUris();
+
+            if (roots.length === 0) {
+                return false;
+            }
+
+            for (const rootUri of roots) {
+                if (rootUri.scheme === uri.scheme && rootUri.isEqualOrParent(uri)) {
+                    return true;
+                }
+            }
+
+            return false;
+        } catch {
+            return false;
+        }
+    }
+
+    isInPrimaryWorkspace(uri: URI): boolean {
+        try {
+            const wsRoots = this.workspaceService.tryGetRoots();
+
+            if (wsRoots.length === 0) {
+                return false;
+            }
+
+            const primaryRoot = wsRoots[0].resource;
+            return primaryRoot.scheme === uri.scheme && primaryRoot.isEqualOrParent(uri);
+        } catch {
+            return false;
+        }
+    }
+
+    // ── External path support ───────────────────────────────────────────
 
     /**
      * Resolves the configured external allow-list to URIs. Reads via the
@@ -133,7 +376,9 @@ export class WorkspaceFunctionScope {
             }
             const uri = await this.toExternalUri(trimmed);
             if (uri && uri.scheme === 'file') {
-                result.push(uri.normalizePath());
+                // Strip a trailing separator so an entry like `/foo/` still matches the
+                // directory `/foo` itself (URI.isEqualOrParent compares the last segment exactly).
+                result.push(WorkspaceFunctionScope.withoutTrailingSeparator(uri.normalizePath()));
             }
         }
         return result;
@@ -208,6 +453,20 @@ export class WorkspaceFunctionScope {
         return /^[A-Za-z]:\//.test(normalized);
     }
 
+    /**
+     * Returns the URI without a trailing path separator (except for a root path). This makes
+     * directory comparisons via {@link URI.isEqualOrParent} insensitive to a trailing slash, so
+     * an allow-list entry such as `/foo/` matches the directory `/foo` itself, not only its
+     * children.
+     */
+    static withoutTrailingSeparator(uri: URI): URI {
+        const path = uri.path.toString();
+        if (path.length > 1 && path.endsWith('/')) {
+            return uri.withPath(path.substring(0, path.length - 1));
+        }
+        return uri;
+    }
+
     protected getHomeDirUri(): Promise<URI | undefined> {
         if (!this.homeDirUri) {
             this.homeDirUri = this.envVariablesServer.getHomeDirUri()
@@ -215,86 +474,6 @@ export class WorkspaceFunctionScope {
                 .catch(() => undefined);
         }
         return this.homeDirUri;
-    }
-
-    async resolveRelativePath(relativePath: string): Promise<URI> {
-        const workspaceRoot = await this.getWorkspaceRoot();
-        return workspaceRoot.resolve(relativePath);
-    }
-
-    isInWorkspace(uri: URI): boolean {
-        try {
-            const wsRoots = this.workspaceService.tryGetRoots();
-
-            if (wsRoots.length === 0) {
-                return false;
-            }
-
-            for (const root of wsRoots) {
-                const rootUri = root.resource;
-                if (rootUri.scheme === uri.scheme && rootUri.isEqualOrParent(uri)) {
-                    return true;
-                }
-            }
-
-            return false;
-        } catch {
-            return false;
-        }
-    }
-
-    isInPrimaryWorkspace(uri: URI): boolean {
-        try {
-            const wsRoots = this.workspaceService.tryGetRoots();
-
-            if (wsRoots.length === 0) {
-                return false;
-            }
-
-            const primaryRoot = wsRoots[0].resource;
-            return primaryRoot.scheme === uri.scheme && primaryRoot.isEqualOrParent(uri);
-        } catch {
-            return false;
-        }
-    }
-
-    async resolveToUri(pathOrUri: string | URI): Promise<URI | undefined> {
-        if (pathOrUri instanceof URI) {
-            return pathOrUri;
-        }
-
-        if (!pathOrUri) {
-            return undefined;
-        }
-
-        if (pathOrUri.includes('://')) {
-            try {
-                const uri = new URI(pathOrUri);
-                return uri;
-            } catch (error) {
-            }
-        }
-
-        const normalizedPath = Path.normalizePathSeparator(pathOrUri);
-
-        // Reject `..` only when it appears as a path SEGMENT. A filename like
-        // `my..file.json` is a legitimate name. `ensureAccessible` normalizes
-        // URI-form inputs separately as defense-in-depth (e.g. against
-        // percent-encoded `%2e%2e` that bypasses the string-form check).
-        if (WorkspaceFunctionScope.hasParentSegment(normalizedPath)) {
-            return undefined;
-        }
-
-        const tilde = await this.resolveTildePath(normalizedPath);
-        if (tilde) {
-            return tilde;
-        }
-
-        if (WorkspaceFunctionScope.isAbsolutePath(normalizedPath)) {
-            return URI.fromFilePath(normalizedPath);
-        }
-
-        return this.resolveRelativePath(normalizedPath);
     }
 
     /**
@@ -305,8 +484,11 @@ export class WorkspaceFunctionScope {
         return normalizedPath.split('/').some(segment => segment === '..');
     }
 
+    // ── Gitignore / exclusion ───────────────────────────────────────────
+
     private async initializeGitignoreWatcher(workspaceRoot: URI): Promise<void> {
-        if (this.gitignoreWatcherInitialized) {
+        const rootKey = workspaceRoot.toString();
+        if (this.gitignoreWatchersInitialized.has(rootKey)) {
             return;
         }
 
@@ -315,11 +497,11 @@ export class WorkspaceFunctionScope {
 
         this.fileService.onDidFilesChange(async event => {
             if (event.contains(gitignoreUri)) {
-                this.gitignoreMatcher = undefined;
+                this.gitignoreMatchers.delete(rootKey);
             }
         });
 
-        this.gitignoreWatcherInitialized = true;
+        this.gitignoreWatchersInitialized.add(rootKey);
     }
 
     async shouldExclude(stat: FileStat): Promise<boolean> {
@@ -329,8 +511,11 @@ export class WorkspaceFunctionScope {
         if (this.isUserExcluded(stat.resource.path.base, userExcludePatterns)) {
             return true;
         }
-        const workspaceRoot = await this.getWorkspaceRoot();
-        if (shouldConsiderGitIgnore && (await this.isGitIgnored(stat, workspaceRoot))) {
+
+        const containingRoot = this.getContainingRoot(stat.resource);
+        // If the file is outside all workspace roots, we skip gitignore checks
+        // since gitignore rules are relative to their root directory.
+        if (shouldConsiderGitIgnore && containingRoot && (await this.isGitIgnored(stat, containingRoot))) {
             return true;
         }
 
@@ -342,30 +527,44 @@ export class WorkspaceFunctionScope {
     }
 
     protected async isGitIgnored(stat: FileStat, workspaceRoot: URI): Promise<boolean> {
+        const matcher = await this.getGitignoreMatcher(workspaceRoot);
+        if (!matcher) {
+            return false;
+        }
+        const relativePath = workspaceRoot.relative(stat.resource);
+        if (!relativePath) {
+            return false;
+        }
+        const relativePathStr = relativePath.toString() + (stat.isDirectory ? '/' : '');
+        return matcher.ignores(relativePathStr);
+    }
+
+    /**
+     * Returns the cached `.gitignore` matcher for the given root, reading the file at most
+     * once per root. A root with no (or unreadable) `.gitignore` is cached as `undefined`.
+     * The cache is invalidated by {@link initializeGitignoreWatcher} when the `.gitignore` is
+     * created, changed, or deleted, so individual exclusion checks need no filesystem RPC.
+     */
+    protected async getGitignoreMatcher(workspaceRoot: URI): Promise<ReturnType<typeof ignore.default> | undefined> {
         await this.initializeGitignoreWatcher(workspaceRoot);
 
-        const gitignoreUri = workspaceRoot.resolve(this.GITIGNORE_FILE_NAME);
-
-        try {
-            const fileStat = await this.fileService.resolve(gitignoreUri);
-            if (fileStat) {
-                if (!this.gitignoreMatcher) {
-                    const gitignoreContent = await this.fileService.read(gitignoreUri);
-                    this.gitignoreMatcher = ignore().add(gitignoreContent.value);
-                }
-                const relativePath = workspaceRoot.relative(stat.resource);
-                if (relativePath) {
-                    const relativePathStr = relativePath.toString() + (stat.isDirectory ? '/' : '');
-                    if (this.gitignoreMatcher.ignores(relativePathStr)) {
-                        return true;
-                    }
-                }
-            }
-        } catch {
-            // If .gitignore does not exist or cannot be read, continue without error
+        const rootKey = workspaceRoot.toString();
+        if (this.gitignoreMatchers.has(rootKey)) {
+            return this.gitignoreMatchers.get(rootKey);
         }
 
-        return false;
+        let matcher: ReturnType<typeof ignore.default> | undefined;
+        try {
+            const gitignoreUri = workspaceRoot.resolve(this.GITIGNORE_FILE_NAME);
+            const gitignoreContent = await this.fileService.read(gitignoreUri);
+            // `ignore` is a CommonJS module that also provides itself as `default` export.
+            matcher = ignore.default().add(gitignoreContent.value);
+        } catch {
+            // No .gitignore (or it cannot be read): cache the absence so we don't retry on every check.
+            matcher = undefined;
+        }
+        this.gitignoreMatchers.set(rootKey, matcher);
+        return matcher;
     }
 }
 
@@ -378,8 +577,9 @@ export class GetWorkspaceDirectoryStructure implements ToolProvider {
             id: GetWorkspaceDirectoryStructure.ID,
             name: GetWorkspaceDirectoryStructure.ID,
             description: 'Retrieves the directory tree structure as a nested JSON object. ' +
-                'By default operates on the workspace; pass `root` to inspect a directory listed in the ' +
-                '`ai-features.workspaceFunctions.allowedExternalPaths` preference instead. ' +
+                'By default returns all workspace roots with root names as keys. ' +
+                'Pass `root` to inspect a specific directory the tools may access, such as one listed in the ' +
+                '`ai-features.workspaceFunctions.allowedExternalPaths` preference, instead. ' +
                 'Lists only directories (no files), excluding common non-essential directories (node_modules, hidden files, etc.). ' +
                 'Useful for getting a high-level overview of project organization. ' +
                 'For listing files within a specific directory, use getWorkspaceFileList instead. ' +
@@ -389,9 +589,10 @@ export class GetWorkspaceDirectoryStructure implements ToolProvider {
                 properties: {
                     root: {
                         type: 'string',
-                        description: 'Optional absolute path or `file://` URI to inspect instead of the workspace. ' +
-                            'Must be inside, or equal to, an entry of the `allowedExternalPaths` preference. ' +
-                            'When omitted, the workspace root is used.'
+                        description: 'Optional directory to inspect instead of the whole workspace: a workspace-relative path (\'rootName/path\'), ' +
+                            'an absolute path or a `file://` URI. ' +
+                            'Must point to a directory the tools may access, such as one listed in the `allowedExternalPaths` preference. ' +
+                            'When omitted, all workspace roots are returned.'
                     }
                 },
             },
@@ -420,23 +621,29 @@ export class GetWorkspaceDirectoryStructure implements ToolProvider {
             return { error: 'Operation cancelled by user' };
         }
 
-        let rootUri: URI;
         try {
             if (root) {
-                const resolved = await this.workspaceScope.resolveToUri(root);
-                if (!resolved) {
-                    return { error: `Invalid root: '${root}'` };
-                }
-                rootUri = resolved;
-                await this.workspaceScope.ensureAccessible(rootUri);
+                const resolved = await this.workspaceScope.resolveAccessiblePath(root);
+                return this.buildDirectoryStructure(resolved, cancellationToken);
             } else {
-                rootUri = await this.workspaceScope.getWorkspaceRoot();
+                const rootMapping = this.workspaceScope.getRootMapping();
+                if (rootMapping.size === 0) {
+                    return { error: 'No workspace has been opened yet' };
+                }
+
+                const result: Record<string, unknown> = {};
+                for (const [rootName, rootUri] of rootMapping) {
+                    if (cancellationToken?.isCancellationRequested) {
+                        return { error: 'Operation cancelled by user' };
+                    }
+                    result[rootName] = await this.buildDirectoryStructure(rootUri, cancellationToken);
+                }
+
+                return result;
             }
         } catch (error) {
             return { error: error.message };
         }
-
-        return this.buildDirectoryStructure(rootUri, cancellationToken);
     }
 
     private async buildDirectoryStructure(uri: URI, cancellationToken?: CancellationToken): Promise<Record<string, unknown>> {
@@ -448,17 +655,25 @@ export class GetWorkspaceDirectoryStructure implements ToolProvider {
         const result: Record<string, unknown> = {};
 
         if (stat && stat.isDirectory && stat.children) {
+            // Determine which child directories to include (the exclusion check may be async)...
+            const childDirs: URI[] = [];
             for (const child of stat.children) {
                 if (cancellationToken?.isCancellationRequested) {
                     return { error: 'Operation cancelled by user' };
                 }
-
-                if (!child.isDirectory || (await this.workspaceScope.shouldExclude(child))) {
-                    continue;
+                if (child.isDirectory && !(await this.workspaceScope.shouldExclude(child))) {
+                    childDirs.push(child.resource);
                 }
-                const dirName = child.resource.path.base;
-                result[dirName] = await this.buildDirectoryStructure(child.resource, cancellationToken);
             }
+            // ...then resolve their subtrees concurrently, so the traversal costs O(depth)
+            // round-trips instead of one serial round-trip per directory. Empty directories
+            // are preserved (they resolve to an empty object).
+            const subtrees = await Promise.all(
+                childDirs.map(childUri => this.buildDirectoryStructure(childUri, cancellationToken))
+            );
+            childDirs.forEach((childUri, index) => {
+                result[childUri.path.base] = subtrees[index];
+            });
         }
 
         return result;
@@ -474,9 +689,10 @@ export class FileContentFunction implements ToolProvider {
             id: FileContentFunction.ID,
             name: FileContentFunction.ID,
             description: 'Returns the content of a specified file as a raw string. ' +
-                'Relative paths resolve against the workspace root. ' +
-                'Absolute paths and `file://` URIs are accepted only when the target is inside the workspace ' +
-                'or covered by the `ai-features.workspaceFunctions.allowedExternalPaths` preference; otherwise an error is returned. ' +
+                'File paths use the same format returned by other workspace tools ' +
+                '(e.g., "my-project/src/index.ts"). ' +
+                'Absolute paths and `file://` URIs are accepted when the target is a location the tools may access, ' +
+                'such as a directory listed in the `ai-features.workspaceFunctions.allowedExternalPaths` preference. ' +
                 'If the file is currently open in an editor with unsaved changes, returns the editor\'s current content (not the saved file on disk). ' +
                 'Binary files may not be readable and will return an error. ' +
                 'Use this tool to read file contents before making any edits with replacement functions. ' +
@@ -491,9 +707,10 @@ export class FileContentFunction implements ToolProvider {
                 properties: {
                     file: {
                         type: 'string',
-                        description: 'Path to the target file. May be relative to the workspace root (e.g., "src/index.ts"), ' +
-                            'an absolute path, or a `file://` URI. Absolute / URI forms must point inside the workspace ' +
-                            'or inside a directory listed in the `allowedExternalPaths` preference.',
+                        description: 'Path to the target file. May be workspace-relative ' +
+                            '(e.g., "my-project/src/index.ts"), an absolute path, or a `file://` URI. ' +
+                            'Absolute / URI forms must point to a location the tools may access, such as a directory listed in the ' +
+                            '`allowedExternalPaths` preference.',
                     },
                     offset: {
                         type: 'number',
@@ -509,7 +726,7 @@ export class FileContentFunction implements ToolProvider {
             },
             handler: (arg_string: string, ctx?: ToolInvocationContext) => {
                 const { file, offset, limit } = this.parseArg(arg_string);
-                return this.getFileContent(file, ctx?.cancellationToken, offset, limit);
+                return this.getFileContent(file, ctx, offset, limit);
             },
             providerName: undefined,
             getArgumentsShortLabel: (args: string): { label: string; hasMore: boolean } | undefined => {
@@ -542,12 +759,17 @@ export class FileContentFunction implements ToolProvider {
     @inject(PreferenceService)
     protected readonly preferences: PreferenceService;
 
+    /** Optional: tracking is advisory, so containers without a tracker still get a working tool. */
+    @inject(FileReadTracker) @optional()
+    protected readonly fileReadTracker: FileReadTracker | undefined;
+
     private parseArg(arg_string: string): { file: string; offset?: number; limit?: number } {
         const result = JSON.parse(arg_string);
         return { file: result.file, offset: result.offset, limit: result.limit };
     }
 
-    private async getFileContent(file: string, cancellationToken?: CancellationToken, offset?: number, limit?: number): Promise<string> {
+    private async getFileContent(file: string, ctx?: ToolInvocationContext, offset?: number, limit?: number): Promise<string> {
+        const cancellationToken = ctx?.cancellationToken;
         if (cancellationToken?.isCancellationRequested) {
             return JSON.stringify({ error: 'Operation cancelled by user' });
         }
@@ -559,14 +781,9 @@ export class FileContentFunction implements ToolProvider {
             return JSON.stringify({ error: 'limit must be a positive integer.' });
         }
 
-        let targetUri: URI | undefined;
+        let targetUri: URI;
         try {
-            const resolved = await this.workspaceScope.resolveToUri(file);
-            if (!resolved) {
-                return JSON.stringify({ error: `Invalid file path: '${file}'` });
-            }
-            targetUri = resolved;
-            await this.workspaceScope.ensureAccessible(targetUri);
+            targetUri = await this.workspaceScope.resolveAccessiblePath(file);
         } catch (error) {
             return JSON.stringify({ error: error.message });
         }
@@ -581,20 +798,23 @@ export class FileContentFunction implements ToolProvider {
         const isPaginated = offset !== undefined || limit !== undefined;
 
         if (isEditorOpen) {
-            return this.handleEditorContent(openEditorValue!, maxSizeKB, offset, limit);
+            return this.handleEditorContent(targetUri, openEditorValue!, maxSizeKB, ctx, offset, limit);
         } else if (isPaginated) {
             return this.readStreamedSlice(targetUri, maxSizeKB, offset, limit);
         } else {
-            return this.handleFullDiskRead(targetUri, maxSizeKB);
+            return this.handleFullDiskRead(targetUri, maxSizeKB, ctx);
         }
     }
 
-    private handleEditorContent(content: string, maxSizeKB: number, offset?: number, limit?: number): string {
+    private async handleEditorContent(
+        targetUri: URI, content: string, maxSizeKB: number, ctx?: ToolInvocationContext, offset?: number, limit?: number
+    ): Promise<string> {
         if (offset === undefined && limit === undefined) {
             const sizeKB = this.sizeInKB(content);
             if (sizeKB > maxSizeKB) {
                 return this.buildFileSizeLimitError(sizeKB, maxSizeKB);
             }
+            await this.trackRead(targetUri, content, ctx);
             return content;
         }
 
@@ -612,7 +832,17 @@ export class FileContentFunction implements ToolProvider {
         return `${header}\n${result}`;
     }
 
-    private async handleFullDiskRead(targetUri: URI, maxSizeKB: number): Promise<string> {
+    /**
+     * Remembers the content handed to the agent, if it came from a chat session at all. Only full reads are
+     * tracked: a slice says nothing about the rest of the file, so the streaming path is skipped.
+     */
+    private async trackRead(targetUri: URI, content: string, ctx?: ToolInvocationContext): Promise<void> {
+        if (ChatToolContext.is(ctx)) {
+            await this.fileReadTracker?.recordRead(ctx.request.session.id, targetUri, content);
+        }
+    }
+
+    private async handleFullDiskRead(targetUri: URI, maxSizeKB: number, ctx?: ToolInvocationContext): Promise<string> {
         try {
             const stat = await this.fileService.resolve(targetUri);
             if (stat.size !== undefined) {
@@ -631,6 +861,7 @@ export class FileContentFunction implements ToolProvider {
             if (sizeKB > maxSizeKB) {
                 return this.buildFileSizeLimitError(sizeKB, maxSizeKB);
             }
+            await this.trackRead(targetUri, rawContent, ctx);
             return rawContent;
         } catch (error) {
             if (error instanceof FileOperationError) {
@@ -755,18 +986,18 @@ export class GetWorkspaceFileList implements ToolProvider {
                 properties: {
                     path: {
                         type: 'string',
-                        description: 'Path to a directory. Relative paths resolve against the workspace root ' +
-                            '(e.g., "src", "src/components"); use "" or "." for the workspace root. ' +
-                            'Absolute paths and `file://` URIs are accepted only when the target is inside the workspace ' +
-                            'or covered by the `ai-features.workspaceFunctions.allowedExternalPaths` preference.'
+                        description: 'Path to a directory. Workspace-relative paths use the format \'rootName/path\' ' +
+                            '(e.g., \'my-project/src\', \'backend/src/components\'). ' +
+                            'Use \'\' or \'.\' to list the workspace top-level directories. ' +
+                            'Absolute paths and `file://` URIs are accepted when they point to a location the tools may access, ' +
+                            'such as a directory listed in the `allowedExternalPaths` preference.'
                     }
                 },
                 required: ['path']
             },
             description: 'Lists files and directories within a specified directory. ' +
-                'By default operates within the workspace; absolute paths or `file://` URIs may be passed ' +
-                'when they target a location covered by the `allowedExternalPaths` preference. ' +
-                'Returns an array of names where directories are suffixed with "/" (e.g., ["src/", "package.json", "README.md"]). ' +
+                'Returns a JSON object mapping each immediate child name to its type ("directory" or "file"). ' +
+                'Use "" or "." to list the workspace top-level directories. ' +
                 'Use this to explore directory structure step by step. ' +
                 'For finding specific files by pattern, use findFilesByPattern instead. ' +
                 'For searching file contents, use searchInWorkspace instead.',
@@ -783,35 +1014,32 @@ export class GetWorkspaceFileList implements ToolProvider {
     @inject(WorkspaceFunctionScope)
     protected workspaceScope: WorkspaceFunctionScope;
 
-    async getProjectFileList(path?: string, cancellationToken?: CancellationToken): Promise<string | string[]> {
+    async getProjectFileList(path?: string, cancellationToken?: CancellationToken): Promise<string> {
         if (cancellationToken?.isCancellationRequested) {
             return JSON.stringify({ error: 'Operation cancelled by user' });
         }
 
-        let targetUri: URI;
-        let workspaceRoot: URI;
         try {
-            workspaceRoot = await this.workspaceScope.getWorkspaceRoot();
-        } catch (error) {
-            return JSON.stringify({ error: error.message });
-        }
-
-        try {
-            if (!path || path === '.') {
-                targetUri = workspaceRoot;
-            } else {
-                const resolved = await this.workspaceScope.resolveToUri(path);
-                if (!resolved) {
-                    return JSON.stringify({ error: `Invalid path: '${path}'` });
-                }
-                targetUri = resolved;
-                await this.workspaceScope.ensureAccessible(targetUri);
+            const rootMapping = this.workspaceScope.getRootMapping();
+            if (rootMapping.size === 0) {
+                return JSON.stringify({ error: 'No workspace has been opened yet' });
             }
-        } catch (error) {
-            return JSON.stringify({ error: error.message });
-        }
 
-        try {
+            if (!path || path === '.' || path === '') {
+                const roots: Record<string, 'directory'> = {};
+                for (const name of rootMapping.keys()) {
+                    roots[name] = 'directory';
+                }
+                return JSON.stringify(roots);
+            }
+
+            let targetUri: URI;
+            try {
+                targetUri = await this.workspaceScope.resolveAccessiblePath(path);
+            } catch (error) {
+                return JSON.stringify({ error: error.message });
+            }
+
             if (cancellationToken?.isCancellationRequested) {
                 return JSON.stringify({ error: 'Operation cancelled by user' });
             }
@@ -820,41 +1048,35 @@ export class GetWorkspaceFileList implements ToolProvider {
             if (!stat || !stat.isDirectory) {
                 return JSON.stringify({ error: 'Directory not found' });
             }
-            return await this.listFilesDirectly(targetUri, workspaceRoot, cancellationToken);
+            return await this.listFilesDirectly(stat, cancellationToken);
         } catch (error) {
             return JSON.stringify({ error: 'Directory not found' });
         }
     }
 
-    private async listFilesDirectly(uri: URI, workspaceRootUri: URI, cancellationToken?: CancellationToken): Promise<string | string[]> {
+    private async listFilesDirectly(stat: FileStat, cancellationToken?: CancellationToken): Promise<string> {
         if (cancellationToken?.isCancellationRequested) {
             return JSON.stringify({ error: 'Operation cancelled by user' });
         }
 
-        const stat = await this.fileService.resolve(uri);
-        const result: string[] = [];
+        const result: Record<string, 'directory' | 'file'> = {};
 
-        if (stat && stat.isDirectory) {
-            if (await this.workspaceScope.shouldExclude(stat)) {
-                return result;
+        if (await this.workspaceScope.shouldExclude(stat)) {
+            return JSON.stringify(result);
+        }
+        // `stat` already carries one level of children from the caller's resolve, so no extra RPC.
+        for (const child of stat.children ?? []) {
+            if (cancellationToken?.isCancellationRequested) {
+                return JSON.stringify({ error: 'Operation cancelled by user' });
             }
-            const children = await this.fileService.resolve(uri);
-            if (children.children) {
-                for (const child of children.children) {
-                    if (cancellationToken?.isCancellationRequested) {
-                        return JSON.stringify({ error: 'Operation cancelled by user' });
-                    }
 
-                    if (await this.workspaceScope.shouldExclude(child)) {
-                        continue;
-                    }
-                    const itemName = child.resource.path.base;
-                    result.push(child.isDirectory ? `${itemName}/` : itemName);
-                }
+            if (await this.workspaceScope.shouldExclude(child)) {
+                continue;
             }
+            result[child.resource.path.base] = child.isDirectory ? 'directory' : 'file';
         }
 
-        return result;
+        return JSON.stringify(result);
     }
 }
 
@@ -870,6 +1092,9 @@ export class FileDiagnosticProvider implements ToolProvider {
 
     @inject(MonacoTextModelService)
     protected readonly modelService: MonacoTextModelService;
+
+    @inject(ILogger) @named('ai-ide:FileDiagnosticProvider')
+    protected readonly logger: ILogger;
 
     getTool(): ToolRequest {
         return {
@@ -887,8 +1112,9 @@ export class FileDiagnosticProvider implements ToolProvider {
                 properties: {
                     file: {
                         type: 'string',
-                        description: 'The relative path to the target file within the workspace (e.g., "src/index.ts"). ' +
-                            'Must be relative to the workspace root.'
+                        description: 'The path to the target file. May be workspace-relative ' +
+                            '(e.g., "my-project/src/index.ts", "backend/src/main.ts"), an absolute path, or a `file://` URI ' +
+                            'pointing to a location the tools may access.'
                     }
                 },
                 required: ['file']
@@ -896,9 +1122,7 @@ export class FileDiagnosticProvider implements ToolProvider {
             handler: async (arg: string, ctx?: ToolInvocationContext) => {
                 try {
                     const { file } = JSON.parse(arg);
-                    const workspaceRoot = await this.workspaceScope.getWorkspaceRoot();
-                    const targetUri = workspaceRoot.resolve(file);
-                    this.workspaceScope.ensureWithinWorkspace(targetUri, workspaceRoot);
+                    const targetUri = await this.workspaceScope.resolveAccessiblePath(file);
 
                     return this.getDiagnosticsForFile(targetUri, ctx?.cancellationToken);
                 } catch (error) {
@@ -972,7 +1196,7 @@ export class FileDiagnosticProvider implements ToolProvider {
             if (err.message === 'Operation cancelled by user') {
                 return JSON.stringify({ error: 'Operation cancelled by user' });
             }
-            console.warn('Error when fetching markers for', uri.toString(), err);
+            this.logger.warn('Error when fetching markers for', uri.toString(), err);
             return JSON.stringify({ error: err instanceof Error ? err.message : 'Unknown error when fetching for problems for ' + uri.toString() });
         } finally {
             toDispose.forEach(disposable => disposable.dispose());
@@ -1014,45 +1238,51 @@ export class FindFilesByPattern implements ToolProvider {
     @inject(PreferenceService)
     protected readonly preferences: PreferenceService;
 
-    @inject(FileService)
-    protected readonly fileService: FileService;
+    @inject(FileSearchService)
+    protected readonly fileSearchService: FileSearchService;
+
+    @inject(WorkspaceService)
+    protected readonly workspaceService: WorkspaceService;
 
     getTool(): ToolRequest {
         return {
             id: FindFilesByPattern.ID,
             name: FindFilesByPattern.ID,
             description: 'Find files matching a given glob pattern. ' +
-                'By default searches the workspace; pass `searchRoot` to search a directory listed in the ' +
-                '`ai-features.workspaceFunctions.allowedExternalPaths` preference instead. ' +
+                'By default searches across all workspace roots. ' +
+                'Pass `searchRoot` to search a directory the tools may access, such as one listed in the ' +
+                '`ai-features.workspaceFunctions.allowedExternalPaths` preference, instead. ' +
                 'This function allows efficient discovery of files using patterns like \'**/*.ts\' for all TypeScript files or ' +
                 '\'src/**/*.js\' for JavaScript files in the src directory. The function respects gitignore patterns and user exclusions, ' +
-                'returns paths relative to the search root, and limits results to 200 files maximum. ' +
-                'Performance note: This traverses directories recursively which may be slow in large workspaces. ' +
-                'For better performance, use specific subdirectory patterns (e.g., \'src/**/*.ts\' instead of \'**/*.ts\'). ' +
+                'returns workspace-relative paths (e.g., "my-project/src/index.ts") or absolute paths for external roots, ' +
+                'and limits results to 200 files maximum. ' +
                 'Use this to find files by name/extension. Do NOT use this for searching file contents - use searchInWorkspace instead.',
             parameters: {
                 type: 'object',
                 properties: {
                     pattern: {
                         type: 'string',
-                        description: 'Glob pattern to match files against. ' +
+                        description: 'Glob pattern to match files against, relative to each workspace root. ' +
+                            'Start it with a root name, as in the returned paths, to match it relative to that root as well. ' +
                             'Examples: \'**/*.ts\' (all TypeScript files), \'src/**/*.js\' (JS files in src), ' +
-                            '\'**/*.{js,ts}\' (JS or TS files), \'**/test/**/*.spec.ts\' (test files). ' +
-                            'Use specific subdirectory prefixes for better performance (e.g., \'packages/core/**/*.ts\' instead of \'**/*.ts\').'
+                            '\'my-project/src/**/*.js\' (JS files in src of the my-project root, or in my-project/src of any root), ' +
+                            '\'**/*.{js,ts}\' (JS or TS files), \'**/test/**/*.spec.ts\' (test files).'
                     },
                     exclude: {
                         type: 'array',
                         items: { type: 'string' },
-                        description: 'Optional glob patterns to exclude. ' +
+                        description: 'Optional glob patterns to exclude, relative to each workspace root or starting with a root name. ' +
                             'Examples: [\'**/*.spec.ts\', \'**/node_modules/**\']. ' +
                             'Common exclusions (node_modules, .git) are applied automatically via gitignore.'
                     },
                     searchRoot: {
                         type: 'string',
-                        description: 'Optional absolute path or `file://` URI to search instead of the workspace. ' +
-                            'Must be inside, or equal to, an entry of the `allowedExternalPaths` preference. ' +
-                            'When set, results are returned as absolute paths so they can be passed back to getFileContent. ' +
-                            'When omitted (default), the workspace root is searched and results are workspace-relative.'
+                        description: 'Optional directory to search instead of the whole workspace: a workspace-relative path ' +
+                            '(\'rootName/path\'), an absolute path or a `file://` URI. ' +
+                            'Must point to a directory the tools may access, such as one listed in the `allowedExternalPaths` preference. ' +
+                            'Results in the workspace are workspace-relative, results outside of it are absolute paths, ' +
+                            'so they can be passed back to getFileContent. ' +
+                            'When omitted (default), all workspace roots are searched.'
                     }
                 },
                 required: ['pattern']
@@ -1090,56 +1320,72 @@ export class FindFilesByPattern implements ToolProvider {
             return JSON.stringify({ error: 'Operation cancelled by user' });
         }
 
-        let rootUri: URI;
-        let isExternalRoot = false;
         try {
-            if (searchRoot) {
-                const resolved = await this.workspaceScope.resolveToUri(searchRoot);
-                if (!resolved) {
-                    return JSON.stringify({ error: `Invalid searchRoot: '${searchRoot}'` });
-                }
-                rootUri = resolved;
-                isExternalRoot = !this.workspaceScope.isInWorkspace(rootUri);
-                await this.workspaceScope.ensureAccessible(rootUri);
-            } else {
-                rootUri = await this.workspaceScope.getWorkspaceRoot();
-            }
-        } catch (error) {
-            return JSON.stringify({ error: error.message });
-        }
-
-        try {
-            // Build ignore patterns from gitignore (workspace only) and user preferences
-            const ignorePatterns = isExternalRoot
-                ? this.preferences.get<string[]>(USER_EXCLUDE_PATTERN_PREF, [])
-                : await this.buildIgnorePatterns(rootUri);
-
-            const allExcludes = [...ignorePatterns];
-            if (excludePatterns && excludePatterns.length > 0) {
-                allExcludes.push(...excludePatterns);
-            }
-
-            if (cancellationToken?.isCancellationRequested) {
-                return JSON.stringify({ error: 'Operation cancelled by user' });
-            }
-
-            const patternMatcher = new Minimatch(pattern, { dot: false });
-            const excludeMatchers = allExcludes.map(excludePattern => new Minimatch(excludePattern, { dot: true }));
-            const files: string[] = [];
             const maxResults = 200;
+            const useGitIgnore = this.preferences.get(CONSIDER_GITIGNORE_PREF, true);
+            const userExcludes = this.preferences.get<string[]>(USER_EXCLUDE_PATTERN_PREF, []);
 
-            await this.traverseDirectory(rootUri, rootUri, patternMatcher, excludeMatchers, files, maxResults, cancellationToken, isExternalRoot);
+            // Resolve the set of roots to search and how each root's results should be rendered.
+            const targets: { rootUri: URI; rootName?: string; external: boolean; patterns: string[] }[] = [];
+            if (searchRoot) {
+                const resolved = await this.workspaceScope.resolveAccessiblePath(searchRoot);
+                targets.push({ rootUri: resolved, external: !this.workspaceScope.isInWorkspace(resolved), patterns: [pattern] });
+            } else {
+                const rootMapping = this.workspaceScope.getRootMapping();
+                if (rootMapping.size === 0) {
+                    return JSON.stringify({ error: 'No workspace has been opened yet' });
+                }
+                for (const [rootName, rootUri] of rootMapping) {
+                    targets.push({ rootUri, rootName, external: false, patterns: this.globsForRoot([pattern], rootUri) });
+                }
+            }
+
+            // Delegate the actual traversal to the backend ripgrep-based file search.
+            // It runs natively on the backend filesystem (no per-directory RPC) and applies
+            // include/exclude globs.
+            // A file in a nested root is found in the outer root as well, if the glob matches it relative to either.
+            const found = new Map<string, { uri: URI; display: string }>();
+            for (const target of targets) {
+                if (cancellationToken?.isCancellationRequested) {
+                    return JSON.stringify({ error: 'Operation cancelled by user' });
+                }
+                if (found.size > maxResults) {
+                    break;
+                }
+                const excludes = [...userExcludes, ...this.globsForRoot(excludePatterns ?? [], target.rootUri)];
+                // `considerGitIgnore` is scoped to workspace roots (see its preference description),
+                // so external allow-listed roots are searched with user/caller excludes only (plus
+                // `.git`). Applying gitignore there would also leak the user's *global* gitignore
+                // into an explicitly allow-listed directory and silently hide files.
+                // Request one extra result across all roots so we can detect truncation, besides the files
+                // of this root that were found in a nested or outer root already.
+                const foundInRoot = Array.from(found.values()).filter(file => target.rootUri.isEqualOrParent(file.uri)).length;
+                const matches = await this.fileSearchService.find('', {
+                    rootUris: [target.rootUri.toString()],
+                    includePatterns: target.patterns,
+                    excludePatterns: target.external ? [...excludes, '.git'] : excludes,
+                    useGitIgnore: target.external ? false : useGitIgnore,
+                    fuzzyMatch: false,
+                    limit: maxResults - found.size + 1 + foundInRoot
+                }, cancellationToken);
+                for (const match of matches) {
+                    const matchUri = new URI(match);
+                    const display = this.toDisplayPath(matchUri, target);
+                    if (display !== undefined) {
+                        found.set(matchUri.toString(), { uri: matchUri, display });
+                    }
+                }
+            }
+            const files = Array.from(found.values(), file => file.display);
 
             if (cancellationToken?.isCancellationRequested) {
                 return JSON.stringify({ error: 'Operation cancelled by user' });
             }
 
-            const result: { files: string[]; totalFound?: number; truncated?: boolean } = {
+            const result: { files: string[]; truncated?: boolean } = {
                 files: files.slice(0, maxResults)
             };
-
             if (files.length > maxResults) {
-                result.totalFound = files.length;
                 result.truncated = true;
             }
 
@@ -1150,78 +1396,31 @@ export class FindFilesByPattern implements ToolProvider {
         }
     }
 
-    private async buildIgnorePatterns(workspaceRoot: URI): Promise<string[]> {
-        const patterns: string[] = [];
-
-        // Get user exclude patterns from preferences
-        const userExcludePatterns = this.preferences.get<string[]>(USER_EXCLUDE_PATTERN_PREF, []);
-        patterns.push(...userExcludePatterns);
-
-        // Add gitignore patterns if enabled
-        const shouldConsiderGitIgnore = this.preferences.get(CONSIDER_GITIGNORE_PREF, false);
-        if (shouldConsiderGitIgnore) {
-            try {
-                const gitignoreUri = workspaceRoot.resolve('.gitignore');
-                const gitignoreContent = await this.fileService.read(gitignoreUri);
-                const gitignoreLines = gitignoreContent.value
-                    .split('\n')
-                    .map(line => line.trim())
-                    .filter(line => line && !line.startsWith('#'));
-                patterns.push(...gitignoreLines);
-            } catch {
-                // Gitignore file doesn't exist or can't be read, continue without it
+    /**
+     * Returns the caller's globs to match relative to the given root. A glob is relative to every root,
+     * and if it starts with the name of this root, e.g. `backend/src/**\/*.ts` as in the paths this tool
+     * returns, its rest is relative to this root as well, as the caller may mean either.
+     */
+    protected globsForRoot(globs: string[], rootUri: URI): string[] {
+        const result: string[] = [];
+        for (const glob of globs) {
+            result.push(glob);
+            const rootPrefixed = this.workspaceService.splitRootPrefixedPath(glob);
+            if (rootPrefixed?.rest && rootPrefixed.rootUri.isEqual(rootUri)) {
+                result.push(rootPrefixed.rest);
             }
         }
-
-        return patterns;
+        return result;
     }
 
-    private async traverseDirectory(
-        currentUri: URI,
-        searchRoot: URI,
-        patternMatcher: Minimatch,
-        excludeMatchers: Minimatch[],
-        results: string[],
-        maxResults: number,
-        cancellationToken?: CancellationToken,
-        emitAbsolutePaths = false
-    ): Promise<void> {
-        if (cancellationToken?.isCancellationRequested || results.length >= maxResults) {
-            return;
+    /**
+     * Renders a search-result URI in the format expected by the caller: an absolute
+     * path for external roots, or a `<rootName>/<relativePath>` for workspace roots.
+     */
+    protected toDisplayPath(match: URI, target: { rootUri: URI; rootName?: string; external: boolean }): string | undefined {
+        if (target.external) {
+            return match.path.fsPath();
         }
-
-        try {
-            const stat = await this.fileService.resolve(currentUri);
-            if (!stat || !stat.isDirectory || !stat.children) {
-                return;
-            }
-
-            for (const child of stat.children) {
-                if (cancellationToken?.isCancellationRequested || results.length >= maxResults) {
-                    break;
-                }
-
-                const relativePath = searchRoot.relative(child.resource)?.toString();
-                if (!relativePath) {
-                    continue;
-                }
-
-                const shouldExclude = excludeMatchers.some(matcher => matcher.match(relativePath)) ||
-                    (await this.workspaceScope.shouldExclude(child));
-
-                if (shouldExclude) {
-                    continue;
-                }
-
-                if (child.isDirectory) {
-                    await this.traverseDirectory(child.resource, searchRoot, patternMatcher, excludeMatchers,
-                        results, maxResults, cancellationToken, emitAbsolutePaths);
-                } else if (patternMatcher.match(relativePath)) {
-                    results.push(emitAbsolutePaths ? child.resource.path.toString() : relativePath);
-                }
-            }
-        } catch {
-            // If we can't access a directory, skip it
-        }
+        return this.workspaceScope.toWorkspaceRelativePath(match) ?? match.path.fsPath();
     }
 }

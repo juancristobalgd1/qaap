@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { PreferenceScope } from './preference-scope';
+import { PreferenceScope } from './preference-scope.js';
 
 describe('PreferenceScope', () => {
 
@@ -29,6 +29,10 @@ describe('PreferenceScope', () => {
 
     it('getScopeNames() should return the names of scopes broader than the current one', () => {
         expect(PreferenceScope.getScopeNames(PreferenceScope.Workspace)).deep.equal(['Default', 'User', 'Workspace']);
+    });
+
+    it('getScopeNames() should return the name of the default scope for the default scope', () => {
+        expect(PreferenceScope.getScopeNames(PreferenceScope.Default)).deep.equal(['Default']);
     });
 
     it('is() returns whether a value is a preference scope', () => {

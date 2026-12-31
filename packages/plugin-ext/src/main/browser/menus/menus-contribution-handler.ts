@@ -16,23 +16,27 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { inject, injectable, optional } from '@theia/core/shared/inversify';
-import { MenuPath, CommandRegistry, Disposable, DisposableCollection, nls, CommandMenu, AcceleratorSource, ContextExpressionMatcher, environment } from '@theia/core';
+import { inject, injectable, optional, named } from '@theia/core/shared/inversify';
+import {
+    MenuPath, CommandRegistry, Disposable, DisposableCollection, nls, CommandMenu, AcceleratorSource, AcceleratorForm,
+    ContextExpressionMatcher, ILogger
+} from '@theia/core';
 import { MenuModelRegistry } from '@theia/core/lib/common';
 import { TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
-import { DeployedPlugin, IconUrl, Menu } from '../../../common';
+import { DeployedPlugin, IconUrl, Menu } from '../../../common/index.js';
 import { ScmWidget } from '@theia/scm/lib/browser/scm-widget';
 import { ScmRepositoriesWidget, SCM_SOURCE_CONTROL_TITLE_MENU } from '@theia/scm/lib/browser/scm-repositories-widget';
 import { ScmHistoryGraphWidget, SCM_HISTORY_TITLE_MENU } from '@theia/scm/lib/browser/scm-history-graph-widget';
+import { TimelineWidget, TIMELINE_TITLE_MENU } from '@theia/timeline/lib/browser/timeline-widget';
 import { KeybindingRegistry, QuickCommandService, codicon } from '@theia/core/lib/browser';
 import {
     CodeEditorWidgetUtil, codeToTheiaMappings, ContributionPoint,
     PLUGIN_EDITOR_TITLE_MENU, PLUGIN_EDITOR_TITLE_RUN_MENU, PLUGIN_SCM_TITLE_MENU, PLUGIN_VIEW_TITLE_MENU
-} from './vscode-theia-menu-mappings';
-import { PluginMenuCommandAdapter } from './plugin-menu-command-adapter';
+} from './vscode-theia-menu-mappings.js';
+import { PluginMenuCommandAdapter } from './plugin-menu-command-adapter.js';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
-import { PluginSharedStyle } from '../plugin-shared-style';
-import { ThemeIcon } from '@theia/monaco-editor-core/esm/vs/base/common/themables';
+import { PluginSharedStyle } from '../plugin-shared-style.js';
+import { ThemeIcon } from '@theia/monaco-editor-core/esm/vs/base/common/themables.js';
 
 @injectable()
 export class MenusContributionPointHandler {
@@ -47,6 +51,9 @@ export class MenusContributionPointHandler {
 
     @inject(QuickCommandService) @optional()
     private readonly quickCommandService: QuickCommandService;
+
+    @inject(ILogger) @named('plugin-ext:MenusContributionPointHandler')
+    protected readonly logger: ILogger;
 
     private initialized = false;
     private initialize(): void {
@@ -65,6 +72,7 @@ export class MenusContributionPointHandler {
         this.tabBarToolbar.registerMenuDelegate(PLUGIN_SCM_TITLE_MENU, widget => widget instanceof ScmWidget);
         this.tabBarToolbar.registerMenuDelegate(SCM_SOURCE_CONTROL_TITLE_MENU, widget => widget instanceof ScmRepositoriesWidget);
         this.tabBarToolbar.registerMenuDelegate(SCM_HISTORY_TITLE_MENU, widget => widget instanceof ScmHistoryGraphWidget);
+        this.tabBarToolbar.registerMenuDelegate(TIMELINE_TITLE_MENU, widget => widget instanceof TimelineWidget);
         this.tabBarToolbar.registerMenuDelegate(PLUGIN_VIEW_TITLE_MENU, widget => !CodeEditorWidgetUtil.is(widget));
     }
 
@@ -100,7 +108,7 @@ export class MenusContributionPointHandler {
                         const { group, order } = this.parseGroup(item.group);
                         const { submenu, command } = item;
                         if (submenu && command) {
-                            console.warn(
+                            this.logger.warn(
                                 `Menu item ${command} from plugin ${plugin.metadata.model.id} contributed both submenu and command. Only command will be registered.`
                             );
                         }
@@ -111,7 +119,7 @@ export class MenusContributionPointHandler {
 
                                 const cmd = this.commandRegistry.getCommand(command);
                                 if (!cmd) {
-                                    console.debug(`No label for action menu node: No command "${command}" exists.`);
+                                    this.logger.debug(`No label for action menu node: No command "${command}" exists.`);
                                     return;
                                 }
                                 const label = cmd.label || cmd.id;
@@ -134,18 +142,8 @@ export class MenusContributionPointHandler {
                                     run: (effeciveMenuPath: MenuPath, ...args: any[]): Promise<void> =>
                                         this.commandRegistry.executeCommand(command, ...this.pluginMenuCommandAdapter.getArgumentAdapter(effeciveMenuPath)(...args)),
                                     isToggled: (effectiveMenuPath: MenuPath) => false,
-                                    getAccelerator: (context: HTMLElement | undefined): string[] => {
-                                        const bindings = this.keybindingRegistry.getKeybindingsForCommand(command);
-                                        // Only consider the first active keybinding.
-                                        if (bindings.length) {
-                                            const binding = bindings.find(b => this.keybindingRegistry.isEnabledInScope(b, context));
-                                            if (binding) {
-                                                const asciiOnly = environment.electron.is();
-                                                return this.keybindingRegistry.acceleratorFor(binding, '+', asciiOnly);
-                                            }
-                                        }
-                                        return [];
-                                    }
+                                    getAccelerator: (context: HTMLElement | undefined, form: AcceleratorForm): string[] =>
+                                        this.keybindingRegistry.acceleratorForCommand(command, context, form)
                                 };
                                 toDispose.push(this.menuRegistry.registerCommandMenu(menuPath, action));
                             });
@@ -159,8 +157,8 @@ export class MenusContributionPointHandler {
                         }
                     }
                 } catch (error) {
-                    console.warn(`Failed to register a menu item for plugin ${plugin.metadata.model.id} contributed to ${contributionPoint}`, item);
-                    console.debug(error);
+                    this.logger.warn(`Failed to register a menu item for plugin ${plugin.metadata.model.id} contributed to ${contributionPoint}`, item);
+                    this.logger.debug(error);
                 }
             }
         }

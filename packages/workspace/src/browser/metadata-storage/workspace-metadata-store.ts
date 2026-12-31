@@ -17,7 +17,7 @@
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { ILogger, Emitter, Event, Disposable, DisposableCollection, URI } from '@theia/core/lib/common';
-import { WorkspaceService } from '../workspace-service';
+import { WorkspaceService } from '../workspace-service.js';
 
 /**
  * Represents a metadata store for a specific key within a workspace.
@@ -66,7 +66,7 @@ export class WorkspaceMetadataStoreImpl implements WorkspaceMetadataStore {
     @inject(WorkspaceService)
     protected readonly workspaceService: WorkspaceService;
 
-    @inject(ILogger) @named('WorkspaceMetadataStorage')
+    @inject(ILogger) @named('workspace:WorkspaceMetadataStoreImpl')
     protected readonly logger: ILogger;
 
     protected readonly toDispose = new DisposableCollection();

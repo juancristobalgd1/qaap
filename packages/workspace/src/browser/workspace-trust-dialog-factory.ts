@@ -6,7 +6,7 @@
 
 import { injectable } from '@theia/core/shared/inversify';
 import URI from '@theia/core/lib/common/uri';
-import { WorkspaceTrustDialog } from './workspace-trust-dialog';
+import { WorkspaceTrustDialog } from './workspace-trust-dialog.js';
 
 export const WorkspaceTrustDialogFactory = Symbol('WorkspaceTrustDialogFactory');
 export interface WorkspaceTrustDialogFactory {

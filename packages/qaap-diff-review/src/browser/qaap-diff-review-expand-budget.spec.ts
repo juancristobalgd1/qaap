@@ -171,6 +171,8 @@ describe('QaapDiffReviewWidget expansion budget', () => {
             host.remove();
             probe.dispose();
             disableAct();
+            // React 19 finishes its scheduled work in a later task, which still needs the DOM.
+            await new Promise(resolve => setImmediate(resolve));
             disableJSDOM();
         }
     });

@@ -128,7 +128,8 @@ jobs:
     needs: build
     name: Staging ${{ inputs.action == 'build' && 'deploy' || inputs.action }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # A new base image is pulled whole by both Docker daemons of the VPS: 27 min measured for Node 24.
+    timeout-minutes: 50
     # Secrets and SSH only from the trusted workflow on master: a dispatch from another
     # branch runs that branch's copy of this file, so it may build but never stage.
     if: always() && github.repository == 'juancristobalgd1/qaap' && github.ref == 'refs/heads/master' && (inputs.action != 'build' || needs.build.result == 'success')
@@ -191,7 +192,7 @@ jobs:
           username: ${{ secrets.QAAP_VPS_USER }}
           key: ${{ secrets.QAAP_VPS_SSH_KEY }}
           port: ${{ secrets.QAAP_VPS_SSH_PORT }}
-          command_timeout: 25m
+          command_timeout: 45m
           envs: ACTION,GHCR_USERNAME,GHCR_TOKEN,QAAP_STAGING_IMAGE,COPY_DATA,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64,QAAP_STAGING_CONFIG_B64
           script: |
             set -euo pipefail

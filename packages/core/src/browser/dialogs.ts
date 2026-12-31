@@ -15,10 +15,10 @@
 // *****************************************************************************
 
 import { injectable, inject, unmanaged } from 'inversify';
-import { Disposable, MaybePromise, CancellationTokenSource, nls } from '../common';
-import { Key } from './keyboard/keys';
-import { Widget, BaseWidget, Message, addKeyListener, codiconArray } from './widgets/widget';
-import { FrontendApplicationContribution } from './frontend-application-contribution';
+import { Disposable, MaybePromise, CancellationTokenSource, nls } from '../common/index.js';
+import { Key } from './keyboard/keys.js';
+import { Widget, BaseWidget, Message, addKeyListener, codiconArray } from './widgets/widget.js';
+import { FrontendApplicationContribution } from './frontend-application-contribution.js';
 
 @injectable()
 export class DialogProps {
@@ -37,6 +37,13 @@ export class DialogProps {
      * Default value is undefined, which would result in the css property 'word-wrap' not being applied to the dialog.
      */
     wordWrap?: 'normal' | 'break-word' | 'initial' | 'inherit';
+    /**
+     * The window in which the dialog should be opened.
+     * When set, the dialog's root node is created in the target window's document,
+     * ensuring the dialog appears in the correct window (e.g. a secondary window).
+     * If not set, the dialog opens in the main window.
+     */
+    targetWindow?: Window;
 }
 
 export type DialogMode = 'open' | 'preview';
@@ -100,11 +107,7 @@ export class DialogOverlayService implements FrontendApplicationContribution {
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     push(dialog: AbstractDialog<any>): Disposable {
-        if (this.documents.findIndex(document => document === dialog.node.ownerDocument) < 0) {
-            addKeyListener(dialog.node.ownerDocument.body, Key.ENTER, e => this.handleEnter(e));
-            addKeyListener(dialog.node.ownerDocument.body, Key.ESCAPE, e => this.handleEscape(e));
-            this.documents.push(dialog.node.ownerDocument);
-        }
+        this.ensureKeyListeners(dialog.node.ownerDocument);
         this.dialogs.unshift(dialog);
         return Disposable.create(() => {
             const index = this.dialogs.indexOf(dialog);
@@ -112,6 +115,15 @@ export class DialogOverlayService implements FrontendApplicationContribution {
                 this.dialogs.splice(index, 1);
             }
         });
+    }
+
+    /** Add the key listeners for `ownerDocument`, unless they are there already. */
+    protected ensureKeyListeners(ownerDocument: Document): void {
+        if (this.documents.indexOf(ownerDocument) < 0) {
+            addKeyListener(ownerDocument.body, Key.ENTER, e => this.handleEnter(e));
+            addKeyListener(ownerDocument.body, Key.ESCAPE, e => this.handleEscape(e));
+            this.documents.push(ownerDocument);
+        }
     }
 
     protected handleEscape(event: KeyboardEvent): boolean | void {
@@ -154,6 +166,9 @@ export abstract class AbstractDialog<T> extends BaseWidget {
         @unmanaged() protected readonly props: DialogProps,
         @unmanaged() options?: Widget.IOptions
     ) {
+        if (props.targetWindow && !options?.node) {
+            options = { ...options, node: props.targetWindow.document.createElement('div') };
+        }
         super(options);
         this.id = 'theia-dialog-shell';
         this.addClass('dialogOverlay');
@@ -221,7 +236,7 @@ export abstract class AbstractDialog<T> extends BaseWidget {
     }
 
     protected createButton(text: string): HTMLButtonElement {
-        const button = document.createElement('button');
+        const button = this.node.ownerDocument.createElement('button');
         button.classList.add('theia-button');
         button.textContent = text;
         return button;
@@ -405,9 +420,10 @@ export class ConfirmDialog extends AbstractDialog<boolean> {
     protected confirmed = true;
 
     constructor(
-        @inject(ConfirmDialogProps) protected override readonly props: ConfirmDialogProps
+        @inject(ConfirmDialogProps) protected override readonly props: ConfirmDialogProps,
+        @unmanaged() options?: Widget.IOptions
     ) {
-        super(props);
+        super(props, options);
 
         this.contentNode.appendChild(this.createMessageNode(this.props.msg));
         this.appendCloseButton(props.cancel);
@@ -471,7 +487,7 @@ export class ConfirmSaveDialog extends AbstractDialog<boolean | undefined> {
 
     protected createMessageNode(msg: string | HTMLElement): HTMLElement {
         if (typeof msg === 'string') {
-            const messageNode = document.createElement('div');
+            const messageNode = this.node.ownerDocument.createElement('div');
             messageNode.textContent = msg;
             return messageNode;
         }
@@ -511,7 +527,7 @@ export class SingleTextInputDialog extends AbstractDialog<string> {
     ) {
         super(props);
 
-        this.inputField = document.createElement('input');
+        this.inputField = this.node.ownerDocument.createElement('input');
         this.inputField.type = 'text';
         this.inputField.className = 'theia-input';
         this.inputField.spellcheck = false;

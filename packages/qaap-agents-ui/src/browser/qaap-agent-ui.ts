@@ -660,9 +660,11 @@ export function populateModeToolbarButton(
     button.append(label, chevron);
 }
 
-/** Extra classes layered onto {@link createAgentIdentityElement}'s parts, so a caller can
+/**
+ * Extra classes layered onto {@link createAgentIdentityElement}'s parts, so a caller can
  *  apply its own surface-specific styling (narrow-viewport rules, container tweaks) on top
- *  of the shared identity classes without forking the DOM structure. */
+ *  of the shared identity classes without forking the DOM structure.
+ */
 export interface QaapAgentIdentityExtraClasses {
     readonly root?: string;
     readonly avatar?: string;
@@ -672,12 +674,16 @@ export interface QaapAgentIdentityExtraClasses {
 
 export interface QaapAgentIdentityOptions {
     readonly agentId: string;
-    /** The LLM pick that drove this identity, if known. Omit (or leave `modelId` empty) to
+    /**
+     * The LLM pick that drove this identity, if known. Omit (or leave `modelId` empty) to
      *  render the avatar WITHOUT a provider sub-icon -- never invent a model that wasn't
-     *  actually reported. */
+     *  actually reported.
+     */
     readonly agentModel?: { readonly vendor: string; readonly modelId: string };
-    /** Visible text next to the avatar. Omit entirely to render the avatar alone, with no
-     *  label element at all (the composer's logo-only button state). */
+    /**
+     * Visible text next to the avatar. Omit entirely to render the avatar alone, with no
+     *  label element at all (the composer's logo-only button state).
+     */
     readonly label?: string;
     readonly iconSize?: QaapAgentUiSize;
     readonly extraClasses?: QaapAgentIdentityExtraClasses;

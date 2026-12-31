@@ -125,7 +125,7 @@ export class QaapResearchEndpoint implements BackendApplicationContribution {
     }
 
     protected async handleDetail(req: Request, res: Response): Promise<void> {
-        const goal = this.getGoalIfOwned(req, res, req.params.id);
+        const goal = this.getGoalIfOwned(req, res, req.params.id as string);
         if (!goal) {
             return;
         }
@@ -136,10 +136,10 @@ export class QaapResearchEndpoint implements BackendApplicationContribution {
     }
 
     protected handleCancel(req: Request, res: Response): void {
-        if (!this.getGoalIfOwned(req, res, req.params.id)) {
+        if (!this.getGoalIfOwned(req, res, req.params.id as string)) {
             return;
         }
-        const cancelled = this.runner.cancel(req.params.id);
+        const cancelled = this.runner.cancel(req.params.id as string);
         if (!cancelled) {
             res.status(404).json({
                 error: nls.localize('qaap/research/goalNotFound', 'Research goal not found.'),
@@ -150,7 +150,7 @@ export class QaapResearchEndpoint implements BackendApplicationContribution {
     }
 
     protected handleReplay(req: Request, res: Response): void {
-        const source = this.getGoalIfOwned(req, res, req.params.id);
+        const source = this.getGoalIfOwned(req, res, req.params.id as string);
         if (!source) {
             return;
         }

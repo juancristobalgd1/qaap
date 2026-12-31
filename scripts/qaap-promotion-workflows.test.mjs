@@ -33,7 +33,7 @@ test('qaap-vps-deploy preserves Rioja P0 and pre-deploy e2e gates', () => {
     assert.match(gate, /node scripts\/qaap-external-task-e2e\.mjs/);
 });
 
-test('qaap-vps-deploy ci_tests job requires Linux Node 22 & 24 unit tests for exact SHA with minimal permissions', () => {
+test('qaap-vps-deploy ci_tests job requires Linux Node 24 & 26 unit tests for exact SHA with minimal permissions', () => {
     const ciTests = jobBlock(vpsDeploy, 'ci_tests');
     assert.match(ciTests, /needs:\s*resolve_source/);
     assert.match(ciTests, /contents:\s*read/);
@@ -99,7 +99,7 @@ test('qaap-staging-deploy preserves manual dispatch flows, master trust boundary
 test('ci-cd.yml 7C matrix and Linux job names remain intact', () => {
     assert.match(cicd, /name:\s*Build and Test \(\$\{\{ matrix\.os \}\}, node-\$\{\{ matrix\.node \}\}\)/);
     assert.match(cicd, /\["windows-2022", "ubuntu-22\.04", "macos-15"\]/);
-    assert.match(cicd, /node:\s*\[22\.x, 24\.x\]/);
+    assert.match(cicd, /node:\s*\[24\.x, 26\.x\]/);
 });
 
 test('qaap-guards.yml runs all 7B offline regression suites', () => {

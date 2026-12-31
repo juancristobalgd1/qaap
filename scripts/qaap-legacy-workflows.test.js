@@ -15,6 +15,7 @@ const retiredWorkflows = [
     'native-dependencies.yml',
     'discussion-welcome.yml',
     'publish-api-doc-gh-pages.yml',
+    'pr-welcome.yml',
 ];
 
 const filesUnder = directory => fs.readdirSync(path.join(root, directory), { withFileTypes: true })

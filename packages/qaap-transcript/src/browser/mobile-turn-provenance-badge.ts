@@ -106,10 +106,12 @@ function resolveTranscriptProvenanceBadgeText(
     };
 }
 
-/** Idempotency key for a provenance badge: the raw agent/vendor/modelId tuple, not the derived
+/**
+ * Idempotency key for a provenance badge: the raw agent/vendor/modelId tuple, not the derived
  *  visible text -- two different picks that happen to format to the same short model id must
  *  still be recognized as a change (and refresh the title), and this must never collide with a
- *  falsy sentinel the way an empty string could. */
+ *  falsy sentinel the way an empty string could.
+ */
 function transcriptProvenanceBadgeKey(
     turnAgentId: string,
     turnAgentModel: QaapCreateAgentTaskQaiqModel | undefined,

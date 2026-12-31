@@ -6,8 +6,8 @@
 import { injectable } from '@theia/core/shared/inversify';
 import { PreferenceContribution, PreferenceSchema, PreferenceSchemaService } from '@theia/core/lib/common/preferences/preference-schema';
 import { PreferenceScope } from '@theia/core/lib/common/preferences';
-import { MODELS_PREF as ANTHROPIC_MODELS_PREF } from '@theia/ai-anthropic/lib/common/anthropic-preferences';
-import { MODELS_PREF as GOOGLE_MODELS_PREF } from '@theia/ai-google/lib/common/google-preferences';
+import { MODEL_OVERRIDES_PREF as ANTHROPIC_MODELS_PREF } from '@theia/ai-anthropic/lib/common/anthropic-preferences';
+import { MODEL_OVERRIDES_PREF as GOOGLE_MODELS_PREF } from '@theia/ai-google/lib/common/google-preferences';
 
 const ANTHROPIC_QAAP_MODELS = [
     'claude-opus-4-7',

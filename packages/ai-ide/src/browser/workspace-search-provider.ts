@@ -15,16 +15,16 @@
 // *****************************************************************************
 
 import { ToolInvocationContext, ToolProvider, ToolRequest } from '@theia/ai-core';
-import { CancellationToken } from '@theia/core';
+import { CancellationToken, Disposable } from '@theia/core';
 import { PreferenceService } from '@theia/core/lib/common/preferences/preference-service';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { SearchInWorkspaceService, SearchInWorkspaceCallbacks } from '@theia/search-in-workspace/lib/browser/search-in-workspace-service';
 import { SearchInWorkspaceResult, SearchInWorkspaceOptions } from '@theia/search-in-workspace/lib/common/search-in-workspace-interface';
-import { SEARCH_IN_WORKSPACE_FUNCTION_ID } from '../common/workspace-functions';
-import { WorkspaceFunctionScope } from './workspace-functions';
-import { SEARCH_IN_WORKSPACE_MAX_RESULTS_PREF } from '../common/workspace-preferences';
-import { optimizeSearchResults } from '../common/workspace-search-provider-util';
+import { SEARCH_IN_WORKSPACE_FUNCTION_ID } from '../common/workspace-functions.js';
+import { WorkspaceFunctionScope } from './workspace-functions.js';
+import { SEARCH_IN_WORKSPACE_MAX_RESULTS_PREF } from '../common/workspace-preferences.js';
+import { optimizeSearchResults } from '../common/workspace-search-provider-util.js';
 
 @injectable()
 export class WorkspaceSearchProvider implements ToolProvider {
@@ -75,8 +75,11 @@ export class WorkspaceSearchProvider implements ToolProvider {
                     },
                     subDirectoryPath: {
                         type: 'string',
-                        description: 'Optional subdirectory path to limit search scope. Use relative paths from workspace root ' +
-                            '(e.g., "packages/ai-ide/src", "packages/core/src/browser"). If not specified, searches entire workspace.'
+                        description: 'Optional directory to limit the search scope ' +
+                            '(e.g., "frontend/src", "backend/packages/core/src/browser"). ' +
+                            'May also be an absolute path or `file://` URI of a directory the AI tools may access, ' +
+                            'such as one listed in the `ai-features.workspaceFunctions.allowedExternalPaths` preference. ' +
+                            'If not specified, searches the entire workspace.'
                     }
                 },
                 required: ['query', 'useRegExp']
@@ -86,14 +89,16 @@ export class WorkspaceSearchProvider implements ToolProvider {
     }
 
     private async determineSearchRoots(subDirectoryPath?: string): Promise<string[]> {
-        const workspaceRoot = await this.workspaceScope.getWorkspaceRoot();
-
-        if (!subDirectoryPath) {
-            return [workspaceRoot.toString()];
+        const rootMapping = this.workspaceScope.getRootMapping();
+        if (rootMapping.size === 0) {
+            throw new Error('No workspace has been opened yet');
         }
 
-        const subDirUri = workspaceRoot.resolve(subDirectoryPath);
-        this.workspaceScope.ensureWithinWorkspace(subDirUri, workspaceRoot);
+        if (!subDirectoryPath) {
+            return Array.from(rootMapping.values()).map(uri => uri.toString());
+        }
+
+        const subDirUri = await this.workspaceScope.resolveAccessiblePath(subDirectoryPath);
 
         try {
             const stat = await this.fileService.resolve(subDirUri);
@@ -108,6 +113,7 @@ export class WorkspaceSearchProvider implements ToolProvider {
     }
 
     private async handleSearch(argString: string, cancellationToken?: CancellationToken): Promise<string> {
+        let cancellationListener: Disposable | undefined;
         try {
             const args: { query: string, useRegExp: boolean, fileExtensions?: string[] | string, subDirectoryPath?: string } = JSON.parse(argString);
 
@@ -119,20 +125,22 @@ export class WorkspaceSearchProvider implements ToolProvider {
             let expectedSearchId: number | undefined;
             let searchCompleted = false;
 
-            cancellationToken?.onCancellationRequested(() => {
+            cancellationListener = cancellationToken?.onCancellationRequested(() => {
                 if (expectedSearchId !== undefined && !searchCompleted) {
                     this.searchService.cancel(expectedSearchId);
                     searchCompleted = true;
                 }
             });
 
-            // Use one more than our actual maximum. this way we can determine if we have more results than our maximum and warn the user
-            const maxResultsForTheiaAPI = this.preferenceService.get<number>(SEARCH_IN_WORKSPACE_MAX_RESULTS_PREF, 30) + 1;
+            const maxResults = this.preferenceService.get<number>(SEARCH_IN_WORKSPACE_MAX_RESULTS_PREF, 30);
+            // Count the matches up to ten times our maximum, to tell slightly more matches from many more.
+            const maxCountedResults = maxResults * 10;
             const options: SearchInWorkspaceOptions = {
                 useRegExp: args.useRegExp,
                 matchCase: false,
                 matchWholeWord: false,
-                maxResults: maxResultsForTheiaAPI,
+                // Request one more match than we count, so that we can tell whether there are even more.
+                maxResults: maxCountedResults + 1,
             };
 
             // The model may supply fileExtensions as a single string instead of an array; normalize to an array so that `.map` never throws.
@@ -204,29 +212,41 @@ export class WorkspaceSearchProvider implements ToolProvider {
             });
 
             const finalResults = await Promise.race([searchPromise, timeoutPromise]);
-            const maxResults = this.preferenceService.get<number>(SEARCH_IN_WORKSPACE_MAX_RESULTS_PREF, 30);
-
-            const workspaceRoot = await this.workspaceScope.getWorkspaceRoot();
-            const formattedResults = optimizeSearchResults(finalResults, workspaceRoot);
 
             let numberOfMatchesInFinalResults = 0;
             for (const result of finalResults) {
                 numberOfMatchesInFinalResults += result.matches.length;
             }
             if (numberOfMatchesInFinalResults > maxResults) {
+                // Only return the first matches up to our maximum.
+                const truncatedResults: SearchInWorkspaceResult[] = [];
+                let remainingMatches = maxResults;
+                for (const result of finalResults) {
+                    if (remainingMatches <= 0) {
+                        break;
+                    }
+                    const matches = result.matches.slice(0, remainingMatches);
+                    if (matches.length > 0) {
+                        truncatedResults.push({ ...result, matches });
+                        remainingMatches -= matches.length;
+                    }
+                }
+                const foundMatches = numberOfMatchesInFinalResults > maxCountedResults ? 'more than ' + maxCountedResults : String(numberOfMatchesInFinalResults);
                 return JSON.stringify({
-                    info: 'Search limit exceeded: Found ' + maxResults + '+ results. ' +
+                    info: 'Search limit exceeded: Found ' + foundMatches + ' results, showing the first ' + maxResults + '. ' +
                         'Please refine your search with more specific terms or use file extension filters. ' +
                         'You can increase the limit in preferences under \'ai-features.workspaceFunctions.searchMaxResults\'.',
-                    incompleteResults: formattedResults
+                    incompleteResults: optimizeSearchResults(truncatedResults, this.workspaceScope)
                 });
             }
 
-            return JSON.stringify(formattedResults);
+            return JSON.stringify(optimizeSearchResults(finalResults, this.workspaceScope));
 
         } catch (error) {
             return JSON.stringify({ error: error.message || 'Failed to execute search' });
+        } finally {
+            // The cancellation token outlives this call, and the listener would keep the search results in memory.
+            cancellationListener?.dispose();
         }
     }
 }
-

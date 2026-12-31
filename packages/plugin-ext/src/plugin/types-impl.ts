@@ -22,16 +22,16 @@
 /* eslint-disable no-null/no-null */
 
 import { UUID } from '@theia/core/shared/@lumino/coreutils';
-import { illegalArgument } from '../common/errors';
+import { illegalArgument } from '../common/errors.js';
 import type * as theia from '@theia/plugin';
 import { URI as CodeURI } from '@theia/core/shared/vscode-uri';
-import { UriComponents } from '../common/uri-components';
-import { relative } from '../common/paths-util';
+import { UriComponents } from '../common/uri-components.js';
+import { relative } from '../common/paths-util.js';
 import { startsWithIgnoreCase } from '@theia/core/lib/common/strings';
-import { SymbolKind } from '../common/plugin-api-rpc-model';
+import { SymbolKind } from '../common/plugin-api-rpc-model.js';
 import { FileSystemProviderErrorCode, markAsFileSystemProviderError } from '@theia/filesystem/lib/common/files';
 import * as paths from 'path';
-import { es5ClassCompat } from '../common/types';
+import { es5ClassCompat } from '../common/types.js';
 import { isObject, isStringArray } from '@theia/core/lib/common';
 import { CellEditType, CellMetadataEdit, NotebookDocumentMetadataEdit } from '@theia/notebook/lib/common';
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
@@ -96,6 +96,13 @@ export class URI extends CodeURI implements theia.Uri {
     }
 
     /**
+     * Override to create the correct class.
+     */
+    static override from(components: { scheme: string; authority?: string; path?: string; query?: string; fragment?: string }): URI {
+        return new URI(CodeURI.from(components));
+    }
+
+    /**
      * There is quite some magic in to vscode URI class related to
      * transferring via JSON.stringify(). Making the CodeURI instance
      * makes sure we transfer this object as a vscode-uri URI.
@@ -107,7 +114,7 @@ export class URI extends CodeURI implements theia.Uri {
 
 @es5ClassCompat
 export class Disposable {
-    private disposable: undefined | (() => void);
+    #disposable: undefined | (() => void);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     static from(...disposables: { dispose(): any }[]): Disposable {
@@ -123,15 +130,15 @@ export class Disposable {
     }
 
     constructor(func: () => void) {
-        this.disposable = func;
+        this.#disposable = func;
     }
     /**
      * Dispose this object.
      */
     dispose(): void {
-        if (this.disposable) {
-            this.disposable();
-            this.disposable = undefined;
+        if (this.#disposable) {
+            this.#disposable();
+            this.#disposable = undefined;
         }
     }
 
@@ -1828,7 +1835,7 @@ export interface WorkspaceEditMetadata {
     } | ThemeIcon;
 }
 
-export const enum FileEditType {
+export enum FileEditType {
     File = 1,
     Text = 2,
     // eslint-disable-next-line @typescript-eslint/no-shadow
@@ -3470,20 +3477,33 @@ export class DeclarationCoverage implements theia.DeclarationCoverage {
 export type FileCoverageDetail = StatementCoverage | DeclarationCoverage;
 
 @es5ClassCompat
-export class TimelineItem {
+export class TimelineItem implements theia.TimelineItem {
     timestamp: number;
-    label: string;
+    label?: string;
     id?: string;
-    iconPath?: theia.Uri | { light: theia.Uri; dark: theia.Uri } | ThemeIcon;
+    iconPath?: theia.IconPath;
     description?: string;
     tooltip?: string | theia.MarkdownString | undefined;
     command?: theia.Command;
+    resourceUri?: URI;
     contextValue?: string;
     accessibilityInformation?: AccessibilityInformation;
-    constructor(label: string, timestamp: number) {
-        this.label = label;
+
+    constructor(label: string, timestamp: number);
+    constructor(resourceUri: URI, timestamp: number);
+    constructor(labelOrResourceUri: string | URI, timestamp: number) {
+        if (URI.isUri(labelOrResourceUri)) {
+            this.resourceUri = labelOrResourceUri;
+        } else {
+            this.label = labelOrResourceUri;
+        }
         this.timestamp = timestamp;
     }
+}
+
+export enum TimelineTriggerKind {
+    Invoke = 1,
+    Automatic = 2
 }
 
 // #region Semantic Coloring

@@ -31,13 +31,15 @@ import { expect } from 'chai';
 import * as sinon from 'sinon';
 import { Container } from '@theia/core/shared/inversify';
 import { MessageService, PreferenceService, ProgressMessage, ILogger } from '@theia/core';
-import { McpFrontendApplicationContribution } from './mcp-frontend-application-contribution';
+import { McpFrontendApplicationContribution } from './mcp-frontend-application-contribution.js';
 import {
     MCPFrontendNotificationService, MCPFrontendService, MCPOAuthFrontendDelegate, MCPServerDescription, MCPServerManager, MCPServersPreference, MCPServerStatus
-} from '../common';
+} from '../common/index.js';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { Deferred } from '@theia/core/lib/common/promise-util';
+import { AiConfigurationService } from '@theia/ai-core/lib/common/ai-configuration-service';
 
 disableJSDOM();
 
@@ -86,9 +88,11 @@ describe('McpFrontendApplicationContribution', () => {
     let contribution: TestableContribution;
     let mockFrontendMCPService: MockFrontendMCPService;
     let mockManager: MockMCPServerManager;
+    let aiConfigurationReady: Deferred<void>;
 
     beforeEach(() => {
         const container = new Container();
+        aiConfigurationReady = new Deferred();
 
         mockFrontendMCPService = {
             startServer: sinon.stub().resolves(),
@@ -123,7 +127,7 @@ describe('McpFrontendApplicationContribution', () => {
 
         const mockPreferenceService = {
             ready: Promise.resolve(),
-            get: sinon.stub().returns({}),
+            get: sinon.stub().returns({ 'test-server': { command: 'node', args: ['server.js'], autostart: false } }),
             onPreferenceChanged: sinon.stub().returns({ dispose: () => { } }),
         };
 
@@ -150,6 +154,7 @@ describe('McpFrontendApplicationContribution', () => {
         container.bind(MCPFrontendService).toConstantValue(mockFrontendMCPService as unknown as MCPFrontendService);
         container.bind(WorkspaceTrustService).toConstantValue(mockWorkspaceTrustService as unknown as WorkspaceTrustService);
         container.bind(WorkspaceService).toConstantValue(mockWorkspaceService as unknown as WorkspaceService);
+        container.bind<Pick<AiConfigurationService, 'ready'>>(AiConfigurationService).toConstantValue({ ready: aiConfigurationReady.promise });
         container.bind(ILogger).to(MockLogger).inSingletonScope();
         container.bind(MessageService).toConstantValue(mockMessageService as unknown as MessageService);
         container.bind(MCPOAuthFrontendDelegate).toConstantValue({
@@ -165,6 +170,20 @@ describe('McpFrontendApplicationContribution', () => {
 
     afterEach(() => {
         sinon.restore();
+    });
+
+    describe('onStart', () => {
+
+        it('reads the configured servers only once the AI configuration is ready, which includes the workspace trust state', async () => {
+            contribution.onStart();
+            await new Promise(resolve => setTimeout(resolve));
+            expect(mockManager.addOrUpdateServer.called).to.be.false;
+
+            aiConfigurationReady.resolve();
+            await new Promise(resolve => setTimeout(resolve));
+            expect(mockManager.addOrUpdateServer.calledOnce).to.be.true;
+            expect(mockManager.addOrUpdateServer.firstCall.args[0].name).to.equal('test-server');
+        });
     });
 
     describe('handleServerChanges', () => {
@@ -292,6 +311,9 @@ describe('McpFrontendApplicationContribution workspace-trust handlers', () => {
         onSignInPromptCancel?: (message: ProgressMessage) => void;
     }): TestMcpFrontendApplicationContribution {
         const contribution = new TestMcpFrontendApplicationContribution();
+
+        (contribution as unknown as { logger: MockLogger }).logger = new MockLogger();
+
         const runningServers = [...(options.runningServers ?? [])];
         // Default active set = running set. Tests that exercise in-flight (Starting/Connecting/
         // AuthenticationRequired) behavior pass `activeServers` explicitly.
@@ -424,46 +446,43 @@ describe('McpFrontendApplicationContribution workspace-trust handlers', () => {
 
     describe('enqueueServerChanges', () => {
         it('surfaces preference-change failures via the message service and keeps the queue healthy', async () => {
-            // Without messageService.warn, a failed preference apply only writes to console.error and the
+            // Without messageService.warn, a failed preference apply only writes to the log and the
             // user has no UI signal that their edit did not land. The queue must also stay healthy so a
             // subsequent successful edit applies; pinning both invariants here.
-            const originalConsoleError = console.error;
-            console.error = () => { /* suppress expected diagnostic */ };
-            try {
-                const contribution = new TestMcpFrontendApplicationContribution();
-                const warnings: string[] = [];
-                (contribution as unknown as { messageService: Partial<MessageService> }).messageService = {
-                    warn: async (message: string) => { warnings.push(message); return undefined; }
-                };
-                let addCallCount = 0;
-                (contribution as unknown as { manager: Partial<MCPServerManager> }).manager = {
-                    addOrUpdateServer: async () => {
-                        addCallCount++;
-                        if (addCallCount === 1) {
-                            throw new Error('first apply fails');
-                        }
-                    },
-                    removeServer: async () => { /* not used */ }
-                };
-                (contribution as unknown as { frontendMCPService: Partial<MCPFrontendService> }).frontendMCPService = {
-                    getStartedServers: async () => []
-                };
-                (contribution as unknown as { workspaceTrustService: Partial<WorkspaceTrustService> }).workspaceTrustService = {
-                    getWorkspaceTrust: async () => true,
-                    refreshRestrictedModeIndicator: () => { /* tracked elsewhere */ }
-                };
+            const contribution = new TestMcpFrontendApplicationContribution();
 
-                await contribution.testEnqueueServerChanges({ asana: { command: 'node' } });
+            (contribution as unknown as { logger: MockLogger }).logger = new MockLogger();
 
-                expect(warnings).to.have.length(1);
-                expect(warnings[0]).to.contain('first apply fails');
+            const warnings: string[] = [];
+            (contribution as unknown as { messageService: Partial<MessageService> }).messageService = {
+                warn: async (message: string) => { warnings.push(message); return undefined; }
+            };
+            let addCallCount = 0;
+            (contribution as unknown as { manager: Partial<MCPServerManager> }).manager = {
+                addOrUpdateServer: async () => {
+                    addCallCount++;
+                    if (addCallCount === 1) {
+                        throw new Error('first apply fails');
+                    }
+                },
+                removeServer: async () => { /* not used */ }
+            };
+            (contribution as unknown as { frontendMCPService: Partial<MCPFrontendService> }).frontendMCPService = {
+                getStartedServers: async () => []
+            };
+            (contribution as unknown as { workspaceTrustService: Partial<WorkspaceTrustService> }).workspaceTrustService = {
+                getWorkspaceTrust: async () => true,
+                refreshRestrictedModeIndicator: () => { /* tracked elsewhere */ }
+            };
 
-                // Queue still healthy: a second enqueue applies (addCallCount increments to 2 without throwing).
-                await contribution.testEnqueueServerChanges({ asana: { command: 'node' } });
-                expect(addCallCount).to.equal(2);
-            } finally {
-                console.error = originalConsoleError;
-            }
+            await contribution.testEnqueueServerChanges({ asana: { command: 'node' } });
+
+            expect(warnings).to.have.length(1);
+            expect(warnings[0]).to.contain('first apply fails');
+
+            // Queue still healthy: a second enqueue applies (addCallCount increments to 2 without throwing).
+            await contribution.testEnqueueServerChanges({ asana: { command: 'node' } });
+            expect(addCallCount).to.equal(2);
         });
     });
 
@@ -644,6 +663,55 @@ describe('McpFrontendApplicationContribution workspace-trust handlers', () => {
     });
 });
 
+describe('McpFrontendApplicationContribution convertToMap', () => {
+
+    // `convertToMap` is a pure projection of the preference value, so no injected collaborators are needed.
+    let contribution: TestMcpFrontendApplicationContribution;
+
+    beforeEach(() => {
+        contribution = new TestMcpFrontendApplicationContribution();
+    });
+
+    it('carries cwd, pluginRoot and pluginData through to the local server description', () => {
+        const result = contribution.testConvertToMap({
+            validator: {
+                command: './bin/validator',
+                args: ['--data', '/home/alex/.agents/plugins/data/devtools/validator'],
+                cwd: '/home/alex/.agents/plugins/devtools',
+                pluginRoot: '/home/alex/.agents/plugins/devtools',
+                pluginData: '/home/alex/.agents/plugins/data/devtools'
+            }
+        });
+
+        expect(result.get('validator')).to.deep.equal({
+            name: 'validator',
+            command: './bin/validator',
+            args: ['--data', '/home/alex/.agents/plugins/data/devtools/validator'],
+            cwd: '/home/alex/.agents/plugins/devtools',
+            pluginRoot: '/home/alex/.agents/plugins/devtools',
+            pluginData: '/home/alex/.agents/plugins/data/devtools',
+            autostart: true
+        });
+    });
+
+    it('omits cwd, pluginRoot and pluginData when the preference entry does not set them', () => {
+        const result = contribution.testConvertToMap({ plain: { command: 'npx' } });
+
+        expect(result.get('plain')).to.deep.equal({ name: 'plain', command: 'npx', autostart: true });
+    });
+
+    it('carries a registryMetadata block that identifies an Agent Plugin instead of a registry server', () => {
+        const result = contribution.testConvertToMap({
+            'plugin-server': {
+                command: 'npx',
+                registryMetadata: { pluginId: 'io.github.acme/devtools', version: '1.0.0' }
+            }
+        });
+
+        expect(result.get('plugin-server')?.registryMetadata).to.deep.equal({ pluginId: 'io.github.acme/devtools', version: '1.0.0' });
+    });
+});
+
 class TestMcpFrontendApplicationContribution extends McpFrontendApplicationContribution {
     refreshCalls = 0;
 
@@ -674,6 +742,10 @@ class TestMcpFrontendApplicationContribution extends McpFrontendApplicationContr
     testEnqueueServerChanges(newServers: MCPServersPreference): Promise<void> {
         this.enqueueServerChanges(newServers);
         return this.serverChangeQueue;
+    }
+
+    testConvertToMap(servers: MCPServersPreference): Map<string, MCPServerDescription> {
+        return this.convertToMap(servers);
     }
 
     protected override updateBlockedServersStatusBar(): void {

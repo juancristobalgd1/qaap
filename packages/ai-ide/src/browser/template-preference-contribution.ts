@@ -23,7 +23,7 @@ import {
     PROMPT_TEMPLATE_WORKSPACE_DIRECTORIES_PREF,
     PROMPT_TEMPLATE_ADDITIONAL_EXTENSIONS_PREF,
     PROMPT_TEMPLATE_WORKSPACE_FILES_PREF
-} from '../common/workspace-preferences';
+} from '../common/workspace-preferences.js';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { Path, PreferenceService } from '@theia/core';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
@@ -79,23 +79,24 @@ export class TemplatePreferenceContribution implements FrontendApplicationContri
      * @param changedPreference Optional name of the preference that changed
      */
     protected async updateConfiguration(changedPreference?: string): Promise<void> {
-        const workspaceRoot = this.workspaceService.tryGetRoots()[0];
-        if (!workspaceRoot) {
+        const workspaceRoots = this.workspaceService.tryGetRoots();
+        if (workspaceRoots.length === 0) {
             return;
         }
 
         const trusted = await this.workspaceTrustService.getWorkspaceTrust();
-        const workspaceRootUri = workspaceRoot.resource;
         const configProperties: PromptFragmentCustomizationProperties = {};
 
         if (!changedPreference || changedPreference === PROMPT_TEMPLATE_WORKSPACE_DIRECTORIES_PREF) {
             if (trusted) {
                 const relativeDirectories = this.preferenceService.get<string[]>(PROMPT_TEMPLATE_WORKSPACE_DIRECTORIES_PREF, []);
-                configProperties.directoryPaths = relativeDirectories.map(dir => {
-                    const path = new Path(dir);
-                    const uri = workspaceRootUri.resolve(path.toString());
-                    return uri.path.toString();
-                });
+                configProperties.directoryPaths = workspaceRoots.flatMap(root =>
+                    relativeDirectories.map(dir => {
+                        const path = new Path(dir);
+                        const uri = root.resource.resolve(path.toString());
+                        return uri.path.toString();
+                    })
+                );
             } else {
                 configProperties.directoryPaths = [];
             }
@@ -112,11 +113,13 @@ export class TemplatePreferenceContribution implements FrontendApplicationContri
         if (!changedPreference || changedPreference === PROMPT_TEMPLATE_WORKSPACE_FILES_PREF) {
             if (trusted) {
                 const relativeFilePaths = this.preferenceService.get<string[]>(PROMPT_TEMPLATE_WORKSPACE_FILES_PREF, []);
-                configProperties.filePaths = relativeFilePaths.map(filePath => {
-                    const path = new Path(filePath);
-                    const uri = workspaceRootUri.resolve(path.toString());
-                    return uri.path.toString();
-                });
+                configProperties.filePaths = workspaceRoots.flatMap(root =>
+                    relativeFilePaths.map(filePath => {
+                        const path = new Path(filePath);
+                        const uri = root.resource.resolve(path.toString());
+                        return uri.path.toString();
+                    })
+                );
             } else {
                 configProperties.filePaths = [];
             }
@@ -126,8 +129,8 @@ export class TemplatePreferenceContribution implements FrontendApplicationContri
         // roots and trust state, not on any preference, so they are recomputed on every full update.
         if (!changedPreference) {
             if (trusted) {
-                configProperties.agentDirectoryPaths = CUSTOM_AGENT_WORKSPACE_DIRECTORIES.map(
-                    dir => workspaceRootUri.resolve(dir).path.toString()
+                configProperties.agentDirectoryPaths = workspaceRoots.flatMap(root =>
+                    CUSTOM_AGENT_WORKSPACE_DIRECTORIES.map(dir => root.resource.resolve(dir).path.toString())
                 );
             } else {
                 configProperties.agentDirectoryPaths = [];

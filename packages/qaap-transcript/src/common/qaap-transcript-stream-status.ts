@@ -213,10 +213,12 @@ export function shouldShowTranscriptStreamingBootstrapTimeline(
     return false;
 }
 
-/** Show the inline timeline whenever there is visible activity — including
+/**
+ * Show the inline timeline whenever there is visible activity — including
  *  the thinking phase, so the user sees the model's reasoning as a step in
  *  the timeline with its icon. Falls back to the thought brief only when
- *  there is no thinking content yet (e.g. empty streaming turn). */
+ *  there is no thinking content yet (e.g. empty streaming turn).
+ */
 export function shouldShowTranscriptInlineTimeline(
     segments: readonly ThinkingPhaseSegment[],
     streaming: boolean,

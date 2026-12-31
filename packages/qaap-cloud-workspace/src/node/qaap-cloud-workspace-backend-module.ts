@@ -7,6 +7,9 @@ import { QaapHarnessEnvSecretStore } from './qaap-harness-env-secret-store';
 import { takeQaapTerminalPlacement } from './qaap-terminal-placement';
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { EnvironmentUtils } from '@theia/core/lib/node/environment-utils';
+import { ModelSnapshotStore } from '@theia/ai-core/lib/node/model-snapshot-store';
+import { qaapCopilotConnectionModule } from './qaap-copilot-credential-store';
+import { QaapModelSnapshotStore } from './qaap-model-snapshot-store';
 import { ConnectionContainerModule } from '@theia/core/lib/node/messaging/connection-container-module';
 import { bindQaapSecretPlaceholderResolver, qaapOpenAiConnectionModule } from './qaap-openai-manager-binding';
 import { QaapBackendEnvironmentUtils } from './qaap-backend-env-utils';
@@ -277,6 +280,8 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     // Placeholder resolution for the OpenAI-compatible manager (see qaap-openai-manager-binding.ts).
     bindQaapSecretPlaceholderResolver(bind);
     bind(ConnectionContainerModule).toConstantValue(qaapOpenAiConnectionModule);
+    bind(ConnectionContainerModule).toConstantValue(qaapCopilotConnectionModule);
+    rebind(ModelSnapshotStore).to(QaapModelSnapshotStore).inSingletonScope();
     // Session check of the HTTP file routes; Theia's own check compares a per-backend cookie (see the class).
     bind(QaapHttpConnectionValidator).toSelf().inSingletonScope();
     rebind(HttpConnectionValidator).toService(QaapHttpConnectionValidator);

@@ -14,7 +14,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
+import { injectable, inject, postConstruct, named } from '@theia/core/shared/inversify';
 import {
     TreeWidget, TreeModel, TreeProps, CompositeTreeNode, ExpandableTreeNode, TreeNode, TreeImpl, NodeProps,
     TREE_NODE_SEGMENT_CLASS, TREE_NODE_TAIL_CLASS, SelectableTreeNode
@@ -23,13 +23,13 @@ import { ACTION_ITEM, ContextMenuRenderer, KeybindingRegistry, codicon } from '@
 import { IconThemeService } from '@theia/core/lib/browser/icon-theme-service';
 import { ThemeService } from '@theia/core/lib/browser/theming';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
-import { TestController, TestExecutionState, TestItem, TestService } from '../test-service';
+import { TestController, TestExecutionState, TestItem, TestService } from '../test-service.js';
 import * as React from '@theia/core/shared/react';
-import { DeltaKind, TreeDelta } from '../../common/tree-delta';
-import { AcceleratorSource, CommandMenu, CommandRegistry, Disposable, DisposableCollection, Event, MenuModelRegistry, nls } from '@theia/core';
-import { TestExecutionStateManager } from './test-execution-state-manager';
-import { TestOutputUIModel } from './test-output-ui-model';
-import { TEST_VIEW_INLINE_MENU } from './test-view-contribution';
+import { DeltaKind, TreeDelta } from '../../common/tree-delta.js';
+import { AcceleratorSource, CommandMenu, CommandRegistry, Disposable, DisposableCollection, Event, MenuModelRegistry, nls, ILogger } from '@theia/core';
+import { TestExecutionStateManager } from './test-execution-state-manager.js';
+import { TestOutputUIModel } from './test-output-ui-model.js';
+import { TEST_VIEW_INLINE_MENU } from './test-view-contribution.js';
 
 const ROOT_ID = 'TestTree';
 
@@ -65,6 +65,9 @@ export namespace TestItemNode {
 @injectable()
 export class TestTree extends TreeImpl {
     @inject(TestService) protected readonly testService: TestService;
+
+    @inject(ILogger) @named('test:TestTree')
+    protected override readonly logger: ILogger;
 
     private controllerListeners = new Map<string, Disposable>();
 
@@ -134,7 +137,7 @@ export class TestTree extends TreeImpl {
             if (node) {
                 this.refresh(node as CompositeTreeNode); // we only have composite tree nodes in this tree
             } else {
-                console.warn('delta for unknown test item');
+                this.logger.warn('delta for unknown test item');
             }
         } else {
             const item = this.findInParent(parent, delta.path, 0);
@@ -146,7 +149,7 @@ export class TestTree extends TreeImpl {
                     this.processDeltas(controller, item, delta.childDeltas);
                 }
             } else {
-                console.warn('delta for unknown test item');
+                this.logger.warn('delta for unknown test item');
             }
         }
     }
@@ -321,7 +324,7 @@ export class TestTreeWidget extends TreeWidget {
         }
         const className = [TREE_NODE_SEGMENT_CLASS, TREE_NODE_TAIL_CLASS, actionMenuNode.icon, ACTION_ITEM, 'theia-test-tree-inline-action'].join(' ');
         const tabIndex = tabbable ? 0 : undefined;
-        const titleString = actionMenuNode.label + (AcceleratorSource.is(actionMenuNode) ? actionMenuNode.getAccelerator(undefined).join(' ') : '');
+        const titleString = actionMenuNode.label + (AcceleratorSource.is(actionMenuNode) ? actionMenuNode.getAccelerator(undefined, 'logical').join(' ') : '');
 
         return <div key={index} className={className} title={titleString} tabIndex={tabIndex} onClick={e => {
             e.stopPropagation();

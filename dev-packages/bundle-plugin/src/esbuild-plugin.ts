@@ -16,10 +16,15 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
+import { pathToFileURL } from 'url';
+import { promisify } from 'util';
+import { gzip } from 'zlib';
 import resolvePackagePath = require('resolve-package-path');
 
 import type { Plugin, PluginBuild } from 'esbuild';
 import { EOL } from 'os';
+
+const gzipAsync = promisify(gzip);
 
 function join(...parts: string[]): string {
     return path.join(...parts).replace(/\\/g, '/');
@@ -75,6 +80,10 @@ export function monacoNlsPlugin(): Plugin {
  * It is opt-in: add it to the `plugins` array in your `esbuild.mjs` to enable it.
  */
 export function exposeModulePlugin(): Plugin {
+    function isCommonJsSource(source: string): boolean {
+        return !/^\s*(import\s*[\w{*'"]|export\s)/m.test(source);
+    }
+
     function findPackage(resourcePath: string): { name: string, dir: string } | undefined {
         let dir = path.dirname(resourcePath);
         while (true) {
@@ -111,8 +120,133 @@ export function exposeModulePlugin(): Plugin {
                 if (path.sep !== '/') {
                     moduleName = moduleName.split(path.sep).join('/');
                 }
-                const exposure = `\n;(globalThis['theia'] = globalThis['theia'] || {})['${moduleName}'] = (typeof module === 'object' && module.exports) || this;\n`;
+                const exposure = isCommonJsSource(source)
+                    ? `\n;(globalThis['theia'] = globalThis['theia'] || {})['${moduleName}'] = (typeof module === 'object' && module.exports) || this;\n`
+                    // An ES module exposes its namespace, which it gets by importing itself.
+                    : `\nimport * as __theiaExposedModule from './${path.basename(args.path)}';\n`
+                    + `(globalThis['theia'] = globalThis['theia'] || {})['${moduleName}'] = __theiaExposedModule;\n`;
                 return { contents: source + exposure, loader: 'js' };
+            });
+        }
+    };
+}
+
+/**
+ * Rewrites the `sources` field of emitted source maps so each entry is an
+ * absolute `file://` URL.
+ *
+ * esbuild has no `sourceRoot` option, and by default emits sources as paths
+ * relative to the `.map` file (e.g. `../../../../packages/foo.ts`). Browser
+ * debug adapters resolve those against the served bundle URL, where `..`
+ * cannot traverse above the HTTP host root, so the path collapses and the
+ * debugger can no longer find the original source on disk. Absolute file URLs
+ * work uniformly across both Node and Chrome debug adapters and remove the
+ * need for `sourceMapPathOverrides` in launch configurations.
+ *
+ * No-op when source maps are disabled.
+ */
+export function sourceMapPathsPlugin(): Plugin {
+    return {
+        name: 'theia-source-map-paths',
+        setup(build: PluginBuild): void {
+            const { outdir, sourcemap } = build.initialOptions;
+            if (!outdir || !sourcemap) {
+                return;
+            }
+            build.onEnd(async () => {
+                const entries = await fs.promises.readdir(outdir, { recursive: true });
+                await Promise.all(entries.map(async entry => {
+                    if (!entry.endsWith('.map')) {
+                        return;
+                    }
+                    const mapPath = path.join(outdir, entry);
+                    const raw = await fs.promises.readFile(mapPath, 'utf8');
+                    const map = JSON.parse(raw);
+                    if (!Array.isArray(map.sources)) {
+                        return;
+                    }
+                    const mapDir = path.dirname(mapPath);
+                    map.sources = map.sources.map((source: string) => {
+                        if (source.startsWith('..')) {
+                            return pathToFileURL(path.resolve(mapDir, source)).href;
+                        }
+                        return source;
+                    });
+                    await fs.promises.writeFile(mapPath, JSON.stringify(map));
+                }));
+            });
+        }
+    };
+}
+
+/**
+ * Asset types that Theia's `BackendApplication` serves pre-compressed
+ * when a sibling `.gz` file exists next to the requested file.
+ */
+const defaultCompressedExtensions = ['.js', '.map', '.css', '.wasm', '.gif', '.png', '.svg', '.eot', '.ttf', '.woff', '.woff2'];
+
+export interface CompressAssetsPluginOptions {
+    /**
+     * Whether to compress at all. When `false`, the plugin only removes the `.gz` files of a
+     * previous build, so that the backend cannot serve outdated content. Defaults to `true`.
+     */
+    compress?: boolean;
+    /**
+     * Extensions of the files to compress.
+     * Defaults to the asset types Theia's backend serves pre-compressed.
+     */
+    extensions?: string[];
+    /**
+     * A `.gz` file is only emitted if its size is at most this fraction of the original file's size.
+     * Defaults to `0.8`.
+     */
+    minRatio?: number;
+}
+
+/**
+ * Emits a gzipped `<file>.gz` sibling for every compressible asset in the output directory.
+ *
+ * Theia's `BackendApplication` serves such a sibling instead of the original file whenever the
+ * client accepts `gzip`, which saves bandwidth and avoids compressing on every request. Because
+ * the sibling always wins, every asset that is not compressed gets its `.gz` file of a previous
+ * build removed.
+ *
+ * Register this plugin *last*: esbuild runs `onEnd` callbacks in plugin registration order, and
+ * other plugins add or rewrite output files in their own `onEnd` hook (e.g. `sourceMapPathsPlugin`
+ * or asset copying). Compressing before them would emit outdated `.gz` files.
+ */
+export function compressAssetsPlugin(options: CompressAssetsPluginOptions = {}): Plugin {
+    const compress = options.compress ?? true;
+    const extensions = options.extensions ?? defaultCompressedExtensions;
+    const minRatio = options.minRatio ?? 0.8;
+    return {
+        name: 'theia-compress-assets',
+        setup(build: PluginBuild): void {
+            const { outdir } = build.initialOptions;
+            if (!outdir) {
+                return;
+            }
+            build.onEnd(async result => {
+                if (result.errors.length > 0) {
+                    return;
+                }
+                const entries = await fs.promises.readdir(outdir, { recursive: true });
+                await Promise.all(entries.map(async entry => {
+                    if (!extensions.includes(path.extname(entry))) {
+                        return;
+                    }
+                    const filePath = path.join(outdir, entry);
+                    if (compress) {
+                        const contents = await fs.promises.readFile(filePath);
+                        const compressed = await gzipAsync(contents, { level: 9 });
+                        // Compressing an already compressed or tiny asset is not worth a request roundtrip.
+                        if (compressed.length <= contents.length * minRatio) {
+                            await fs.promises.writeFile(filePath + '.gz', compressed);
+                            return;
+                        }
+                    }
+                    await fs.promises.rm(filePath + '.gz', { force: true });
+                }));
             });
         }
     };
@@ -201,7 +335,8 @@ class PluginImpl implements Plugin {
                 }
             }
             return {
-                path: join(resolveModulePath(name), 'watcher.node')
+                path: join(resolveModulePath(name), 'watcher.node'),
+                namespace: 'node-file'
             };
         });
         build.onLoad({ filter: /bindings[\\\/]bindings\.js$/ }, async () => ({
@@ -209,7 +344,7 @@ class PluginImpl implements Plugin {
             loader: 'js'
         }));
         build.onLoad({ filter: /@vscode[\\\/]ripgrep[\\\/]lib[\\\/]index\.js$/ }, async () => ({
-            contents: 'export const rgPath = require("path").join(__dirname, `./native/rg${process.platform === "win32" ? ".exe" : ""}`);',
+            contents: ripgrepReplacement(),
             loader: 'js'
         }));
         build.onLoad({ filter: /node_modules[/\\]node-pty[/\\]lib[/\\]utils\.js$/ }, async args => {
@@ -222,16 +357,26 @@ class PluginImpl implements Plugin {
             contents = 'const __nativePtyRequire = require;\n' + contents.replace(/\brequire\(/g, '__nativePtyRequire(');
             return { contents, loader: 'js' };
         });
-        build.onEnd(() => {
+        build.onLoad({ filter: /node_modules[/\\]@stroncium[/\\]procfs[/\\]lib[/\\]parsers\.js$/ }, async args => {
+            let contents = await fs.promises.readFile(args.path, 'utf8');
+            // esbuild expands `require(`./parsers/${name}`)` into a glob lookup whose
+            // keys include the `.js` extension, but the runtime call passes the bare
+            // name and misses. Append `.js` so the runtime key matches the map.
+            contents = contents.replace('require(`./parsers/${name}`)', 'require(`./parsers/${name}.js`)');
+            return { contents, loader: 'js' };
+        });
+        build.onEnd(async () => {
+            const copies: Promise<void>[] = [];
             if (this.options.trash) {
-                copyTrashHelper(outdir);
+                copies.push(copyTrashHelper(outdir));
             }
             if (this.options.ripgrep) {
-                copyRipgrep(outdir);
+                copies.push(copyRipgrep(outdir));
             }
             if (this.options.pty) {
-                copyNodePtySpawnHelper(outdir);
+                copies.push(copyNodePtySpawnHelper(outdir));
             }
+            await Promise.all(copies);
         });
         this.setupNodeRequires(build);
     }
@@ -269,6 +414,24 @@ class PluginImpl implements Plugin {
             namespace: 'file',
         }));
     }
+}
+
+/**
+ * Replacement module for `@vscode/ripgrep`, pointing `rgPath` to the binary copied by {@link copyRipgrep}.
+ *
+ * In an asar-packaged Electron application, `__dirname` resolves inside `app.asar`. Electron redirects
+ * `require` calls into the archive, but `child_process.spawn` receives the path as-is and fails.
+ * If the packaging extracted the binary (e.g. with electron-builder's `asarUnpack`), the path points to the
+ * `app.asar.unpacked` directory instead. Otherwise it is left inside the archive, from which Theia's own
+ * consumers extract it via the `BundledResourceProvider` before spawning it.
+ * Only the `app.asar` segment is rewritten, which is the name electron-builder and electron-forge give the archive.
+ */
+function ripgrepReplacement(): string {
+    return `const fs = require("fs");
+const path = require("path");
+const bundledPath = path.join(__dirname, \`./native/rg\${process.platform === "win32" ? ".exe" : ""}\`);
+const unpackedPath = bundledPath.replace(/([\\\\/])app\\.asar(?=[\\\\/])/, "$1app.asar.unpacked");
+export const rgPath = unpackedPath !== bundledPath && fs.existsSync(unpackedPath) ? unpackedPath : bundledPath;`;
 }
 
 async function copyRipgrep(outdir: string): Promise<void> {
@@ -313,11 +476,22 @@ async function copyTrashHelper(outdir: string): Promise<void> {
     }
 }
 
+/**
+ * Copies an executable into the bundle. An existing target is replaced rather than overwritten in place:
+ * macOS caches the code signature of an executable per file and kills a process started from a file that was rewritten,
+ * and Linux does not allow writing to an executable that is running.
+ */
 async function copyExecutable(source: string, target: string): Promise<void> {
     const targetDirectory = path.dirname(target);
     await fs.promises.mkdir(targetDirectory, { recursive: true });
-    await fs.promises.copyFile(source, target);
-    await fs.promises.chmod(target, 0o777);
+    const temporaryTarget = `${target}.${process.pid}.tmp`;
+    try {
+        await fs.promises.copyFile(source, temporaryTarget);
+        await fs.promises.chmod(temporaryTarget, 0o777);
+        await fs.promises.rename(temporaryTarget, target);
+    } finally {
+        await fs.promises.rm(temporaryTarget, { force: true });
+    }
 }
 
 const bindingsReplacement = (bindings: Record<string, string>) => {

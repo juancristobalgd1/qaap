@@ -4,11 +4,11 @@
 // *****************************************************************************
 
 import { Command, CommandRegistry, MenuModelRegistry, nls } from '@theia/core';
-import { CommonCommands, FrontendApplication } from '@theia/core/lib/browser';
+import { CommonCommands } from '@theia/core/lib/browser';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { injectable } from '@theia/core/shared/inversify';
 import {
-    AIAgentConfigurationViewContribution,
+    AIConfigurationViewContribution,
     OPEN_AI_CONFIG_VIEW,
     OPEN_AI_CONFIG_VIEW_TOOLS,
 } from '@theia/ai-ide/lib/browser/ai-configuration/ai-configuration-view-contribution';
@@ -19,11 +19,7 @@ import {
  * services and old integrations, but the standalone view is neither opened nor advertised.
  */
 @injectable()
-export class QaapAiConfigurationViewContribution extends AIAgentConfigurationViewContribution implements TabBarToolbarContribution {
-
-    override async initializeLayout(_app: FrontendApplication): Promise<void> {
-        // AI Features settings owns the initial configuration surface.
-    }
+export class QaapAiConfigurationViewContribution extends AIConfigurationViewContribution implements TabBarToolbarContribution {
 
     override registerCommands(commands: CommandRegistry): void {
         const openAiFeatures: Command = {

@@ -20,25 +20,66 @@ import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/front
 FrontendApplicationConfigProvider.set({});
 
 import { expect } from 'chai';
-import { CancellationTokenSource, OS, PreferenceService } from '@theia/core';
+import { CancellationTokenSource, OS, PreferenceService, ILogger } from '@theia/core';
 import {
+    AccessibleRootContribution,
     GetWorkspaceDirectoryStructure,
     FileContentFunction,
     GetWorkspaceFileList,
     FileDiagnosticProvider,
     WorkspaceFunctionScope,
     FindFilesByPattern
-} from './workspace-functions';
+} from './workspace-functions.js';
+import { bindRootContributionProvider } from '@theia/core/lib/common/contribution-provider';
 import { AiConfigurationService, ToolInvocationContext } from '@theia/ai-core';
 import { Container } from '@theia/core/shared/inversify';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { FileOperationError, FileOperationResult } from '@theia/filesystem/lib/common/files';
+import { FileOperationError, FileOperationResult, FileStat } from '@theia/filesystem/lib/common/files';
 import { URI } from '@theia/core/lib/common/uri';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
 import { ProblemManager } from '@theia/markers/lib/browser';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
+import { FileSearchService } from '@theia/file-search/lib/common/file-search-service';
+import { Minimatch } from 'minimatch';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { withWorkspaceServiceDefaults } from '@theia/workspace/lib/browser/test/with-workspace-service-defaults';
+
+const makeFileSearchService = (
+    impl?: (searchPattern: string, options: FileSearchService.Options) => Promise<string[]>
+): FileSearchService & { calls: Array<{ searchPattern: string; options: FileSearchService.Options }> } => {
+    const calls: Array<{ searchPattern: string; options: FileSearchService.Options }> = [];
+    return {
+        calls,
+        find: async (searchPattern: string, options: FileSearchService.Options) => {
+            calls.push({ searchPattern, options });
+            return impl ? impl(searchPattern, options) : [];
+        }
+    } as unknown as FileSearchService & { calls: Array<{ searchPattern: string; options: FileSearchService.Options }> };
+};
+
+/**
+ * A FileSearchService stand-in that mimics ripgrep: given a flat map of file URIs per
+ * root, it returns the files under the requested root that match the include globs and
+ * are not removed by the exclude globs (matched against each file's root-relative path).
+ */
+const makeRipgrepLikeSearchService = (filesByRoot: Record<string, string[]>) =>
+    makeFileSearchService(async (_searchPattern, options) => {
+        const root = options.rootUris?.[0];
+        if (!root) {
+            return [];
+        }
+        const rootUri = new URI(root);
+        const includes = (options.includePatterns ?? []).map(pattern => new Minimatch(pattern, { dot: true }));
+        const excludes = (options.excludePatterns ?? []).map(pattern => new Minimatch(pattern, { dot: true }));
+        return (filesByRoot[root] ?? []).filter(file => {
+            const relativePath = rootUri.relative(new URI(file))?.toString() ?? '';
+            const included = includes.length === 0 || includes.some(matcher => matcher.match(relativePath));
+            const excluded = excludes.some(matcher => matcher.match(relativePath));
+            return included && !excluded;
+        });
+    });
 
 const makeTrustAwareReader = (overrides: { [pref: string]: unknown } = {}): AiConfigurationService => ({
     get: <T>(name: string, fallback?: T) => (name in overrides ? overrides[name] as T : fallback),
@@ -82,7 +123,9 @@ describe('Workspace Functions Cancellation Tests', () => {
 
         // Mock dependencies
         const mockWorkspaceService = {
-            roots: [{ resource: new URI('file:///workspace') }]
+            roots: Promise.resolve([{ resource: new URI('file:///workspace') }]),
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
         } as unknown as WorkspaceService;
 
         const mockFileService = {
@@ -102,7 +145,7 @@ describe('Workspace Functions Cancellation Tests', () => {
         } as unknown as FileService;
 
         const mockPreferenceService = {
-            get: <T>(_path: string, defaultValue: T) => defaultValue
+            get: <T>(_path: string, options?: { fallback?: T }) => options?.fallback
         };
 
         const mockMonacoWorkspace = {
@@ -125,7 +168,8 @@ describe('Workspace Functions Cancellation Tests', () => {
         } as unknown as MonacoTextModelService;
 
         // Register mocks in the container
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(MonacoWorkspace).toConstantValue(mockMonacoWorkspace);
@@ -133,6 +177,7 @@ describe('Workspace Functions Cancellation Tests', () => {
         container.bind(MonacoTextModelService).toConstantValue(mockMonacoTextModelService);
         container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
         container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+        container.bind(FileSearchService).toConstantValue(makeFileSearchService());
         container.bind(WorkspaceFunctionScope).toSelf();
         container.bind(GetWorkspaceDirectoryStructure).toSelf();
         container.bind(FileContentFunction).toSelf();
@@ -192,7 +237,8 @@ describe('Workspace Functions Cancellation Tests', () => {
         };
 
         const handler = getWorkspaceFileList.getTool().handler;
-        const result = await handler(JSON.stringify({ path: '' }), mockCtx);
+        // Use a path that triggers file resolution (root name + subdirectory)
+        const result = await handler(JSON.stringify({ path: 'workspace/dir' }), mockCtx);
 
         expect(result).to.include('Operation cancelled by user');
     });
@@ -225,7 +271,9 @@ describe('FileContentFunction.getArgumentsShortLabel', () => {
         container = new Container();
 
         const mockWorkspaceService = {
-            roots: [{ resource: new URI('file:///workspace') }]
+            roots: Promise.resolve([{ resource: new URI('file:///workspace') }]),
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
         } as unknown as WorkspaceService;
 
         const mockFileService = {
@@ -239,14 +287,15 @@ describe('FileContentFunction.getArgumentsShortLabel', () => {
         } as unknown as FileService;
 
         const mockPreferenceService = {
-            get: <T>(_path: string, defaultValue: T) => defaultValue
+            get: <T>(_path: string, options?: { fallback?: T }) => options?.fallback
         };
 
         const mockMonacoWorkspace = {
             getTextDocument: () => undefined
         } as unknown as MonacoWorkspace;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(MonacoWorkspace).toConstantValue(mockMonacoWorkspace);
@@ -299,7 +348,7 @@ describe('FileContentFunction handler', () => {
     let mockRead: () => Promise<unknown>;
     let mockReadStream: () => Promise<unknown>;
     let mockMonacoWorkspace: MonacoWorkspace;
-    let mockPreferenceService: { get: <T>(path: string, defaultValue: T) => T };
+    let mockPreferenceService: { get: <T>(path: string, optionsOrFallback?: { fallback?: T } | T) => T | undefined };
 
     const makeMockStream = (content: string) => {
         const handlers: Record<string, Function> = {};
@@ -330,7 +379,9 @@ describe('FileContentFunction handler', () => {
         container = new Container();
 
         const mockWorkspaceService = {
-            roots: [{ resource: new URI('file:///workspace') }]
+            roots: Promise.resolve([{ resource: new URI('file:///workspace') }]),
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
         } as unknown as WorkspaceService;
 
         mockResolve = async () => ({
@@ -355,14 +406,24 @@ describe('FileContentFunction handler', () => {
         } as unknown as FileService;
 
         mockPreferenceService = {
-            get: <T>(_path: string, defaultValue: T) => defaultValue
+            get: <T>(_path: string, optionsOrFallback?: { fallback?: T } | T) => {
+                if (optionsOrFallback === undefined) {
+                    return undefined;
+                }
+                // eslint-disable-next-line no-null/no-null
+                if (typeof optionsOrFallback === 'object' && optionsOrFallback !== null && !Array.isArray(optionsOrFallback) && 'fallback' in optionsOrFallback) {
+                    return (optionsOrFallback as { fallback?: T }).fallback;
+                }
+                return optionsOrFallback as T;
+            }
         };
 
         mockMonacoWorkspace = {
             getTextDocument: () => undefined
         } as unknown as MonacoWorkspace;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(MonacoWorkspace).toConstantValue(mockMonacoWorkspace);
@@ -565,7 +626,7 @@ describe('FileContentFunction handler', () => {
 
     it('uses custom preference value for size limit', async () => {
         // Set a very small limit of 1 KB
-        mockPreferenceService.get = <T>(_path: string, _defaultValue: T) => 1 as unknown as T;
+        mockPreferenceService.get = <T>(_path: string, _optionsOrFallback?: { fallback?: T } | T) => 1 as unknown as T;
 
         const content = 'x'.repeat(2 * 1024); // 2 KB
         mockRead = async () => ({ value: content });
@@ -708,7 +769,9 @@ describe('FindFilesByPattern.getArgumentsShortLabel', () => {
         container = new Container();
 
         const mockWorkspaceService = {
-            roots: [{ resource: new URI('file:///workspace') }]
+            roots: Promise.resolve([{ resource: new URI('file:///workspace') }]),
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
         } as unknown as WorkspaceService;
 
         const mockFileService = {
@@ -722,14 +785,16 @@ describe('FindFilesByPattern.getArgumentsShortLabel', () => {
         } as unknown as FileService;
 
         const mockPreferenceService = {
-            get: <T>(_path: string, defaultValue: T) => defaultValue
+            get: <T>(_path: string, options?: { fallback?: T }) => options?.fallback
         };
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
         container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+        container.bind(FileSearchService).toConstantValue(makeFileSearchService());
         container.bind(WorkspaceFunctionScope).toSelf();
         container.bind(FindFilesByPattern).toSelf();
 
@@ -759,6 +824,373 @@ describe('FindFilesByPattern.getArgumentsShortLabel', () => {
     });
 });
 
+describe('FindFilesByPattern.findFiles', () => {
+    let container: Container;
+    let findFilesByPattern: FindFilesByPattern;
+    let fileSearchService: ReturnType<typeof makeFileSearchService>;
+    let searchResults: string[];
+    let roots: Array<{ resource: URI }>;
+    let prefs: { [key: string]: unknown };
+    let allowedExternal: string[];
+
+    let disableJSDOMInner: () => void;
+    before(() => { disableJSDOMInner = enableJSDOM(); });
+    after(() => { disableJSDOMInner(); });
+
+    // External hits are rendered with `Path.fsPath()`, which branches on the backend OS, so the POSIX
+    // fixtures below pin it instead of inheriting the OS the tests happen to run on.
+    let originalIsWindows: boolean;
+    beforeEach(() => {
+        originalIsWindows = OS.backend.isWindows;
+        OS.backend.isWindows = false;
+    });
+    afterEach(() => { OS.backend.isWindows = originalIsWindows; });
+
+    beforeEach(() => {
+        container = new Container();
+        searchResults = [];
+        roots = [{ resource: new URI('file:///workspace') }];
+        prefs = {
+            'ai-features.workspaceFunctions.considerGitIgnore': true,
+            'ai-features.workspaceFunctions.userExcludes': ['node_modules', 'lib']
+        };
+        allowedExternal = [];
+
+        const mockWorkspaceService = {
+            roots: Promise.resolve(roots),
+            tryGetRoots: () => roots,
+            onWorkspaceChanged: () => ({ dispose: () => { } })
+        } as unknown as WorkspaceService;
+
+        const mockFileService = {
+            exists: async () => true,
+            resolve: async (uri: URI) => ({ isDirectory: true, children: [], resource: uri }),
+            read: async () => ({ value: { toString: () => '' } })
+        } as unknown as FileService;
+
+        const mockPreferenceService = {
+            get: <T>(path: string, defaultValue: T) => (path in prefs ? prefs[path] as T : defaultValue)
+        };
+
+        const trustAwareReader = {
+            get: <T>(name: string, fallback?: T) =>
+                (name === 'ai-features.workspaceFunctions.allowedExternalPaths' ? (allowedExternal as unknown as T) : fallback),
+            ready: Promise.resolve(),
+            onDidChangeTrust: () => ({ dispose: () => { /* noop */ } })
+        } as unknown as AiConfigurationService;
+
+        fileSearchService = makeFileSearchService(async () => searchResults);
+
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+        container.bind(FileService).toConstantValue(mockFileService);
+        container.bind(PreferenceService).toConstantValue(mockPreferenceService);
+        container.bind(AiConfigurationService).toConstantValue(trustAwareReader);
+        container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+        container.bind(FileSearchService).toConstantValue(fileSearchService);
+        container.bind(WorkspaceFunctionScope).toSelf();
+        container.bind(FindFilesByPattern).toSelf();
+
+        findFilesByPattern = container.get(FindFilesByPattern);
+    });
+
+    const call = (args: object, ctx?: ToolInvocationContext) =>
+        findFilesByPattern.getTool().handler(JSON.stringify(args), ctx) as Promise<string>;
+
+    it('returns root-prefixed workspace-relative paths', async () => {
+        searchResults = ['file:///workspace/src/a.ts', 'file:///workspace/src/b.ts'];
+        const result = JSON.parse(await call({ pattern: '**/*.ts' }));
+        expect(result.files).to.deep.equal(['workspace/src/a.ts', 'workspace/src/b.ts']);
+    });
+
+    it('passes the glob, user excludes, gitignore flag and root to the search service', async () => {
+        await call({ pattern: '**/*.ts', exclude: ['**/*.spec.ts'] });
+        expect(fileSearchService.calls).to.have.length(1);
+        const options = fileSearchService.calls[0].options;
+        expect(options.includePatterns).to.deep.equal(['**/*.ts']);
+        expect(options.excludePatterns).to.deep.equal(['node_modules', 'lib', '**/*.spec.ts']);
+        expect(options.useGitIgnore).to.equal(true);
+        expect(options.rootUris).to.deep.equal(['file:///workspace']);
+        expect(options.fuzzyMatch).to.equal(false);
+    });
+
+    it('does not use gitignore when the preference is disabled', async () => {
+        prefs['ai-features.workspaceFunctions.considerGitIgnore'] = false;
+        await call({ pattern: '**/*.ts' });
+        expect(fileSearchService.calls[0].options.useGitIgnore).to.equal(false);
+    });
+
+    it('reports an error when no workspace is open', async () => {
+        roots.length = 0;
+        const result = JSON.parse(await call({ pattern: '**/*.ts' }));
+        expect(result.error).to.equal('No workspace has been opened yet');
+    });
+
+    it('respects the cancellation token', async () => {
+        const cts = new CancellationTokenSource();
+        cts.cancel();
+        const result = JSON.parse(await call({ pattern: '**/*.ts' }, { cancellationToken: cts.token }));
+        expect(result.error).to.equal('Operation cancelled by user');
+    });
+
+    it('truncates to 200 results and flags truncation', async () => {
+        searchResults = Array.from({ length: 250 }, (_, i) => `file:///workspace/f${i}.ts`);
+        const result = JSON.parse(await call({ pattern: '**/*.ts' }));
+        expect(result.files).to.have.length(200);
+        expect(result.truncated).to.equal(true);
+    });
+
+    it('returns absolute paths for an allow-listed external searchRoot', async () => {
+        allowedExternal = ['/external/data'];
+        searchResults = ['file:///external/data/x.ts'];
+        const result = JSON.parse(await call({ pattern: '**/*.ts', searchRoot: '/external/data' }));
+        expect(result.files).to.deep.equal(['/external/data/x.ts']);
+        expect(fileSearchService.calls[0].options.rootUris).to.deep.equal(['file:///external/data']);
+    });
+
+    it('does not apply gitignore to external roots (it is scoped to workspace roots)', async () => {
+        prefs['ai-features.workspaceFunctions.considerGitIgnore'] = true;
+        allowedExternal = ['/external/data'];
+        await call({ pattern: '**/*.ts', searchRoot: '/external/data' });
+        const options = fileSearchService.calls[0].options;
+        expect(options.useGitIgnore).to.equal(false);
+        expect(options.excludePatterns).to.include('.git');
+    });
+
+    it('still applies gitignore to workspace roots', async () => {
+        prefs['ai-features.workspaceFunctions.considerGitIgnore'] = true;
+        await call({ pattern: '**/*.ts' });
+        expect(fileSearchService.calls[0].options.useGitIgnore).to.equal(true);
+    });
+
+    it('matches an allow-list entry with a trailing slash against a searchRoot without one', async () => {
+        allowedExternal = ['/external/data/']; // trailing slash, as a user/file-picker may enter it
+        searchResults = ['file:///external/data/x.ts'];
+        const result = JSON.parse(await call({ pattern: '**/*.ts', searchRoot: '/external/data' }));
+        expect(result.error).to.be.undefined;
+        expect(result.files).to.deep.equal(['/external/data/x.ts']);
+    });
+
+    it('matches an allow-list entry without a trailing slash against a searchRoot that has one', async () => {
+        allowedExternal = ['/external/data'];
+        searchResults = ['file:///external/data/x.ts'];
+        const result = JSON.parse(await call({ pattern: '**/*.ts', searchRoot: '/external/data/' }));
+        expect(result.error).to.be.undefined;
+        expect(result.files).to.deep.equal(['/external/data/x.ts']);
+    });
+
+    describe('on Windows', () => {
+        // The tool promises the returned paths can be passed back to the file tools, so an external
+        // hit must be rendered as a native path and not as the URI-style `/c:/...`.
+        it('returns native paths for an allow-listed external searchRoot', async () => {
+            OS.backend.isWindows = true;
+            allowedExternal = ['C:\\external\\data'];
+            searchResults = ['file:///c%3A/external/data/x.ts'];
+            const result = JSON.parse(await call({ pattern: '**/*.ts', searchRoot: 'C:\\external\\data' }));
+            expect(result.error).to.be.undefined;
+            expect(result.files).to.deep.equal(['C:\\external\\data\\x.ts']);
+        });
+    });
+});
+
+describe('WorkspaceFunctionScope gitignore caching', () => {
+    let container: Container;
+    let scope: WorkspaceFunctionScope;
+    let resolveCount: number;
+    let gitignoreReadCount: number;
+
+    let disableJSDOMInner: () => void;
+    before(() => { disableJSDOMInner = enableJSDOM(); });
+    after(() => { disableJSDOMInner(); });
+
+    beforeEach(() => {
+        container = new Container();
+        resolveCount = 0;
+        gitignoreReadCount = 0;
+
+        const mockWorkspaceService = {
+            roots: Promise.resolve([{ resource: new URI('file:///workspace') }]),
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
+        } as unknown as WorkspaceService;
+
+        const mockFileService = {
+            resolve: async (uri: URI) => { resolveCount++; return { isDirectory: true, resource: uri }; },
+            read: async (uri: URI) => {
+                if (uri.path.base === '.gitignore') {
+                    gitignoreReadCount++;
+                    return { value: 'dist/\n' };
+                }
+                throw new Error('not found');
+            },
+            watch: () => ({ dispose: () => { } }),
+            onDidFilesChange: () => ({ dispose: () => { } })
+        } as unknown as FileService;
+
+        const mockPreferenceService = {
+            get: <T>(path: string, defaultValue: T) =>
+                (path === 'ai-features.workspaceFunctions.considerGitIgnore' ? (true as unknown as T) : defaultValue)
+        };
+
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+        container.bind(FileService).toConstantValue(mockFileService);
+        container.bind(PreferenceService).toConstantValue(mockPreferenceService);
+        container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+        container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+        container.bind(WorkspaceFunctionScope).toSelf();
+
+        scope = container.get(WorkspaceFunctionScope);
+    });
+
+    const stat = (path: string, isDirectory = false) => ({
+        resource: new URI(path),
+        isDirectory,
+        path: { base: path.split('/').pop() }
+    }) as unknown as FileStat;
+
+    it('still excludes gitignored paths and keeps others', async () => {
+        expect(await scope.shouldExclude(stat('file:///workspace/dist/a.js'))).to.be.true;
+        expect(await scope.shouldExclude(stat('file:///workspace/src/b.ts'))).to.be.false;
+    });
+
+    it('reads .gitignore at most once and issues no per-check resolve RPC', async () => {
+        for (let i = 0; i < 25; i++) {
+            await scope.shouldExclude(stat(`file:///workspace/src/file${i}.ts`));
+        }
+        expect(gitignoreReadCount).to.equal(1);
+        expect(resolveCount).to.equal(0);
+    });
+});
+
+describe('GetWorkspaceFileList resolves the target directory once', () => {
+    let container: Container;
+    let tool: GetWorkspaceFileList;
+    let resolveCount: number;
+
+    let disableJSDOMInner: () => void;
+    before(() => { disableJSDOMInner = enableJSDOM(); });
+    after(() => { disableJSDOMInner(); });
+
+    beforeEach(() => {
+        container = new Container();
+        resolveCount = 0;
+
+        const mockWorkspaceService = {
+            roots: Promise.resolve([{ resource: new URI('file:///workspace') }]),
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
+        } as unknown as WorkspaceService;
+
+        const mockFileService = {
+            exists: async () => true,
+            resolve: async (uri: URI) => {
+                resolveCount++;
+                return {
+                    isDirectory: true,
+                    resource: uri,
+                    children: [
+                        { isDirectory: false, resource: new URI('file:///workspace/sub/a.ts'), path: { base: 'a.ts' } },
+                        { isDirectory: true, resource: new URI('file:///workspace/sub/dir'), path: { base: 'dir' } }
+                    ]
+                };
+            },
+            read: async () => ({ value: { toString: () => '' } }),
+            watch: () => ({ dispose: () => { } }),
+            onDidFilesChange: () => ({ dispose: () => { } })
+        } as unknown as FileService;
+
+        const mockPreferenceService = { get: <T>(_path: string, def: T) => def };
+
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+        container.bind(FileService).toConstantValue(mockFileService);
+        container.bind(PreferenceService).toConstantValue(mockPreferenceService);
+        container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+        container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+        container.bind(WorkspaceFunctionScope).toSelf();
+        container.bind(GetWorkspaceFileList).toSelf();
+
+        tool = container.get(GetWorkspaceFileList);
+    });
+
+    it('lists one level and resolves the directory only once', async () => {
+        const result = JSON.parse(await tool.getTool().handler(JSON.stringify({ path: 'workspace/sub' }), undefined) as string);
+        expect(result).to.deep.equal({ 'a.ts': 'file', 'dir': 'directory' });
+        expect(resolveCount).to.equal(1);
+    });
+});
+
+describe('GetWorkspaceDirectoryStructure preserves empty folders', () => {
+    let container: Container;
+    let tool: GetWorkspaceDirectoryStructure;
+
+    const TREE: Record<string, string[]> = {
+        'file:///workspace': ['file:///workspace/src', 'file:///workspace/empty', 'file:///workspace/node_modules'],
+        'file:///workspace/src': ['file:///workspace/src/nested'],
+        'file:///workspace/src/nested': [],
+        'file:///workspace/empty': [],
+        'file:///workspace/node_modules': ['file:///workspace/node_modules/pkg']
+    };
+
+    let disableJSDOMInner: () => void;
+    before(() => { disableJSDOMInner = enableJSDOM(); });
+    after(() => { disableJSDOMInner(); });
+
+    beforeEach(() => {
+        container = new Container();
+
+        const mockWorkspaceService = {
+            roots: Promise.resolve([{ resource: new URI('file:///workspace') }]),
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
+        } as unknown as WorkspaceService;
+
+        const mockFileService = {
+            resolve: async (uri: URI) => ({
+                isDirectory: true,
+                resource: uri,
+                children: (TREE[uri.toString()] ?? []).map(child => ({
+                    isDirectory: true,
+                    resource: new URI(child),
+                    path: { base: child.split('/').pop() }
+                }))
+            }),
+            read: async () => ({ value: { toString: () => '' } }),
+            watch: () => ({ dispose: () => { } }),
+            onDidFilesChange: () => ({ dispose: () => { } })
+        } as unknown as FileService;
+
+        const mockPreferenceService = {
+            get: <T>(path: string, def: T) =>
+                (path === 'ai-features.workspaceFunctions.userExcludes' ? (['node_modules'] as unknown as T) : def)
+        };
+
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+        container.bind(FileService).toConstantValue(mockFileService);
+        container.bind(PreferenceService).toConstantValue(mockPreferenceService);
+        container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+        container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+        container.bind(WorkspaceFunctionScope).toSelf();
+        container.bind(GetWorkspaceDirectoryStructure).toSelf();
+
+        tool = container.get(GetWorkspaceDirectoryStructure);
+    });
+
+    it('includes empty directories and excludes user-excluded ones', async () => {
+        const result = await tool.getTool().handler(JSON.stringify({}), undefined);
+        expect(result).to.deep.equal({
+            workspace: {
+                src: { nested: {} },
+                empty: {}
+            }
+        });
+    });
+});
+
+// ── HEAD: External allowed paths tests ──────────────────────────────────────
+
 describe('FileContentFunction external paths', () => {
     let container: Container;
     let fileContentFunction: FileContentFunction;
@@ -775,7 +1207,9 @@ describe('FileContentFunction external paths', () => {
         trustedScopeOnly = false;
 
         const mockWorkspaceService = {
-            roots: [{ resource: new URI('file:///workspace') }]
+            roots: [{ resource: new URI('file:///workspace') }],
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
         } as unknown as WorkspaceService;
 
         const mockFileService = {
@@ -804,7 +1238,8 @@ describe('FileContentFunction external paths', () => {
             onDidChangeTrust: () => ({ dispose: () => { /* noop */ } })
         } as unknown as AiConfigurationService;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(MonacoWorkspace).toConstantValue(mockMonacoWorkspace);
@@ -850,7 +1285,7 @@ describe('FileContentFunction external paths', () => {
         allowedPaths = ['/external/configs'];
         const result = await callTool('/external/configs/../secrets.txt');
         const parsed = JSON.parse(result);
-        expect(parsed.error).to.include('Invalid file path');
+        expect(parsed.error).to.include('Invalid path');
     });
 
     it('expands ~ in allow-list entries', async () => {
@@ -875,7 +1310,7 @@ describe('FileContentFunction external paths', () => {
         allowedPaths = ['/home/test/configs'];
         const result = await callTool('~/configs/../secrets.txt');
         const parsed = JSON.parse(result);
-        expect(parsed.error).to.include('Invalid file path');
+        expect(parsed.error).to.include('Invalid path');
     });
 
     it('still allows workspace-relative paths', async () => {
@@ -910,6 +1345,105 @@ describe('FileContentFunction external paths', () => {
     });
 });
 
+describe('WorkspaceFunctionScope accessible root contributions', () => {
+    let container: Container;
+    let fileContentFunction: FileContentFunction;
+    let contributedRoots: URI[];
+    let contributionFails: boolean;
+    let rootQueries: number;
+
+    let disableJSDOMInner: () => void;
+    before(() => { disableJSDOMInner = enableJSDOM(); });
+    after(() => { disableJSDOMInner(); });
+
+    beforeEach(() => {
+        container = new Container();
+        container.bind(ILogger).to(MockLogger);
+        contributedRoots = [];
+        contributionFails = false;
+        rootQueries = 0;
+
+        const mockWorkspaceService = {
+            roots: [{ resource: new URI('file:///workspace') }],
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
+        } as unknown as WorkspaceService;
+
+        const mockFileService = {
+            exists: async () => true,
+            resolve: async (uri: URI) => ({ isFile: true, isDirectory: false, size: 1024, resource: uri }),
+            read: async (uri: URI) => ({ value: `content-of-${uri.path.toString()}` })
+        } as unknown as FileService;
+
+        const contribution: AccessibleRootContribution = {
+            getRoots: async () => {
+                rootQueries++;
+                if (contributionFails) {
+                    throw new Error('cannot resolve roots');
+                }
+                return contributedRoots;
+            }
+        };
+
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+        container.bind(FileService).toConstantValue(mockFileService);
+        container.bind(PreferenceService).toConstantValue({ get: <T>(_path: string, defaultValue: T) => defaultValue });
+        container.bind(MonacoWorkspace).toConstantValue({ getTextDocument: () => undefined } as unknown as MonacoWorkspace);
+        container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+        container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+        bindRootContributionProvider(container, AccessibleRootContribution);
+        container.bind(AccessibleRootContribution).toConstantValue(contribution);
+        container.bind(WorkspaceFunctionScope).toSelf();
+        container.bind(FileContentFunction).toSelf();
+
+        fileContentFunction = container.get(FileContentFunction);
+    });
+
+    const callTool = (file: string) =>
+        fileContentFunction.getTool().handler(JSON.stringify({ file }), undefined) as Promise<string>;
+
+    it('allows a file under a contributed root although the allow-list is empty', async () => {
+        contributedRoots = [new URI('file:///config/workspace-metadata/uuid/memory')];
+        const result = await callTool('/config/workspace-metadata/uuid/memory/wiki/index.md');
+        expect(result).to.equal('content-of-/config/workspace-metadata/uuid/memory/wiki/index.md');
+    });
+
+    it('rejects a sibling that only shares the contributed root\'s prefix', async () => {
+        contributedRoots = [new URI('file:///config/memory')];
+        const parsed = JSON.parse(await callTool('/config/memory-other/wiki/index.md'));
+        expect(parsed.error).to.include('not allowed');
+    });
+
+    it('matches a contributed root that carries a trailing separator', async () => {
+        contributedRoots = [new URI('file:///config/memory/')];
+        const result = await callTool('/config/memory/wiki/index.md');
+        expect(result).to.equal('content-of-/config/memory/wiki/index.md');
+    });
+
+    it('re-queries the contributions, so a root that moves needs no invalidation', async () => {
+        contributedRoots = [new URI('file:///config/first/memory')];
+        expect(await callTool('/config/first/memory/notes.md')).to.match(/^content-of-/);
+
+        contributedRoots = [new URI('file:///config/second/memory')];
+        expect(JSON.parse(await callTool('/config/first/memory/notes.md')).error).to.include('not allowed');
+        expect(await callTool('/config/second/memory/notes.md')).to.match(/^content-of-/);
+        expect(rootQueries).to.equal(3);
+    });
+
+    it('keeps checking the other sources when a contribution fails', async () => {
+        contributionFails = true;
+        const parsed = JSON.parse(await callTool('/config/memory/wiki/index.md'));
+        expect(parsed.error).to.include('not allowed');
+        // The workspace itself is unaffected by the broken contribution.
+        expect(await callTool('src/index.ts')).to.equal('content-of-/workspace/src/index.ts');
+    });
+
+    it('is not consulted for paths inside the workspace', async () => {
+        expect(await callTool('src/index.ts')).to.equal('content-of-/workspace/src/index.ts');
+        expect(rootQueries).to.equal(0);
+    });
+});
+
 describe('GetWorkspaceFileList / GetWorkspaceDirectoryStructure with external paths', () => {
     let container: Container;
     let allowedPaths: string[];
@@ -935,7 +1469,9 @@ describe('GetWorkspaceFileList / GetWorkspaceDirectoryStructure with external pa
         allowedPaths = [];
 
         const mockWorkspaceService = {
-            roots: [{ resource: new URI('file:///workspace') }]
+            roots: [{ resource: new URI('file:///workspace') }],
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
         } as unknown as WorkspaceService;
 
         const mockFileService = {
@@ -970,7 +1506,8 @@ describe('GetWorkspaceFileList / GetWorkspaceDirectoryStructure with external pa
             onDidChangeTrust: () => ({ dispose: () => { /* noop */ } })
         } as unknown as AiConfigurationService;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue(trustAwareReader);
@@ -991,13 +1528,13 @@ describe('GetWorkspaceFileList / GetWorkspaceDirectoryStructure with external pa
         allowedPaths = ['/external/configs'];
         const tool = container.get(GetWorkspaceFileList).getTool();
         const result = await tool.handler(JSON.stringify({ path: '/external/configs' }), undefined);
-        expect(result).to.deep.equal(['myapp.json', 'sub/']);
+        expect(JSON.parse(result as string)).to.deep.equal({ 'myapp.json': 'file', 'sub': 'directory' });
     });
 
     it('GetWorkspaceFileList still lists workspace-relative paths', async () => {
         const tool = container.get(GetWorkspaceFileList).getTool();
         const result = await tool.handler(JSON.stringify({ path: '' }), undefined);
-        expect(result).to.deep.equal(['a.ts', 'sub/']);
+        expect(JSON.parse(result as string)).to.deep.equal({ workspace: 'directory' });
     });
 
     it('GetWorkspaceDirectoryStructure rejects external root not in the allow-list', async () => {
@@ -1016,7 +1553,7 @@ describe('GetWorkspaceFileList / GetWorkspaceDirectoryStructure with external pa
     it('GetWorkspaceDirectoryStructure preserves prior workspace-only behavior when root omitted', async () => {
         const tool = container.get(GetWorkspaceDirectoryStructure).getTool();
         const result = await tool.handler('', undefined);
-        expect(result).to.deep.equal({ sub: {} });
+        expect(result).to.deep.equal({ workspace: { sub: {} } });
     });
 });
 
@@ -1025,46 +1562,38 @@ describe('FindFilesByPattern with searchRoot', () => {
     let findFilesByPattern: FindFilesByPattern;
     let allowedPaths: string[];
 
-    const FS_TREE: Record<string, { isDirectory: boolean; children?: string[] }> = {
-        'file:///workspace': { isDirectory: true, children: ['file:///workspace/a.ts'] },
-        'file:///workspace/a.ts': { isDirectory: false },
-        'file:///external/configs': { isDirectory: true, children: ['file:///external/configs/myapp.json', 'file:///external/configs/other.txt'] },
-        'file:///external/configs/myapp.json': { isDirectory: false },
-        'file:///external/configs/other.txt': { isDirectory: false }
+    const FILES_BY_ROOT: Record<string, string[]> = {
+        'file:///workspace': ['file:///workspace/a.ts'],
+        'file:///external/configs': ['file:///external/configs/myapp.json', 'file:///external/configs/other.txt']
     };
 
     let disableJSDOMInner: () => void;
     before(() => { disableJSDOMInner = enableJSDOM(); });
     after(() => { disableJSDOMInner(); });
 
+    // External hits are rendered with `Path.fsPath()`, which branches on the backend OS, so the POSIX
+    // fixtures below pin it instead of inheriting the OS the tests happen to run on.
+    let originalIsWindows: boolean;
+    beforeEach(() => {
+        originalIsWindows = OS.backend.isWindows;
+        OS.backend.isWindows = false;
+    });
+    afterEach(() => { OS.backend.isWindows = originalIsWindows; });
+
     beforeEach(() => {
         container = new Container();
         allowedPaths = [];
 
         const mockWorkspaceService = {
-            roots: [{ resource: new URI('file:///workspace') }]
+            roots: [{ resource: new URI('file:///workspace') }],
+            tryGetRoots: () => [{ resource: new URI('file:///workspace') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
         } as unknown as WorkspaceService;
 
         const mockFileService = {
             exists: async () => true,
-            resolve: async (uri: URI) => {
-                const node = FS_TREE[uri.toString()];
-                if (!node) {
-                    throw new Error('not found');
-                }
-                return {
-                    isDirectory: node.isDirectory,
-                    isFile: !node.isDirectory,
-                    resource: uri,
-                    children: node.children?.map(child => ({
-                        isDirectory: !!FS_TREE[child]?.isDirectory,
-                        isFile: !FS_TREE[child]?.isDirectory,
-                        resource: new URI(child),
-                        path: { base: child.split('/').pop() }
-                    })) ?? []
-                };
-            },
-            read: async () => ({ value: '' })
+            resolve: async (uri: URI) => ({ isDirectory: true, children: [], resource: uri }),
+            read: async () => ({ value: { toString: () => '' } })
         } as unknown as FileService;
 
         const mockPreferenceService = {
@@ -1077,11 +1606,13 @@ describe('FindFilesByPattern with searchRoot', () => {
             onDidChangeTrust: () => ({ dispose: () => { /* noop */ } })
         } as unknown as AiConfigurationService;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue(trustAwareReader);
         container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+        container.bind(FileSearchService).toConstantValue(makeRipgrepLikeSearchService(FILES_BY_ROOT));
         container.bind(WorkspaceFunctionScope).toSelf();
         container.bind(FindFilesByPattern).toSelf();
 
@@ -1094,7 +1625,7 @@ describe('FindFilesByPattern with searchRoot', () => {
     it('searches the workspace by default and returns relative paths', async () => {
         const result = await callTool({ pattern: '**/*.ts' });
         const parsed = JSON.parse(result);
-        expect(parsed.files).to.deep.equal(['a.ts']);
+        expect(parsed.files).to.deep.equal(['workspace/a.ts']);
     });
 
     it('rejects searchRoot that is not in the allow-list', async () => {
@@ -1140,7 +1671,9 @@ describe('WorkspaceFunctionScope path-traversal hardening', () => {
         trustAwareGet = <T>(_name: string, _fallback?: T) => allowedPaths as unknown as T;
 
         const mockWorkspaceService = {
-            roots: [{ resource: new URI('file:///workspace/project') }]
+            roots: [{ resource: new URI('file:///workspace/project') }],
+            tryGetRoots: () => [{ resource: new URI('file:///workspace/project') }],
+            onWorkspaceChanged: () => ({ dispose: () => { } })
         } as unknown as WorkspaceService;
 
         const mockFileService = {
@@ -1169,7 +1702,8 @@ describe('WorkspaceFunctionScope path-traversal hardening', () => {
             onDidChangeTrust: () => ({ dispose: () => { /* noop */ } })
         } as unknown as AiConfigurationService;
 
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(ILogger).to(MockLogger);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(FileService).toConstantValue(mockFileService);
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(MonacoWorkspace).toConstantValue(mockMonacoWorkspace);
@@ -1304,17 +1838,512 @@ describe('WorkspaceFunctionScope path-traversal hardening', () => {
         });
     });
 
-    // Item 6 — `ensureWithinWorkspace` is the gate used by getFileDiagnostics
-    // for relative path inputs. A sibling that merely shares the workspace
-    // root's string prefix must not pass.
+    // getFileDiagnostics goes through the same `resolveAccessiblePath` gate as every other tool, so a
+    // sibling that merely shares the workspace root's string prefix must not pass.
     it('FileDiagnosticProvider rejects sibling-prefix path outside the workspace', async () => {
         const diag = container.get(FileDiagnosticProvider);
         const handler = diag.getTool().handler;
-        // Workspace root is file:///workspace/project. With a raw string-prefix
-        // check the resolved URI file:///workspace/project-other/file.txt
-        // would be (incorrectly) admitted.
+        // Workspace root is file:///workspace/project, so file:///workspace/project-other/file.txt is
+        // outside it — and a `..` segment is refused before it can even be resolved.
         const result = await handler(JSON.stringify({ file: '../project-other/file.txt' }), undefined);
         const parsed = JSON.parse(result as string);
-        expect(parsed.error).to.include('outside of the workspace');
+        expect(parsed.error).to.include('Invalid path');
+    });
+});
+
+// ── Branch: Multi-root workspace tests ──────────────────────────────────────
+
+describe('WorkspaceFunctionScope Multi-Root Tests', () => {
+    let container: Container;
+    let workspaceScope: WorkspaceFunctionScope;
+
+    let disableJSDOMInner: () => void;
+    before(() => {
+        disableJSDOMInner = enableJSDOM();
+    });
+    after(() => {
+        disableJSDOMInner();
+    });
+
+    beforeEach(() => {
+        container = new Container();
+        container.bind(ILogger).to(MockLogger);
+    });
+
+    describe('getRootMapping', () => {
+        it('returns single root with its basename', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [{ resource: new URI('file:///home/user/my-project') }],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            const mapping = workspaceScope.getRootMapping();
+            expect(mapping.size).to.equal(1);
+            expect(mapping.get('my-project')?.toString()).to.equal('file:///home/user/my-project');
+        });
+
+        it('returns multiple roots with their basenames', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [
+                    { resource: new URI('file:///home/user/frontend') },
+                    { resource: new URI('file:///home/user/backend') },
+                    { resource: new URI('file:///home/user/shared') }
+                ],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            const mapping = workspaceScope.getRootMapping();
+            expect(mapping.size).to.equal(3);
+            expect(mapping.get('frontend')?.toString()).to.equal('file:///home/user/frontend');
+            expect(mapping.get('backend')?.toString()).to.equal('file:///home/user/backend');
+            expect(mapping.get('shared')?.toString()).to.equal('file:///home/user/shared');
+        });
+
+        it('names roots sharing a basename as peers', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [
+                    { resource: new URI('file:///alice/app') },
+                    { resource: new URI('file:///bob/app') }
+                ],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            const mapping = workspaceScope.getRootMapping();
+            expect(mapping.size).to.equal(2);
+            expect(mapping.get('alice/app')?.toString()).to.equal('file:///alice/app');
+            expect(mapping.get('bob/app')?.toString()).to.equal('file:///bob/app');
+        });
+    });
+
+    describe('toWorkspaceRelativePath', () => {
+        it('returns root-prefixed path for file in single root', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [{ resource: new URI('file:///home/user/project') }],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            const uri = new URI('file:///home/user/project/src/index.ts');
+            const result = workspaceScope.toWorkspaceRelativePath(uri);
+            expect(result).to.equal('project/src/index.ts');
+        });
+
+        it('returns root-prefixed path for file in multi-root workspace', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [
+                    { resource: new URI('file:///home/user/frontend') },
+                    { resource: new URI('file:///home/user/backend') }
+                ],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            const frontendFile = new URI('file:///home/user/frontend/src/App.tsx');
+            expect(workspaceScope.toWorkspaceRelativePath(frontendFile)).to.equal('frontend/src/App.tsx');
+
+            const backendFile = new URI('file:///home/user/backend/src/server.ts');
+            expect(workspaceScope.toWorkspaceRelativePath(backendFile)).to.equal('backend/src/server.ts');
+        });
+
+        it('returns undefined for file outside workspace', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [{ resource: new URI('file:///home/user/project') }],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            const uri = new URI('file:///etc/passwd');
+            const result = workspaceScope.toWorkspaceRelativePath(uri);
+            expect(result).to.be.undefined;
+        });
+
+        it('returns just root name for the root directory itself', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [{ resource: new URI('file:///home/user/project') }],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            const uri = new URI('file:///home/user/project');
+            const result = workspaceScope.toWorkspaceRelativePath(uri);
+            // When the URI is the root itself, it returns just the root name
+            expect(result).to.equal('project');
+        });
+    });
+
+    describe('resolveRelativePath', () => {
+        function createScope(roots: string[]): WorkspaceFunctionScope {
+            const rootObjects = roots.map(r => ({ resource: new URI(r) }));
+            const mockWorkspaceService = {
+                tryGetRoots: () => rootObjects,
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            return container.get(WorkspaceFunctionScope);
+        }
+
+        describe('Phase 1 — root+relative', () => {
+            it('resolves path with matching root prefix', () => {
+                workspaceScope = createScope(['file:///home/user/frontend', 'file:///home/user/backend']);
+                const result = workspaceScope.resolveRelativePath('backend/src/server.ts');
+                expect(result.toString()).to.equal('file:///home/user/backend/src/server.ts');
+            });
+
+            it('returns the root URI when path is just a root name', () => {
+                workspaceScope = createScope(['file:///home/user/frontend', 'file:///home/user/backend']);
+                const result = workspaceScope.resolveRelativePath('frontend');
+                expect(result.toString()).to.equal('file:///home/user/frontend');
+            });
+
+            it('root name takes priority over subdirectory with same name', () => {
+                // Root named 'src' exists, AND another root has a 'src/' subdirectory
+                workspaceScope = createScope(['file:///home/user/src', 'file:///home/user/app']);
+                const result = workspaceScope.resolveRelativePath('src/index.ts');
+                expect(result.toString()).to.equal('file:///home/user/src/index.ts');
+            });
+        });
+
+        describe('Phase 2 — supra-relative', () => {
+            it('resolves when root basename appears with matching preceding components', () => {
+                workspaceScope = createScope(['file:///home/user/backend']);
+                // 'user/backend/src/file.ts' — 'backend' matches root basename, 'user' matches preceding component
+                const result = workspaceScope.resolveRelativePath('user/backend/src/file.ts');
+                expect(result.toString()).to.equal('file:///home/user/backend/src/file.ts');
+            });
+
+            it('resolves with full preceding path match', () => {
+                workspaceScope = createScope(['file:///home/user/backend']);
+                const result = workspaceScope.resolveRelativePath('home/user/backend/src/file.ts');
+                expect(result.toString()).to.equal('file:///home/user/backend/src/file.ts');
+            });
+
+            it('does not match when preceding components differ', () => {
+                // Must use multi-root so Phase 3 (single-root fallback) doesn't short-circuit
+                workspaceScope = createScope(['file:///home/user/frontend', 'file:///home/user/backend']);
+                // 'other/backend/src/file.ts' — 'other' does NOT match any suffix of 'home/user'
+                expect(() => workspaceScope.resolveRelativePath('other/backend/src/file.ts')).to.throw(/Could not resolve path/);
+            });
+
+            it('resolves with no preceding components (just root basename at start)', () => {
+                // This should be caught by Phase 1 (root+relative) since the first segment IS the root name
+                workspaceScope = createScope(['file:///home/user/backend']);
+                const result = workspaceScope.resolveRelativePath('backend/src/file.ts');
+                expect(result.toString()).to.equal('file:///home/user/backend/src/file.ts');
+            });
+
+            it('resolves supra-relative path in multi-root workspace', () => {
+                workspaceScope = createScope(['file:///home/user/frontend', 'file:///home/user/backend']);
+                const result = workspaceScope.resolveRelativePath('user/backend/src/file.ts');
+                expect(result.toString()).to.equal('file:///home/user/backend/src/file.ts');
+            });
+        });
+
+        describe('Phase 3 — single-root fallback', () => {
+            it('resolves unprefixed path relative to the single root', () => {
+                workspaceScope = createScope(['file:///home/user/project']);
+                const result = workspaceScope.resolveRelativePath('src/index.ts');
+                expect(result.toString()).to.equal('file:///home/user/project/src/index.ts');
+            });
+
+            it('resolves new file path relative to single root', () => {
+                workspaceScope = createScope(['file:///home/user/project']);
+                const result = workspaceScope.resolveRelativePath('new-file.ts');
+                expect(result.toString()).to.equal('file:///home/user/project/new-file.ts');
+            });
+        });
+
+        describe('Phase 4 — error for unresolvable multi-root paths', () => {
+            it('throws when unprefixed path cannot be resolved in multi-root', () => {
+                workspaceScope = createScope(['file:///home/user/frontend', 'file:///home/user/backend']);
+                expect(() => workspaceScope.resolveRelativePath('src/index.ts')).to.throw(/Could not resolve path/);
+            });
+
+            it('error message lists available roots', () => {
+                workspaceScope = createScope(['file:///home/user/frontend', 'file:///home/user/backend']);
+                try {
+                    workspaceScope.resolveRelativePath('src/index.ts');
+                    expect.fail('Expected an error');
+                } catch (e: unknown) {
+                    const error = e as Error;
+                    expect(error.message).to.include('frontend');
+                    expect(error.message).to.include('backend');
+                }
+            });
+
+            it('does not throw when root prefix is provided in multi-root', () => {
+                workspaceScope = createScope(['file:///home/user/frontend', 'file:///home/user/backend']);
+                const result = workspaceScope.resolveRelativePath('frontend/src/index.ts');
+                expect(result.toString()).to.equal('file:///home/user/frontend/src/index.ts');
+            });
+        });
+
+        describe('normalization', () => {
+            it('normalizes backslash paths', () => {
+                workspaceScope = createScope(['file:///home/user/project']);
+                const result = workspaceScope.resolveRelativePath('project\\src\\index.ts');
+                expect(result.toString()).to.equal('file:///home/user/project/src/index.ts');
+            });
+
+            it('resolves .. segments', () => {
+                workspaceScope = createScope(['file:///home/user/project']);
+                const result = workspaceScope.resolveRelativePath('project/src/../src/index.ts');
+                expect(result.toString()).to.equal('file:///home/user/project/src/index.ts');
+            });
+
+            it('normalizes redundant separators', () => {
+                workspaceScope = createScope(['file:///home/user/project']);
+                const result = workspaceScope.resolveRelativePath('project/src//index.ts');
+                expect(result.path.toString()).to.include('project/src/index.ts');
+            });
+
+            it('handles trailing slashes', () => {
+                workspaceScope = createScope(['file:///home/user/project']);
+                const result = workspaceScope.resolveRelativePath('project/src/');
+                expect(result.path.toString()).to.include('project/src');
+            });
+        });
+
+        describe('duplicate root basenames', () => {
+            it('names all roots sharing a basename as peers and round-trips each of them', () => {
+                workspaceScope = createScope(['file:///workspace/a/app', 'file:///workspace/b/app']);
+                const mapping = workspaceScope.getRootMapping();
+                expect(Array.from(mapping.keys())).to.deep.equal(['a/app', 'b/app']);
+
+                for (const [name, rootUri] of mapping) {
+                    const uri = rootUri.resolve('src/index.ts');
+                    const relPath = workspaceScope.toWorkspaceRelativePath(uri)!;
+                    expect(relPath).to.equal(`${name}/src/index.ts`);
+                    expect(workspaceScope.resolveRelativePath(relPath).toString()).to.equal(uri.toString());
+                }
+            });
+
+            it('rejects the shared basename as ambiguous', () => {
+                workspaceScope = createScope(['file:///workspace/a/app', 'file:///workspace/b/app']);
+                expect(() => workspaceScope.resolveRelativePath('app/src/index.ts')).to.throw(/ambiguous.*a\/app.*b\/app/);
+            });
+
+            it('resolves a longer parent-qualified path (Phase 2)', () => {
+                workspaceScope = createScope(['file:///workspace/a/app', 'file:///workspace/b/app']);
+                const result = workspaceScope.resolveRelativePath('workspace/b/app/src/index.ts');
+                expect(result.toString()).to.equal('file:///workspace/b/app/src/index.ts');
+            });
+
+            // The external file change notice names files by a uri when roots share a basename.
+            it('resolves a uri for a root sharing its basename', async () => {
+                workspaceScope = createScope(['file:///workspace/a/app', 'file:///workspace/b/app']);
+                const uri = 'file:///workspace/b/app/src/index.ts';
+                expect((await workspaceScope.resolveAccessiblePath(uri)).toString()).to.equal(uri);
+            });
+        });
+    });
+
+    describe('getRootMapping duplicate basename stability', () => {
+        it('assigns the same name to a root regardless of tryGetRoots order', () => {
+            // First ordering
+            const mockWorkspaceServiceA = {
+                tryGetRoots: () => [
+                    { resource: new URI('file:///workspace/b/app') },
+                    { resource: new URI('file:///workspace/a/app') }
+                ],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceServiceA));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            const scopeA = container.get(WorkspaceFunctionScope);
+            const mappingA = scopeA.getRootMapping();
+
+            // Reverse ordering in a fresh container
+            const container2 = new Container();
+            const mockWorkspaceServiceB = {
+                tryGetRoots: () => [
+                    { resource: new URI('file:///workspace/a/app') },
+                    { resource: new URI('file:///workspace/b/app') }
+                ],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container2.bind(ILogger).to(MockLogger);
+            container2.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceServiceB));
+            container2.bind(FileService).toConstantValue({} as FileService);
+            container2.bind(PreferenceService).toConstantValue({ get: () => false });
+            container2.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container2.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container2.bind(WorkspaceFunctionScope).toSelf();
+            const scopeB = container2.get(WorkspaceFunctionScope);
+            const mappingB = scopeB.getRootMapping();
+
+            for (const name of ['a/app', 'b/app']) {
+                expect(mappingA.get(name)?.toString()).to.equal(mappingB.get(name)?.toString());
+            }
+            expect(mappingA.get('a/app')?.toString()).to.equal('file:///workspace/a/app');
+        });
+    });
+
+    describe('getContainingRoot', () => {
+        it('returns the most specific root for nested roots', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [
+                    { resource: new URI('file:///projects/monorepo') },
+                    { resource: new URI('file:///projects/monorepo/packages/shared') }
+                ],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            // File in nested root should resolve to the more specific root
+            const fileInNested = new URI('file:///projects/monorepo/packages/shared/src/utils.ts');
+            const result = workspaceScope.getContainingRoot(fileInNested);
+            expect(result?.toString()).to.equal('file:///projects/monorepo/packages/shared');
+
+            // File in parent root (outside nested) should resolve to parent
+            const fileInParent = new URI('file:///projects/monorepo/src/main.ts');
+            const resultParent = workspaceScope.getContainingRoot(fileInParent);
+            expect(resultParent?.toString()).to.equal('file:///projects/monorepo');
+        });
+
+        it('returns undefined for file outside all workspace roots', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [
+                    { resource: new URI('file:///home/user/project') }
+                ],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            const externalFile = new URI('file:///tmp/outside.ts');
+            const result = workspaceScope.getContainingRoot(externalFile);
+            expect(result).to.be.undefined;
+        });
+    });
+
+    describe('round-trip consistency', () => {
+        it('toWorkspaceRelativePath and resolveRelativePath are inverses', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [
+                    { resource: new URI('file:///home/user/frontend') },
+                    { resource: new URI('file:///home/user/backend') }
+                ],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            const originalUri = new URI('file:///home/user/backend/src/index.ts');
+            const relativePath = workspaceScope.toWorkspaceRelativePath(originalUri)!;
+            const resolvedUri = workspaceScope.resolveRelativePath(relativePath);
+
+            expect(resolvedUri.toString()).to.equal(originalUri.toString());
+        });
+
+        it('paths from toWorkspaceRelativePath always have a root prefix that resolves directly', () => {
+            const mockWorkspaceService = {
+                tryGetRoots: () => [
+                    { resource: new URI('file:///home/user/frontend') },
+                    { resource: new URI('file:///home/user/backend') }
+                ],
+                onWorkspaceChanged: () => ({ dispose: () => { } })
+            } as unknown as WorkspaceService;
+
+            container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
+            container.bind(FileService).toConstantValue({} as FileService);
+            container.bind(PreferenceService).toConstantValue({ get: () => false });
+            container.bind(AiConfigurationService).toConstantValue(makeTrustAwareReader());
+            container.bind(EnvVariablesServer).toConstantValue(makeEnvVariablesServer());
+            container.bind(WorkspaceFunctionScope).toSelf();
+            workspaceScope = container.get(WorkspaceFunctionScope);
+
+            // Test for each root
+            const roots = workspaceScope.getRootMapping();
+            for (const [rootName, rootUri] of roots) {
+                const fileUri = rootUri.resolve('src/app.ts');
+                const relPath = workspaceScope.toWorkspaceRelativePath(fileUri)!;
+                expect(relPath.startsWith(rootName + '/')).to.be.true;
+                const resolved = workspaceScope.resolveRelativePath(relPath);
+                expect(resolved.toString()).to.equal(fileUri.toString());
+            }
+        });
+
     });
 });

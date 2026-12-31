@@ -180,7 +180,7 @@ export class QaapLocalHandoffEndpoint implements BackendApplicationContribution 
             res.status(415).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/jsonOnly', 'Send this request as JSON.') });
             return;
         }
-        const id = req.params.id ?? '';
+        const id = req.params.id as string ?? '';
         const conv = this.store.get(id);
         const login = this.auth.resolveUserLogin(ctx);
         if (!conv || (ctx.kind === 'authenticated' && conv.ownerLogin && conv.ownerLogin.toLowerCase() !== login?.toLowerCase())) {

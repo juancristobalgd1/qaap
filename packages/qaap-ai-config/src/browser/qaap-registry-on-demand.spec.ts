@@ -16,6 +16,10 @@ try {
 import { expect } from 'chai';
 import { Container, interfaces } from '@theia/core/shared/inversify';
 import { Emitter, ILogger, MessageService, PreferenceService } from '@theia/core';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { RegistryAutoUpdatePolicy } from '@theia/ai-registry/lib/browser/auto-update/registry-auto-update-policy';
+import { ContextMenuRenderer } from '@theia/core/lib/browser/context-menu-renderer';
+import { PluginRegistryEntryResolver, PluginRegistryEntryResolverImpl } from '@theia/ai-registry/lib/common/plugin/plugin-registry-entry-resolver';
 import { HoverService } from '@theia/core/lib/browser';
 import { BaseWidget } from '@theia/core/lib/browser/widgets/widget';
 import { WidgetManager } from '@theia/core/lib/browser/widget-manager';
@@ -104,6 +108,8 @@ describe('AI registry catalog loading', () => {
         single(AIRegistryConfiguration);
         container.bind(MCPRegistryEntryResolver).to(MCPRegistryEntryResolverImpl).inSingletonScope();
         container.bind(SkillRegistryEntryResolver).to(SkillRegistryEntryResolverImpl).inSingletonScope();
+        container.bind(PluginRegistryEntryResolver).to(PluginRegistryEntryResolverImpl).inSingletonScope();
+        value(ContextMenuRenderer, {});
         single(QaapRegistryFetchService);
         container.bind(RegistryFetchService).toService(QaapRegistryFetchService);
         value(WidgetManager, { onDidCreateWidget: new Emitter<unknown>().event, getWidgets: () => widgets });
@@ -113,6 +119,7 @@ describe('AI registry catalog loading', () => {
             onPreferenceChanged: () => ({ dispose: () => undefined })
         });
         value(MCPServerEditor, {});
+        value(RegistryAutoUpdatePolicy, { getMode: () => 'off' });
         single(MCPInstallServiceImpl);
         container.bind(MCPInstallService).toService(MCPInstallServiceImpl);
         single(RegistrySearchFilter);
@@ -126,7 +133,7 @@ describe('AI registry catalog loading', () => {
         value(WindowService, {});
         const never = new Emitter<void>().event;
         value(SkillInstallClientImpl, { onDidChangeInstalledSkills: never, onDidStopWatching: never });
-        container.bind(ILogger).toConstantValue({ warn: () => undefined } as unknown as ILogger).whenTargetNamed('ai-registry:SkillExtensionsContribution');
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
         value(VSXExtensionsContribution, { openView: async () => { calls.push('openView'); } });
         value(VSXExtensionsSearchModel, { query: '' });
         single(QaapMcpExtensionsContribution);

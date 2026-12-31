@@ -15,7 +15,9 @@
 // *****************************************************************************
 import { MaybePromise, nls } from '@theia/core';
 import { injectable } from '@theia/core/shared/inversify';
-import { AIVariable, ResolvedAIVariable, AIVariableContribution, AIVariableResolver, AIVariableService, AIVariableResolutionRequest, AIVariableContext } from './variable-service';
+import {
+    AIVariable, ResolvedAIVariable, AIVariableContribution, AIVariableResolver, AIVariableService, AIVariableResolutionRequest, AIVariableContext
+} from './variable-service.js';
 
 export namespace TodayVariableArgs {
     export const IN_UNIX_SECONDS = 'inUnixSeconds';
@@ -24,7 +26,8 @@ export namespace TodayVariableArgs {
 
 export const TODAY_VARIABLE: AIVariable = {
     id: 'today-provider',
-    description: nls.localize('theia/ai/core/todayVariable/description', 'Does something for today'),
+    description: nls.localize('theia/ai/core/todayVariable/dateDescription',
+        'The current date. Resolves to a human-readable date string by default, or to ISO 8601 or Unix seconds via the format argument.'),
     name: 'today',
     args: [
         {

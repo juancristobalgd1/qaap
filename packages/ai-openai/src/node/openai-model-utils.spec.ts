@@ -14,9 +14,9 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 import { expect } from 'chai';
-import { OpenAiModelUtils } from './openai-language-model';
+import { OpenAiModelUtils } from './openai-model-utils.js';
 import { LanguageModelMessage } from '@theia/ai-core';
-import { OpenAiResponseApiUtils } from './openai-response-api-utils';
+import { OpenAiResponseApiUtils } from './openai-response-api-utils.js';
 
 const utils = new OpenAiModelUtils();
 const responseUtils = new OpenAiResponseApiUtils();
@@ -262,6 +262,56 @@ describe('OpenAiModelUtils - processMessages', () => {
             ]);
         });
     });
+
+    describe('tool result images', () => {
+        it('should append tool result images after the tool message', () => {
+            const messages: LanguageModelMessage[] = [{
+                actor: 'user',
+                type: 'tool_result',
+                name: 'getImage',
+                tool_use_id: 'call_image',
+                content: {
+                    content: [
+                        { type: 'text', text: 'generated image' },
+                        { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                    ]
+                }
+            }];
+
+            expect(utils.processMessages(messages, 'developer', 'gpt-4')).to.deep.equal([
+                { role: 'tool', tool_call_id: 'call_image', content: 'generated image\n[image attached]' },
+                {
+                    role: 'user',
+                    content: [{
+                        type: 'image_url',
+                        image_url: { url: 'data:image/png;base64,aGVsbG8=' }
+                    }]
+                }
+            ]);
+        });
+    });
+
+    describe('compaction messages', () => {
+        it('drops a CompactionMessage without throwing', () => {
+            const messages: LanguageModelMessage[] = [
+                { actor: 'user', type: 'text', text: 'hello' },
+                { actor: 'ai', type: 'compaction', provider: 'openai-responses', data: { id: 'c1', encrypted_content: 'enc' } },
+                { actor: 'ai', type: 'text', text: 'world' }
+            ];
+
+            let result: ReturnType<OpenAiModelUtils['processMessages']> | undefined;
+            expect(() => { result = utils.processMessages(messages, 'developer'); }).to.not.throw();
+
+            // The compaction marker must not appear in the output
+            const hasCompaction = result?.some(m => 'content' in m && typeof m.content === 'string' && m.content.includes('enc'));
+            expect(hasCompaction).to.equal(false);
+
+            // The surrounding real messages must still be present
+            const texts = result?.map(m => typeof m.content === 'string' ? m.content : '').join(' ');
+            expect(texts).to.contain('hello');
+            expect(texts).to.contain('world');
+        });
+    });
 });
 
 describe('OpenAiModelUtils - processMessagesForResponseApi', () => {
@@ -427,6 +477,31 @@ describe('OpenAiModelUtils - processMessagesForResponseApi', () => {
                     output: '{"result":"success","data":[1,2,3]}'
                 }
             ]);
+        });
+
+        it('should preserve image tool results as multimodal function output', () => {
+            const messages: LanguageModelMessage[] = [{
+                actor: 'user',
+                type: 'tool_result',
+                name: 'getImage',
+                tool_use_id: 'call_image',
+                content: {
+                    content: [
+                        { type: 'text', text: 'generated image' },
+                        { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                    ]
+                }
+            }];
+
+            const result = responseUtils.processMessages(messages, 'developer', 'gpt-4');
+            expect(result.input).to.deep.equal([{
+                type: 'function_call_output',
+                call_id: 'call_image',
+                output: [
+                    { type: 'input_text', text: 'generated image\n[image attached]' },
+                    { type: 'input_image', image_url: 'data:image/png;base64,aGVsbG8=' }
+                ]
+            }]);
         });
     });
 

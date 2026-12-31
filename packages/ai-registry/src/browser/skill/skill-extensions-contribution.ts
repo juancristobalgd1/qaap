@@ -16,16 +16,16 @@
 
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { Disposable, DisposableCollection, Emitter, Event, ILogger, MessageService, nls } from '@theia/core';
-import { HoverService } from '@theia/core/lib/browser';
+import { ContextMenuRenderer, HoverService } from '@theia/core/lib/browser';
 import { WindowService } from '@theia/core/lib/browser/window/window-service';
 import { TreeElement } from '@theia/core/lib/browser/source-tree';
 import { ExtensionsSourceContribution, SearchContext, SearchResult } from '@theia/vsx-registry/lib/browser/extensions-source-contribution';
-import { RegistryFetchService } from '../../common/registry-fetch-service';
-import { ResolvedSkillEntry } from '../../common/skill/skill-registry-types';
-import { RegistrySearchFilter } from '../../common/registry-search-filter';
-import { SkillInstallService } from './skill-install-service';
-import { SkillInstallClientImpl } from './skill-install-client';
-import { SkillEntryHandlers, SkillInstalledEntry, SkillSearchResultEntry } from './skill-entries';
+import { RegistryFetchService } from '../../common/registry-fetch-service.js';
+import { ResolvedSkillEntry } from '../../common/skill/skill-registry-types.js';
+import { RegistrySearchFilter } from '../../common/registry-search-filter.js';
+import { SkillInstallService } from './skill-install-service.js';
+import { SkillInstallClientImpl } from './skill-install-client.js';
+import { SkillEntryHandlers, SkillInstalledEntry, SkillSearchResultEntry } from './skill-entries.js';
 
 @injectable()
 export class SkillExtensionsContribution implements ExtensionsSourceContribution, Disposable {
@@ -44,6 +44,9 @@ export class SkillExtensionsContribution implements ExtensionsSourceContribution
 
     @inject(HoverService)
     protected readonly hoverService: HoverService;
+
+    @inject(ContextMenuRenderer)
+    protected readonly contextMenuRenderer: ContextMenuRenderer;
 
     @inject(MessageService)
     protected readonly messageService: MessageService;
@@ -122,7 +125,7 @@ export class SkillExtensionsContribution implements ExtensionsSourceContribution
                 continue;
             }
             const matchedEntry = (info.skillId && bySkillId.get(info.skillId)) || byName.get(info.name);
-            result.push(new SkillInstalledEntry(info, matchedEntry, state, this.handlers, this.hoverService));
+            result.push(new SkillInstalledEntry(info, matchedEntry, state, this.handlers, this.hoverService, this.contextMenuRenderer));
         }
         return result;
     }
@@ -143,7 +146,7 @@ export class SkillExtensionsContribution implements ExtensionsSourceContribution
             }
             const state = this.installService.classifyRegistryEntry(entry, installed);
             result.push({
-                element: new SkillSearchResultEntry(entry, state, this.handlers, this.hoverService),
+                element: new SkillSearchResultEntry(entry, state, this.handlers, this.hoverService, this.contextMenuRenderer),
                 searchableText: `${entry.name} ${entry.skillId} ${entry.description}`
             });
         }

@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import {
     QAAP_REMOTE_SSH_TENANT_CONNECT_PATH,
     QAAP_REMOTE_SSH_TENANT_REQUEST_HEADER,

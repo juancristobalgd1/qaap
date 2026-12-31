@@ -37,9 +37,6 @@
       "path": "../monaco"
     },
     {
-      "path": "../preview"
-    },
-    {
       "path": "../qaap-adapters"
     },
     {
@@ -50,6 +47,9 @@
     },
     {
       "path": "../qaap-diff-review"
+    },
+    {
+      "path": "../qaap-markdown-preview"
     },
     {
       "path": "../qaap-mobile-shell"

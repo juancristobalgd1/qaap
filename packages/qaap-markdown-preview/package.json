@@ -1,0 +1,59 @@
+{
+  "name": "@theia/qaap-markdown-preview",
+  "version": "1.78.1",
+  "description": "Qaap - Markdown preview (kept from the @theia/preview extension that Theia 1.76 removed)",
+  "dependencies": {
+    "@theia/core": "1.78.1",
+    "@theia/editor": "1.78.1",
+    "@theia/mini-browser": "1.78.1",
+    "@theia/monaco": "1.78.1",
+    "@types/highlight.js": "^10.1.0",
+    "highlight.js": "10.4.1",
+    "tslib": "^2.9.1"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "theiaExtensions": [
+    {
+      "frontend": "lib/browser/preview-frontend-module",
+      "secondaryWindow": "lib/browser/preview-frontend-module",
+      "backend": "lib/node/preview-backend-module"
+    }
+  ],
+  "keywords": [
+    "theia-extension"
+  ],
+  "license": "EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juancristobalgd1/qaap.git"
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "scripts": {
+    "build": "theiaext build",
+    "clean": "theiaext clean",
+    "compile": "theiaext compile",
+    "lint": "theiaext lint",
+    "test": "node ../../scripts/qaap-run-mocha.mjs",
+    "watch": "theiaext watch"
+  },
+  "devDependencies": {
+    "@theia/ext-scripts": "1.78.1"
+  },
+  "nyc": {
+    "extends": "../../configs/nyc.json"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./lib/browser": "./lib/browser/index.js",
+    "./lib/browser/markdown": "./lib/browser/markdown/index.js",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
+  }
+}

@@ -42,7 +42,7 @@
       "path": "../plugin-ext"
     },
     {
-      "path": "../qaap-archive"
+      "path": "../plugin-utils"
     },
     {
       "path": "../scm"

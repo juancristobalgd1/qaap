@@ -16,19 +16,20 @@
 
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { isRemoteMCPServerDescription, MCPOAuthFrontendDelegate, MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common';
-import { MCP_SERVERS_PREF, MCP_USE_WORKSPACE_AS_ROOT_PREF } from '../common/mcp-preferences';
-import { MCPFrontendNotificationService, MCPFrontendService } from '../common/mcp-server-manager';
+import { isRemoteMCPServerDescription, MCPOAuthFrontendDelegate, MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/index.js';
+import { MCP_SERVERS_PREF, MCP_USE_WORKSPACE_AS_ROOT_PREF } from '../common/mcp-preferences.js';
+import { MCPFrontendNotificationService, MCPFrontendService } from '../common/mcp-server-manager.js';
 import { JSONObject } from '@theia/core/shared/@lumino/coreutils';
 import { MessageService, PreferenceService, PreferenceUtils, Progress, ILogger } from '@theia/core';
 import { nls } from '@theia/core/lib/common/nls';
+import { AiConfigurationService } from '@theia/ai-core/lib/common/ai-configuration-service';
 import {
     WorkspaceTrustService,
     WorkspaceRestrictionContribution,
     WorkspaceRestriction
 } from '@theia/workspace/lib/browser/workspace-trust-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
-import { filterValidValues, MCPServersPreference } from '../common/mcp-server-preference-validator';
+import { filterValidValues, MCPServersPreference } from '../common/mcp-server-preference-validator.js';
 
 @injectable()
 export class McpFrontendApplicationContribution implements FrontendApplicationContribution, WorkspaceRestrictionContribution {
@@ -44,6 +45,9 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
 
     @inject(WorkspaceTrustService)
     protected workspaceTrustService: WorkspaceTrustService;
+
+    @inject(AiConfigurationService)
+    protected aiConfigurationService: AiConfigurationService;
 
     @inject(ILogger) @named('ai-mcp:McpFrontendApplicationContribution')
     protected readonly logger: ILogger;
@@ -73,16 +77,16 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         // Preflight the backend→frontend RPC channel for OAuth callbacks so a wiring failure surfaces
         // at startup rather than at the first OAuth flow. Failures are logged but not propagated.
         this.oauthFrontendDelegate.getCallbackUrl().catch(error =>
-            console.warn('MCP OAuth duplex-channel preflight failed; OAuth callbacks may not work until reconnect.', error));
+            this.logger.warn('MCP OAuth duplex-channel preflight failed; OAuth callbacks may not work until reconnect.', error));
 
         this.mcpNotificationService.onDidUpdateMCPServers(() => {
-            this.dismissSettledSignInPrompts().catch(error => console.error('Failed to dismiss settled MCP OAuth sign-in prompts', error));
+            this.dismissSettledSignInPrompts().catch(error => this.logger.error('Failed to dismiss settled MCP OAuth sign-in prompts', error));
         });
 
-        this.preferenceService.ready.then(async () => {
+        this.aiConfigurationService.ready.then(async () => {
             const servers = filterValidValues(this.preferenceService.get(
                 MCP_SERVERS_PREF,
-                {}
+                { fallback: {} }
             ));
             this.prevServers = this.convertToMap(servers);
             await this.syncServers(this.prevServers);
@@ -97,7 +101,7 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
 
             this.preferenceService.onPreferenceChanged(async event => {
                 if (event.preferenceName === MCP_SERVERS_PREF) {
-                    this.enqueueServerChanges(filterValidValues(this.preferenceService.get(MCP_SERVERS_PREF, {})));
+                    this.enqueueServerChanges(filterValidValues(this.preferenceService.get(MCP_SERVERS_PREF, { fallback: {} })));
                 }
                 if (event.preferenceName === MCP_USE_WORKSPACE_AS_ROOT_PREF) {
                     await this.updateWorkspaceRoots(true);
@@ -141,7 +145,7 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
             // restart servers
             for (const name of startedServerNames) {
                 await this.frontendMCPService.startServer(name).catch(error => {
-                    console.error(`Failed to restart MCP server ${name} after changing workspace root setting`, error);
+                    this.logger.error(`Failed to restart MCP server ${name} after changing workspace root setting`, error);
                 });
             }
         }
@@ -172,7 +176,7 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
         results.forEach((result, index) => {
             const name = activeServers[index];
             if (result.status === 'rejected') {
-                console.error(`Failed to stop MCP server "${name}" on workspace-trust loss`, result.reason);
+                this.logger.error(`Failed to stop MCP server "${name}" on workspace-trust loss`, result.reason);
                 // Skip blocked-set bookkeeping for servers we could not actually stop.
                 return;
             }
@@ -265,7 +269,7 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
                 return this.frontendMCPService.startServerInteractive(serverName);
             });
         }).catch(error => {
-            console.error(`Failed to drive OAuth sign-in prompt for MCP server "${serverName}"`, error);
+            this.logger.error(`Failed to drive OAuth sign-in prompt for MCP server "${serverName}"`, error);
         });
     }
 
@@ -286,7 +290,7 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
             .then(() => this.handleServerChanges(newServers))
             .catch(error => {
                 // Catch here (instead of propagating) so a single failed change does not poison the queue.
-                console.error('Failed to handle MCP server preference changes', error);
+                this.logger.error('Failed to handle MCP server preference changes', error);
                 this.messageService.warn(nls.localize('theia/ai/mcp/warn/serverPreferenceChangeFailed',
                     'Failed to apply MCP server preference changes: {0}', error instanceof Error ? error.message : String(error)));
             });
@@ -358,12 +362,15 @@ export class McpFrontendApplicationContribution implements FrontendApplicationCo
                 };
             } else {
                 // Create LocalMCPServerDescription by picking only local-specific properties
-                const { command, args, env, autostart, deferLoading } = description;
+                const { command, args, env, cwd, pluginRoot, pluginData, autostart, deferLoading } = description;
                 filteredDescription = {
                     name,
                     command,
                     ...(args && { args }),
                     ...(env && { env }),
+                    ...(cwd && { cwd }),
+                    ...(pluginRoot && { pluginRoot }),
+                    ...(pluginData && { pluginData }),
                     autostart: autostart ?? true,
                     ...(registryMetadata && { registryMetadata }),
                     ...(deferLoading !== undefined && { deferLoading }),

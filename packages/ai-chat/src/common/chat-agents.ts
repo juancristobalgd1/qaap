@@ -27,6 +27,7 @@ import {
     CapabilityAwareContext,
     GenericCapabilitySelections,
     getTextOfResponse,
+    extractErrorMessageWithCause,
     isCompactionResponsePart,
     isLanguageModelStreamResponsePart,
     isServerToolCallResponsePart,
@@ -61,7 +62,8 @@ import {
 } from '@theia/ai-core/lib/common';
 import { ContributionProvider, ILogger, isArray, nls } from '@theia/core';
 import { inject, injectable, named, optional, postConstruct } from '@theia/core/shared/inversify';
-import { ChatAgentService } from './chat-agent-service';
+import { ChatAgentService } from './chat-agent-service.js';
+import { FileReadTracker } from './file-read-tracker.js';
 import {
     ChatModel,
     ChatRequestModel,
@@ -79,11 +81,11 @@ import {
     InformationalChatResponseContent,
     ResponseTokenUsage,
     ThinkingChatResponseContent,
-} from './chat-model';
-import { ChatToolRequestService } from './chat-tool-request-service';
-import { parseContents } from './parse-contents';
-import { DefaultResponseContentFactory, ResponseContentMatcher, ResponseContentMatcherProvider } from './response-content-matcher';
-import { ImageContextVariable, ResolvedImageContextVariable } from './image-context-variable';
+} from './chat-model.js';
+import { ChatToolRequestService } from './chat-tool-request-service.js';
+import { parseContents } from './parse-contents.js';
+import { DefaultResponseContentFactory, ResponseContentMatcher, ResponseContentMatcherProvider } from './response-content-matcher.js';
+import { ImageContextVariable, ResolvedImageContextVariable } from './image-context-variable.js';
 
 /**
  * System message content, enriched with function descriptions.
@@ -187,7 +189,10 @@ export function isChatAgent(agent: Agent): agent is ChatAgent {
 @injectable()
 export abstract class AbstractChatAgent implements ChatAgent {
     @inject(LanguageModelRegistry) protected languageModelRegistry: LanguageModelRegistry;
-    @inject(ILogger) protected logger: ILogger;
+
+    @inject(ILogger) @named('ai-chat:AbstractChatAgent')
+    protected readonly logger: ILogger;
+
     @inject(ChatToolRequestService) protected chatToolRequestService: ChatToolRequestService;
     @inject(LanguageModelService) protected languageModelService: LanguageModelService;
     @inject(PromptService) protected promptService: PromptService;
@@ -199,6 +204,8 @@ export abstract class AbstractChatAgent implements ChatAgent {
     protected defaultContentFactory: DefaultResponseContentFactory;
 
     @inject(TokenUsageService) @optional() protected tokenUsageService: TokenUsageService | undefined;
+
+    @inject(FileReadTracker) @optional() protected fileReadTracker: FileReadTracker | undefined;
 
     readonly abstract id: string;
     readonly abstract name: string;
@@ -255,6 +262,7 @@ export abstract class AbstractChatAgent implements ChatAgent {
             }
 
             const messages = await this.getMessages(request.session);
+            await this.appendExternalFileChangeNotice(request, messages);
 
             if (systemMessageDescription) {
                 const systemMsg: LanguageModelMessage = {
@@ -295,6 +303,27 @@ export abstract class AbstractChatAgent implements ChatAgent {
         }
     }
 
+    /**
+     * Tells the agent which files it read were meanwhile changed by somebody else. A trailing user message
+     * rather than the cached system message; providers requiring alternating roles merge same-role runs.
+     */
+    protected async appendExternalFileChangeNotice(request: MutableChatRequestModel, messages: LanguageModelMessage[]): Promise<void> {
+        try {
+            const changedFiles = await this.fileReadTracker?.getChangedFiles(request.session.id);
+            if (changedFiles?.length) {
+                messages.push({
+                    actor: 'user',
+                    type: 'text',
+                    text: `The following files changed since you last read them: ${changedFiles.join(', ')}. ` +
+                        'Read them again before relying on their content or overwriting them.'
+                });
+            }
+        } catch (error) {
+            // Advisory, so failing to determine it must not fail the request.
+            this.logger.warn('Could not determine externally changed files.', error);
+        }
+    }
+
     protected parseContents(text: string, request: MutableChatRequestModel): ChatResponseContent[] {
         return parseContents(
             text,
@@ -305,9 +334,19 @@ export abstract class AbstractChatAgent implements ChatAgent {
     };
 
     protected handleError(request: MutableChatRequestModel, error: Error): void {
-        console.error('Error handling chat interaction:', error);
-        request.response.response.addContent(new ErrorChatResponseContentImpl(error));
-        request.response.error(error);
+        this.logger.error('Error handling chat interaction:', error);
+        // The node-side language model frontend delegate flattens the `cause` chain into the error
+        // message before it crosses the RPC boundary (the RPC error extension serializes only
+        // code/data/message/name/stack, so `cause` is gone by the time the frontend agent sees a
+        // backend error). This call is a defensive fallback for errors thrown locally in the
+        // frontend that still carry their `cause` (e.g. Node fetch's opaque "fetch failed" with the
+        // real reason on error.cause).
+        const enrichedMessage = extractErrorMessageWithCause(error);
+        const displayError = enrichedMessage && enrichedMessage !== error.message
+            ? Object.assign(new Error(enrichedMessage), { stack: error.stack, cause: error })
+            : error;
+        request.response.response.addContent(new ErrorChatResponseContentImpl(displayError));
+        request.response.error(displayError);
     }
 
     protected getLanguageModelSelector(languageModelPurpose: string): LanguageModelRequirement {
@@ -585,6 +624,7 @@ export abstract class AbstractChatAgent implements ChatAgent {
                 compaction: commonSettings?.compaction,
                 agentId: this.id,
                 sessionId: request.session.id,
+                parentSessionId: request.session.parentSessionId,
                 requestId: request.id,
                 cancellationToken: request.response.cancellationToken,
                 promptVariantId,
@@ -749,7 +789,7 @@ export abstract class AbstractStreamParsingChatAgent extends AbstractChatAgent {
         for await (const token of languageModelResponse.stream) {
             // Skip unknown tokens. For example OpenAI sends empty tokens around tool calls
             if (!isLanguageModelStreamResponsePart(token)) {
-                console.debug(`Unknown token: '${JSON.stringify(token)}'. Skipping`);
+                this.logger.debug(`Unknown token: '${JSON.stringify(token)}'. Skipping`);
                 continue;
             }
             const newContent = this.parse(token, request);

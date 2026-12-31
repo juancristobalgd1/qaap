@@ -11,6 +11,7 @@ import { injectable } from '@theia/core/shared/inversify';
 export const QAAP_DISABLED_SKILLS_PREF = 'ai-features.skills.disabledSkills';
 
 export const qaapSkillsPreferenceSchema: PreferenceSchema = {
+    defaultRestricted: true,
     properties: {
         [QAAP_DISABLED_SKILLS_PREF]: {
             type: 'array',

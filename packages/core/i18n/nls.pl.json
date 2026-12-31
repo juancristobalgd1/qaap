@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "Pokaż ustawienia AI",
   "ai.executePlanWithCoder": "Wykonaj bieżący plan za pomocą Coder",
   "aiConfiguration:open": "Otwórz widok konfiguracji AI",
+  "aiConfiguration:openToSide": "Otwórz widok konfiguracji AI z boku",
   "aiHistory:clear": "Historia AI: Wyczyść historię",
   "aiHistory:open": "Otwórz widok historii AI",
   "aiHistory:sortChronologically": "Historia AI: Sortuj chronologicznie",
@@ -27,8 +28,7 @@
           "title": "Nadpisywanie funkcji"
         },
         "completionNotification": {
-          "mdDescription": "Zachowanie powiadomień po zakończeniu zadania przez agenta. Jeśli nie zostanie ustawione, zostanie użyte globalne domyślne ustawienie powiadomień.\n- `os-notification`: Pokaż powiadomienia systemu operacyjnego/systemu\n- `message`: Pokaż powiadomienia na pasku stanu/w obszarze komunikatów\n- `blink`: Migaj lub podświetlaj interfejs użytkownika\n- `off`: Wyłącz powiadomienia dla tego agenta",
-          "title": "Powiadomienie o zakończeniu"
+          "mdDescription": "Zachowanie powiadomień po zakończeniu zadania przez agenta. Jeśli nie zostanie ustawione, zostanie użyte globalne domyślne ustawienie powiadomień.\n- `os-notification`: Pokaż powiadomienia systemu operacyjnego/systemu\n- `message`: Pokaż powiadomienia na pasku stanu/w obszarze komunikatów\n- `blink`: Migaj lub podświetlaj interfejs użytkownika\n- `off`: Wyłącz powiadomienia dla tego agenta"
         },
         "enable": {
           "mdDescription": "Określa, czy agent powinien być włączony (prawda) czy wyłączony (fałsz).",
@@ -67,41 +67,11 @@
         "title": "Ustawienia agenta"
       },
       "anthropic": {
+        "allowEnvApiKey": {
+          "description": "Zezwól aplikacji Theia na korzystanie z klucza API Anthropic znalezionego w środowisku (`ANTHROPIC_API_KEY`). Przed użyciem klucza pojawi się prośba o potwierdzenie; aby cofnąć zgodę, należy ustawić tę opcję z powrotem na `false`."
+        },
         "apiKey": {
           "description": "Wprowadź klucz API swojego oficjalnego konta Anthropic. **Uwaga:** Korzystając z tej preferencji, klucz API Anthropic zostanie zapisany w postaci zwykłego tekstu na komputerze, na którym działa Theia. Aby bezpiecznie ustawić klucz, użyj zmiennej środowiskowej `ANTHROPIC_API_KEY`."
-        },
-        "customEndpoints": {
-          "apiKey": {
-            "title": "Klucz dostępu do API udostępnianego pod podanym adresem URL lub „true”, aby użyć globalnego klucza API Anthropic."
-          },
-          "enableStreaming": {
-            "title": "Wskazuje, czy należy używać interfejsu API strumieniowego. Domyślnie `true`."
-          },
-          "id": {
-            "title": "Unikalny identyfikator używany w interfejsie użytkownika do identyfikacji modelu niestandardowego."
-          },
-          "maxRetries": {
-            "title": "Maksymalna liczba ponownych prób w przypadku niepowodzenia żądania. Domyślnie 3."
-          },
-          "mdDescription": "Zintegruj modele niestandardowe zgodne z interfejsem API Anthropic. Wymagane atrybuty to „model” i „url”.            \n            Opcjonalnie można            \n            - określić unikalny identyfikator „id” w celu identyfikacji modelu niestandardowego w interfejsie użytkownika. Jeśli nie zostanie podany, jako `id` zostanie użyty `model`.            \n            - podaj `apiKey`, aby uzyskać dostęp do API obsługiwanym pod podanym adresem URL. Użyj `true`, aby wskazać użycie globalnego klucza API Anthropic.            \n            - określ `enableStreaming: false`, aby wskazać, że strumieniowanie nie będzie używane.            \n            - określić `useCaching: false`, aby wskazać, że nie należy używać buforowania podpowiedzi. \n- określić `maxRetries: <liczba>`, aby wskazać maksymalną liczbę ponownych prób w przypadku niepowodzenia żądania. Domyślnie jest to 3.",
-          "modelId": {
-            "title": "Identyfikator modelu"
-          },
-          "reasoningApi": {
-            "title": "Który kształt API rozumowania antropicznego należy użyć: `effort` dla myślenia adaptacyjnego (Claude 4.6+), `budget` dla starszego myślenia rozszerzonego (Claude 4.0–4.5) lub `null`, aby wyłączyć. Domyślnie wnioskowane na podstawie nazwy modelu."
-          },
-          "supportsXHighEffort": {
-            "title": "Wskazuje, czy model akceptuje wartość wysiłku Anthropic `xhigh`. Domyślnie wnioskowane na podstawie nazwy modelu."
-          },
-          "url": {
-            "title": "Kompatybilny punkt końcowy API Anthropic, w którym model jest hostowany."
-          },
-          "useCaching": {
-            "title": "Wskazuje, czy model obsługuje buforowanie podpowiedzi. Domyślnie `true`."
-          }
-        },
-        "models": {
-          "description": "Oficjalne modele Anthropic do wykorzystania"
         },
         "compaction": {
           "default": "Należy stosować się do globalnego ustawienia kompresji po stronie serwera czatu.",
@@ -111,6 +81,53 @@
         },
         "compactionTokenThreshold": {
           "description": "Zastąp globalny próg tokenów wejściowych dla kompakcji po stronie serwera w modelach Anthropic. Jeśli opcja nie jest ustawiona, obowiązuje ustawienie globalne lub domyślne dostawcy. Jeśli opcja jest ustawiona, wartość musi wynosić co najmniej 50 000 tokenów."
+        },
+        "customEndpoints": {
+          "apiKey": {
+            "title": "Klucz dostępu do API udostępnianego pod podanym adresem URL lub „true”, aby użyć globalnego klucza API Anthropic."
+          },
+          "enableStreaming": {
+            "title": "Wskazuje, czy należy używać interfejsu API strumieniowego. Domyślnie `true`."
+          },
+          "headers": {
+            "title": "Dodatkowe nagłówki HTTP wysyłane wraz z każdym żądaniem kierowanym do punktu końcowego"
+          },
+          "id": {
+            "title": "Unikalny identyfikator używany w interfejsie użytkownika do identyfikacji modelu niestandardowego."
+          },
+          "maxRetries": {
+            "title": "Maksymalna liczba ponownych prób w przypadku niepowodzenia żądania. Domyślnie 3."
+          },
+          "mdDescription": "Zintegruj modele niestandardowe zgodne z API Anthropic. Wymagane atrybuty to `model` i `url`.            \n            Opcjonalnie możesz            \n            - podać unikalny identyfikator `id` w celu identyfikacji modelu niestandardowego w interfejsie użytkownika. Jeśli nie zostanie podany, jako `id` zostanie użyty atrybut `model`.            \n            - podaj `apiKey`, aby uzyskać dostęp do API udostępnianego pod podanym adresem URL. Użyj wartości `true`, aby wskazać, że wykorzystywany jest globalny klucz API Anthropic.            \n            - określ `enableStreaming: false`, aby wskazać, że strumieniowanie nie ma być używane.            \n            - podaj `useCaching: false`, aby wskazać, że buforowanie podpowiedzi nie powinno być stosowane.            \n            - podaj `maxRetries: <liczba>`, aby wskazać maksymalną liczbę ponownych prób w przypadku niepowodzenia żądania. Domyślnie 3.            \n            - Określ `headers`, aby wysyłać dodatkowe nagłówki HTTP z każdym żądaniem do punktu końcowego, np. nagłówki wymagane przez bramę znajdującą się przed API.            \n            Możliwości wnioskowania oraz maksymalny limit tokenów wyjściowych są pobierane z odpowiedzi punktu końcowego `/v1/models`.",
+          "modelId": {
+            "title": "Identyfikator modelu"
+          },
+          "url": {
+            "title": "Kompatybilny punkt końcowy API Anthropic, w którym model jest hostowany."
+          },
+          "useCaching": {
+            "title": "Wskazuje, czy model obsługuje buforowanie podpowiedzi. Domyślnie `true`."
+          },
+          "reasoningApi": {
+            "title": "Który kształt API rozumowania antropicznego należy użyć: `effort` dla myślenia adaptacyjnego (Claude 4.6+), `budget` dla starszego myślenia rozszerzonego (Claude 4.0–4.5) lub `null`, aby wyłączyć. Domyślnie wnioskowane na podstawie nazwy modelu."
+          },
+          "supportsXHighEffort": {
+            "title": "Wskazuje, czy model akceptuje wartość wysiłku Anthropic `xhigh`. Domyślnie wnioskowane na podstawie nazwy modelu."
+          }
+        },
+        "customProvider": {
+          "label": "{0} (Niestandardowe)"
+        },
+        "discovery": {
+          "cached": "Wyświetlanie modeli z pamięci podręcznej; ostatnia aktualizacja nie powiodła się: {0}",
+          "consentPrompt": "W środowisku znaleziono klucz API Anthropic (ANTHROPIC_API_KEY). Czy zezwolić aplikacji Theia na używanie go do wykrywania i wywoływania modeli Anthropic?",
+          "consentRequired": "W środowisku znaleziono klucz API Anthropic. Potwierdź jego użycie, aby odkrywać modele.",
+          "noKey": "Nie ustawiono klucza API Anthropic. Dodaj klucz, aby odkrywać modele.",
+          "overridden": "Lista modeli jest konfigurowana ręcznie. Należy wyczyścić nadpisania modeli, aby ponownie wykryć modele od dostawcy.",
+          "useEnvKey": "Użyj klawisza"
+        },
+        "modelOverrides": {
+          "description": "Zastąp modele wykryte przez Anthropic. Gdy pole jest puste (ustawienie domyślne), dostępne modele są wykrywane przez dostawcę. Ustaw konkretne identyfikatory modeli, aby używać właśnie tych; wówczas wykrywanie nie będzie w ogóle stosowane."
         }
       },
       "chat": {
@@ -148,6 +165,9 @@
         "clipboardSeparator": "schowek",
         "confirmApplySuggestion": "Plik {0} uległ zmianie od czasu utworzenia tej sugestii. Czy na pewno chcesz zastosować zmianę?",
         "confirmRevertSuggestion": "Plik {0} uległ zmianie od czasu utworzenia tej sugestii. Czy na pewno chcesz cofnąć zmianę?",
+        "contextSummaryVariable": {
+          "description": "Podsumowanie w formacie JSON wszystkich elementów w kontekście bieżącej sesji czatu, zawierające typ i identyfikatory każdego elementu."
+        },
         "couldNotFindMatchingLM": "Nie znaleziono pasującego modelu językowego. Sprawdź ustawienia!",
         "couldNotFindReadyLMforAgent": "Nie można znaleźć gotowego modelu językowego dla agenta {0}. Sprawdź swoją konfigurację!",
         "defaultAgent": {
@@ -174,6 +194,16 @@
           "label": "Plik obrazu"
         },
         "imagePickerPlaceholder": "Wybierz plik obrazu lub wyszukaj według nazwy",
+        "networkError": {
+          "dns": "Nie udało się rozpoznać hosta dostawcy AI. Sprawdź adres URL modelu/punktu końcowego oraz ustawienia DNS lub połączenie internetowe.",
+          "generic": "Nie udało się nawiązać połączenia z dostawcą AI. Sprawdź połączenie internetowe, skonfigurowany adres URL punktu końcowego oraz ustawienia serwera proxy lub zapory sieciowej.",
+          "refused": "Połączenie zostało odrzucone przez punkt końcowy dostawcy AI. Sprawdź host i port oraz upewnij się, że lokalny serwer modeli (np. Ollama) działa.",
+          "reset": "Połączenie z dostawcą usług AI zostało zresetowane przed otrzymaniem odpowiedzi. Często jest to sytuacja przejściowa — spróbuj ponownie.",
+          "responseTimeout": "Dostawca AI nie odpowiedział w odpowiednim czasie. W przypadku lokalnego serwera modeli (np. Ollama) należy zwiększyć limit czasu oczekiwania na odpowiedź w ustawieniach dostawcy.",
+          "timeout": "Wystąpił limit czasu połączenia z dostawcą AI. Sprawdź ustawienia sieci, VPN lub serwera proxy.",
+          "tls": "Nie udało się zweryfikować certyfikatu TLS punktu końcowego dostawcy AI. W przypadku korzystania z niestandardowego lub podpisanego samodzielnie punktu końcowego należy sprawdzić jego certyfikat lub konfigurację proxy.",
+          "unreachable": "Nie można nawiązać połączenia z serwerem dostawcy AI. Sprawdź połączenie sieciowe, ustawienia VPN lub proxy."
+        },
         "orchestrator": {
           "description": "Agent ten analizuje żądanie użytkownika w oparciu o opis wszystkich dostępnych agentów czatu i wybiera agenta najlepiej pasującego do udzielenia odpowiedzi na żądanie (wykorzystując sztuczną inteligencję). Żądanie użytkownika zostanie bezpośrednio przekazane do wybranego agenta bez dalszego potwierdzenia.",
           "vars": {
@@ -193,6 +223,7 @@
           "description": "Włącz przypinanie agentów, aby automatycznie utrzymać aktywnego agenta czatu we wszystkich monitach, zmniejszając potrzebę powtarzania wzmianek. W dowolnym momencie możesz ręcznie odpiąć lub zmienić agenta."
         },
         "revertSuggestion": "Cofnij sugestię",
+        "saveLeftUnsavedChanges": "Nie można zapisać {0}: w edytorze nadal znajdują się niezapisane zmiany.",
         "sessionStorageScope": {
           "description": "Wybierz, czy sesje czatu mają być przechowywane w oddzielnych magazynach dla poszczególnych obszarów roboczych, czy w jednym globalnym magazynie. Jeśli żaden obszar roboczy nie jest otwarty, sesje zostaną przeniesione do magazynu globalnego.",
           "global": "Przechowuj sesje czatu w jednym magazynie, wspólnym dla wszystkich obszarów roboczych.",
@@ -220,6 +251,20 @@
           "denialReason": "Przekroczono limit czasu potwierdzenia po {0} sekundach",
           "description": "Limit czasu w sekundach dla okien dialogowych potwierdzenia narzędzia. Po ustawieniu wartości dodatniej potwierdzenia narzędzia będą automatycznie odrzucane po upływie określonego czasu. Ustaw na 0, aby wyłączyć (domyślnie)."
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "Wykrywanie sytuacji, w której agent czatu wielokrotnie wywołuje to samo narzędzie z tymi samymi argumentami i otrzymuje ten sam błąd. Po włączeniu tej funkcji Theia najpierw wymusza odświeżenie stanu śledzonego pliku, aby przerwać pętlę, następnie pyta, czy kontynuować, a na koniec odrzuca żądanie, jeśli ten sam błąd nadal występuje."
+          },
+          "failThreshold": {
+            "description": "Liczba kolejnych identycznych błędów wywołania narzędzia, po których Theia odrzuca żądanie, zakładając, że pętli nie udało się przerwać poprzez odświeżenie. Musi być większa niż próg odświeżania. Dotyczy tylko sytuacji, gdy zabezpieczenie przed pętlą wywołań narzędzi jest włączone."
+          },
+          "promptThreshold": {
+            "description": "Liczba kolejnych identycznych błędów wywołania narzędzia, po której Theia zapyta, czy agent powinien kontynuować ponawianie prób. Można wybrać kontynuację lub przerwanie i zapamiętać tę decyzję na resztę sesji lub na stałe. Ustaw wartość 0, aby nigdy nie wyświetlać monitu. Musi być większa niż próg odświeżania i mniejsza niż próg niepowodzenia. Działa tylko wtedy, gdy włączona jest ochrona przed pętlą wywołań narzędzi."
+          },
+          "refreshThreshold": {
+            "description": "Liczba kolejnych identycznych błędów wywołania narzędzia, po której Theia wymusza odświeżenie stanu śledzonego pliku w celu przerwania pętli. Dotyczy to wyłącznie sytuacji, gdy zabezpieczenie przed pętlą wywołań narzędzia jest włączone."
+          }
+        },
         "universal": {
           "description": "Agent ten został zaprojektowany, aby pomagać programistom, udzielając zwięzłych i dokładnych odpowiedzi na ogólne pytania dotyczące programowania i tworzenia oprogramowania. Stanowi również rezerwę w przypadku wszelkich ogólnych pytań, które może zadać użytkownik. Agent uniwersalny nie ma obecnie domyślnie żadnego kontekstu, tzn. nie ma dostępu do bieżącego kontekstu użytkownika ani obszaru roboczego."
         },
@@ -232,8 +277,10 @@
       },
       "chat-ui": {
         "addContextVariable": "Dodaj zmienną kontekstową",
+        "agentDefaultModel": "domyślny agent",
         "agentDelegationDescription": "Inne agenty AI, którym można powierzyć zadania",
         "aiDisabled": "Funkcje AI są wyłączone.",
+        "allowedResourceUrls": "Zasoby zewnętrzne (obrazy, arkusze stylów, multimedia itp.), do których odwołują się odpowiedzi czatu AI, są domyślnie blokowane i zastępowane symbolem zastępczym, dopóki nie zostaną wyraźnie dozwolone. Zasoby, których adres URL zaczyna się od jednego ze skonfigurowanych prefiksów, są wyświetlane bezpośrednio, bez blokowania. Należy podać pełny adres źródłowy z końcowym ukośnikiem (np. „https://example.com/”), aby uniknąć niezamierzonych dopasowań. Należy dodawać wyłącznie źródła, którym w pełni ufasz.",
         "applyAll": "Zastosuj wszystko",
         "applyAllTitle": "Zastosuj wszystkie oczekujące zmiany",
         "askQuestion": "Zadaj pytanie",
@@ -243,9 +290,7 @@
           "ai": "AI",
           "generating": "Generowanie",
           "noRenderer": "Błąd: Nie znaleziono renderera",
-          "scrollToBottom": "Przejdź do najnowszego komunikatu",
-          "waitingForInput": "Oczekiwanie na dane wejściowe",
-          "you": "Ty"
+          "scrollToBottom": "Przejdź do najnowszego komunikatu"
         },
         "chatInput": {
           "clearHistory": "Wyczyść historię monitów wprowadzania danych",
@@ -259,18 +304,23 @@
         "chatResponses": "Odpowiedzi na czacie",
         "clearAllSelections": "Wyczyść ciąg wyszukiwania i wybrane funkcje",
         "code-part-renderer": {
-          "copied": "Skopiowano",
-          "generatedCode": "Wygenerowany kod"
+          "generatedCode": "Wygenerowany kod",
+          "copied": "Skopiowano"
         },
         "collapseAll": "Zwiń wszystko",
         "collapseChangeSet": "Zwiń zestaw zmian",
+        "collapseMessage": "Zwiń komunikat",
         "command-part-renderer": {
           "commandNotExecutable": "Polecenie ma identyfikator „{0}”, ale nie można go wykonać z okna czatu."
         },
-        "confirmDeleteChatMsg": "Czy na pewno chcesz usunąć tę rozmowę?",
+        "compaction-part-renderer": {
+          "compactionMarker": "Skrócona wersja rozmowy"
+        },
         "copyCodeBlock": "Skopiuj blok kodu",
         "couldNotSendRequestToSession": "Nie udało się wysłać żądania „{0}” do sesji {1}",
+        "delegatedSession": "Delegowane",
         "delegation-response-renderer": {
+          "cancel": "Anuluj delegowanie",
           "interactionNeeded": "Wymagana interakcja użytkownika",
           "prompt": {
             "label": "Delegowane monity:"
@@ -283,7 +333,8 @@
           "status": {
             "canceled": "anulowany",
             "generating": "generowanie...",
-            "starting": "rozpoczęcie..."
+            "starting": "rozpoczęcie...",
+            "waitingForInput": "oczekiwanie na wprowadzenie danych"
           }
         },
         "deleteChangeSet": "Usuń zestaw zmian",
@@ -293,30 +344,28 @@
         "enterChatName": "Wprowadź nazwę czatu",
         "errorChatInvocation": "Wystąpił błąd podczas wywoływania usługi czatu.",
         "expandChangeSet": "Rozwiń zestaw zmian",
+        "expandMessage": "Rozwiń komunikat",
         "failedToDeleteSession": "Nie udało się usunąć sesji czatu",
         "failedToLoadChats": "Nie udało się załadować sesji czatu",
         "failedToRestoreSession": "Nie udało się przywrócić sesji czatu",
         "failedToRetry": "Komunikat o nieudanej ponownej próbie",
+        "find": "Znajdź w czacie",
+        "findHide": "Ukryj Znajdź w czacie",
         "focusInput": "Skup się na czacie",
         "focusResponse": "Odpowiedź czatu Focus",
         "functions": "Funkcje",
         "functionsDescription": "Wbudowane funkcje dostarczane przez rozszerzenia Theia",
         "genericCapabilities": "Ogólne możliwości",
+        "manageModels": "Zarządzaj modelami…",
         "mcpFunctionsDescription": "Funkcje protokołu kontekstowego modelu (MCP) z podłączonych serwerów",
+        "modelBadgeTooltip": "Model językowy użyty do sformułowania tej odpowiedzi: {0}",
         "noChatAgentsAvailable": "Brak dostępnych agentów czatu.",
         "noMatchingCapabilities": "Brak pasujących możliwości",
-        "openDiff": "Otwórz Diff",
         "openImage": "Otwórz obraz",
         "openOriginalFile": "Otwórz oryginalny plik",
         "performThisTask": "Wykonaj to zadanie.",
         "persistedSession": "Trwała sesja (kliknij, aby przywrócić)",
         "promptFragmentsDescription": "Fragmenty niestandardowych monitów do włączenia do rozmowy",
-        "reasoning": {
-          "high": "Wysoki",
-          "low": "Niski",
-          "medium": "Średni",
-          "minimal": "Minimalne"
-        },
         "removeChat": "Usuń czat",
         "requestNotFoundForRetry": "Nie znaleziono żądania, spróbuj ponownie",
         "responseFrom": "Odpowiedź z {0}",
@@ -332,6 +381,9 @@
         "selectTaskContextQuickPickPlaceholder": "Wybierz kontekst zadania, aby dołączyć",
         "selectVariableArguments": "Wybierz argumenty zmiennych",
         "send": "Wyślij (Enter)",
+        "sessionModel": "Model dla tego czatu",
+        "sessionModelDefault": "Wzór dla tego czatu ({0})",
+        "sessionModelUnavailable": "Model dla tego czatu jest niedostępny ({0}); w żądaniach należy używać domyślnego agenta",
         "sessionNotFoundForRetry": "Nie znaleziono sesji do ponownej próby",
         "skillsDescription": "Instrukcje dotyczące umiejętności wielokrotnego użytku, które można dodać do rozmowy.",
         "switchAgentMode": "Przełącz tryb agenta",
@@ -344,11 +396,12 @@
         "tokenUsageOverflow": "Wykorzystanie tokenów znacznie przekroczyło próg ostrzegawczy. Rozważ kompresję lub rozpoczęcie nowej sesji.",
         "tokenUsageTooltipCacheCreate": "Tworzenie pamięci podręcznej: {0}",
         "tokenUsageTooltipCacheRead": "Odczyt z pamięci podręcznej: {0}",
+        "tokenUsageTooltipCompactions": "Skrót {0} x",
+        "tokenUsageTooltipCumulative": "Wersja zbiorcza: {0}",
         "tokenUsageTooltipTotal": "Łącznie: {0} / {1} ({2} %)",
         "tokenUsageWarning": "Osiągnięto próg ostrzegawczy dotyczący wykorzystania tokenów.",
         "tokenUsageWarningEnabled": "Kontroluje, czy wyświetlane jest powiadomienie, gdy wykorzystanie tokenów w sesji czatu przekroczy skonfigurowany próg. Wymaga, aby dostawca modelu językowego zgłaszał wykorzystanie tokenów.",
         "tokenUsageWarningMessage": "Wykorzystanie tokenów sesji czatu osiągnęło{0}% okna kontekstowego. Rozważ podsumowanie tej sesji lub rozpoczęcie nowej, aby uniknąć przekroczenia limitu.",
-        "tokenUsageWarningNewSessionAction": "Rozpocznij nową rozmowę",
         "tokenUsageWarningSummarizeAction": "Podsumuj bieżącą sesję",
         "tokenUsageWarningThresholdPercentage": "Procent okna kontekstowego modelu, przy którym uruchamia się ostrzeżenie o wykorzystaniu tokenów. Ta wartość określa również pasma kolorów ostrzeżeń/błędów wskaźnika wykorzystania tokenów. Obecnie obliczana jest na podstawie zakładanego okna kontekstowego o wielkości 200 tys.; gdy będzie dostępna rzeczywista wielkość kontekstu dla danego modelu, zostanie ona wykorzystana.",
         "toolcall-part-renderer": {
@@ -372,7 +425,16 @@
           "deny-session": "Odrzuć dla tego czatu",
           "deny-with-reason": "Odmów z podaniem przyczyny...",
           "executionDenied": "Odmowa wykonania narzędzia",
-          "header": "Potwierdź wykonanie narzędzia"
+          "header": "Potwierdź wykonanie narzędzia",
+          "loopguard": {
+            "continue-forever": "Kontynuuj, nie pytaj więcej",
+            "continue-session": "Kontynuuj, nie pytaj ponownie w tej rozmowie",
+            "header": "Wykryto potencjalną pętlę",
+            "message": "Wygląda na to, że agent utknął, powtarzając to samo nieudane wywołanie narzędzia. Czy chcesz kontynuować ponawianie próby?",
+            "messageDetailed": "Agent wywołał funkcję „{0}” z tymi samymi argumentami i otrzymał ten sam błąd {1} razy z rzędu. Czy chcesz kontynuować ponawianie próby?",
+            "stop-forever": "Zatrzymaj, nigdy więcej nie pytaj",
+            "stop-session": "Przestań, nie pytaj o to ponownie na tym czacie"
+          }
         },
         "unableToSummarizeCurrentSession": "Nie można podsumować bieżącej sesji. Sprawdź, czy agent podsumowujący nie jest wyłączony.",
         "unknown-part-renderer": {
@@ -383,19 +445,61 @@
         "variablesDescription": "Zmienne dynamiczne, które dostarczają informacji kontekstowych",
         "variantTooltip": "Wariant monitu: {0}",
         "yourMessage": "Twój komunikat",
-        "agentDefaultModel": "domyślny agent",
-        "allowedResourceUrls": "Zasoby zewnętrzne (obrazy, arkusze stylów, multimedia itp.), do których odwołują się odpowiedzi czatu AI, są domyślnie blokowane i zastępowane symbolem zastępczym, dopóki nie zostaną wyraźnie dozwolone. Zasoby, których adres URL zaczyna się od jednego ze skonfigurowanych prefiksów, są wyświetlane bezpośrednio, bez blokowania. Należy podać pełny adres źródłowy z końcowym ukośnikiem (np. „https://example.com/”), aby uniknąć niezamierzonych dopasowań. Należy dodawać wyłącznie źródła, którym w pełni ufasz.",
-        "compaction-part-renderer": {
-          "compactionMarker": "Skrócona wersja rozmowy"
+        "confirmDeleteChatMsg": "Czy na pewno chcesz usunąć tę rozmowę?",
+        "reasoning": {
+          "high": "Wysoki",
+          "low": "Niski",
+          "medium": "Średni",
+          "minimal": "Minimalne"
+        }
+      },
+      "chatgpt": {
+        "authenticationMode": {
+          "description": "Wybierz starszy system uwierzytelniania Codex lub oficjalne udostępnianie tokenów OpenAI OSS. W danym momencie można zalogować się tylko na jedno konto. Zmiana trybu powoduje wylogowanie, anulowanie oczekującego logowania i unieważnienie żądań; wszystkie interfejsy użytkownika po stronie serwera korzystają z wybranego trybu."
         },
-        "delegatedSession": "Delegowane",
-        "modelBadgeTooltip": "Model językowy użyty do sformułowania tej odpowiedzi: {0}",
-        "modelUnavailable": "niedostępne",
-        "sessionModel": "Model dla tego czatu",
-        "sessionModelDefault": "Wzór dla tego czatu ({0})",
-        "sessionModelUnavailable": "Model dla tego czatu jest niedostępny ({0}); w żądaniach należy używać domyślnego agenta",
-        "tokenUsageTooltipCompactions": "Skrót {0} x",
-        "tokenUsageTooltipCumulative": "Wersja zbiorcza: {0}"
+        "callbackPrompt": "Wklej pełny adres URL przekierowania z przeglądarki, łącznie z identyfikatorem klienta",
+        "category": "ChatGPT",
+        "codexCallbackPrompt": "Wklej kod autoryzacyjny lub adres URL przekierowania z przeglądarki",
+        "commands": {
+          "signIn": "Zaloguj się",
+          "signOut": "Wyloguj się"
+        },
+        "compaction": {
+          "default": "Należy stosować się do globalnego ustawienia kompresji po stronie serwera czatu.",
+          "description": "Zastąpienie natywnej dla dostawcy kompresji po stronie serwera dla modeli ChatGPT. Wartość „default” jest zgodna z globalnym ustawieniem czatu ({0}). Po skutecznym włączeniu tej opcji interfejs API odpowiedzi otrzymuje polecenie podsumowania starszych tur rozmowy, gdy rozmowa przekroczy próg ustalony przez dostawcę.",
+          "disabled": "Nigdy nie należy żądać kompaktowania po stronie serwera w przypadku modeli ChatGPT.",
+          "enabled": "W przypadku modeli ChatGPT należy zawsze żądać kompakcji po stronie serwera."
+        },
+        "compactionTokenThreshold": {
+          "description": "Zastąp globalny próg tokenów wejściowych dla kompresji po stronie serwera w modelach ChatGPT. Jeśli opcja nie jest ustawiona, obowiązuje ustawienie globalne lub domyślne dostawcy. Jeśli jest ustawiona, wartość musi wynosić co najmniej 50 000 tokenów."
+        },
+        "connected": "Połączono z ChatGPT. Żądania wykorzystują Twoją subskrypcję ChatGPT.",
+        "connectedAs": "Połączono z ChatGPT jako {0}. Żądania wykorzystują Twoją subskrypcję ChatGPT.",
+        "discovery": {
+          "enableSharing": "Połączono z ChatGPT, ale udostępnianie tokenów nie jest włączone. Należy ponownie nawiązać połączenie, aby włączyć tę funkcję dla tego konta.",
+          "overridden": "Lista modeli jest konfigurowana ręcznie. Wyczyść ją, aby wyświetlić modele dostępne w ramach Twojego planu ChatGPT.",
+          "sharingDisabled": "Udostępnianie tokenów wyłączone",
+          "signedOut": "Nie jesteś zalogowany w ChatGPT. Zaloguj się, aby korzystać z modeli dostępnych w ramach Twojego planu ChatGPT."
+        },
+        "enabled": {
+          "mdDescription": "Włącz dostawcę ChatGPT. Po włączeniu pojawi się pozycja na pasku stanu służąca do uwierzytelniania, a dostępne modele zostaną wykryte na podstawie Twojej subskrypcji ChatGPT."
+        },
+        "enterCallback": "Wklej adres URL wywołania zwrotnego",
+        "models": {
+          "mdDescription": "Modele udostępniane w ramach subskrypcji ChatGPT. Są one dostępne wyłącznie po zalogowaniu się. Pozostaw to pole puste, aby udostępnić modele faktycznie objęte Twoim planem ChatGPT, które są pobierane po zalogowaniu się.",
+          "signIn": "Zaloguj się za pomocą ChatGPT"
+        },
+        "sharingRequired": "Połączono z ChatGPT, ale udostępnianie tokenów nie jest włączone. Zaloguj się ponownie, aby je włączyć.",
+        "signInFailed": "Nie udało się zalogować do ChatGPT: {0}",
+        "signOutConfirm": "Czy na pewno chcesz się wylogować z ChatGPT?",
+        "signOutTitle": "Wyloguj się z ChatGPT",
+        "statusBar": {
+          "connected": "Połączono z ChatGPT jako {0}. Żądania wykorzystują Twoją subskrypcję ChatGPT. Kliknij, aby się wylogować.",
+          "enableSharing": "Połączono jako {0}, ale udostępnianie tokenów nie jest włączone. Kliknij, aby ponownie nawiązać połączenie.",
+          "sharingDisabled": "Udostępnianie tokenów wyłączone",
+          "signedOut": "Brak połączenia z ChatGPT. Kliknij, aby się zalogować."
+        },
+        "waiting": "Zaloguj się do ChatGPT w przeglądarce."
       },
       "claude-code": {
         "agentDescription": "Agent kodujący Anthropic",
@@ -417,10 +521,7 @@
         },
         "currentDirectory": "bieżący katalog",
         "differentAgentRequestWarning": "Poprzednia prośba o czat została obsłużona przez innego agenta. Claude Code nie widzi tych innych komunikatów.",
-        "directory": "Katalog",
-        "domain": "Domena",
         "editAutomatically": "Edytuj automatycznie",
-        "editing": "Edycja",
         "editsCount": "{0} edycje",
         "emptyTodoList": "Nie wszystkie dostępne",
         "entireFile": "Cały plik",
@@ -447,7 +548,7 @@
         "findMatchingFiles": "Znajdź pliki pasujące do wzorca globalnego „{0}” w bieżącym katalogu.",
         "findMatchingFilesWithPath": "Znajdź pliki pasujące do wzorca globalnego „{0}” w katalogu {1}.",
         "finding": "Wynik",
-        "from": "Od",
+        "from": "Z",
         "globPattern": "wzorzec glob",
         "grepOptions": {
           "caseInsensitive": "nie rozróżnia wielkości liter",
@@ -490,7 +591,6 @@
         "project": "projekt",
         "projectRoot": "katalog główny projektu",
         "readMode": "Tryb odczytu",
-        "reading": "Czytanie",
         "replaceAllCount": "{0} replace-all",
         "replaceAllOccurrences": "Zastąp wszystkie wystąpienia",
         "resumeCommand": {
@@ -500,7 +600,6 @@
           "description": "Poproś o przegląd kodu"
         },
         "searchPath": "Ścieżka wyszukiwania",
-        "searching": "Wyszukiwanie",
         "startingLine": "Linia startowa",
         "timeout": "Limit czasu",
         "timeoutInMs": "Limit czasu: {0} ms",
@@ -519,7 +618,9 @@
           }
         },
         "webFetch": "Pobieranie z sieci",
-        "writing": "Pisanie"
+        "writing": "Pisanie",
+        "directory": "Katalog",
+        "domain": "Domena"
       },
       "code-completion": {
         "progressText": "Obliczanie uzupełniania kodu AI..."
@@ -536,8 +637,6 @@
         "itemCount": "{0} elementy",
         "noItems": "Brak elementów",
         "oneItem": "1 pozycja",
-        "searched": "Wyszukiwane",
-        "searching": "Wyszukiwanie",
         "todoList": "Lista wszystkich"
       },
       "completion": {
@@ -594,9 +693,6 @@
           "description": "Kod po bieżącej pozycji kursora. Dostępne tylko w kontekście autouzupełniania kodu."
         }
       },
-      "configuration": {
-        "selectItem": "Wybierz pozycję."
-      },
       "copilot": {
         "auth": {
           "aiConfiguration": "Konfiguracja AI",
@@ -620,53 +716,102 @@
           "signIn": "Zaloguj się do GitHub Copilot",
           "signOut": "Wyloguj się z GitHub Copilot"
         },
+        "discovery": {
+          "disabled": "Dostawca GitHub Copilot jest wyłączony. Włącz go, aby odkrywać modele.",
+          "overridden": "Lista modeli jest konfigurowana ręcznie. Należy wyczyścić nadpisania modeli, aby ponownie wykryć modele z serwisu GitHub Copilot.",
+          "signedOut": "Nie jesteś zalogowany do serwisu GitHub Copilot. Zaloguj się, aby zapoznać się z oferowanymi modelami."
+        },
         "enabled": {
-          "mdDescription": "Włącz dostawcę GitHub Copilot. Po włączeniu pojawi się wpis na pasku stanu służący do uwierzytelniania, a dostępne modele zostaną wykryte na podstawie Twojej subskrypcji Copilot."
+          "mdDescription": "Włącz dostawcę GitHub Copilot. Po włączeniu pojawi się pozycja na pasku stanu służąca do uwierzytelniania, a dostępne modele zostaną wykryte na podstawie Twojej subskrypcji Copilot.\n\nŻądania są kierowane przez oficjalny interfejs CLI GitHub Copilot, który działa jako proces w tle na komputerze obsługującym zaplecze. Otrzymuje on wyłącznie dane logowania do Copilota i nic więcej, więc nie jest wykorzystywany token w środowisku ani istniejące dane logowania do GitHub CLI."
         },
         "enterpriseUrl": {
-          "mdDescription": "Domena GitHub Enterprise dla Copilot API (np. `github.mycompany.com`). Pozostaw puste dla GitHub.com."
+          "mdDescription": "Domena GitHub Enterprise służąca do uwierzytelniania i wysyłania żądań (np. `github.mycompany.com`). W przypadku serwisu GitHub.com pozostaw to pole puste."
+        },
+        "enterpriseUrlChanged": "Zmieniła się domena serwisu GitHub Copilot. Zaloguj się ponownie, aby zmiany zaczęły obowiązywać.",
+        "executablePath": {
+          "mdDescription": "Lokalizacja pliku wykonywalnego CLI GitHub Copilot na komputerze, na którym znajduje się backend. Gdy pole jest puste (ustawienie domyślne), CLI jest wyszukiwane w instalacji aplikacji, w zmiennej `PATH` oraz w globalnym katalogu `npm`. Należy ustawić tę wartość, gdy CLI jest zainstalowane w innym miejscu.\n\nNarzędzie CLI nie jest dostarczane wraz z aplikacją; należy je zainstalować za pomocą polecenia `npm install -g @github/copilot`."
         },
         "modelOverrides": {
           "mdDescription": "Zastąp automatycznie wykryte modele GitHub Copilot. Gdy pole jest puste (ustawienie domyślne), dostępne modele są wykrywane na podstawie Twojej subskrypcji Copilot. Ustaw konkretne identyfikatory modeli, aby zastąpić automatyczne wykrywanie."
         },
+        "signInAgain": "GitHub Copilot umożliwia teraz logowanie za pośrednictwem interfejsu CLI GitHub Copilot. Twoje poprzednie dane logowania nie mogły zostać przeniesione i zostały usunięte. Zaloguj się ponownie, aby korzystać z modeli Copilot.",
         "signOut": {
           "confirmMessage": "Czy na pewno chcesz wylogować się z GitHub Copilot?"
         },
         "statusBar": {
           "signedIn": "Zalogowano się do GitHub Copilot jako {0}. Kliknij, aby się wylogować.",
           "signedOut": "Nie jesteś zalogowany do GitHub Copilot. Kliknij, aby się zalogować."
-        },
-        "tokenMigration": "Twoja sesja GitHub Copilot korzystała z nieaktualnej metody uwierzytelniania i została wyczyszczona. Zaloguj się ponownie, aby uzyskać dostęp do wszystkich dostępnych modeli."
+        }
       },
       "core": {
         "agentConfiguration": {
-          "actions": "Czynności",
           "addCustomAgent": "Dodaj agenta niestandardowego",
           "availableCapabilities": "Dostępne możliwości",
-          "completionNotificationDescriptionPrefix": "Wybierz sposób powiadamiania po zakończeniu zadania przez agenta. „Domyślnie” używa ",
+          "completionNotificationIntro": "W jaki sposób chcesz otrzymywać powiadomienia, gdy ten agent wymaga Twojej uwagi (po zakończeniu zadania lub gdy prosi o wprowadzenie danych). Opcja „Domyślnie” wykorzystuje globalną ",
           "defaultNotificationDescription": "Korzysta z globalnych ustawień powiadomień AI.",
           "enableAgent": "Włącz agenta",
-          "llmRequirements": "Wymagania LLM",
           "notUsedInPrompt": "Nie używane w monicie",
           "notUsedInPromptTooltip": "Ta zmienna jest deklarowana przez agenta, ale nie jest odwołana w bieżącym szablonie monitu.",
           "notificationSettings": "Ustawienia powiadomień",
           "notificationSettingsLink": "Ustawienia powiadomień AI",
-          "promptTemplates": "Szablony monitów",
-          "selectAgentMessage": "Najpierw wybierz agenta!",
           "showInChat": "Pokaż na czacie",
-          "templateName": "Szablon",
           "undeclared": "Nie zadeklarowane",
           "undeclaredTooltip": "Ta zmienna jest używana w monicie, ale nie ma opisu zadeklarowanego przez agenta.",
           "usedAgentSpecificVariables": "Użyte zmienne specyficzne dla agenta",
-          "usedFunctions": "Użyte funkcje",
           "usedGlobalVariables": "Używane zmienne globalne",
-          "variant": "Wariant"
+          "usedTools": "Wykorzystane narzędzia",
+          "actions": "Czynności"
+        },
+        "agentsMd": {
+          "inactiveOverride": "Nieaktywne",
+          "legacyOverrides": "Te nadpisania monitów project-info nie są migrowane automatycznie i nie docierają już do wbudowanych agentów korzystających z pliku AGENTS.md. Przenieś instrukcje, które chcesz zachować, do pliku AGENTS.md odpowiedniego projektu. Nadal mają one zastosowanie do monitów odwołujących się do project-info: {0}",
+          "migrationResult": {
+            "backedUp": "Poprzednie informacje o projekcie zostały zachowane jako `{0}`.",
+            "backupFailed": "Nie udało się zmienić nazwy {0} na `{1}`, więc nadal istnieje i ma pierwszeństwo przed {2}. Zmień nazwę lub usuń ten element, aby zacząć korzystać z {2}.",
+            "empty": "Migracja pliku AGENTS.md: nie ma nic do migracji.",
+            "promptSyntax": "{0} z przeniesionych plików nadal zawiera składnię szablonów poleceń, której {1} już nie rozpoznaje. Należy to sprawdzić i usunąć.",
+            "untrusted": "Migracja pliku AGENTS.md: obszar roboczy nie jest zaufany, więc nie przeniesiono żadnych informacji o projekcie."
+          },
+          "openOverrideSources": "Pliki open source",
+          "rerunMigration": "Ponowne uruchomienie migracji pliku AGENTS.md"
+        },
+        "agentsMdAutoLoadedVariable": {
+          "description": "Zwraca zawartość pliku AGENTS.md znajdującego się w katalogu głównym obszaru roboczego, gdy obszar roboczy ma jeden katalog główny, dzięki czemu zawsze jest to zgodne z kontekstem"
+        },
+        "agentsMdContentVariable": {
+          "description": "Zwraca pełną zawartość plików AGENTS.md w obszarze roboczym"
+        },
+        "agentsMdVariable": {
+          "description": "Zawiera listę plików AGENTS.md, które agent musi odczytać na żądanie, tj. tych, które nie zostały jeszcze załadowane"
         },
         "agentsVariable": {
           "description": "Zwraca listę agentów dostępnych w systemie."
         },
         "aiConfiguration": {
-          "label": "Konfiguracja AI"
+          "addValue": "Dodaj wartość...",
+          "categoryComingSoon": "{0} Konfiguracja nie jest jeszcze dostępna.",
+          "collectionEmpty": "Nie ma jeszcze żadnych elementów do skonfigurowania.",
+          "contributedByExtensions": "Materiał dostarczony przez twórców rozszerzeń",
+          "decrease": "Zmniejsz",
+          "increase": "Zwiększ",
+          "label": "Konfiguracja AI",
+          "models": {
+            "label": "Dostawcy i modele"
+          },
+          "origin": {
+            "fromRegistry": "Z rejestru",
+            "openAgentPlugin": "Otwórz wtyczkę agenta, która to zapewnia: {0}",
+            "openInRegistry": "Otwórz w rejestrze AI: {0}",
+            "registryEntry": "Wpis w rejestrze AI: {0}",
+            "viaAgentPlugin": "źródło: {0}"
+          },
+          "scopeBanner": "Edytowanie zakresu „{0}”.",
+          "searchPlaceholder": "Wyszukaj ustawienia AI",
+          "selectCategory": "Wybierz kategorię, którą chcesz skonfigurować.",
+          "sessionOverride": {
+            "tooltip": "Ustawiane dla bieżącej sesji za pomocą opcji --session-preference. Zmiana lub zresetowanie tej wartości w tym miejscu powoduje wyczyszczenie wartości sesji do momentu ponownego załadowania okna.",
+            "tooltipWithValue": "Ustawienie dla tej sesji za pomocą opcji --session-preference: {0}. Zmiana lub zresetowanie tej wartości w tym miejscu powoduje wyczyszczenie wartości sesji do momentu ponownego załadowania okna."
+          }
         },
         "blinkTitle": {
           "agentCompleted": "Theia – Agent zakończył pracę",
@@ -682,6 +827,7 @@
           },
           "description": "Warunkowo rozwiązuje fragmenty monitów na podstawie domyślnych ustawień włączania/wyłączania."
         },
+        "category": "AI",
         "changeSetSummaryVariable": {
           "description": "Zawiera podsumowanie plików w zestawie zmian i ich zawartości."
         },
@@ -718,16 +864,25 @@
         "discardCustomPrompt": {
           "tooltip": "Odrzuć dostosowania"
         },
+        "favoriteModels": {
+          "mdDescription": "Model, który selektor modeli czatu AI wyświetla oprócz najnowszych modeli każdego dostawcy, w postaci w pełni kwalifikowanych identyfikatorów (np. `anthropic/claude-opus-5`). Służy to do zachowania starszego modelu lub modelu przypisanego do konkretnej wersji. Aby dodać model, zaznacz go na stronie dostawcy w widoku „Konfiguracja AI”.",
+          "title": "Ulubione modele"
+        },
         "fileVariable": {
           "description": "Rozwiązuje zawartość pliku",
           "uri": {
             "description": "Adres URI żądanego pliku."
           }
         },
+        "hiddenModels": {
+          "mdDescription": "Modele, których selektor modeli w czacie AI nie wyświetla, mimo że domyślnie powinny być wyświetlane, w postaci w pełni kwalifikowanych identyfikatorów (np. `google/gemini-flash-lite-latest`). Znajdują się tu wyłącznie modele wyświetlane bez oznaczenia jako ulubione, tj. najnowsze modele danego dostawcy. Aby dodać model, odznacz go na stronie jego dostawcy w widoku „Konfiguracja AI”."
+        },
         "languageModelRenderer": {
           "alias": "[alias] {0}",
-          "languageModel": "Model językowy",
-          "purpose": "Cel"
+          "purposeTitle": "Cel: {0}",
+          "reasoningInherited": "Wysiłek rozumowania, o który ten agent prosi model. Nie ustawiono, więc ma zastosowanie „{0}” (Użyj domyślnych wartości), zgodnie z preferencjami domyślnymi dotyczącymi rozumowania lub ustawieniami modelu.",
+          "reasoningStored": "Wymagany poziom uzasadnienia, o który agent prosi model. Ustawia się to tutaj lub za pomocą selektora w polu wprowadzania czatu, który zapisuje to samo ustawienie.",
+          "serverTools": "Narzędzia serwerowe"
         },
         "maxRetries": {
           "mdDescription": "Maksymalna liczba prób ponowienia operacji w przypadku niepowodzenia żądania skierowanego do dostawcy sztucznej inteligencji. Wartość 0 oznacza brak ponownych prób.",
@@ -735,16 +890,17 @@
         },
         "modelAliasesConfiguration": {
           "agents": "Agenci korzystający z tego aliasu",
+          "aliasTypeLabel": "Aliasy modeli",
           "defaultList": "[Lista domyślna]",
+          "description": "Nazwane odniesienia do preferowanego modelu, dzięki czemu agenci mogą kierować swoje działania do roli zamiast do konkretnego modelu.",
           "evaluatesTo": "Ocenia się jako",
           "label": "Aliasy modeli",
-          "modelNotReadyTooltip": "Nie gotowy",
-          "modelReadyTooltip": "Gotowe",
           "noAgents": "Żaden agent nie używa tego aliasu.",
-          "noModelReadyTooltip": "Brak gotowego modelu",
+          "noModel": "Brak modelu",
           "noResolvedModel": "Brak gotowego modelu dla tego aliasu.",
+          "notReady": "Nie gotowe",
           "priorityList": "Lista priorytetów",
-          "selectAlias": "Wybierz alias modelu.",
+          "resolvesTo": "Odpowiada stronie {0}",
           "selectedModelId": "Wybrany model",
           "unavailableModel": "Wybrany model nie jest już dostępny."
         },
@@ -760,10 +916,10 @@
           "windowBlink": "Migające okno"
         },
         "openEditorsShortVariable": {
-          "description": "Krótkie odniesienie do wszystkich aktualnie otwartych plików (ścieżki względne, oddzielone przecinkami)"
+          "description": "Krótki wykaz wszystkich aktualnie otwartych edytorów (ścieżki względne wraz z ich stanem, rozdzielone przecinkami)"
         },
         "openEditorsVariable": {
-          "description": "Rozdzielona przecinkami lista wszystkich aktualnie otwartych plików względem katalogu głównego obszaru roboczego."
+          "description": "Lista wszystkich aktualnie otwartych edytorów, rozdzielona przecinkami, w postaci ścieżek względnych względem obszaru roboczego, po każdej z nich podano jej stan, jeśli taki istnieje (np. „my-project/src/index.ts” (aktywny, niezapisane zmiany))."
         },
         "preference": {
           "languageModelAliases": {
@@ -776,39 +932,15 @@
           "description": "Nazwa produktu/aplikacji, z którą pracuje użytkownik"
         },
         "promptFragmentsConfiguration": {
-          "activeCustomizationTitle": "Aktywna personalizacja",
-          "createCustomizationTitle": "Utwórz dostosowanie",
-          "customization": "dostosowanie",
-          "customizationLabel": "Personalizacja",
-          "defaultVariantTitle": "Wariant domyślny",
-          "deleteCustomizationTitle": "Usuń dostosowania",
-          "editTemplateTitle": "Edytuj szablon",
-          "headerTitle": "Fragmenty monitów",
-          "label": "Fragmenty monitów",
-          "noFragmentsAvailable": "Brak dostępnych fragmentów monitu.",
-          "otherPromptFragmentsHeader": "Inne fragmenty monitów",
-          "promptTemplateText": "Szablon tekstu monitu",
-          "promptVariantsHeader": "Zestawy wariantów monitów",
-          "removeCustomizationDialogMsg": "Czy na pewno chcesz usunąć dostosowanie {0} dla fragmentu monitu „{1}”?",
-          "removeCustomizationDialogTitle": "Usuń dostosowania",
-          "removeCustomizationWithDescDialogMsg": "Czy na pewno chcesz usunąć dostosowanie {0} dla fragmentu monitu „{1}” ({2})?",
-          "resetAllButton": "Resetuj wszystko",
-          "resetAllCustomizationsDialogMsg": "Czy na pewno chcesz zresetować wszystkie fragmenty monitów do ich wbudowanych wersji? Spowoduje to usunięcie wszystkich dostosowań.",
-          "resetAllCustomizationsDialogTitle": "Zresetuj wszystkie dostosowania",
-          "resetAllCustomizationsTitle": "Zresetuj wszystkie dostosowania",
-          "resetAllPromptFragments": "Zresetuj wszystkie fragmenty monitu",
+          "editPromptTemplate": "Edytuj szablon podpowiedzi",
+          "removePromptTemplate": "Usuń szablon monitu",
+          "removePromptTemplateDialogMsg": "Czy na pewno chcesz usunąć dostosowanie „{0}” dla szablonu monitu „{1}”? Nie ma on wbudowanej wersji, więc zostanie całkowicie usunięty.",
+          "removePromptTemplateDialogTitle": "Usuń szablon monitu",
+          "removePromptTemplateWithDescDialogMsg": "Czy na pewno chcesz usunąć dostosowanie {0} dla szablonu podpowiedzi „{1}” ({2})? Nie ma on wbudowanej wersji, więc zostanie całkowicie usunięty.",
+          "resetPromptTemplate": "Zresetuj szablon podpowiedzi",
           "resetToBuiltInDialogMsg": "Czy na pewno chcesz zresetować fragment monitu „{0}” do wersji wbudowanej? Spowoduje to usunięcie wszystkich dostosowań.",
           "resetToBuiltInDialogTitle": "Resetuj do wbudowanego",
-          "resetToBuiltInTitle": "Zresetuj do tej wbudowanej",
-          "resetToCustomizationDialogMsg": "Czy na pewno chcesz zresetować fragment monitu „{0}”, aby używać dostosowania {1}? Spowoduje to usunięcie wszystkich dostosowań o wyższym priorytecie.",
-          "resetToCustomizationDialogTitle": "Resetuj do dostosowania",
-          "resetToCustomizationTitle": "Przywróć te ustawienia",
-          "selectedVariantLabel": "Wybrane",
-          "selectedVariantTitle": "Wybrany wariant",
-          "usedByAgentTitle": "Używane przez agenta: {0}",
-          "variantSetError": "Wybrany wariant nie istnieje i nie można znaleźć wartości domyślnej. Sprawdź swoją konfigurację.",
-          "variantSetWarning": "Wybrany wariant nie istnieje. Zamiast niego używany jest wariant domyślny.",
-          "variantsOfSystemPrompt": "Warianty tego zestawu wariantów monitów:"
+          "variantSetError": "Wybrany wariant nie istnieje i nie można znaleźć wartości domyślnej. Sprawdź swoją konfigurację."
         },
         "promptTemplates": {
           "description": "Folder do przechowywania dostosowanych szablonów monitów. Jeśli nie są one dostosowane, używany jest katalog konfiguracyjny użytkownika. Proszę rozważyć użycie folderu, który jest objęty kontrolą wersji, aby zarządzać wariantami szablonów monitów."
@@ -827,7 +959,9 @@
           "category": "Szablony poleceń AI"
         },
         "reasoning": {
-          "mdDescription": "Wartość domyślna selektora rozumowania w polu wprowadzania czatu, stosowana w modelach obsługujących rozumowanie.\n\nJest to ustawienie na poziomie interfejsu użytkownika: wybrany poziom jest przekształcany na natywne parametry API dostawcy w momencie wysłania żądania (np. Anthropic `thinking` / `output_config.effort`, OpenAI `reasoning.effort`, Gemini `thinkingConfig`) i ma pierwszeństwo przed wszelkimi wartościami surowymi dostarczonymi poprzez `#ai-features.modelSettings.requestSettings#` dla tych samych pól.\n\nKażdy wpis składa się z:\n- `scope`: Określa, kiedy ustawienie ma zastosowanie (`modelId`, `providerId`, `agentId`).\n- `reasoning.level`: Jedna z wartości: `off`, `minimal`, `low`, `medium`, `high`, `auto`.\n\nPriorytet w czasie wykonywania (najwyższy na pierwszym miejscu): nadpisanie sesji za pomocą selektora → to preferencje → domyślne ustawienie modelu. Wysyłane jest to, co wyświetla selektor. Aby ręcznie nadpisać pole rozumowania dostawcy za pomocą `#ai-features.modelSettings.requestSettings#`, ustaw tutaj `reasoning.level` na `off`, aby wyłączyć tłumaczenie oparte na poziomie.\n\nWpisy są dopasowywane na podstawie specyfiki zakresu (agent: 100, model: 10, dostawca: 1 punkt).\n\nPrzykład:\n```json\n[\n  { \"scope\": { \"providerId\": \"anthropic\" }, \"reasoning\": { \"level\": \"medium\" } },\n  { \"scope\": { \"modelId\": \"openai/gpt-5\" }, \"reasoning\": { \"level\": \"high\" } },\n  { \"scope\": { \"agentId\": \"Coder\" }, \"reasoning\": { \"level\": \"off\" } }\n]\n```",
+          "mdDescription": "Wartość domyślna selektora rozumowania w polu wprowadzania czatu, stosowana w modelach obsługujących rozumowanie.\n\nJest to ustawienie na poziomie interfejsu użytkownika: wybrany poziom jest przekształcany na natywne parametry API dostawcy w momencie wysłania żądania (np. Anthropic `thinking` / `output_config.effort`, OpenAI `reasoning.effort`, Gemini `thinkingConfig`) i ma pierwszeństwo przed wszelkimi wartościami surowymi dostarczonymi za pośrednictwem `#ai-features.modelSettings.requestSettings#` dla tych samych pól.\n\nKażdy wpis składa się z:\n- `scope`: Określa, kiedy ustawienie ma zastosowanie (`modelId`, `providerId`, `agentId`).\n- `reasoning.level`: Jedna z wartości: `off`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`.\nObsługiwane poziomy zależą od modelu. `none` wyraźnie żąda braku wnioskowania; `off` wyłącza procesy wnioskowania w Ollamie. W przypadku innych dostawców `off` pomija wyraźne wnioskowanie, pozwalając na zastosowanie domyślnych ustawień dostawcy lub surowych ustawień żądania. `auto` stosuje domyślne ustawienia dostawcy.\n\nPriorytet w czasie wykonywania (najwyższy na pierwszym miejscu): nadpisanie sesji za pomocą selektora → to ustawienie → domyślne ustawienie zadeklarowane przez model. Wysyłane jest to, co wyświetla selektor. Aby ręcznie nadpisać pole rozumowania dostawcy za pomocą `#ai-features.modelSettings.requestSettings#`, należy ustawić tutaj `reasoning.level` na `off`, co wyłączy tłumaczenie oparte na poziomie (z wyjątkiem Ollamy).\n\nWpisy są dopasowywane na podstawie specyficzności zakresu (agent: 100, model: 10, dostawca: 1 punkt).\n\nPrzykład:\n```json\n[\n  { \"scope\": { \"providerId\": \"anthropic\" }, \"reasoning\": { \"level\": \"medium\" } },\n  { \"scope\": { \"modelId\": \"openai/gpt-5\" }, \"reasoning\": { \"level\": \"high\" } },\n  { \"scope\": { \"agentId\": \"Coder\" }, \"reasoning\": { \"level\": \"off\" } }\n]\n```",
+          "noneDescription": "Wyraźnie nie wymaga uzasadnienia.",
+          "offDescription": "Pomija jawny proces rozumowania, pozwalając na zastosowanie domyślnych ustawień dostawcy lub surowych ustawień żądania; w serwisie Ollama wyłącza proces myślenia.",
           "title": "Uzasadnienie wartości domyślnych"
         },
         "requestSettings": {
@@ -857,6 +991,12 @@
           },
           "title": "Ustawienia niestandardowych żądań"
         },
+        "serverSideCompaction": {
+          "description": "Domyślnie włącz kompakcję po stronie serwera natywną dla danego dostawcy w przypadku żądań czatu. Gdy opcja jest włączona, modele, które ją obsługują, mogą automatycznie podsumowywać starsze tur rozmowy, gdy rozmowa przekroczy ustalony przez model próg, umożliwiając kontynuowanie długich sesji poza limitem kontekstu. Każdy dostawca oferuje własną opcję nadpisania, a poszczególne sesje czatu mogą tę opcję nadpisać w swoich ustawieniach sesji. Modele, które nie obsługują tej funkcji, ignorują ją."
+        },
+        "serverSideCompactionTokenThreshold": {
+          "description": "Domyślny próg liczby tokenów wejściowych, przy którym powinna zostać uruchomiona natywna dla dostawcy kompresja po stronie serwera. Dostawcy i poszczególne sesje czatu mogą nadpisać tę wartość. Jeśli nie jest ustawiona, dostawca wybiera swój domyślny próg. Jeśli jest ustawiona, wartość musi wynosić co najmniej 50 000 tokenów."
+        },
         "skillDirectories": {
           "description": "Dodatkowe katalogi zawierające definicje umiejętności (pliki SKILL.md). Umiejętności zapewniają instrukcje wielokrotnego użytku, do których mogą odwoływać się agenci AI. Katalog .prompts/skills w obszarze roboczym oraz katalog umiejętności w folderze konfiguracyjnym produktu są zawsze dołączane."
         },
@@ -866,12 +1006,8 @@
         "taskContextSummary": {
           "description": "Rozwiązuje wszystkie elementy kontekstu zadania obecne w kontekście sesji."
         },
-        "templateSettings": {
-          "edited": "edytowane",
-          "unavailableVariant": "Niedostępne"
-        },
         "todayVariable": {
-          "description": "Zrób coś na dziś",
+          "dateDescription": "Aktualna data. Domyślnie zwraca ciąg znaków daty w formacie czytelnym dla człowieka, a po podaniu argumentu format – datę w formacie ISO 8601 lub liczbę sekund w systemie Unix.",
           "format": {
             "description": "Format daty"
           }
@@ -881,17 +1017,16 @@
         "variable-contribution": {
           "builtInVariable": "Wbudowana zmienna Theia",
           "currentAbsoluteFilePath": "Absolutna ścieżka aktualnie otwartego pliku. Należy pamiętać, że większość agentów oczekuje względnej ścieżki pliku (względnej względem bieżącego obszaru roboczego).",
-          "currentFileContent": "Zwykła zawartość aktualnie otwartego pliku. Nie obejmuje to informacji o pochodzeniu zawartości. Należy pamiętać, że większość agentów będzie działać lepiej z względną ścieżką pliku (względną względem bieżącego obszaru roboczego).",
-          "currentRelativeDirPath": "Ścieżka względna katalogu zawierającego aktualnie otwarty plik.",
-          "currentRelativeFilePath": "Ścieżka względna aktualnie otwartego pliku.",
-          "currentSelectedText": "Zwykły tekst, który jest obecnie zaznaczony w otwartym pliku. Nie obejmuje to informacji o pochodzeniu treści. Należy pamiętać, że większość agentów będzie działać lepiej z względną ścieżką pliku (względną do bieżącego obszaru roboczego).",
-          "dotRelativePath": "Krótkie odniesienie do względnej ścieżki aktualnie otwartego pliku („currentRelativeFilePath”)."
+          "currentFileContent": "Sama treść aktualnie otwartego pliku. Nie obejmuje to informacji o tym, skąd pochodzi ta treść.",
+          "currentRelativeDirPath": "Ścieżka do katalogu zawierającego aktualnie otwarty plik względem katalogu głównego obszaru roboczego, bez nazwy katalogu głównego (np. src).",
+          "currentRelativeFilePath": "Ścieżka do aktualnie otwartego pliku względem katalogu głównego obszaru roboczego, bez nazwy katalogu głównego (np. src/index.ts).",
+          "currentSelectedText": "Zwykły tekst, który jest obecnie zaznaczony w otwartym pliku. Nie obejmuje to informacji o tym, skąd pochodzi ta treść.",
+          "dotRelativePath": "Krótki odnośnik do ścieżki aktualnie otwartego pliku względem katalogu głównego obszaru roboczego, bez nazwy katalogu głównego („currentRelativeFilePath”)."
         },
-        "serverSideCompaction": {
-          "description": "Domyślnie włącz kompakcję po stronie serwera natywną dla danego dostawcy w przypadku żądań czatu. Gdy opcja jest włączona, modele, które ją obsługują, mogą automatycznie podsumowywać starsze tur rozmowy, gdy rozmowa przekroczy ustalony przez model próg, umożliwiając kontynuowanie długich sesji poza limitem kontekstu. Każdy dostawca oferuje własną opcję nadpisania, a poszczególne sesje czatu mogą tę opcję nadpisać w swoich ustawieniach sesji. Modele, które nie obsługują tej funkcji, ignorują ją."
-        },
-        "serverSideCompactionTokenThreshold": {
-          "description": "Domyślny próg liczby tokenów wejściowych, przy którym powinna zostać uruchomiona natywna dla dostawcy kompresja po stronie serwera. Dostawcy i poszczególne sesje czatu mogą nadpisać tę wartość. Jeśli nie jest ustawiona, dostawca wybiera swój domyślny próg. Jeśli jest ustawiona, wartość musi wynosić co najmniej 50 000 tokenów."
+        "variantSet": {
+          "unavailableVariant": "{0} (niedostępne)",
+          "variantCount": "{0} warianty",
+          "variantCountSingular": "Wariant 1"
         }
       },
       "editor": {
@@ -908,14 +1043,25 @@
         }
       },
       "google": {
+        "allowEnvApiKey": {
+          "description": "Zezwól programowi Theia na korzystanie z klucza API Google AI (Gemini) znalezionego w środowisku (`GOOGLE_API_KEY` / `GEMINI_API_KEY`). Przed użyciem klucza pojawi się prośba o potwierdzenie; aby cofnąć zgodę, należy ustawić tę opcję z powrotem na `false`."
+        },
         "apiKey": {
           "description": "Wprowadź klucz API swojego oficjalnego konta Google AI (Gemini). **Uwaga:** Korzystając z tej preferencji, klucz API GOOGLE AI zostanie zapisany w postaci zwykłego tekstu na komputerze, na którym działa Theia. Aby bezpiecznie ustawić klucz, użyj zmiennej środowiskowej `GOOGLE_API_KEY`."
+        },
+        "discovery": {
+          "cached": "Wyświetlanie modeli z pamięci podręcznej; ostatnia aktualizacja nie powiodła się: {0}",
+          "consentPrompt": "W środowisku znaleziono klucz API Google AI (GOOGLE_API_KEY / GEMINI_API_KEY). Czy zezwolić aplikacji Theia na wykorzystanie go do wykrywania i wywoływania modeli Gemini?",
+          "consentRequired": "W środowisku znaleziono klucz API Google AI. Potwierdź jego użycie w celu wyszukania modeli.",
+          "noKey": "Nie ustawiono klucza API Google AI. Dodaj klucz, aby wyszukać modele.",
+          "overridden": "Lista modeli jest konfigurowana ręcznie. Należy wyczyścić nadpisania modeli, aby ponownie wykryć modele od dostawcy.",
+          "useEnvKey": "Użyj klawisza"
         },
         "maxRetriesOnErrors": {
           "description": "Maksymalna liczba ponownych prób w przypadku błędów. Jeśli jest mniejsza niż 1, logika ponownych prób jest wyłączona."
         },
-        "models": {
-          "description": "Oficjalne modele Google Gemini do wykorzystania"
+        "modelOverrides": {
+          "description": "Zastąp modele wykryte przez Google Gemini. Gdy pole jest puste (ustawienie domyślne), dostępne modele są wykrywane przez dostawcę. Ustaw konkretne identyfikatory modeli, aby używać właśnie tych; wówczas funkcja wykrywania nie będzie w ogóle stosowana."
         },
         "retryDelayOnOtherErrors": {
           "description": "Opóźnienie w sekundach między ponownymi próbami w przypadku innych błędów (czasami Google GenAI zgłasza błędy, takie jak niekompletna składnia JSON zwrócona z modelu lub błąd 500 Internal Server Error). Ustawienie tej wartości na -1 zapobiega ponownym próbom w takich przypadkach. W przeciwnym razie ponowna próba następuje natychmiast (jeśli ustawiono wartość 0) lub po upływie tego opóźnienia w sekundach (jeśli ustawiono wartość dodatnią)."
@@ -935,8 +1081,8 @@
         "open-history-tooltip": "Otwórz historię AI...",
         "request-card": {
           "promptVariant": "Wariant monitu",
-          "request": "Prośba",
           "timestamp": "Sygnatura czasowa",
+          "request": "Prośba",
           "title": "Prośba"
         },
         "sortChronologically": {
@@ -975,12 +1121,21 @@
       "ide": {
         "agent-description": "Skonfiguruj ustawienia agenta AI, w tym włączenie, wybór LLM, dostosowanie szablonu monitu i tworzenie niestandardowego agenta w [widoku konfiguracji AI]({0}).",
         "agentConfiguration": {
+          "agentMode": "Tryb agenta dla Coder",
+          "behavior": "Zachowanie",
+          "closeGenericCapabilitiesEditor": "Zamknij edytor funkcji ogólnych",
           "customAgentLocationQuickPick": {
-            "createNewFile": "Utwórz nowy plik",
-            "openExistingFile": "Otwórz istniejący plik",
             "placeholder": "Wybierz miejsce, w którym chcesz utworzyć lub otworzyć plik niestandardowych agentów.",
-            "title": "Wybierz lokalizację dla pliku niestandardowych agentów"
+            "title": "Wybierz lokalizację dla pliku niestandardowych agentów",
+            "createNewFile": "Utwórz nowy plik",
+            "openExistingFile": "Otwórz istniejący plik"
           },
+          "defaultAgentTag": "Odpowiedzi wyświetlane, gdy w czacie nie wspomniano o żadnym agencie. Można to zmienić za pomocą ustawienia {0}.",
+          "defaultChatAgent": "Domyślny agent czatu",
+          "defaultChatAgentNone": "Wbudowane domyślne ustawienia",
+          "defaultChatAgentNoneDescription": "Brak wyraźnego ustawienia domyślnego; Theia wybiera domyślnego agenta czatu.",
+          "defaults": "Ustawienia domyślne",
+          "editGenericCapabilities": "Edytuj ogólne możliwości",
           "genericCapabilitiesSettings": "Ogólne możliwości",
           "genericCapabilityType": {
             "agentDelegation": "Delegowanie agenta",
@@ -988,10 +1143,14 @@
             "mcpFunctions": "Funkcje MCP",
             "promptFragments": "Fragmenty monitów"
           },
-          "noDescription": "Brak opisu",
+          "noAgents": "Nie ma dostępnych agentów.",
+          "orchestratorExclude": "Agenci ukryci przed orkiestratorem",
+          "orchestratorExcludePlaceholder": "Dodaj identyfikator agenta...",
           "resetAllCapabilities": "Zresetuj wszystkie funkcje do wartości domyślnych",
-          "resetAllDefaults": "Przywróć wszystkie ustawienia domyślne",
-          "selections": "Zaznaczenia"
+          "resetAllGenericCapabilities": "Zresetuj wszystkie wybory dotyczące ogólnych możliwości",
+          "resetAllServerTools": "Wyłącz wszystkie narzędzia serwerowe tego dostawcy",
+          "showCapabilitySnippet": "Pokaż fragment kodu",
+          "showToolSettings": "Pokaż narzędzie"
         },
         "agentMode": {
           "enabled": {
@@ -1004,6 +1163,21 @@
           "info": "Kontynuowanie w trybie agenta powoduje zapisanie potwierdzenia. Możesz to później cofnąć za pomocą ustawienia `ai-features.agentMode.enabled`.\n\nKontynuowanie w trybie edycji powoduje zmianę trybu domyślnego na tryb edycji.\n\nTryby można zmieniać w dowolnym momencie za pomocą selektora trybów lub w konfiguracji AI.",
           "msg": "Ten agent korzysta z **trybu agentycznego**. Aby umożliwić autonomiczny przebieg pracy, może on bezpośrednio zapisywać zmiany w plikach obszaru roboczego bez dodatkowego potwierdzenia.\n\nZaleca się korzystanie z kontroli wersji (np. Git), aby można było przeglądać i cofać zmiany.\n\nMożesz przełączyć się do **trybu edycji** za pomocą selektora trybu w obszarze wprowadzania czatu poniżej lub użyć agenta **Architect** do planowania w trybie tylko do odczytu.\n\nTo potwierdzenie jest zapisywane dla tego obszaru roboczego i nie będzie wyświetlane ponownie. Aby zresetować lub skonfigurować je globalnie, poszukaj `ai-features.agentMode.confirmed` w Ustawieniach.",
           "waiting": "Oczekiwanie na potwierdzenie..."
+        },
+        "agentsConfiguration": {
+          "description": "Agenci AI dostępni w środowisku IDE. Otwórz agenta, aby skonfigurować jego podpowiedzi, model i możliwości."
+        },
+        "aiConfiguration": {
+          "breadcrumbRoot": "Konfiguracja AI",
+          "manageMenu": "Konfiguracja AI",
+          "openButton": "Konfiguracja OpenAI",
+          "pageTypeLabel": "Strona"
+        },
+        "allowAllMode": {
+          "hideForThisSession": "Ukryj na czas tej sesji",
+          "stripTooltip": "W tej sesji wywołania narzędzi AI są uruchamiane bez potwierdzenia. Należy je włączać wyłącznie w zaufanych środowiskach.",
+          "stripTooltipFooter": "Ustawia się za pomocą opcji --session-preference. Aby przywrócić zapisane ustawienia, należy ponownie uruchomić program bez tej opcji.",
+          "title": "Tryb „Zezwól na wszystko” w Theia AI"
         },
         "app-tester": {
           "errorCheckingDevToolsServerStatus": "Sprawdzanie błędów statusu serwera DevTools MCP: {0}",
@@ -1027,9 +1201,9 @@
         },
         "architectAgent": {
           "mode": {
-            "plan": "Tryb planu",
             "planNext": "Tryb planowania (Dalej)",
-            "simple": "Tryb prosty"
+            "simple": "Tryb prosty",
+            "plan": "Tryb planu"
           },
           "suggestion": {
             "executePlanWithCoder": "Uruchom „{0}” za pomocą Coder"
@@ -1043,6 +1217,7 @@
         "chatRestrictedMessage": {
           "title": "Funkcje AI są ograniczone"
         },
+        "childInteractionNeeded": "Sesja delegowana wymaga Twojej uwagi",
         "codeReviewerAgent": {
           "description": "Asystent do przeglądu kodu, który analizuje zmiany w kodzie i zwraca ustrukturyzowane oceny. Sprawdza kryteria ukończenia, dowody kompilacji/lintowania/testowania oraz jakość kodu."
         },
@@ -1078,20 +1253,37 @@
           }
         },
         "configurationState": "Problemy z konfiguracją",
-        "configureAgent": {
-          "header": "Skonfiguruj domyślnego agenta"
-        },
         "continueAnyway": "Kontynuuj mimo to",
         "createSkillAgent": {
           "mode": {
             "edit": "Tryb domyślny"
           }
         },
+        "defaultChatAgentSet": "Domyślnym agentem czatu jest teraz {0}.",
         "enableAI": {
           "mdDescription": "To ustawienie umożliwia dostęp do najnowszych funkcji AI.            \n            Należy pamiętać, że funkcje te mogą generować            ciągłe żądania do modeli językowych (LLM), do których zapewniasz dostęp. Może to wiązać się z kosztami, które            należy dokładnie monitorować. Włączając tę opcję, użytkownik potwierdza świadomość tych zagrożeń.            \n            **Uwaga! Poniższe ustawienia w tej sekcji zaczną obowiązywać dopiero\n            po włączeniu głównego ustawienia funkcji. Po włączeniu funkcji należy skonfigurować co najmniej jednego            dostawcę LLM poniżej. Zobacz także [dokumentację](https://theia-ide.org/docs/user_ai/)**."
         },
         "exploreAgent": {
-          "description": "Asystent do eksploracji kodu źródłowego, który wyodrębnia i syntetyzuje informacje z kodu źródłowego.         Przedstawia fakty dotyczące tego, co istnieje, dostarcza fragmenty kodu i opisuje zaobserwowane wzorce."
+          "description": "Asystent do eksploracji kodu źródłowego, który wyodrębnia i syntetyzuje informacje z kodu źródłowego.         Przedstawia fakty dotyczące tego, co istnieje, dostarcza fragmenty kodu i opisuje zaobserwowane wzorce.         Powierz mu zadanie, gdy projekt jest jasny, ale konieczne jest zebranie faktów z wielu plików: miejsca wywołań, przepływ danych, wzorce, sprawdzanie efektu domina.         Nie zajmuje się planowaniem. W przypadku 1–2 znanych plików lub pojedynczego ukierunkowanego wyszukiwania lepiej skorzystaj bezpośrednio z odpowiednich narzędzi."
+        },
+        "generalConfiguration": {
+          "aboutCosts": "Informacje o kosztach i wykorzystaniu danych",
+          "bypassModelTitle": "Pomiń sprawdzanie modelu językowego",
+          "configureProvider": "Skonfiguruj dostawcę",
+          "costsBody": "Funkcje AI wysyłają żądania do skonfigurowanych przez użytkownika dostawców modeli językowych. W zależności od dostawcy i sposobu użytkowania może to wiązać się z kosztami — należy je uważnie monitorować. Żądania mogą być wysyłane w sposób ciągły, gdy agenci są aktywni. Szczegółowe informacje można znaleźć w [dokumentacji]({0}).",
+          "description": "Włączaj lub wyłączaj funkcje sztucznej inteligencji oraz konfiguruj sposób działania asystenta w całym środowisku IDE.",
+          "dontPersist": "Nie przechowuj danych",
+          "enableAiDescription": "Włącza wszystkie funkcje sztucznej inteligencji w aplikacji „{0}”. Wymaga co najmniej jednego skonfigurowanego dostawcy modeli językowych.",
+          "gateNote": "Poniższe ustawienia zaczną obowiązywać po włączeniu opcji „Włącz funkcje AI”.",
+          "hideList": "Ukryj listę",
+          "homeSessionsTitle": "Sesje w widoku głównym",
+          "label": "Ogólne informacje",
+          "noProvider": "Nie skonfigurowano jeszcze żadnego dostawcy modelu językowego.",
+          "persistedSessionsTitle": "Zapisane sesje czatu",
+          "pinAgentTitle": "Przypnij wymienionych agentów",
+          "providerReady": "Dostawca modelu językowego jest skonfigurowany i gotowy do działania.",
+          "sessionStorageTitle": "Lokalizacja przechowywania sesji",
+          "unlimited": "Nieograniczona liczba"
         },
         "github": {
           "configureGitHubServer": {
@@ -1119,12 +1311,44 @@
           "description": "Nazwa bieżącego repozytorium GitHub (np. „eclipse-theia/theia”)."
         },
         "howToGetStarted": "Jak zacząć",
-        "model-selection-description": "Wybierz, które duże modele językowe (LLM) są używane przez każdego agenta AI w [widoku konfiguracji AI]({0}).",
-        "moreAgentsAvailable": {
-          "header": "Dostępnych jest więcej agentów."
+        "memoryCapability": {
+          "description": "Pozwala agentowi na prowadzenie stałej bazy wiedzy w stylu wiki dla obszaru roboczego, dzięki czemu ta i przyszłe sesje opierają się na dotychczasowych osiągnięciach, zamiast zaczynać od zera.",
+          "name": "Pamięć"
         },
-        "noRecommendedAgents": "Nie ma dostępnych zalecanych agentów.",
-        "openSettings": "Otwórz ustawienia AI",
+        "memoryDirectoryVariable": {
+          "description": "Bezwzględna ścieżka do katalogu, w którym agent przechowuje pamięć dla bieżącego obszaru roboczego."
+        },
+        "model-selection-description": "Wybierz, które duże modele językowe (LLM) są używane przez każdego agenta AI w [widoku konfiguracji AI]({0}).",
+        "modelsConfiguration": {
+          "awaitingConsent": "Oczekiwanie na zgodę",
+          "defaultModel": "Jeden z najnowszych modeli tego dostawcy, który jest wyświetlany w selektorze modeli czatu AI, o ile nie został tutaj ukryty",
+          "description": "Skonfiguruj dostawców modeli językowych oraz modele dostępne dla agentów.",
+          "discovery": "Wykrywanie modeli",
+          "fetching": "Pobieranie…",
+          "filterModels": "Modele filtrów",
+          "hideModel": "Ukryj ten model w selektorze modeli czatu AI",
+          "modelNotReady": "Nie gotowe",
+          "modelSettings": "Ustawienia modelu",
+          "noKey": "Brak klucza API",
+          "noModels": "Nie znaleziono jeszcze żadnych modeli.",
+          "noProviders": "Nie zainstalowano żadnych dostawców modeli językowych.",
+          "providers": "Dostawcy",
+          "refresh": "Odśwież listę modeli",
+          "refreshUnavailable": "Nie ma potrzeby odświeżania strony, dopóki dostawca nie otrzyma poświadczeń",
+          "released": "opublikowano {0}",
+          "resetShown": "Przywróć ustawienia domyślne",
+          "resetShownUnavailable": "Już w ustawieniach domyślnych",
+          "showAllModels": "Pokaż wszystkie wykryte modele",
+          "showCheckedModels": "Pokaż tylko te modele, które wyświetla selektor modeli w czacie AI",
+          "showModel": "Pokaż ten model w selektorze modeli w oknie wprowadzania danych czatu AI",
+          "shownExplanation": "{0} z {1} wyświetlone w selektorze modeli w oknie wprowadzania danych czatu AI",
+          "updated": "Zaktualizowano plik {0}"
+        },
+        "noDefaultAgent": {
+          "header": "Brak domyślnego agenta"
+        },
+        "openAiConfiguration": "Konfiguracja OpenAI",
+        "openGettingStartedWalkthrough": "Pierwsze kroki z AI",
         "orchestrator": {
           "error": {
             "noAgents": "Brak dostępnego agenta czatu do obsługi żądania. Sprawdź konfigurację, czy któryś z nich jest włączony."
@@ -1137,30 +1361,101 @@
             "delegatingToAgent": "Delegowanie do „@{0}”"
           }
         },
+        "prReview": {
+          "capability": {
+            "codebaseExploration": {
+              "description": "Przekazuje zadania związane z architekturą, wykorzystaniem, konwencjami i badaniem testów agentowi Explore. Gdy jest wyłączony, recenzent PR bada za pomocą własnych narzędzi.",
+              "name": "Eksploracja delegowana"
+            },
+            "githubInfo": {
+              "description": "Przekazuje zadanie agentowi GitHub w celu pobrania metadanych pull requestów, różnic, komentarzy, sprawdzeń i powiązanych zgłoszeń.",
+              "name": "Informacje o GH PR"
+            },
+            "localCheckout": {
+              "description": "Pobiera pull request lokalnie i zabezpiecza istniejące zmiany w drzewie roboczym."
+            },
+            "localValidation": {
+              "description": "Uruchamia lokalne zadania instalacji, kompilacji, sprawdzania poprawności kodu, testowania lub podobne zadania walidacyjne dla pull requestu."
+            },
+            "pendingGitHubReview": {
+              "description": "Przekazuje zadanie do agenta GitHub w celu utworzenia lub aktualizacji oczekującej recenzji pull requestu z przygotowanymi komentarzami wbudowanymi po wyraźnym potwierdzeniu przez użytkownika.",
+              "name": "Oczekuje na recenzję GH"
+            }
+          }
+        },
         "prReviewAgent": {
           "description": "Agent do przeglądu PR oparty na sztucznej inteligencji, który koordynuje cały proces przeglądu kodu: pobiera informacje o PR, bada bazę kodu, przeprowadza ustrukturyzowaną analizę, interaktywnie prowadzi użytkownika przez wyniki za pomocą przeglądarek różnic, a opcjonalnie tworzy oczekujący przegląd na GitHubie."
         },
         "prompt-template-description": "Wybierz warianty monitów i dostosuj szablony monitów dla agentów AI w [widoku konfiguracji AI]({0}).",
-        "recentChats": "Ostatnie czaty",
+        "promptSnippetsConfiguration": {
+          "capabilitiesGroupDescription": "Instrukcje dodawane przez agenta do swojego monitu po włączeniu tej funkcji. Są one współdzielone, więc każda zmiana dotyczy wszystkich agentów, które z nich korzystają.",
+          "capabilityTypeLabel": "Funkcjonalność",
+          "customized": "Dostosowane",
+          "description": "Tekst podpowiedzi wielokrotnego użytku: własne fragmenty kodu oraz fragmenty pobierane przez agentów. Edycja fragmentu kodu ma wpływ na każdego agenta, który z niego korzysta.",
+          "editSnippet": "Edytuj fragment kodu",
+          "empty": "Nie są dostępne żadne fragmenty kodu z monitami.",
+          "filterPlaceholder": "Filtruj fragmenty kodu według nazwy, identyfikatora lub opisu",
+          "genericCapabilitiesGroup": "Ogólne możliwości",
+          "genericCapabilitiesGroupDescription": "Podstawowe instrukcje dotyczące wbudowania wybranych funkcji w wiersz poleceń agenta. Są one wspólne, więc każda zmiana dotyczy wszystkich agentów, które z nich korzystają.",
+          "genericCapabilityTypeLabel": "Ogólna funkcjonalność",
+          "label": "Fragmenty komunikatów",
+          "noMatches": "Nie znaleziono fragmentów kodu pasujących do „{0}”.",
+          "removeDialogMsg": "Czy na pewno chcesz usunąć dostosowanie {0} dla fragmentu kodu „{1}”? Nie ma on wbudowanej wersji, więc zostanie całkowicie usunięty.",
+          "removeDialogTitle": "Usuń fragment kodu",
+          "removeSnippet": "Usuń fragment kodu",
+          "removeWithDescDialogMsg": "Czy na pewno chcesz usunąć dostosowanie {0} dla fragmentu kodu „{1}” ({2})? Nie ma on wbudowanej wersji, więc zostanie całkowicie usunięty.",
+          "resetAll": "Zresetuj wszystkie dostosowania",
+          "resetAllDialogMsg": "Czy na pewno chcesz zresetować wszystkie dostosowane fragmenty monitu do ich wbudowanych wersji? Dotyczy to również szablonów monitów agentów, a nie tylko fragmentów wymienionych tutaj. Fragmenty, które nie mają wbudowanej wersji, zostaną zachowane.",
+          "resetAllDialogTitle": "Zresetuj wszystkie dostosowania",
+          "resetAllMessage": "Niektóre fragmenty monitów są dostosowane. Resetowanie przywraca wszystkie z nich do wersji wbudowanej, w tym szablony monitów agentów. Fragmenty kodu, które nie mają wersji wbudowanej, są zachowywane.",
+          "resetDialogMsg": "Czy na pewno chcesz zresetować fragment kodu „{0}” do wersji wbudowanej? Spowoduje to usunięcie wszystkich dostosowań.",
+          "resetDialogTitle": "Przywróć fragment kodu do ustawień domyślnych",
+          "resetSnippet": "Przywróć fragment kodu do wbudowanego",
+          "snippetsGroupDescription": "Tekst monitu, który samodzielnie utrzymujesz, odwołujący się do innych monitów za pomocą {{prompt:id}}.",
+          "usedByAgents": "Używane przez agentów"
+        },
+        "promptsAndSkillsConfiguration": {
+          "label": "Umiejętności i polecenia ze znakiem ukośnika",
+          "pageSubtitle": "Umiejętności, z których może korzystać model, oraz polecenia ze znakiem ukośnika wywoływane za pomocą symbolu /. Otwórz umiejętność, aby edytować plik SKILL.md, lub edytuj szablon polecenia ze znakiem ukośnika."
+        },
+        "requiresApproval": "Wymagana jest Twoja zgoda",
         "restrictedModeDetails": "Czat AI, sugestie wbudowane, akcje kodu i szablony monitów są wyłączone",
         "restrictedModeLabel": "Funkcje AI (wyłączone w trybie ograniczonym)",
-        "shellAllowlist": {
-          "placeholder": "Np. „git log” (dokładnie) lub „git log *” (z argumentami)"
+        "sessionOverride": {
+          "defaultToolConfirmation": "Domyślne potwierdzenie działania narzędzia: {0}",
+          "toolConfirmation": "Nadpisywanie potwierdzeń dla poszczególnych narzędzi: {0}",
+          "toolConfirmationGeneric": "Zestaw nadpisów potwierdzeń dla poszczególnych narzędzi"
         },
-        "shellDenylist": {
-          "placeholder": "Np. „git push *” lub „rm -rf /”."
-        },
+        "setDefaultChatAgent": "Ustaw domyślnego agenta czatu",
         "shellExecutionCapability": {
           "description": "Umożliwia agentowi uruchamianie dowolnych poleceń powłoki w systemie hosta. Agent może następnie delegować wykonywanie skryptów, które nie są dostępne jako zadania, zapytania o informacje systemowe oraz wykonywać operacje, dla których nie istnieje dedykowane narzędzie.",
           "name": "Wykonywanie powłoki"
         },
         "skillsConfiguration": {
-          "noSkills": "Brak dostępnych umiejętności",
-          "noSlashCommands": "Brak dostępnych poleceń ukośnika",
+          "compatibility": "Zgodność",
+          "editCommandTemplate": "Edytuj szablon podpowiedzi",
+          "empty": "Nie są dostępne żadne umiejętności ani polecenia z ukośnikiem.",
+          "filterPlaceholder": "Filtruj umiejętności i polecenia z ukośnikiem według nazwy lub opisu",
+          "frontmatter": "Frontmatter",
+          "noAllowedTools": "Nie zadeklarowano żadnych dozwolonych narzędzi. Umiejętność może korzystać z dowolnego narzędzia, które agent już posiada.",
+          "noMatches": "Nie znaleziono żadnych umiejętności ani poleceń z ukośnikiem pasujących do „{0}”.",
+          "noSkillAgents": "Żaden agent nie ujawnia obecnie umiejętności, więc żadna z nich nie jest dostępna: umiejętność wymaga zmiennej {{skills}} lub możliwości użycia tej umiejętności w monicie agenta.",
+          "openSkillFile": "Otwórz plik SKILL.md",
+          "skillsGroupDescription": "Jednostki SKILL.md oparte na plikach, które model może wybrać do stosowania, udostępniane za pośrednictwem zmiennej {{skills}} oraz funkcji korzystania z umiejętności.",
           "slashCommand": {
-            "allAgents": "Wszyscy agenci"
+            "allAgents": "Wszyscy agenci",
+            "allAgentsTooltip": "To polecenie nie deklaruje żadnych agentów, więc jest dostępne dla każdego agenta.",
+            "availableForAgents": "Dostępne dla agentów"
           },
+          "slashCommandsGroupDescription": "Fragmenty komunikatów wywoływane poprzez wpisanie /name na czacie, dostępne dla jednego lub kilku agentów.",
           "slashCommandsSectionHeader": "Polecenia ukośnika"
+        },
+        "theiaAgent": {
+          "description": "Uniwersalny edytor, który postępuje zgodnie z instrukcjami projektu, wykorzystuje odpowiednie umiejętności i w razie potrzeby przekazuje zadania specjalistom."
+        },
+        "toolConfirmationOverrides": {
+          "stripTooltip": "Jedno lub więcej narzędzi AI zostało automatycznie zatwierdzonych dla tej sesji za pomocą flag wiersza poleceń.",
+          "title": "Nadpisywanie potwierdzeń narzędzia AI"
         },
         "toolsConfiguration": {
           "confirmAlwaysAllow": {
@@ -1172,24 +1467,21 @@
             "label": "Tryb potwierdzenia"
           },
           "default": {
-            "label": "Domyślny tryb potwierdzania narzędzi:"
+            "rowLabel": "Domyślny tryb potwierdzania narzędzi"
           },
+          "description": "Wybierz, z których narzędzi mogą korzystać agenci oraz czy każde z nich wymaga potwierdzenia przed uruchomieniem.",
+          "filterPlaceholder": "Narzędzia filtrujące",
           "resetAll": "Resetuj wszystko",
           "resetAllConfirmDialog": {
             "msg": "Czy na pewno chcesz zresetować wszystkie tryby potwierdzania narzędzi do wartości domyślnych? Spowoduje to usunięcie wszystkich ustawień niestandardowych.",
             "title": "Resetuj wszystkie tryby potwierdzania narzędzi"
           },
           "resetAllTooltip": "Zresetuj wszystkie narzędzia do ustawień domyślnych",
-          "shellAllowlist": {
-            "description": "Polecenia pasujące do tych wzorców będą automatycznie akceptowane bez potwierdzenia. Użyj * jako symbolu wieloznacznego: „git log” (dokładne dopasowanie), „git log *” (z dowolnymi argumentami). Symbol wieloznaczny musi być poprzedzony spacją.",
-            "empty": "Nie skonfigurowano żadnych wzorców. Wszystkie polecenia powłoki będą wymagały potwierdzenia.",
-            "title": "Lista dozwolonych poleceń powłoki"
+          "sessionOverride": {
+            "tooltip": "Ustawiane dla bieżącej sesji za pomocą opcji --session-preference. Zmiana trybu dowolnego narzędzia w tym miejscu lub zresetowanie wszystkich narzędzi powoduje wyczyszczenie wartości sesji dla każdego narzędzia do momentu ponownego załadowania okna.",
+            "tooltipWithValue": "Ustawienia dla tej sesji za pomocą opcji --session-preference: {0}. Zmiana trybu dowolnego narzędzia w tym miejscu lub zresetowanie wszystkich narzędzi powoduje wyczyszczenie wartości sesji dla każdego narzędzia do momentu ponownego załadowania okna."
           },
-          "shellDenylist": {
-            "description": "Polecenia pasujące do tych wzorców będą automatycznie odrzucane bez potwierdzenia. Użyj tej funkcji, aby zablokować niebezpieczne polecenia, takie jak „git push *” lub „rm -rf /”.",
-            "empty": "Nie skonfigurowano żadnych wzorców. Żadne polecenia powłoki nie będą automatycznie odrzucane.",
-            "title": "Lista odmów wykonania powłoki"
-          },
+          "shellExecution": "Wykonywanie poleceń powłoki",
           "toolOptions": {
             "confirm": {
               "label": "Potwierdź"
@@ -1204,27 +1496,59 @@
           "unread": "Nieprzeczytane"
         },
         "variableConfiguration": {
-          "selectVariable": "Wybierz zmienną.",
+          "argCountPlural": "{0} argumenty",
+          "argCountSingular": "1 argument",
+          "contextGroup": "Zmienne kontekstowe",
+          "contextGroupDescription": "Odwołuje się do nazwy „{0}” w monicie i może być również dołączone do żądania jako kontekst, który agent i jego narzędzia mogą sprawdzić.",
+          "copyVariableName": "Skopiuj nazwę zmiennej",
+          "filterPlaceholder": "Filtruj zmienne według nazwy lub opisu",
+          "noMatches": "Nie znaleziono zmiennych pasujących do „{0}”.",
+          "noVariables": "Nie są dostępne żadne zmienne.",
+          "optional": "opcjonalnie",
+          "pageSubtitle": "Wartości, do których można odwołać się za pomocą nazwy „{0}” w wierszu poleceń. Są one rozpoznawane i wstawiane w momencie wysłania żądania.",
+          "plainGroup": "Zmienne zwykłe",
+          "plainGroupDescription": "Odwołania do nazw typu „{0}” w wierszu poleceń są rozpoznawane w czasie rzeczywistym i zamieniane na wartości tekstowe w momencie żądania.",
+          "required": "wymagane",
           "usedByAgents": "Używane przez agentów"
         },
-        "allowAllMode": {
-          "stripTooltip": "W tej sesji wywołania narzędzi AI są uruchamiane bez potwierdzenia. Należy je włączać wyłącznie w zaufanych środowiskach.",
-          "stripTooltipFooter": "Ustawia się za pomocą opcji --session-preference. Aby przywrócić zapisane ustawienia, należy ponownie uruchomić program bez tej opcji.",
-          "title": "Tryb „Zezwól na wszystko” w Theia AI"
+        "walkthrough": {
+          "aiSupport": {
+            "description": "\n{0}\naplikacja oferuje wsparcie AI: rozmawiaj z wyspecjalizowanymi agentami na temat swojego projektu, pozwól im modyfikować kod i wykonywać zadania, korzystaj z autouzupełniania kodu podczas pisania oraz uzyskuj pomoc w terminalu.\n\nFunkcje te są domyślnie wyłączone, dzięki czemu możesz je włączyć według własnego uznania.\n\nPo włączeniu mogą one generować ciągłe żądania kierowane do modeli językowych, do których zapewniasz dostęp. Może to wiązać się z kosztami, które należy uważnie monitorować.\n\n[Zapoznaj się z dokumentacją]({1}\n).\n\nCzekamy na Twoje opinie, wkład i wsparcie finansowe! Odwiedź [projekt na GitHubie]({2}\n), aby wesprzeć dalszy rozwój. Dziękujemy za bycie częścią naszej społeczności!\n\nCałość opiera się na Theia AI, frameworku dla narzędzi i środowisk programistycznych opartych na sztucznej inteligencji, opublikowanym jako wersja stabilna. [Zapoznaj się z dokumentacją frameworka]({3}\n).\n",
+            "title": "Wsparcie AI w programie „{0}”"
+          },
+          "chooseAgent": {
+            "intro": "Każde zgłoszenie na czacie trafia do agenta, a jeśli nie wskażesz konkretnego agenta, odpowie jeden z nich.\n\n**Ustaw domyślnego agenta:**\n",
+            "outro": "W ustawieniach można również [wybrać domyślnego agenta]({0}\n), a pojedynczą wiadomość skierować do innego agenta, zaczynając ją od *@AgentName*.\nStrona [Agenci]({1}\n) zawiera ich pełną listę.\n",
+            "title": "Wybierz domyślnego agenta"
+          },
+          "connectModel": {
+            "description": "Dodaj klucz API dla dostawcy hostowanego:\n\n- [OpenAI]({0}\n)\n- [Anthropic]({1}\n)\n- [Google]({2}\n)\n\nWolisz pozostać w środowisku lokalnym lub skorzystać z innej usługi? Ollama, llamafile oraz dowolny punkt końcowy zgodny z OpenAI można skonfigurować na stronie [Modele]({3}\n).\n\nNiektóre agenty, na przykład Claude Code, korzystają z własnego modelu i działają bez dostawcy.\n",
+            "title": "Podłącz model językowy"
+          },
+          "description": "Skonfiguruj funkcje sztucznej inteligencji w programie „{0}” i dowiedz się, jak z nich korzystać.",
+          "enableAi": {
+            "description": "Żadne dane nie są nigdzie wysyłane, dopóki nie włączysz funkcji AI, a w każdej chwili możesz je ponownie wyłączyć.\n\n[Otwórz konfigurację AI]({0}\n) i włącz je tam.\n",
+            "title": "Włącz funkcje AI"
+          },
+          "firstQuestion": {
+            "description": "[Otwórz czat AI]({0}\n) i zadaj pytanie dotyczące swojego projektu.\n\nDwie rzeczy znacznie poprawiają jakość odpowiedzi:\n\n- *@AgentName* wybiera agenta dla tej wiadomości, na przykład *@Coder*.\n- *#* dołącza kontekst, na przykład *#file* lub *#selectedText*. To samo robi przycisk w kształcie spinacza obok pola wprowadzania tekstu.\n\nCzat zapamiętuje sesje, dzięki czemu możesz wznowić rozmowę później.\n",
+            "title": "Zadaj swoje pierwsze pytanie"
+          },
+          "goFurther": {
+            "description": "Czat to dopiero początek. Sztuczna inteligencja uzupełnia również kod podczas pisania i pomaga w terminalu za pomocą skrótu *Ctrl+I*.\n\n- [Monity i umiejętności]({0}\n): zapoznaj się z instrukcjami, na podstawie których działają agenci, i dostosuj je.\n- [Serwery MCP]({1}\n): dodaj narzędzia wykraczające poza te dostarczane wraz z programem {3}\n.\n- [Wykorzystanie tokenów]({2}\n): sprawdź, ile tokenów zużywają Twoje żądania.\n- [Zmiana perspektywy]({5}\n) (funkcja eksperymentalna): układ *AI First* przenosi czat do głównego obszaru, a eksplorator i kontrolę wersji umieszcza po prawej stronie.\n\nWidok historii AI, jeśli jest dostępny, pokazuje, co faktycznie zostało przesłane do modelu.\n\nWięcej informacji znajdziesz w [dokumentacji]({4}\n) — zawsze czekamy na Twoje opinie.\n",
+            "title": "Dowiedz się więcej"
+          },
+          "modelAliases": {
+            "description": "Agenci żądają modeli według roli, na przykład *default/code*.\n\n[Otwórz stronę Aliasy modeli]({0}\n), aby wybrać, z którego modelu korzysta każda rola.\n",
+            "title": "Konfiguracja aliasów modeli"
+          },
+          "title": "Pierwsze kroki z AI",
+          "toolConfirmation": {
+            "description": "Agenci działają w Twoim obszarze roboczym za pomocą narzędzi: odczytują pliki, uruchamiają polecenia w terminalu lub edytują kod.\n\nKażde wywołanie narzędzia wymaga najpierw potwierdzenia. Na stronie [Narzędzia]({0}\n) możesz zmienić to domyślne ustawienie lub wstępnie zatwierdzić narzędzia, którym ufasz.\n\nFunkcje AI pozostają całkowicie wyłączone, dopóki obszar roboczy nie jest zaufany. [Zarządzaj zaufaniem obszaru roboczego]({1}\n), aby podejmować decyzje dla poszczególnych projektów.\n",
+            "title": "Zachowaj kontrolę nad działaniami agentów"
+          }
         },
-        "childInteractionNeeded": "Sesja delegowana wymaga Twojej uwagi",
-        "collapseSession": "Zwiń „{0}”",
-        "expandSession": "Rozwiń „{0}”",
-        "requiresApproval": "Wymagana jest Twoja zgoda",
-        "sessionOverride": {
-          "defaultToolConfirmation": "Domyślne potwierdzenie działania narzędzia: {0}",
-          "toolConfirmation": "Nadpisywanie potwierdzeń dla poszczególnych narzędzi: {0}",
-          "toolConfirmationGeneric": "Zestaw nadpisów potwierdzeń dla poszczególnych narzędzi"
-        },
-        "toolConfirmationOverrides": {
-          "stripTooltip": "Jedno lub więcej narzędzi AI zostało automatycznie zatwierdzonych dla tej sesji za pomocą flag wiersza poleceń.",
-          "title": "Nadpisywanie potwierdzeń narzędzia AI"
-        }
+        "recentChats": "Ostatnie czaty"
       },
       "llamaFile": {
         "prefs": {
@@ -1259,6 +1583,7 @@
           "startFailed": "Wystąpił błąd podczas uruchamiania serwera MCP."
         },
         "info": {
+          "noToolsAvailable": "Brak dostępnych narzędzi.",
           "serverStarted": "Serwer MCP „{0}” został pomyślnie uruchomiony. Zarejestrowane narzędzia: {1}"
         },
         "servers": {
@@ -1282,6 +1607,30 @@
             "mdDescription": "Opcjonalne dodatkowe nagłówki dołączane do każdego żądania wysyłanego do serwera."
           },
           "mdDescription": "Skonfiguruj serwery MCP lokalnie za pomocą polecenia, argumentów i opcjonalnie zmiennych środowiskowych lub zdalnie za pomocą adresu URL serwera, tokenu uwierzytelniającego i opcjonalnie nazwy nagłówka uwierzytelniającego. Dodatkowo można skonfigurować autostart (domyślnie włączony). Każdy serwer jest identyfikowany za pomocą unikalnego klucza, takiego jak „brave-search” lub „filesystem”. Aby uruchomić serwer, użyj polecenia „MCP: Start MCP Server”, które umożliwia wybranie żądanego serwera. Aby zatrzymać serwer, użyj polecenia „MCP: Stop MCP Server”. Należy pamiętać, że autostart zacznie działać dopiero po ponownym uruchomieniu, więc za pierwszym razem serwer należy uruchomić ręcznie.\nPrzykładowa konfiguracja:\n```{\n  \"brave-search\": {\n    \"command\": \"npx\",\n    \"args\": [\n      \"-y\",\n      \"@modelcontextprotocol/server-brave-search\"\n    ],\n    „env”: {\n      „BRAVE_API_KEY”: „YOUR_API_KEY”\n    },\n  },\n  „filesystem”: {\n    „command”: „npx”,\n    \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/Users/YOUR_USERNAME/Desktop\"],\n    \"env\": {\n      \"CUSTOM_ENV_VAR\": \"custom-value\"\n    },\n    \"autostart\": false\n  },\n  „jira”: {\n    „serverUrl”: „YOUR_JIRA_MCP_SERVER_URL”,\n    „serverAuthToken”: „YOUR_JIRA_MCP_SERVER_TOKEN”\n  }\n}\n```",
+          "registryMetadata": {
+            "configHash": {
+              "mdDescription": "Suma kontrolna zawartości zatwierdzenia rejestru użytego do zainstalowania tego serwera lub wtyczki agenta, która go dostarczyła.",
+              "title": "Skrót konfiguracji rejestru"
+            },
+            "installedAt": {
+              "mdDescription": "Informacja o tym, kiedy wtyczka agenta, która udostępniła ten serwer, została ostatnio zapisana na dysku. Zmiana tej wartości powoduje ponowne uruchomienie serwera, co sprawia, że aktualizacja zaczyna obowiązywać. Autor: `@theia/ai-registry`; treść nie może być edytowana przez użytkownika.",
+              "title": "Wtyczka agenta zainstalowana w"
+            },
+            "mdDescription": "Metadane pochodzenia dla serwera zainstalowanego z rejestru AI. Autor: `@theia/ai-registry`; nie można edytować.",
+            "pluginId": {
+              "mdDescription": "Określa zainstalowaną wtyczkę agenta, która przyczyniła się do utworzenia tego serwera. Autor: `@theia/ai-registry`; nie można edytować.",
+              "title": "Identyfikator wtyczki agenta"
+            },
+            "serverId": {
+              "mdDescription": "Określa wpis w rejestrze AI, z którego zainstalowano ten serwer. Brak tego wpisu w przypadku serwera dostarczonego przez wtyczkę agenta, która zamiast tego zawiera `pluginId`.",
+              "title": "Identyfikator serwera rejestru"
+            },
+            "title": "Metadane rejestru",
+            "version": {
+              "mdDescription": "Wersja opublikowana w rejestrze, zarejestrowana w momencie instalacji.",
+              "title": "Wersja rejestru"
+            }
+          },
           "serverAuthToken": {
             "mdDescription": "Token uwierzytelniający dla serwera, jeśli jest wymagany. Służy do uwierzytelniania na serwerze zdalnym.",
             "title": "Token uwierzytelniający"
@@ -1291,8 +1640,7 @@
             "title": "Nazwa nagłówka uwierzytelniającego"
           },
           "serverUrl": {
-            "mdDescription": "Adres URL zdalnego serwera MCP. Jeśli zostanie podany, serwer połączy się z tym adresem URL zamiast uruchamiać proces lokalny.",
-            "title": "Adres URL serwera"
+            "mdDescription": "Adres URL zdalnego serwera MCP. Jeśli zostanie podany, serwer połączy się z tym adresem URL zamiast uruchamiać proces lokalny."
           },
           "title": "Konfiguracja serwera MCP"
         },
@@ -1308,11 +1656,14 @@
         }
       },
       "mcpConfiguration": {
+        "addArgument": "Dodaj argument…",
+        "addKeyValue": "Dodaj KEY=wartość…",
+        "addScope": "Dodaj zakres…",
         "autostart": "Autostart",
-        "connectServer": "Połącz",
         "copiedAllList": "Skopiowano wszystkie narzędzia do schowka (lista wszystkich narzędzi)",
-        "copiedAllSingle": "Skopiowano wszystkie narzędzia do schowka (pojedynczy fragment monitu ze wszystkimi narzędziami)",
-        "copiedForPromptTemplate": "Skopiowano wszystkie narzędzia do schowka dla szablonu monitu                                     (pojedynczy fragment monitu ze wszystkimi narzędziami)",
+        "copiedAllSingle": "Skopiowano wszystkie narzędzia do schowka (pojedynczy fragment monitu zawierający wszystkie narzędzia)",
+        "copiedForPrompt": "Skopiowano {0} do schowka (do wykorzystania w czacie lub jako szablon polecenia)",
+        "copiedForPromptTemplate": "Skopiowano wszystkie narzędzia do schowka w celu utworzenia szablonu monitu (pojedynczy fragment monitu zawierający wszystkie narzędzia)",
         "copyAllList": "Skopiuj wszystko (lista wszystkich narzędzi)",
         "copyAllSingle": "Skopiuj wszystko do czatu (pojedynczy fragment monitu ze wszystkimi narzędziami)",
         "copyForPrompt": "Narzędzie kopiowania (do czatu lub szablonu monitu)",
@@ -1321,9 +1672,6 @@
         "deleteServerDialogMsg": "Czy na pewno chcesz usunąć serwer „{0}”?",
         "deleteServerDialogTitle": "Usuń serwer MCP",
         "deleteServerError": "Nie udało się usunąć serwera MCP: {0}",
-        "editServer": "Edytuj serwer",
-        "editServerTitle": "Edytuj serwer MCP",
-        "environmentVariables": "Zmienne środowiskowe",
         "form": {
           "argsPlaceholder": "Oddzielone spacjami, np. -y @modelcontextprotocol/server-brave-search",
           "authHeaderPlaceholder": "Domyślnie: Autoryzacja z Bearer",
@@ -1343,15 +1691,37 @@
           "serverUrlPlaceholder": "Np. https://mcp.example.com",
           "serverUrlRequired": "Adres URL serwera jest wymagany w przypadku serwerów zdalnych."
         },
+        "noServersConfigured": "Nie skonfigurowano żadnych serwerów MCP",
+        "pluginData": "Dane wtyczki",
+        "pluginRoot": "Katalog główny wtyczek",
         "saveServerError": "Nie udało się zapisać konfiguracji serwera MCP: {0}",
         "serverAuthToken": "Token autoryzacyjny",
         "serverAuthTokenHeader": "Nazwa nagłówka uwierzytelniającego",
-        "serverUrl": "Adres URL serwera",
-        "tools": "Narzędzia: "
+        "serversListTitle": "Serwery",
+        "showToolSettings": "Pokaż narzędzie",
+        "typeRemoteOAuth": "Zdalny (OAuth)",
+        "connectServer": "Połącz"
+      },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Maksymalny czas oczekiwania na dane z serwera Ollama, wyrażony w milisekundach. Aby wyłączyć tę opcję, należy ustawić wartość 0."
+        }
       },
       "openai": {
+        "allowEnvApiKey": {
+          "description": "Zezwól aplikacji Theia na użycie klucza API OpenAI znalezionego w środowisku (`OPENAI_API_KEY`). Zostaniesz poproszony o potwierdzenie tego raz przed użyciem klucza; aby cofnąć zgodę, ustaw tę opcję z powrotem na `false`."
+        },
         "apiKey": {
           "mdDescription": "Wprowadź klucz API swojego oficjalnego konta OpenAI. **Uwaga:** Korzystając z tej preferencji, klucz API Open AI zostanie zapisany w postaci zwykłego tekstu na komputerze, na którym działa Theia. Aby bezpiecznie ustawić klucz, użyj zmiennej środowiskowej `OPENAI_API_KEY`."
+        },
+        "compaction": {
+          "default": "Należy stosować się do globalnego ustawienia kompresji po stronie serwera czatu.",
+          "description": "Zastąp domyślną kompresję po stronie serwera dostawcy dla oficjalnych modeli OpenAI. Dotyczy to wyłącznie interfejsu API OpenAI Response; interfejs API Chat Completions ignoruje to ustawienie. Wartość „default” jest zgodna z globalnym ustawieniem czatu ({0}). Po skutecznym włączeniu tej opcji interfejs API Response otrzymuje polecenie podsumowania starszych tur rozmowy, gdy rozmowa przekroczy próg ustalony przez dostawcę.",
+          "disabled": "Nigdy nie należy żądać kompakcji po stronie serwera w przypadku oficjalnych modeli OpenAI.",
+          "enabled": "W przypadku oficjalnych modeli OpenAI należy zawsze żądać kompaktowania po stronie serwera."
+        },
+        "compactionTokenThreshold": {
+          "description": "Zastąp globalny próg tokenów wejściowych dla kompresji po stronie serwera w przypadku oficjalnych modeli OpenAI. Jeśli opcja nie jest ustawiona, obowiązuje ustawienie globalne lub domyślne dostawcy. Jeśli opcja jest ustawiona, wartość musi wynosić co najmniej 50 000 tokenów."
         },
         "customEndpoints": {
           "apiKey": {
@@ -1369,10 +1739,13 @@
           "enableStreaming": {
             "title": "Wskazuje, czy należy używać interfejsu API strumieniowego. Domyślnie `true`."
           },
+          "headers": {
+            "title": "Dodatkowe nagłówki HTTP wysyłane wraz z każdym żądaniem kierowanym do punktu końcowego"
+          },
           "id": {
             "title": "Unikalny identyfikator używany w interfejsie użytkownika do identyfikacji modelu niestandardowego."
           },
-          "mdDescription": "Zintegruj modele niestandardowe zgodne z API OpenAI, na przykład za pomocą `vllm`. Wymagane atrybuty to `model` i `url`.            \n            Opcjonalnie można            \n            - określić unikalny `id` w celu identyfikacji modelu niestandardowego w interfejsie użytkownika. Jeśli nie zostanie podany, jako „id” zostanie użyty „model”.            \n            - podaj „apiKey”, aby uzyskać dostęp do API obsługiwanym pod podanym adresem URL. Użyj „true”, aby wskazać użycie globalnego klucza API OpenAI.            \n            - podaj „apiVersion”, aby uzyskać dostęp do API obsługiwanym pod podanym adresem URL w Azure. Użyj `true`, aby wskazać użycie globalnej wersji API OpenAI.            \n- podaj nazwę `deployment` dla wdrożenia w Azure.            \n- ustaw `developerMessageSettings` na jedną z wartości `user`, `system`, `developer`, `mergeWithFollowingUserMessage` lub `skip`, aby kontrolować sposób włączenia komunikatu programisty (gdzie `user`, `system` i `developer` będą używane jako role, `mergeWithFollowingUserMessage` poprzedzi następującą wiadomość użytkownika wiadomością systemową            lub przekształci wiadomość systemową w wiadomość użytkownika, jeśli następna wiadomość nie jest wiadomością użytkownika. `skip` po prostu usunie wiadomość systemową).            Domyślnie jest to `developer`.            \n            - określ `supportsStructuredOutput: false`, aby wskazać, że nie należy używać wyjścia strukturalnego.\n- określ `enableStreaming: false`, aby wskazać, że nie należy używać strumieniowania.\n- określ `useResponseApi: true`, aby używać nowszego interfejsu API OpenAI Response zamiast interfejsu API Chat Completion (wymaga kompatybilnego punktu końcowego).            \n            Więcej informacji można znaleźć w [naszej dokumentacji](https://theia-ide.org/docs/user_ai/#openai-compatible-models-eg-via-vllm).",
+          "mdDescription": "Zintegruj modele niestandardowe zgodne z interfejsem API OpenAI, na przykład za pomocą `vllm`. Wymagane atrybuty to `model` i `url`.            \n            Opcjonalnie możesz            \n            - podać unikalny identyfikator `id` w celu identyfikacji modelu niestandardowego w interfejsie użytkownika. Jeśli nie zostanie podany żaden identyfikator, jako `id` zostanie użyty `model`.            \n            - podaj `apiKey`, aby uzyskać dostęp do interfejsu API udostępnianego pod podanym adresem URL. Użyj wartości `true`, aby wskazać korzystanie z globalnego klucza API OpenAI.            \n            - podaj `apiVersion`, aby uzyskać dostęp do interfejsu API udostępnianego pod podanym adresem URL w usłudze Azure. Użyj wartości `true`, aby wskazać, że korzystasz z globalnej wersji interfejsu API OpenAI.            \n            - podaj nazwę `deployment` dla swojego wdrożenia w usłudze Azure.            \n            - Ustaw `developerMessageSettings` na jedną z wartości: `user`, `system`, `developer`, `mergeWithFollowingUserMessage` lub `skip`, aby kontrolować sposób, w jaki komunikat dewelopera jest            dołączany (gdzie `user`, `system` i `developer` będą traktowane jako role, `mergeWithFollowingUserMessage` dołączy komunikat systemowy na początku następującej wiadomości użytkownika            lub przekształci komunikat systemowy w komunikat użytkownika, jeśli następna wiadomość nie jest komunikatem użytkownika. `skip` po prostu usunie komunikat systemowy).            Domyślną wartością jest `developer`.            \n            - należy określić `supportsStructuredOutput: false`, aby wskazać, że nie należy używać wyjścia strukturalnego.            \n            - należy określić `enableStreaming: false`, aby wskazać, że nie należy używać strumieniowania.            \n            - należy określić `useResponseApi: true`, aby używać nowszego interfejsu API OpenAI Response zamiast interfejsu API Chat Completion (wymagany jest kompatybilny punkt końcowy).            \n            - należy określić `reasoningSupport`, aby włączyć selektor rozumowania czatu. Podaj obiekt zawierający            `supportedLevels` (możliwe wartości: `off`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`) oraz opcjonalny parametr `defaultLevel`.            Wartość `none` wysyła wyraźny sygnał o braku wysiłku w zakresie uzasadnienia; `off` pomija generowane ustawienia uzasadnienia; `auto` wykorzystuje domyślny poziom wysiłku dostawcy.            Należy deklarować wyłącznie poziomy obsługiwane przez dany punkt końcowy.            \n            - należy określić `headers`, aby wysyłać dodatkowe nagłówki HTTP wraz z każdym żądaniem do punktu końcowego, np. nagłówki wymagane przez bramę znajdującą się przed API.            \n            Więcej informacji znajdziesz w [naszej dokumentacji](https://theia-ide.org/docs/user_ai/#openai-compatible-models-eg-via-vllm).",
           "modelId": {
             "title": "Identyfikator modelu"
           },
@@ -1389,20 +1762,22 @@
             "title": "Zamiast interfejsu API Chat Completion API należy używać nowszego interfejsu API OpenAI Response API. Domyślnie dla dostawców niestandardowych wartość ta wynosi „false”. Uwaga: podczas korzystania z narzędzi nastąpi automatyczne przełączenie na interfejs API Chat Completions API."
           }
         },
-        "models": {
-          "description": "Oficjalne modele OpenAI do wykorzystania"
+        "customProvider": {
+          "label": "{0} (Niestandardowe)"
+        },
+        "discovery": {
+          "cached": "Wyświetlanie modeli z pamięci podręcznej; ostatnia aktualizacja nie powiodła się: {0}",
+          "consentPrompt": "W środowisku znaleziono klucz API OpenAI (OPENAI_API_KEY). Czy zezwolić programowi Theia na wykorzystanie go do wykrywania i wywoływania modeli OpenAI?",
+          "consentRequired": "W środowisku znaleziono klucz API OpenAI. Potwierdź jego użycie, aby odkrywać modele.",
+          "noKey": "Nie ustawiono klucza API OpenAI. Dodaj klucz, aby wyszukać modele.",
+          "overridden": "Lista modeli jest konfigurowana ręcznie. Należy wyczyścić nadpisania modeli, aby ponownie wykryć modele od dostawcy.",
+          "useEnvKey": "Użyj klawisza"
+        },
+        "modelOverrides": {
+          "description": "Zastąpienie modeli wykrytych przez OpenAI. Gdy pole jest puste (ustawienie domyślne), dostępne modele są wykrywane przez dostawcę. Aby używać konkretnych modeli, należy ustawić ich identyfikatory; wówczas funkcja wykrywania nie jest w ogóle wykorzystywana."
         },
         "useResponseApi": {
           "mdDescription": "W przypadku oficjalnych modeli OpenAI należy używać nowszego interfejsu API OpenAI Response zamiast interfejsu API Chat Completion. To ustawienie dotyczy wyłącznie oficjalnych modeli OpenAI — dostawcy niestandardowi muszą skonfigurować to indywidualnie."
-        },
-        "compaction": {
-          "default": "Należy stosować się do globalnego ustawienia kompresji po stronie serwera czatu.",
-          "description": "Zastąp domyślną kompresję po stronie serwera dostawcy dla oficjalnych modeli OpenAI. Dotyczy to wyłącznie interfejsu API OpenAI Response; interfejs API Chat Completions ignoruje to ustawienie. Wartość „default” jest zgodna z globalnym ustawieniem czatu ({0}). Po skutecznym włączeniu tej opcji interfejs API Response otrzymuje polecenie podsumowania starszych tur rozmowy, gdy rozmowa przekroczy próg ustalony przez dostawcę.",
-          "disabled": "Nigdy nie należy żądać kompakcji po stronie serwera w przypadku oficjalnych modeli OpenAI.",
-          "enabled": "W przypadku oficjalnych modeli OpenAI należy zawsze żądać kompaktowania po stronie serwera."
-        },
-        "compactionTokenThreshold": {
-          "description": "Zastąp globalny próg tokenów wejściowych dla kompresji po stronie serwera w przypadku oficjalnych modeli OpenAI. Jeśli opcja nie jest ustawiona, obowiązuje ustawienie globalne lub domyślne dostawcy. Jeśli opcja jest ustawiona, wartość musi wynosić co najmniej 50 000 tokenów."
         }
       },
       "promptTemplates": {
@@ -1418,6 +1793,9 @@
           "description": "Lista ścieżek względnych do określonych plików w bieżącym obszarze roboczym, które mają być używane jako szablony monitów. Gdy szablony o tym samym identyfikatorze (nazwie pliku) występują w wielu lokalizacjach, konflikty są rozwiązywane według priorytetu: określone pliki szablonów (najwyższy) > katalogi obszaru roboczego > katalogi globalne (najniższy).",
           "title": "Pliki szablonów monitów specyficzne dla obszaru roboczego"
         }
+      },
+      "registry": {
+        "from": "Z"
       },
       "scanoss": {
         "changeSet": {
@@ -1481,8 +1859,9 @@
             }
           }
         },
-        "askAi": "Zapytaj AI",
+        "askAiTerminal": "Zapytaj AI o to polecenie",
         "askTerminalCommand": "Zapytaj o polecenie terminala...",
+        "generateCommand": "Wygeneruj polecenie za pomocą sztucznej inteligencji",
         "hitEnterConfirm": "Naciśnij Enter, aby potwierdzić.",
         "howCanIHelp": "W czym mogę pomóc?",
         "tryAgain": "Spróbuj ponownie...",
@@ -1490,7 +1869,7 @@
       },
       "tokenUsage": {
         "cachedInputTokens": "Tokeny wejściowe zapisane w pamięci podręcznej",
-        "cachedInputTokensTooltip": "Śledzone dodatkowo do „tokenów wejściowych”. Zazwyczaj droższe niż tokeny niebuforowane.",
+        "description": "Przejrzyj zużycie tokenów w poszczególnych dostawcach i modelach.",
         "failedToGetTokenUsageData": "Nie udało się pobrać danych dotyczących wykorzystania tokenów: {0}",
         "inputTokens": "Tokeny wejściowe",
         "label": "Wykorzystanie tokenów",
@@ -1499,49 +1878,16 @@
         "note": "Wykorzystanie tokenów jest śledzone od momentu uruchomienia aplikacji i nie jest zapisywane na stałe.",
         "outputTokens": "Tokeny wyjściowe",
         "readCachedInputTokens": "Tokeny wejściowe odczytywane z pamięci podręcznej",
-        "readCachedInputTokensTooltip": "Śledzone dodatkowo do „tokenu wejściowego”. Zazwyczaj znacznie tańsze niż bez buforowania. Zazwyczaj nie wlicza się do limitów szybkości.",
-        "total": "Całkowita",
-        "totalTokensTooltip": "„Token wejściowy” + „Token wyjściowy”"
-      },
-      "vercelai": {
-        "anthropicApiKey": {
-          "mdDescription": "Wprowadź klucz API dla modeli Anthropic używanych przez Vercel AI SDK. **Uwaga:** Korzystając z tej preferencji, klucz API zostanie zapisany w postaci zwykłego tekstu na komputerze, na którym działa Theia. Aby bezpiecznie ustawić klucz, użyj zmiennej środowiskowej `ANTHROPIC_API_KEY`."
-        },
-        "customEndpoints": {
-          "apiKey": {
-            "title": "Klucz dostępu do API obsługiwany pod podanym adresem URL lub „true”, aby użyć globalnego klucza API."
-          },
-          "enableStreaming": {
-            "title": "Wskazuje, czy należy używać interfejsu API strumieniowego. Domyślnie `true`."
-          },
-          "id": {
-            "title": "Unikalny identyfikator używany w interfejsie użytkownika do identyfikacji modelu niestandardowego."
-          },
-          "mdDescription": "Zintegruj modele niestandardowe zgodne z Vercel AI SDK. Wymagane atrybuty to „model” i „url”.            \n            Opcjonalnie można            \n            - określić unikalny identyfikator „id” w celu identyfikacji modelu niestandardowego w interfejsie użytkownika. Jeśli nie zostanie podany, jako identyfikator zostanie użyty „model”.            \n            - podać „apiKey”, aby uzyskać dostęp do API obsługiwanym pod podanym adresem URL. Użyj `true`, aby wskazać użycie globalnego klucza API.            \n            - określ `supportsStructuredOutput: false`, aby wskazać, że nie należy używać ustrukturyzowanego wyjścia.            \n            - określ `enableStreaming: false`, aby wskazać, że nie należy używać strumieniowania.            \n            - określ `provider`, aby wskazać, od którego dostawcy pochodzi model (openai, anthropic).",
-          "modelId": {
-            "title": "Identyfikator modelu"
-          },
-          "supportsStructuredOutput": {
-            "title": "Wskazuje, czy model obsługuje wyjście strukturalne. Domyślnie `true`."
-          },
-          "url": {
-            "title": "Punkt końcowy API, w którym model jest hostowany."
-          }
-        },
-        "models": {
-          "description": "Oficjalne modele do użycia z Vercel AI SDK",
-          "id": {
-            "title": "Identyfikator modelu"
-          },
-          "model": {
-            "title": "Nazwa modelu"
-          }
-        },
-        "openaiApiKey": {
-          "mdDescription": "Wprowadź klucz API dla modeli OpenAI używanych przez Vercel AI SDK. **Uwaga:** Korzystając z tej preferencji, klucz API zostanie zapisany w postaci zwykłego tekstu na komputerze, na którym działa Theia. Aby bezpiecznie ustawić klucz, użyj zmiennej środowiskowej `OPENAI_API_KEY`."
-        }
+        "total": "Całkowita"
       },
       "workspace": {
+        "agentsMdAgent": {
+          "description": "Asystent AI do zarządzania kontekstem projektu, z którego korzystają inne agenty AI. Agent ten pomaga tworzyć, aktualizować i przeglądać plik AGENTS.md znajdujący się w katalogu głównym obszaru roboczego, zgodnie z otwartym standardem AGENTS.md, który jest odczytywany również przez inne narzędzia agentyczne. Może on analizować obszar roboczy użytkownika w celu sugerowania informacji o projekcie, konsolidować istniejące pliki instrukcji, takie jak CLAUDE.md lub copilot-instructions.md, lub aktualizować ten plik zgodnie z wymaganiami użytkownika."
+        },
+        "allowedExternalPaths": {
+          "description": "Lista ścieżek bezwzględnych lub identyfikatorów URI plików (katalogów lub plików) poza obszarem roboczym, do których mogą mieć dostęp narzędzia AI. Obsługuje znak `~` w odniesieniu do katalogu domowego użytkownika. Domyślnie pusta; dostępna tylko po włączeniu. Uwzględniane przez każde narzędzie, które przyjmuje ścieżkę, w tym narzędzia zapisujące pliki. Wartości w zakresie obszaru roboczego są ignorowane, gdy obszar roboczy nie jest zaufany. Dostępne są dowiązania symboliczne w katalogach z listy dozwolonych, które mogą wskazywać na pliki spoza tej listy; należy dodawać wyłącznie katalogi, których zawartość jest zaufana.",
+          "title": "Dopuszczalne ścieżki zewnętrzne"
+        },
         "coderAgent": {
           "description": "Asystent AI zintegrowany z Theia IDE, zaprojektowany, aby pomagać programistom. Agent ten ma dostęp do obszaru roboczego użytkownika, może uzyskać listę wszystkich dostępnych plików i folderów oraz pobrać ich zawartość. Ponadto może sugerować użytkownikowi modyfikacje plików. Może zatem pomagać użytkownikowi w zadaniach związanych z kodowaniem lub innych zadaniach wymagających zmian w plikach."
         },
@@ -1560,15 +1906,16 @@
           "description": "Maksymalny rozmiar w kilobajtach treści zwracanej przez narzędzie getFileContent. Podczas odczytu całego pliku (bez offsetu/limitu) pliki przekraczające ten limit zwracają błąd. W przypadku użycia offsetu i limitu tylko żądany zakres jest sprawdzany pod kątem tego limitu.",
           "title": "Maksymalny rozmiar zawartości pliku (KB)"
         },
-        "projectInfoAgent": {
-          "description": "Asystent AI do zarządzania szablonami informacji o projekcie. Agent ten pomaga tworzyć, aktualizować i przeglądać plik .prompts/project-info.prompttemplate, który dostarcza innym agentom AI informacji o kontekście projektu. Może analizować obszar roboczy użytkownika, aby sugerować informacje o projekcie lub aktualizować istniejące szablony w oparciu o wymagania użytkownika."
-        },
         "searchMaxResults": {
           "description": "Maksymalna liczba wyników wyszukiwania zwracanych przez funkcję wyszukiwania w obszarze roboczym.",
           "title": "Maksymalna liczba wyników wyszukiwania"
         },
         "workspaceAgent": {
-          "description": "Asystent AI zintegrowany z Theia IDE, zaprojektowany, aby pomagać programistom. Agent ten ma dostęp do obszaru roboczego użytkownika, może uzyskać listę wszystkich dostępnych plików i folderów oraz pobrać ich zawartość. Nie może modyfikować plików. Może zatem odpowiadać na pytania dotyczące bieżącego projektu, plików projektu i kodu źródłowego w obszarze roboczym, np. jak zbudować projekt, gdzie umieścić kod źródłowy, gdzie znaleźć konkretny kod lub konfiguracje itp."
+          "description": "Asystent AI zintegrowany z {0}, zaprojektowany do pomocy programistom. Agent ten ma dostęp do obszaru roboczego użytkownika, może uzyskać listę wszystkich dostępnych plików i folderów oraz pobrać ich zawartość. Nie może modyfikować plików. Dzięki temu może odpowiadać na pytania dotyczące bieżącego projektu, plików projektowych i kodu źródłowego w obszarze roboczym, np. jak skompilować projekt, gdzie umieścić kod źródłowy, gdzie znaleźć konkretny kod lub konfiguracje itp. Analizuje sytuację i tworzy plan wdrożenia (kontekst zadania). Należy mu przekazać zadania, gdy samo pytanie „co powinno ulec zmianie?” pozostaje otwarte: decyzje projektowe, zmiany obejmujące co najmniej 3 pliki lub co najmniej 2 pakiety, albo zmiany przekraczające warstwy architektury."
+        },
+        "writeContentMaxSizeKB": {
+          "description": "Maksymalny rozmiar w kilobajtach treści akceptowanej przez narzędzia do zapisu całych plików (writeFileContent i suggestFileContent). Większe operacje zapisu są odrzucane wraz z sugestią, aby zamiast tego skorzystać z narzędzi opartych na zamianie.",
+          "title": "Maksymalny rozmiar treści (KB)"
         }
       }
     },
@@ -1576,20 +1923,6 @@
       "fileChangeSetTitle": "Proponowane zmiany"
     },
     "ai-chat-ui": {
-      "confirm": "Potwierdź",
-      "deleteChat": "Usuń czat",
-      "initiate-session-task-context": "Kontekst zadania: Rozpocznij sesję",
-      "navigate-back": "Wróć",
-      "navigate-forward": "Przejdź do przodu",
-      "noOutput": "Brak danych wyjściowych",
-      "open-current-session-summary": "Otwórz podsumowanie bieżącej sesji",
-      "open-settings-tooltip": "Otwórz ustawienia AI...",
-      "renameChat": "Zmień nazwę czatu",
-      "scroll-lock": "Zablokuj przewijanie",
-      "scroll-unlock": "Odblokuj przewijanie",
-      "session-settings": "Ustawienia sesji",
-      "showChats": "Pokaż czaty...",
-      "summarize-current-session": "Podsumuj bieżącą sesję",
       "blockedResource": {
         "allow": "Zezwól na tę zablokowaną treść",
         "aria": "Zablokowane zasoby zewnętrzne: {0}",
@@ -1597,7 +1930,21 @@
         "label": "Zablokowano zasób zewnętrzny:",
         "resourcesToAllow": "{0} zasoby zostaną włączone"
       },
-      "openSession": "Otwórz sesję czatu"
+      "confirm": "Potwierdź",
+      "deleteChat": "Usuń czat",
+      "initiate-session-task-context": "Kontekst zadania: Rozpocznij sesję",
+      "noOutput": "Brak danych wyjściowych",
+      "open-current-session-summary": "Otwórz podsumowanie bieżącej sesji",
+      "open-settings-tooltip": "Otwórz ustawienia AI...",
+      "openSession": "Otwórz sesję czatu",
+      "renameChat": "Zmień nazwę czatu",
+      "scroll-lock": "Zablokuj przewijanie",
+      "scroll-unlock": "Odblokuj przewijanie",
+      "session-settings": "Ustawienia sesji",
+      "summarize-current-session": "Podsumuj bieżącą sesję",
+      "navigate-back": "Wróć",
+      "navigate-forward": "Przejdź do przodu",
+      "showChats": "Pokaż czaty..."
     },
     "ai-claude-code": {
       "open-config": "Otwórz konfigurację Claude Code",
@@ -1608,11 +1955,12 @@
       "agentCompletionMessageWithSession": "Agent „{0}” zakończył swoje zadanie w „{1}”.",
       "agentCompletionTitle": "Zadanie agenta „{0}” zakończone",
       "aiDisabledInRestrictedMode": "Funkcje AI nie są dostępne w niezaufanych obszarach roboczych.",
-      "preferences": {
-        "linuxEnvHint": "W systemie Linux upewnij się, że zmienna jest zdefiniowana w pliku `~/.profile` (a nie tylko w `~/.bashrc`), jeśli uruchamiasz aplikację za pomocą skrótu na pulpicie. Szczegółowe informacje znajdziesz w [dokumentacji](https://theia-ide.org/docs/user_ai/#setting-api-keys).",
-        "title": "Funkcje AI"
+      "openConfiguration": {
+        "description": "Ustawienia AI zostały przeniesione do widoku „Konfiguracja AI”. Otwórz go, aby skonfigurować dostawców, modele, agentów i inne elementy."
       },
-      "showChat": "Pokaż czat"
+      "preferences": {
+        "linuxEnvHint": "W systemie Linux upewnij się, że zmienna jest zdefiniowana w pliku `~/.profile` (a nie tylko w `~/.bashrc`), jeśli uruchamiasz aplikację za pomocą skrótu na pulpicie. Szczegółowe informacje znajdziesz w [dokumentacji](https://theia-ide.org/docs/user_ai/#setting-api-keys)."
+      }
     },
     "ai-editor": {
       "contextMenu": "Zapytaj AI",
@@ -1630,15 +1978,41 @@
       "codeReview": {
         "description": "Przekazuje zadanie do agenta sprawdzającego kod po każdej implementacji. Blokuje kolejne kroki do czasu pozytywnego wyniku przeglądu."
       },
+      "commit-message": {
+        "agent-disabled-tooltip": "Agent „Commit Message” jest wyłączony. Włącz go w widoku „Konfiguracja AI”.",
+        "cancel-tooltip": "Anuluj generowanie komunikatu zatwierdzenia",
+        "empty": "Model zwrócił pusty komunikat zatwierdzenia.",
+        "failed": "Nie udało się wygenerować komunikatu zatwierdzenia: {0}",
+        "generate-from-staged": "Generowanie komunikatu zatwierdzenia na podstawie zmian przygotowanych do zatwierdzenia",
+        "no-changes": "Nie ma żadnych zmian w fazie przygotowania, na podstawie których można by wygenerować komunikat zatwierdzenia.",
+        "no-repository": "Nie wybrano żadnego repozytorium kontroli wersji.",
+        "replace-prompt": "Pole komunikatu zatwierdzenia nie jest puste. Czy chcesz zastąpić jego zawartość wygenerowanym komunikatem?",
+        "replace-title": "Zastąp komunikat zatwierdzenia",
+        "staged-tooltip": "Wygeneruj komunikat zatwierdzenia na podstawie zmian przygotowanych do zatwierdzenia"
+      },
+      "commitMessageAgent": {
+        "description": "Generuje komunikaty commitów git na podstawie zmian przygotowanych do zatwierdzenia w repozytorium obszaru roboczego. Wywoływane z pola wprowadzania komunikatu commitu SCM za pomocą przycisku AI Sparkle.",
+        "vars": {
+          "changes": {
+            "description": "Ujednolicony plik git diff zmian przygotowanych do zatwierdzenia, na podstawie którego generowany jest komunikat zatwierdzenia."
+          }
+        }
+      },
       "fixGhTicketCommand": {
         "argumentHint": "<numer biletu>",
         "description": "Przeanalizuj zgłoszenie GitHub i wdroż rozwiązanie."
       },
+      "newChat": "Nowy czat",
+      "noSessions": "Brak sesji czatu.",
       "open-ai-configuration-tooltip": "Konfiguracja Open AI",
+      "perspective": {
+        "aiFirst": "AI First"
+      },
       "rememberCommand": {
         "argumentHint": "[wskazówka dotycząca tematu]",
         "description": "Wyodrębnij tematy z rozmowy i zaktualizuj informacje o projekcie."
       },
+      "sessionsView": "Sesje AI",
       "ticketCommand": {
         "argumentHint": "<numer biletu>",
         "description": "Przeanalizuj zgłoszenie GitHub i stwórz plan wdrożenia."
@@ -1646,7 +2020,6 @@
       "todoTool": {
         "noTasks": "Brak zadań"
       },
-      "userInteractionCanceled": "Anulowano",
       "userInteractionCommentPlaceholder": "Dodaj komentarz do tego kroku...",
       "userInteractionEmpty": "Puste",
       "userInteractionFinishStep": "Zakończ",
@@ -1656,17 +2029,171 @@
       "userInteractionPreparing": "Przygotowywanie interakcji z użytkownikiem...",
       "userInteractionPreparingSteps": "Przygotowanie: {0} (kroki {1})",
       "userInteractionPreparingTitle": "Przygotowanie: {0}",
-      "userInteractionStepLabel": "Krok {0} z {1}",
       "userInteractionWorkingCopy": "Kopia robocza",
-      "newChat": "Nowy czat",
-      "noSessions": "Brak sesji czatu.",
-      "perspective": {
-        "aiFirst": "AI First"
-      },
-      "sessionsView": "Sesje AI"
+      "userInteractionCanceled": "Anulowano",
+      "userInteractionStepLabel": "Krok {0} z {1}"
     },
     "ai-mcp": {
       "blockedServersLabel": "Serwery MCP (autostart zablokowany)"
+    },
+    "ai-registry": {
+      "action": {
+        "copyId": "Skopiuj identyfikator",
+        "fix": "Popraw konfigurację",
+        "link": "Link do rejestru",
+        "unlink": "Usuń powiązanie",
+        "updateTooltip": "Aktualizacja z {0} do {1}"
+      },
+      "autoUpdate": {
+        "aiSettings": "Ustawienia AI",
+        "ask": "Powiadamiaj o dostępności aktualizacji dla zainstalowanej funkcji, serwera MCP lub wtyczki agenta.",
+        "changeLater": "Można to później zmienić w pliku `{0}`.",
+        "configureDefault": "Domyślne ustawienia można skonfigurować w pliku `{0}`.",
+        "defaultPrompt": "Czy od teraz umiejętności, serwery MCP i wtyczki agenta mają być automatycznie aktualizowane z rejestru AI?",
+        "description": "Domyślne zachowanie dotyczące aktualizacji umiejętności, serwerów MCP i wtyczek agenta zainstalowanych z rejestru AI. Aktualizacje są sprawdzane raz przy każdym uruchomieniu okna. Poszczególne artefakty mogą to zmienić w menu koła zębatego w widoku Rozszerzeń.",
+        "enableDefault": "Włącz automatyczną aktualizację",
+        "keepAsking": "Pytaj dalej",
+        "mcpAvailable": "Dostępna jest aktualizacja serwera MCP „{0}”.",
+        "off": "Nigdy nie aktualizuj zainstalowanych umiejętności, serwerów MCP i wtyczek agenta oraz nigdy nie powiadamiaj o dostępnych aktualizacjach.",
+        "on": "Automatyczna aktualizacja zainstalowanych umiejętności, serwerów MCP i wtyczek agenta.",
+        "pluginAvailable": "Dostępna jest aktualizacja wtyczki agenta „{0}”.",
+        "skillAvailable": "Dostępna jest aktualizacja umiejętności „{0}”.",
+        "summary": "{0} Dostępne są aktualizacje rejestru AI.",
+        "updateAll": "Zaktualizuj wszystko",
+        "updateFailed": "Nie udało się automatycznie zaktualizować elementów rejestru AI programu „{0}”.",
+        "updatedMany": "Zaktualizowano pozycje rejestru AI programu „{0}”."
+      },
+      "autoUpdateOverrides": {
+        "mdDescription": "Nadpisania ustawień `#ai-features.registry.autoUpdate#` dla poszczególnych artefaktów, indeksowane według kluczy `skill:<skillId>`, `mcp:<serverId>` lub `plugin:<pluginId>`. Wpisy są zazwyczaj zarządzane za pomocą menu koła zębatego w widoku Rozszerzenia; artefakt bez wpisu stosuje ustawienia domyślne."
+      },
+      "mcp": {
+        "registryLatestVersion": "Rejestr MCP: {0}",
+        "updated": "Zaktualizowano serwer MCP „{0}”."
+      },
+      "plugin": {
+        "action": {
+          "fix": "Napraw wtyczkę",
+          "link": "Link do rejestru",
+          "unlink": "Usuń powiązanie"
+        },
+        "diagnostics": {
+          "manySkipped": "{0} pominięte elementy",
+          "mcpDisabled": "Konfiguracja MCP została zignorowana",
+          "mcpDisabledAndSkipped": "Konfiguracja MCP została zignorowana, {0}",
+          "oneSkipped": "Pominięto komponent „{0}”: {1}"
+        },
+        "dialog": {
+          "endorsedBy": "Zatwierdzone przez",
+          "install": {
+            "title": "Zainstaluj wtyczkę agenta „{0}”"
+          },
+          "mcpWarning": "Serwery MCP tej wtyczki mogą uruchamiać dowolne polecenia na Twoim komputerze. Zatwierdzenie dotyczy wtyczki jako całości – żaden z zawartych w niej serwerów nie jest zatwierdzany osobno. Serwery uruchamiają się automatycznie po instalacji.",
+          "mismatch": {
+            "actual": "otrzymano",
+            "endorsed": "Pliki pobrane dla „{0}” nie są zgodne z tym, co serwis {1} polecił na stronie {2}.",
+            "expected": "zatwierdzone",
+            "explanation": "Sytuacja ta może utrzymywać się do jednego dnia po zatwierdzeniu zmian przez autorów wtyczki, ponieważ rejestr codziennie ponownie odczytuje źródła i nie przypisuje do nich konkretnych zatwierdzeń, a repozytorium, które wyklucza pliki ze swoich archiwów, generuje je na stałe. Tak właśnie wygląda naruszony kod źródłowy.",
+            "installAnyway": "Zainstaluj mimo to",
+            "title": "Źródło uległo zmianie",
+            "unendorsed": "Pliki pobrane dla „{0}” nie zgadzają się z skrótem zawartości opublikowanym przez rejestr."
+          },
+          "noEndorsements": "Brak organizacji popierającej",
+          "viaTrust": "źródło: {0}"
+        },
+        "fixed": "Przywrócono wtyczkę agenta „{0}”.",
+        "installUri": {
+          "fetchFailed": "Nie udało się załadować rejestru AI w celu zainstalowania wtyczki agenta „{0}”.",
+          "missingId": "W linku instalacyjnym brakuje wymaganego parametru „id”.",
+          "success": "Zainstalowano wtyczkę agenta „{0}” z rejestru AI.",
+          "unknownId": "Wtyczka agenta „{0}” nie figuruje w rejestrze AI."
+        },
+        "installed": "Zainstalowana wtyczka agenta „{0}”.",
+        "invalidDirectoryName": "Nieprawidłowa nazwa katalogu wtyczki „{0}”: musi to być pojedynczy fragment ścieżki bez separatorów.",
+        "linked": "Wtyczka Linked Agent „{0}”.",
+        "manifestFieldNotString": "Pole „{0}” w pliku „plugin.json” musi mieć postać ciągu znaków.",
+        "manifestInvalidAuthor": "Pole „author” w pliku „plugin.json” musi być obiektem zawierającym opcjonalne pola tekstowe „name”, „email” i „url”.",
+        "manifestInvalidKeywords": "Pole „keywords” w pliku „plugin.json” musi być tablicą ciągów znaków.",
+        "manifestInvalidName": "Nazwa wtyczki „{0}” jest nieprawidłowa: musi składać się z 1 do 64 małych liter, znaków alfanumerycznych, myślników lub kropek, musi zaczynać się i kończyć znakiem alfanumerycznym oraz nie może zawierać znaków „--” ani „..”.",
+        "manifestNotJson": "Plik „plugin.json” nie jest poprawnym plikiem JSON.",
+        "manifestNotObject": "Plik „plugin.json” musi zawierać obiekt JSON najwyższego poziomu.",
+        "manifestRequiredField": "Pole „{0}” w pliku „plugin.json” jest wymagane i musi zawierać niepusty ciąg znaków.",
+        "manifestUnsupportedVersion": "Plik „plugin.json” odwołuje się do nieobsługiwanego schematu wtyczek agenta „{0}”.",
+        "mcpInvalidDocument": "Plik „mcp.json” musi zawierać obiekt JSON najwyższego poziomu z dokładnie wymaganymi polami „$schema” i „mcpServers”.",
+        "mcpNotJson": "Plik „mcp.json” nie jest poprawnym plikiem JSON.",
+        "mcpUnsupportedVersion": "Plik „mcp.json” odwołuje się do nieobsługiwanego schematu wtyczek agenta „{0}”.",
+        "mcpVersionMismatch": "Plik „mcp.json” jest przeznaczony dla wersji wtyczek agenta „{0}”, natomiast plik „plugin.json” — dla wersji „{1}”.",
+        "nonObjectExtensions": "Pole „extensions” w pliku „plugin.json” jest pomijane, ponieważ nie jest obiektem.",
+        "progress": {
+          "text": "Wtyczka „{0}”: {1}"
+        },
+        "registrationFailed": "Zainstalowano wtyczkę agenta „{0}”, ale nie udało się zarejestrować jej serwerów MCP: {1}. Odinstaluj i zainstaluj ją ponownie, aby spróbować jeszcze raz.",
+        "serverDuplicateHeader": "Nazwa nagłówka „{0}” została zadeklarowana więcej niż raz.",
+        "serverEmptyField": "Pole konfiguracji serwera „{0}” nie może być puste.",
+        "serverFieldNotString": "Pole konfiguracyjne serwera „{0}” musi być ciągiem znaków.",
+        "serverInvalid": "Konfiguracja serwera jest nieprawidłowa.",
+        "serverInvalidArgs": "Pole „args” musi być tablicą ciągów znaków.",
+        "serverInvalidCommand": "Wartość „{0}” w polu „polecenie” musi być samą nazwą pliku wykonywalnego lub ścieżką względną względem wtyczki, zaczynającą się od „./”.",
+        "serverInvalidCwd": "Wartość „cwd” „{0}” musi zaczynać się od „./”, „${PLUGIN_ROOT}” lub „${PLUGIN_DATA}”.",
+        "serverInvalidEnv": "Pole „env” musi być obiektem zawierającym ciągi znaków.",
+        "serverInvalidHeader": "Nagłówek „{0}” nie jest prawidłowym polem nagłówka HTTP.",
+        "serverInvalidHeaders": "Pole „headers” musi być obiektem zawierającym ciągi znaków.",
+        "serverInvalidUrl": "Wartość „url” „{0}” musi być bezwzględnym adresem URL w formacie http lub https, bez informacji o użytkowniku i bez fragmentu, a adres URL niebędący adresem pętli zwrotnej musi wykorzystywać protokół https.",
+        "serverMissingField": "W konfiguracji serwera brakuje wymaganego pola „{0}”.",
+        "serverNotObject": "Konfiguracja serwera nie jest obiektem JSON.",
+        "serverPathEscapes": "Wartość „{0}” o wartości „{1}” jest rozpoznawana poza adresem „{2}”.",
+        "serverReservedEnv": "Wpis „env” o wartości „{0}” jest zarezerwowany i nie może być deklarowany przez wtyczkę.",
+        "serverUnknownField": "W konfiguracji serwera zadeklarowano pole „{0}”, co jest niedozwolone ze względu na jego typ transportu.",
+        "serverUnknownType": "W konfiguracji serwera zadeklarowano nieznany typ transportu „{0}”.",
+        "serverUnsupportedTransport": "Transport MCP „{0}” nie jest obsługiwany.",
+        "uninstalled": "Odinstalowano wtyczkę agenta „{0}”.",
+        "unknownManifestField": "Ignorowanie nieznanego pola „{0}” w pliku „plugin.json”.",
+        "unlinked": "Wtyczka niepowiązanego agenta „{0}”.",
+        "updated": "Zaktualizowano wtyczkę agenta „{0}”.",
+        "warning": {
+          "fix": "Pliki tej wtyczki różnią się od tych, które zostały zainstalowane. Kliknij „Napraw wtyczkę”, aby ponownie pobrać zatwierdzoną zawartość.",
+          "linkStale": "Ta wtyczka została zainstalowana z rejestru, ale nie figuruje już w nim. Kliknij „Usuń powiązanie”, aby usunąć powiązanie z rejestrem i zachować pliki, lub „Odinstaluj”, aby usunąć wtyczkę.",
+          "manual": "Ten katalog nie został zainstalowany z rejestru. Odwołania do rekordów wskazujących jego pochodzenie bez zmiany zawartości plików.",
+          "notInRegistry": "Nie znajduje się w rejestrze"
+        },
+        "watcherStopped": "Przerwano monitorowanie folderu wtyczek agenta pod kątem zmian. Zainstalowane wtyczki mogą już nie być automatycznie odświeżane. Aby wznowić odświeżanie, należy ponownie załadować okno."
+      },
+      "skill": {
+        "action": {
+          "fix": "Popraw umiejętności",
+          "link": "Link do rejestru",
+          "unlink": "Usuń powiązanie"
+        },
+        "fixed": "Przywrócono umiejętność „{0}”.",
+        "githubToken": {
+          "mdDescription": "Opcjonalny osobisty token dostępu do serwisu GitHub, używany podczas pobierania umiejętności z serwisu GitHub. Token ten zwiększa limit żądań serwisu GitHub z 60 do 5000 na godzinę. **Uwaga:** Korzystając z tej opcji, token jest przechowywany w postaci zwykłego tekstu na komputerze, na którym działa Theia. Aby zapewnić bezpieczeństwo, zaleca się użycie zmiennej środowiskowej `GITHUB_TOKEN`."
+        },
+        "installUri": {
+          "confirm": {
+            "msg": "Zainstaluj rozszerzenie „{0}”, pobierając jego pliki ze strony {1}?",
+            "title": "Zainstaluj umiejętność"
+          },
+          "fetchFailed": "Nie udało się załadować rejestru AI w celu zainstalowania umiejętności „{0}”.",
+          "missingId": "W linku instalacyjnym brakuje wymaganego parametru „id”.",
+          "success": "Zainstalowano umiejętność „{0}” z rejestru AI.",
+          "unknownId": "Umiejętność „{0}” nie figuruje w rejestrze Twojej sztucznej inteligencji."
+        },
+        "installed": "Zainstalowano umiejętność „{0}”.",
+        "linked": "Powiązana umiejętność: „{0}”.",
+        "uninstalled": "Odinstalowano umiejętność „{0}”.",
+        "unlinked": "Niepowiązana umiejętność „{0}”.",
+        "updated": "Zaktualizowano umiejętność „{0}”.",
+        "warning": {
+          "fix": "Pliki tej umiejętności różnią się od wpisów w rejestrze. Kliknij „Napraw umiejętność”, aby je przywrócić.",
+          "linkStale": "Ta funkcja została zainstalowana z rejestru, ale nie figuruje już w nim. Kliknij „Usuń powiązanie”, aby usunąć powiązanie z rejestrem i zachować pliki, lub „Odinstaluj”, aby usunąć tę funkcję.",
+          "notInRegistry": "Nie znajduje się w rejestrze"
+        },
+        "watcherStopped": "Przerwano monitorowanie folderu umiejętności pod kątem zmian. Zainstalowane umiejętności mogą już nie być automatycznie aktualizowane. Aby wznowić aktualizację, należy odświeżyć okno."
+      },
+      "warning": {
+        "fixConfig": "Konfiguracja tego serwera różni się od tej zapisanej w rejestrze. Kliknij „Napraw konfigurację”, aby ją przywrócić.",
+        "linkStale": "Ten serwer został zainstalowany z rejestru, ale nie figuruje już w nim. Jeśli na pewno chcesz go zachować i nadal działa on poprawnie, kliknij „Usuń powiązanie”, aby usunąć odnośnik z rejestru. W przeciwnym razie kliknij „Odinstaluj”, aby usunąć serwer.",
+        "notInRegistry": "Nie znajduje się w rejestrze"
+      }
     },
     "ai-terminal": {
       "allowAllConfirm": "Rozumiem, zezwalaj na wszystko",
@@ -1688,8 +2215,6 @@
       "configurePermissions": "Skonfiguruj uprawnienia poleceń powłoki",
       "confirmExecution": "Potwierdź polecenie powłoki",
       "denialReason": "Powód",
-      "executionCanceled": "Anulowane",
-      "executionDenied": "Odmowa",
       "executionDeniedWithReason": "Odmowa z podaniem przyczyny",
       "partialOutput": "Częściowy wynik",
       "shellCommandAllowlist": {
@@ -1699,7 +2224,42 @@
         "description": "Lista wzorców poleceń powłoki, które powinny być zawsze odrzucane. Polecenia pasujące do tych wzorców będą automatycznie odrzucane bez potwierdzenia. Wykorzystuje składnię wzorca: „git push” (dokładne dopasowanie) lub „git push *” (z dowolnymi argumentami). Zawiera domyślne wzorce niebezpiecznych poleceń (eval, exec, sudo, rm -rf itp.)."
       },
       "timeout": "Limit czasu",
-      "workingDirectory": "Katalog roboczy"
+      "executionCanceled": "Anulowane"
+    },
+    "ai-tool-sketchpad": {
+      "addItemProperty": "Dodaj właściwość elementu",
+      "addParameter": "Dodaj parametr",
+      "addProperty": "Dodaj właściwość",
+      "addTool": "Dodaj narzędzie",
+      "askAtRuntimeHint": "Gdy model LLM wywoła to narzędzie, otworzy się okienko z prośbą o podanie wartości zwracanej.",
+      "askReturnPlaceholder": "Wprowadź wartość zwracaną dla tego wywołania narzędzia...",
+      "askReturnPrompt": "Narzędzie „{0}” zostało wywołane za pomocą: {1}",
+      "confirmDelete": "Czy na pewno chcesz usunąć narzędzie „{0}”?",
+      "descriptionPlaceholder": "Opisz, do czego służy to narzędzie...",
+      "itemType": "Typ elementu:",
+      "label": "Narzędzie AI Sketchpad",
+      "nParameters": "{0} parametry",
+      "nameDuplicate": "Narzędzie o tej nazwie już istnieje.",
+      "nameEmpty": "Nazwa narzędzia nie może być pusta.",
+      "nameInvalid": "Nazwa narzędzia może zawierać wyłącznie litery, cyfry, znaki podkreślenia i łączniki (1–128 znaków).",
+      "noItemProperties": "Nie zdefiniowano żadnych właściwości elementów.",
+      "noParameters": "Nie zdefiniowano żadnych parametrów.",
+      "noTools": "Brak narzędzi.",
+      "oneParameter": "1 parametr",
+      "parameters": "Parametry",
+      "required": "Wymagane",
+      "returnMode": "Tryb powrotu",
+      "returnModeAskAtRuntime": "Zapytaj w czasie wykonywania",
+      "returnModeAskShort": "Zapytaj w czasie wykonywania",
+      "returnModeStatic": "Statyczna wartość zwracana",
+      "returnModeStaticShort": "Statyczne",
+      "selectTool": "Wybierz narzędzie do edycji lub dodaj nowe, aby rozpocząć szkicowanie.",
+      "staticReturn": "Statyczna wartość zwracana",
+      "staticReturnHint": "Ta stała wartość jest zwracana za każdym razem, gdy wywoływane jest narzędzie, niezależnie od argumentów wejściowych.",
+      "staticReturnPlaceholder": "Wartość zwracana po uruchomieniu tego narzędzia (np. ciąg JSON)",
+      "toolName": "Nazwa narzędzia",
+      "toolNamePlaceholder": "np. getWeather",
+      "untitledTool": "Narzędzie bez tytułu"
     },
     "callhierarchy": {
       "noCallers": "Nie wykryto żadnych połączeń.",
@@ -1720,7 +2280,6 @@
       "collaborate": "Współpraca",
       "collaboration": "Współpraca",
       "collaborationWorkspace": "Obszar roboczy współpracy",
-      "connected": "Połączone",
       "connectedSession": "Połączony z sesją współpracy",
       "copiedInvitation": "Kod zaproszenia skopiowany do schowka.",
       "copyAgain": "Kopiuj ponownie",
@@ -1744,7 +2303,6 @@
       "optional": "opcjonalnie",
       "selectAuth": "Wybierz metodę uwierzytelniania",
       "selectCollaboration": "Wybierz opcję współpracy",
-      "serverUrl": "Adres URL serwera",
       "serverUrlDescription": "Adres URL instancji serwera Open Collaboration Tools Server dla sesji współpracy na żywo.",
       "sharedSession": "Udostępniono sesję współpracy",
       "startSession": "Rozpocznij lub dołącz do sesji współpracy",
@@ -1771,6 +2329,9 @@
         "collapseLeftPanel": "Przełącz lewy panel",
         "collapseRightPanel": "Przełącz prawy panel",
         "collapseTab": "Zwiń panel boczny",
+        "hideSidePanelItem": "Ukryj w pasku bocznym",
+        "keepSidePanelItem": "Zachowaj w pasku bocznym",
+        "resetHiddenSidePanelItems": "Zresetuj ukryte elementy paska bocznego",
         "showNextTabGroup": "Przejdź do następnej grupy kart",
         "showNextTabInGroup": "Przejdź do następnej karty w grupie",
         "showPreviousTabGroup": "Przejdź do poprzedniej grupy kart",
@@ -1786,10 +2347,23 @@
         "visual": "Wyświetl wizualny podgląd karty."
       },
       "highlightModifiedTabs": "Kontroluje, czy górna ramka jest rysowana na zmodyfikowanych (brudnych) zakładkach edytora, czy nie.",
+      "http": {
+        "proxy": "Ustawienie proxy, które ma być używane. Jeśli nie zostanie ustawione, zostanie odziedziczone ze zmiennych środowiskowych `http_proxy` i `https_proxy`.",
+        "proxyAuthorization": "Wartość, którą należy wysłać jako nagłówek `Proxy-Authorization` dla każdego żądania sieciowego.",
+        "proxyStrictSSL": "Określa, czy certyfikat serwera proxy powinien być weryfikowany na podstawie listy podanych urzędów certyfikacji.",
+        "proxySupport": "Należy korzystać z obsługi proxy dla rozszerzeń.",
+        "systemCertificates": "Określa, czy certyfikaty CA powinny być ładowane z systemu operacyjnego. W systemach Windows i macOS po wyłączeniu tej opcji konieczne jest ponowne załadowanie okna."
+      },
       "jumpListName": "Ostatnie obszary robocze",
       "keybinding": {
+        "characterRequiresCodeDispatch": "Skróty klawiszowe wymagają ustawienia opcji „keyboard.dispatch” na wartość „code”.",
+        "commandModifierAltGraphCharacterUnavailable": "W obecnym układzie klawiatury nie można jednocześnie wprowadzić znaku logicznego i modyfikatora polecenia {0}.",
         "duplicateModifierError": "Nie można przetworzyć skrótu klawiszowego {0} Duplikaty modyfikatorów",
+        "invalidCharacter": "Nieprawidłowy znak Unicode {0}.",
         "metaError": "Nie można przetworzyć skrótu klawiszowego {0} meta dotyczy wyłącznie systemu OSX",
+        "shiftedAltGraphCharacterUnavailable": "W obecnym układzie klawiatury nie ma możliwości jednoczesnego wprowadzenia znaku logicznego i modyfikatora klawisza Shift.",
+        "unavailableCharacter": "Klawisz nie jest dostępny w bieżącym układzie klawiatury.",
+        "unknownScanCode": "Nieznany kod skanowania {0}. Należy użyć obsługiwanej nazwy KeyboardEvent.code.",
         "unrecognizedKeyError": "Nieznany klucz „{0}” w pliku „{1}”"
       },
       "keybindingStatus": "{0} został naciśnięty, czekam na kolejne klawisze",
@@ -1812,6 +2386,7 @@
         "selectPerspective": "Wybierz perspektywę",
         "switchPerspective": "Zmiana perspektywy (funkcja eksperymentalna)"
       },
+      "pinnedTabSizing": "Kontroluje rozmiar przypiętych kart edytora. Przypięte karty zazwyczaj nie zamykają się, dopóki nie zostaną odpięte. Przypięcie karty powoduje przeniesienie jej na koniec grupy przypiętych kart na początku paska kart. Po ustawieniu opcji „zmniejsz” przypięte karty są dodatkowo wyświetlane w kompaktowym, stałym rozmiarze.",
       "quitMessage": "Wszelkie niezapisane zmiany nie zostaną zapisane.",
       "resetWorkbenchLayout": "Resetuj układ środowiska roboczego",
       "searchbox": {
@@ -1823,14 +2398,20 @@
       },
       "secondaryWindow": {
         "alwaysOnTop": "Po włączeniu dodatkowe okno pozostaje nad wszystkimi innymi oknami, w tym oknami innych aplikacji.",
+        "closeBehavior": {
+          "close": "Widoki okna pomocniczego są zamykane. Widoki, które utraciliby stan, np. edytory z niezapisanymi zmianami, są przenoszone z powrotem do okna głównego.",
+          "moveToMainWindow": "Wszystkie widoki okna pomocniczego są przenoszone z powrotem do okna głównego."
+        },
         "description": "Ustawia początkową pozycję i rozmiar wyodrębnionego okna dodatkowego.",
         "fullSize": "Położenie i rozmiar wyodrębnionego widżetu będą takie same jak w uruchomionej aplikacji Theia.",
         "halfWidth": "Pozycja i rozmiar wyodrębnionego widżetu będą stanowić połowę szerokości uruchomionej aplikacji Theia.",
-        "originalSize": "Pozycja i rozmiar wyodrębnionego widżetu będą takie same jak w przypadku oryginalnego widżetu."
+        "originalSize": "Pozycja i rozmiar wyodrębnionego widżetu będą takie same jak w przypadku oryginalnego widżetu.",
+        "restore": "Określa, czy okna pomocnicze mają być przywracane podczas uruchamiania. Gdy opcja jest wyłączona, ich zawartość jest przywracana w oknie głównym."
       },
       "severity": {
         "log": "Log"
       },
+      "shellEnvironmentResolutionTimeout": "Kontroluje limit czasu w sekundach, po upływie którego aplikacja rezygnuje z ustalania środowiska powłoki logowania podczas uruchamiania. Jego `PATH` pozwala terminalom, zadaniom, adapterom debugowania i rozszerzeniom znaleźć narzędzia udostępniane przez konfigurację powłoki. Zmiana zaczyna obowiązywać przy następnym uruchomieniu aplikacji.",
       "silentNotifications": "Kontroluje, czy należy wyłączyć wyskakujące powiadomienia.",
       "tabDefaultSize": "Określa domyślny rozmiar zakładek.",
       "tabMaximize": "Kontroluje, czy po dwukrotnym kliknięciu karty mają zostać zmaksymalizowane.",
@@ -1885,7 +2466,8 @@
       "missingConfiguration": "Brakuje lub nie ma zastosowania dynamiczna konfiguracja „{0}: {1}”.",
       "pause": "pauza",
       "pauseAll": "Wstrzymaj wszystko",
-      "reveal": "Ujawnij",
+      "restartFrameFailed": "Nie udało się ponownie uruchomić ramki.",
+      "restartFrameNotSupported": "Adapter debugowania nie obsługuje ponownego uruchamiania ramek.",
       "step": "krok",
       "taskTerminatedBySignal": "Zadanie „{0}” zakończone przez sygnał {1}.",
       "taskTerminatedForUnknownReason": "Zadanie „{0}” zostało zakończone z nieznanych przyczyn.",
@@ -1913,16 +2495,14 @@
       "editor.bracketPairColorization.enabled": "Kontroluje, czy kolorowanie par nawiasów jest włączone, czy nie. Użyj `#workbench.colorCustomizations#`, aby zastąpić kolory podświetlania nawiasów.",
       "editor.codeActions.triggerOnFocusChange": "Włącz wyzwalanie `#editor.codeActionsOnSave#`, gdy `#files.autoSave#` jest ustawione na `afterDelay`. Działania kodowe muszą być ustawione na `always`, aby były wyzwalane w przypadku zmian okna i fokusu.",
       "editor.detectIndentation": "Kontroluje, czy `#editor.tabSize#` i `#editor.insertSpaces#` będą automatycznie wykrywane po otwarciu pliku na podstawie jego zawartości.",
+      "editor.hover.enabled2": "Podpowiedź pojawia się po przytrzymaniu klawisza `Control` lub `Alt` (modyfikator przeciwny do `#editor.multiCursorModifier#`)",
       "editor.inlayHints.enabled1": "Podpowiedzi są domyślnie wyświetlane i ukrywają się po naciśnięciu klawiszy Ctrl+Alt.",
       "editor.inlayHints.enabled2": "Wskazówki inlay są domyślnie ukryte i pojawiają się po naciśnięciu klawiszy Ctrl+Alt.",
       "editor.inlayHints.fontFamily": "Kontroluje rodzinę czcionek podpowiedzi w edytorze. Po ustawieniu na puste pole używana jest czcionka `#editor.fontFamily#`.",
       "editor.inlayHints.fontSize": "Kontroluje rozmiar czcionki podpowiedzi w edytorze. Domyślnie używana jest wartość `#editor.fontSize#`, gdy skonfigurowana wartość jest mniejsza niż `5` lub większa niż rozmiar czcionki edytora.",
-      "editor.inlineSuggest.edits.experimental.enabled": "Kontroluje, czy włączyć eksperymentalne edycje w sugestiach wbudowanych.",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "Kontroluje, czy wyświetlać sugestie wbudowane tylko wtedy, gdy kursor znajduje się blisko sugestii.",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "Kontroluje, czy włączyć eksperymentalną funkcję porównywania przeplatanych linii w sugestiach wbudowanych.",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "Kontroluje, czy włączyć eksperymentalne edycje w sugestiach wbudowanych.",
       "editor.insertSpaces": "Wstawiaj spacje po naciśnięciu klawisza `Tab`. To ustawienie jest zastępowane na podstawie zawartości pliku, gdy włączona jest opcja `#editor.detectIndentation#`.",
       "editor.quickSuggestions": "Kontroluje, czy sugestie powinny pojawiać się automatycznie podczas pisania. Można to kontrolować w przypadku wpisywania komentarzy, ciągów znaków i innego kodu. Szybkie sugestie można skonfigurować tak, aby wyświetlały się jako tekst widmowy lub za pomocą widżetu sugestii. Należy również pamiętać o ustawieniu `#editor.suggestOnTriggerCharacters#`, które kontroluje, czy sugestie są wyzwalane przez znaki specjalne.",
+      "editor.suggest.selectionMode": "Określa, czy sugestia jest zaznaczona w momencie wyświetlenia widżetu. Należy pamiętać, że dotyczy to wyłącznie sugestii uruchamianych automatycznie (`#editor.quickSuggestions#` i `#editor.suggestOnTriggerCharacters#`) oraz że sugestia jest zawsze zaznaczona, gdy zostanie wywołana jawnie, np. za pomocą skrótu `Ctrl+Space`.",
       "editor.suggestFontSize": "Rozmiar czcionki dla widżetu sugestii. Po ustawieniu wartości „0” używana jest wartość „#editor.fontSize#”.",
       "editor.suggestLineHeight": "Wysokość linii dla widżetu sugestii. Po ustawieniu wartości `0` używana jest wartość `#editor.lineHeight#`. Minimalna wartość to 8.",
       "editor.tabSize": "Liczba spacji, której odpowiada tabulator. To ustawienie jest zastępowane na podstawie zawartości pliku, gdy włączona jest opcja `#editor.detectIndentation#`.",
@@ -1948,10 +2528,30 @@
       "userSettingsDetail": "Zastosuj do wszystkich obszarów roboczych",
       "workspaceSettingsDetail": "Zastosuj tylko do bieżącego obszaru roboczego"
     },
+    "external-api": {
+      "delivery": {
+        "description": "Określa, czy i w jaki sposób obsługiwany jest zewnętrzny interfejs API HTTP.",
+        "off": "Nie udostępniaj zewnętrznego API.",
+        "samePort": "Udostępnij zewnętrzny interfejs API na tym samym porcie co backend.",
+        "samePortLabel": "Ten sam port co backend",
+        "separatePort": "Udostępnij zewnętrzny interfejs API na dedykowanym porcie, skonfigurowanym za pomocą parametru „externalApi.port”.",
+        "separatePortLabel": "Oddzielny port"
+      },
+      "hostname": {
+        "description": "Nazwa hosta lub adres IP, z którym łączy się zewnętrzny serwer API HTTP. Użyj „0.0.0.0”, aby akceptować połączenia zdalne. Nazwa taka jak „localhost” jest powiązana zgodnie z jej rozpoznaniem, więc klienci korzystający z innego adresu pętli zwrotnej mogą nie uzyskać dostępu do serwera; użyj „127.0.0.1” lub „::1”, aby przypisz jeden. Używane tylko wtedy, gdy „externalApi.delivery” jest ustawione na „separatePort”."
+      },
+      "port": {
+        "description": "Port, na którym obsługiwany jest zewnętrzny interfejs API HTTP. Używany tylko wtedy, gdy parametr „externalApi.delivery” ma wartość „separatePort”."
+      },
+      "token": {
+        "description": "Wymagany jest token typu „Bearer” w celu uzyskania dostępu do chronionych zewnętrznych punktów końcowych API („Authorization: Bearer <token>”). Jeśli pole to pozostaje puste, zewnętrzne API obsługuje żądania bez weryfikacji."
+      }
+    },
     "external-terminal": {
       "cwd": "Wybierz bieżący katalog roboczy dla nowego terminala zewnętrznego."
     },
     "file-search": {
+      "placeholder": "Wyszukiwanie plików według nazwy (dodaj {0}, aby przejść do wiersza, lub {1}, aby przejść do symbolu)",
       "toggleExcludedFiles": " (Naciśnij klawisze {0}, aby wyświetlić/ukryć wykluczone pliki)"
     },
     "fileDialog": {
@@ -1991,17 +2591,18 @@
       "uploadedOutOf": "Przesłane {0} z {1}"
     },
     "getting-started": {
-      "ai": {
-        "header": "Wsparcie AI w Theia IDE jest już dostępne!",
-        "openAIChatView": "Otwórz teraz widok czatu AI, aby dowiedzieć się, jak zacząć!"
-      },
       "apiComparator": "{0} Zgodność API",
+      "markStepUndone": "Oznaczyć jako cofnięte",
       "newExtension": "Tworzenie nowego rozszerzenia",
       "newPlugin": "Tworzenie nowej wtyczki",
+      "noWalkthroughs": "Nie są dostępne żadne instrukcje krok po kroku.",
+      "openAiConfiguration": "Konfiguracja OpenAI",
+      "resetWalkthroughProgress": "Zresetuj postęp w samouczku",
       "startup-editor": {
         "welcomePage": "Otwórz stronę powitalną zawierającą informacje pomocne w rozpoczęciu pracy z programem {0} i rozszerzeniami."
       },
-      "telemetry": "Wykorzystanie danych i telemetria"
+      "telemetry": "Wykorzystanie danych i telemetria",
+      "walkthroughLinkFailed": "Nie udało się otworzyć pliku „{0}”: {1}"
     },
     "keybinding-schema-updater": {
       "deprecation": "Zamiast tego użyj klauzuli „when”."
@@ -2012,6 +2613,8 @@
       "editKeybindingTitle": "Edytuj skróty klawiszowe dla programu „{0}”",
       "editWhenExpression": "Edytuj podczas wyrażenia...",
       "editWhenExpressionTitle": "Edytuj Wyrażenie dla {0}",
+      "inactiveKeybinding": "Nieaktywne w bieżącym układzie klawiatury",
+      "interpretationShadowing": "Interpretacja modyfikatora polecenia ma pierwszeństwo przed tym skrótem klawiszowym.",
       "keybinding": {
         "copy": "Kopiuj skrót klawiszowy",
         "copyCommandId": "Skopiuj identyfikator polecenia skrótu klawiszowego",
@@ -2020,10 +2623,13 @@
         "editWhenExpression": "Edytuj skrót klawiszowy, gdy wyrażenie..."
       },
       "keybindingCollidesValidation": "skrót klawiszowy obecnie koliduje",
+      "keybindingDescription": "Klawisz logiczny lub sekwencja klawiszy oddzielona spacjami. Użyj [ScanCode] dla klawisza fizycznego oraz [char:0x...] dla zarezerwowanych znaków Unicode.",
+      "physicalRealizationUnavailable": "Brak fizycznej realizacji",
       "requiredKeybindingValidation": "Wartość skrótu klawiszowego jest wymagana.",
       "resetKeybindingConfirmation": "Czy na pewno chcesz zresetować to skróty klawiszowe do wartości domyślnej?",
       "resetKeybindingTitle": "Zresetuj skróty klawiszowe dla {0}",
-      "resetMultipleKeybindingsWarning": "Jeśli dla tego polecenia istnieje wiele skrótów klawiszowych, wszystkie zostaną zresetowane."
+      "resetMultipleKeybindingsWarning": "Jeśli dla tego polecenia istnieje wiele skrótów klawiszowych, wszystkie zostaną zresetowane.",
+      "windowsRecorderGuidance": "Naciśnij żądaną kombinację klawiszy, a następnie naciśnij klawisz ENTER. Kombinacje z klawiszem AltGr są zapisywane jako odpowiadające im znaki logiczne."
     },
     "localize": {
       "offlineTooltip": "Nie można połączyć się z zapleczem."
@@ -2189,9 +2795,18 @@
       "webviewWarnIfUnsecure": "Ostrzega użytkowników, że widoki internetowe są obecnie wdrażane w sposób niezabezpieczony."
     },
     "preferences": {
-      "ai-features": "Funkcje AI",
+      "ai-features": {
+        "ai-enable": "Wsparcie dla sztucznej inteligencji",
+        "code-completion": "Autouzupełnianie kodu",
+        "model-settings": "Ustawienia modelu",
+        "open-ai-custom": "{0} Modele niestandardowe",
+        "open-ai-official": "{0} Oficjalne modele",
+        "promptTemplates": "Szablony komunikatów",
+        "workspace-functions": "Funkcje obszaru roboczego"
+      },
       "hostedPlugin": "Wtyczka hostowana",
-      "toolbar": "Pasek narzędzi",
+      "restrictedSettings": "Ustawienia obszaru roboczego, które nie są stosowane w trybie ograniczonym",
+      "saveFailed": "Nie udało się zapisać {0}.",
       "sessionOverride": {
         "suffix": "Zastąpione przez sesję",
         "suffixTooltip": "To ustawienie ma wartość sesyjną ustalaną za pomocą opcji --session-preference. Edytowanie go w tym miejscu powoduje wyczyszczenie nadpisania sesji na pozostałą część bieżącej sesji."
@@ -2200,24 +2815,31 @@
         "statusBar": "Preferencje sesji ({0})",
         "tooltipBody": "Zostały one przekazane za pomocą opcji --session-preference i istnieją wyłącznie w pamięci. Kliknij nazwę ustawienia, aby przejść do niego w widoku Ustawienia.",
         "tooltipChangeNote": "Edytowanie którejkolwiek z tych wartości powoduje wyczyszczenie jej nadpisania sesji dla bieżącego uruchomienia. Aby korzystać z zapisanych wartości od następnego uruchomienia, należy ponownie uruchomić program bez argumentów --session-preference.",
-        "tooltipHeader": "Ustawienia te są zastępowane na czas tej sesji",
-        "valueOff": "wyłączony",
-        "valueOn": "on"
-      }
-    },
-    "preview": {
-      "openByDefault": "Domyślnie otwórz podgląd zamiast edytora."
+        "tooltipHeader": "Ustawienia te są zastępowane na czas tej sesji"
+      },
+      "toolbar": "Pasek narzędzi",
+      "writeFailed": "Nie udało się zapisać ustawień w pliku {0}."
     },
     "property-view": {
-      "directory": "Katalog",
       "lastModified": "Ostatnia modyfikacja",
       "noProperties": "Brak dostępnych właściwości.",
       "properties": "Właściwości",
-      "symbolicLink": "Dowiązanie symboliczne"
+      "symbolicLink": "Dowiązanie symboliczne",
+      "directory": "Katalog"
     },
     "remote": {
       "dev-container": {
         "attach": "Dołącz do uruchomionego kontenera",
+        "attachScreen": {
+          "errorHeader": "Nie udało się połączyć z kontenerem",
+          "firstStartNote": "Pierwsze uruchomienie kontenera może potrwać minutę lub dwie. Kolejne uruchomienia są znacznie szybsze.",
+          "locating": "Wyszukiwanie kontenera {0}...",
+          "preparing": "Przygotowywanie do podłączenia...",
+          "preparingWorkspace": "Przygotowywanie obszaru roboczego...",
+          "starting": "Uruchamianie aplikacji wewnątrz kontenera...",
+          "title": "Łączenie się z kontenerem",
+          "titleNamed": "Łączenie się z {0}"
+        },
         "connect": "Ponowne otwarcie w kontenerze",
         "noDevcontainerFiles": "W obszarze roboczym nie znaleziono plików devcontainer.json. Upewnij się, że masz katalog .devcontainer z plikiem devcontainer.json.",
         "noRunningContainers": "Nie znaleziono uruchomionych kontenerów.",
@@ -2261,17 +2883,26 @@
       "dirtyDiff": {
         "close": "Zamknij Zmień Podgląd"
       },
-      "history": "Historia",
       "justNow": "właśnie teraz",
       "mergeEditor": {
         "resetConfirmationTitle": "Czy na pewno chcesz zresetować wynik scalania w tym edytorze?"
       },
+      "multiDiffEditor": {
+        "goToNextFile": "Przejdź do następnego pliku",
+        "goToPreviousFile": "Przejdź do poprzedniego pliku",
+        "loadFailed": "Nie udało się załadować pliku diff: {0}"
+      },
       "noChanges": "Brak zmienionych plików.",
       "noHistory": "Brak historii kontroli wersji.",
-      "noHistoryForError": "Nie ma historii dostępnej dla {0}",
-      "prepositionIn": "w",
+      "openCommit": "Otwórz Commit",
+      "pickHistoryItemRefs": "Wybierz opcję „Odwołanie do elementu historii...”",
+      "pickHistoryItemRefsPlaceholder": "Wybierz jedno lub więcej odniesień do pozycji historii",
+      "refPickerBranches": "gałęzie",
+      "refPickerRemoteBranches": "gałęzie zdalne",
+      "refPickerTags": "tagi",
       "unamend": "Niezmienny",
-      "unamendCommit": "Niezmienione zatwierdzenie"
+      "unamendCommit": "Niezmienione zatwierdzenie",
+      "history": "Historia"
     },
     "search-in-workspace": {
       "includeIgnoredFiles": "Uwzględnij ignorowane pliki",
@@ -2281,7 +2912,9 @@
       "searchOnEditorModification": "Wyszukaj aktywny edytor po wprowadzeniu zmian."
     },
     "secondary-window": {
-      "extract-widget": "Przenieś widok do drugiego okna"
+      "extract-widget": "Przenieś widok do drugiego okna",
+      "restore-all-widgets": "Przenieś wszystkie widoki do okna głównego",
+      "restore-widget": "Przenieś widok do okna głównego"
     },
     "shell-area": {
       "secondary": "Okno dodatkowe"
@@ -2318,10 +2951,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "W trybie ograniczonym wykonanie zadania jest wyłączone.",
       "taskTerminatedBySignal": "Zadanie „{0}” zostało zakończone przez sygnał {1}.",
-      "terminalWillBeReusedByTasks": "Terminal będzie ponownie wykorzystywany przez zadania."
+      "terminalWillBeReusedByTasks": "Terminal będzie ponownie wykorzystywany przez zadania.",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "Nazwa domyślnego zadania kompilacji"
+        }
+      }
+    },
+    "telemetry": {
+      "filters": "Ogranicz wzorce tematyczne dostarczane do każdego odbiornika danych telemetrycznych. Brak wpisów zezwala na wszystkie zainteresowania odbiornika; puste tablice dezaktywują odbiornik."
     },
     "terminal": {
+      "blockActions": "Operacje na bloku terminala",
       "defaultProfile": "Domyślny profil używany w programie {0}",
+      "enableCommandBlockActions": "Włącz działania bloków poleceń w terminalu. Do każdego bloku poleceń dodawany jest przycisk akcji. Jego menu pozwala skopiować polecenie lub wynik, przewinąć do początku lub końca bloku albo zapytać sztuczną inteligencję o blok, jeśli funkcje AI są włączone. Zmiany dotyczą wyłącznie poleceń wykonywanych po zmodyfikowaniu tego ustawienia. Działa tylko wtedy, gdy włączona jest opcja {0}.",
       "enableCommandHistory": "Śledź polecenia terminala i ich wyniki oddzielnie za pomocą wstrzykiwania powłoki. Umożliwia to takie zastosowania, jak wizualne rozróżnianie poleceń w interfejsie użytkownika oraz zapewnienie agentom AI bardziej uporządkowanego dostępu do terminali. Włączenie lub wyłączenie tego ustawienia nie wpłynie na terminale, które są już otwarte.\n\n&nbsp;\n\nTa funkcja jest obecnie obsługiwana tylko przez terminale zadań i terminale użytkowników działające pod kontrolą bash lub zsh.",
       "enableCommandSeparator": "Włącz wizualny separator między wykonanymi poleceniami a ich wynikami w terminalu. Zmiany dotyczą tylko poleceń wykonanych po zmodyfikowaniu tego ustawienia. Działa tylko wtedy, gdy włączona jest opcja „{0}”.",
       "enableCopy": "Włącz ctrl-c (cmd-c w systemie macOS), aby skopiować zaznaczony tekst.",
@@ -2335,7 +2978,10 @@
       "profiles": "Profile do wyświetlenia podczas tworzenia nowego terminala. Ustaw właściwość ścieżki ręcznie za pomocą opcjonalnych argumentów.\nUstaw istniejący profil na „null”, aby ukryć go z listy, na przykład: „{0}”: null.",
       "rendererType": "Kontroluje sposób renderowania terminala.",
       "rendererTypeDeprecationMessage": "Typ renderera nie jest już obsługiwany jako opcja.",
+      "scrollBlockBottom": "Przewiń do końca bloku",
+      "scrollBlockTop": "Przewiń do początku bloku",
       "selectProfile": "Wybierz profil dla nowego terminala",
+      "selectSplitProfile": "Wybierz profil dla podzielonego terminala",
       "shell.deprecated": "Jest to przestarzała metoda. Nowym zalecanym sposobem konfiguracji domyślnej powłoki jest utworzenie profilu terminala w „terminal.integrated.profiles.{0}” i ustawienie jego nazwy jako domyślnej w „terminal.integrated.defaultProfile.{0}”.",
       "shellArgsLinux": "Argumenty wiersza poleceń do użycia w terminalu systemu Linux.",
       "shellArgsOsx": "Argumenty wiersza poleceń do użycia w terminalu macOS.",
@@ -2356,8 +3002,6 @@
       "deleteGroup": "Usuń grupę",
       "deletePage": "Usuń stronę",
       "deleteTerminal": "Usuń terminal",
-      "group": "Grupa",
-      "label": "Terminale",
       "maximizeBottomPanel": "Maksymalizuj dolny panel",
       "minimizeBottomPanel": "Zminimalizuj dolny panel",
       "openTerminalManager": "Otwórz menedżera terminala",
@@ -2366,7 +3010,8 @@
       "resetTerminalManagerLayout": "Resetuj układ menedżera terminali",
       "tabsDisplay": "Kontroluje sposób wyświetlania terminali. „Drzewo” pokazuje wiele terminali w jednym widoku z widokiem drzewa do zarządzania, „zakładki” pokazują każdy terminal w osobnym widoku w oddzielnej zakładce.",
       "toggleTreeView": "Przełącz widok drzewa",
-      "treeViewLocation": "Lokalizacja widoku drzewa menedżera terminala. Dotyczy tylko sytuacji, gdy „terminal.grouping.mode” jest ustawione na „tree”."
+      "treeViewLocation": "Lokalizacja widoku drzewa menedżera terminala. Dotyczy tylko sytuacji, gdy „terminal.grouping.mode” jest ustawione na „tree”.",
+      "group": "Grupa"
     },
     "test": {
       "cancelAllTestRuns": "Anuluj wszystkie testy",
@@ -2406,7 +3051,7 @@
       "confirmDialogMessage": "Rozszerzenie „{0}” nie zostało zweryfikowane i może stanowić zagrożenie dla bezpieczeństwa.",
       "confirmDialogTitle": "Czy na pewno chcesz kontynuować instalację?",
       "downloadCount": "Liczba pobrań: {0}",
-      "duplicateVSIX": "Nie udało się zainstalować rozszerzenia „{0}” z pliku VSIX. Rozszerzenie jest już zainstalowane. Przed zainstalowaniem nowej wersji z pliku VSIX należy odinstalować istniejące rozszerzenie.",
+      "duplicateVSIX": "Nie udało się zainstalować {0} z pliku VSIX. {1}",
       "errorFetching": "Błąd podczas pobierania rozszerzeń.",
       "errorFetchingConfigurationHint": "Może to być spowodowane problemami z konfiguracją sieci.",
       "failedInstallingVSIX": "Nie udało się zainstalować aplikacji {0} z VSIX.",
@@ -2415,6 +3060,10 @@
       "onlyShowVerifiedExtensionsDescription": "Dzięki temu sklep {0} wyświetla wyłącznie zweryfikowane rozszerzenia.",
       "onlyShowVerifiedExtensionsTitle": "Pokaż tylko sprawdzone rozszerzenia",
       "recommendedExtensions": "Lista nazw rozszerzeń zalecanych do użycia w tym obszarze roboczym.",
+      "replaceBuiltInVSIXMessage": "Wbudowana jest wersja {1} rozszerzenia „{0}”. Czy chcesz zastąpić wbudowaną wersję {1} wersją {2} z tego pliku VSIX?",
+      "replaceVSIXMessage": "Wersja {1} rozszerzenia „{0}” jest już zainstalowana. Czy chcesz ją zastąpić wersją {2} z tego pliku VSIX?",
+      "replaceVSIXTitle": "Rozszerzenie jest już zainstalowane",
+      "replacedVSIX": "Rozszerzenie „{0}” zostało zastąpione wersją {1}. Aby je zastosować, należy odświeżyć okno.",
       "restrictedModeInstallWarning": "Rozszerzenie „{0}” może być wyłączone, jeśli nie obsługuje działania w trybie ograniczonym. Zaufaj temu obszarowi roboczemu, aby zapewnić prawidłowe działanie rozszerzenia.",
       "searchPlaceholder": "Wyszukaj rozszerzenia w {0}",
       "showInstalled": "Pokaż zainstalowane rozszerzenia",
@@ -2430,7 +3079,6 @@
     },
     "workspace": {
       "bothAreDirectories": "Oba zasoby są katalogami.",
-      "clickToManageTrust": "Kliknij, aby zarządzać ustawieniami zaufania.",
       "compareWithEachOther": "Porównaj ze sobą",
       "confirmDeletePermanently.description": "Nie udało się usunąć pliku „{0}” za pomocą kosza. Czy chcesz go trwale usunąć?",
       "confirmDeletePermanently.solution": "W preferencjach można wyłączyć korzystanie z Kosza.",
@@ -2455,10 +3103,12 @@
       "removeFolder": "Czy na pewno chcesz usunąć następujący folder z obszaru roboczego?",
       "removeFolders": "Czy na pewno chcesz usunąć następujące foldery z obszaru roboczego?",
       "restrictedModeDescription": "Niektóre funkcje są wyłączone, ponieważ to środowisko pracy nie jest zaufane.",
-      "restrictedModeNote": "*Uwaga: funkcja zaufania obszaru roboczego jest obecnie w fazie rozwoju w Theia; nie wszystkie funkcje są jeszcze zintegrowane z zaufaniem obszaru roboczego*.",
       "schema": {
         "folders": {
-          "description": "Foldery główne w obszarze roboczym"
+          "description": "Foldery główne w obszarze roboczym",
+          "name": {
+            "description": "Opcjonalna nazwa folderu, wyświetlana zamiast nazwy folderu"
+          }
         },
         "title": "Plik obszaru roboczego"
       },
@@ -2507,45 +3157,9 @@
         }
       },
       "workspaceFolderAdded": "Utworzono obszar roboczy z wieloma katalogami głównymi. Czy chcesz zapisać konfigurację obszaru roboczego jako plik?",
-      "workspaceFolderAddedTitle": "Folder dodany do obszaru roboczego"
-    },
-    "ai-tool-sketchpad": {
-      "addItemProperty": "Dodaj właściwość elementu",
-      "addParameter": "Dodaj parametr",
-      "addProperty": "Dodaj właściwość",
-      "addTool": "Dodaj narzędzie",
-      "askAtRuntimeHint": "Gdy model LLM wywoła to narzędzie, otworzy się okienko z prośbą o podanie wartości zwracanej.",
-      "askReturnPlaceholder": "Wprowadź wartość zwracaną dla tego wywołania narzędzia...",
-      "askReturnPrompt": "Narzędzie „{0}” zostało wywołane za pomocą: {1}",
-      "confirmDelete": "Czy na pewno chcesz usunąć narzędzie „{0}”?",
-      "descriptionPlaceholder": "Opisz, do czego służy to narzędzie...",
-      "itemType": "Typ elementu:",
-      "label": "Narzędzie AI Sketchpad",
-      "nParameters": "{0} parametry",
-      "nameDuplicate": "Narzędzie o tej nazwie już istnieje.",
-      "nameEmpty": "Nazwa narzędzia nie może być pusta.",
-      "nameInvalid": "Nazwa narzędzia może zawierać wyłącznie litery, cyfry, znaki podkreślenia i łączniki (1–128 znaków).",
-      "noItemProperties": "Nie zdefiniowano żadnych właściwości elementów.",
-      "noParameters": "Nie zdefiniowano żadnych parametrów.",
-      "noTools": "Brak narzędzi.",
-      "oneParameter": "1 parametr",
-      "parameters": "Parametry",
-      "required": "Wymagane",
-      "returnMode": "Tryb powrotu",
-      "returnModeAskAtRuntime": "Zapytaj w czasie wykonywania",
-      "returnModeAskShort": "Zapytaj w czasie wykonywania",
-      "returnModeStatic": "Statyczna wartość zwracana",
-      "returnModeStaticShort": "Statyczne",
-      "selectTool": "Wybierz narzędzie do edycji lub dodaj nowe, aby rozpocząć szkicowanie.",
-      "staticReturn": "Statyczna wartość zwracana",
-      "staticReturnHint": "Ta stała wartość jest zwracana za każdym razem, gdy wywoływane jest narzędzie, niezależnie od argumentów wejściowych.",
-      "staticReturnPlaceholder": "Wartość zwracana po uruchomieniu tego narzędzia (np. ciąg JSON)",
-      "toolName": "Nazwa narzędzia",
-      "toolNamePlaceholder": "np. getWeather",
-      "untitledTool": "Narzędzie bez tytułu"
-    },
-    "telemetry": {
-      "filters": "Ogranicz wzorce tematyczne dostarczane do każdego odbiornika danych telemetrycznych. Brak wpisów zezwala na wszystkie zainteresowania odbiornika; puste tablice dezaktywują odbiornik."
+      "workspaceFolderAddedTitle": "Folder dodany do obszaru roboczego",
+      "clickToManageTrust": "Kliknij, aby zarządzać ustawieniami zaufania.",
+      "restrictedModeNote": "*Uwaga: funkcja zaufania obszaru roboczego jest obecnie w fazie rozwoju w Theia; nie wszystkie funkcje są jeszcze zintegrowane z zaufaniem obszaru roboczego*."
     }
   },
   "vsx.disabling": "Wyłączenie",

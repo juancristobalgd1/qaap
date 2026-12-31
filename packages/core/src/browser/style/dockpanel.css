@@ -55,7 +55,9 @@
   top: calc(-1 * var(--theia-sash-width) / 2);
 }
 
-.lm-DockPanel-handle:hover::after {
+/* Lumino marks both handles where two handles cross, only one of them is hovered */
+.lm-DockPanel-handle:hover::after,
+.lm-DockPanel-handle.lm-mod-intersection::after {
   background-color: var(--theia-sash-hoverBorder);
   transition-delay: var(--theia-sash-hoverDelay);
 }
@@ -84,6 +86,15 @@
 
 .lm-DockPanel-overlay.lm-mod-root-bottom {
   background: var(--theia-panel-dropBackground);
+}
+
+/* marks where a dragged tab is inserted when it is dropped on a tab bar */
+.lm-TabBar-tab.theia-mod-drop-before {
+  box-shadow: inset 2px 0 0 var(--theia-tab-dragAndDropBorder) !important;
+}
+
+.lm-TabBar-tab.theia-mod-drop-after {
+  box-shadow: inset -2px 0 0 var(--theia-tab-dragAndDropBorder) !important;
 }
 
 .lm-TabBar-tab.theia-drag-not-allowed {

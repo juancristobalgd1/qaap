@@ -18,17 +18,23 @@ import { inject, injectable, named, postConstruct } from '@theia/core/shared/inv
 import URI from '@theia/core/lib/common/uri';
 import { ResourceProvider, ReferenceCollection, Event, MaybePromise, Resource, ContributionProvider, OS, Emitter } from '@theia/core';
 import { EditorPreferences, EditorPreferenceChange } from '@theia/editor/lib/common/editor-preferences';
-import { MonacoEditorModel } from './monaco-editor-model';
-import { IDisposable, IReference } from '@theia/monaco-editor-core/esm/vs/base/common/lifecycle';
-import { MonacoToProtocolConverter } from './monaco-to-protocol-converter';
-import { ProtocolToMonacoConverter } from './protocol-to-monaco-converter';
+import { TextEditorDocumentService } from '@theia/editor/lib/browser/text-editor-document-service';
+import { MonacoEditorModel } from './monaco-editor-model.js';
+import { IDisposable, IReference } from '@theia/monaco-editor-core/esm/vs/base/common/lifecycle.js';
+import { MonacoToProtocolConverter } from './monaco-to-protocol-converter.js';
+import { ProtocolToMonacoConverter } from './protocol-to-monaco-converter.js';
 import { ILogger } from '@theia/core/lib/common/logger';
 import * as monaco from '@theia/monaco-editor-core';
-import { ITextModelService, ITextModelContentProvider } from '@theia/monaco-editor-core/esm/vs/editor/common/services/resolverService';
-import { ITextModelUpdateOptions } from '@theia/monaco-editor-core/esm/vs/editor/common/model';
+import {
+    IResolvedTextEditorModel, ITextModelService, ITextModelContentProvider
+} from '@theia/monaco-editor-core/esm/vs/editor/common/services/resolverService.js';
+import { ITextBufferFactory, ITextModelUpdateOptions } from '@theia/monaco-editor-core/esm/vs/editor/common/model.js';
+import { InMemoryTextModelService } from '@theia/monaco-editor-core/esm/vs/editor/common/services/inMemoryTextModelService.js';
+import { IModelService } from '@theia/monaco-editor-core/esm/vs/editor/common/services/model.js';
+import { ILanguageSelection } from '@theia/monaco-editor-core/esm/vs/editor/common/languages/language.js';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices';
-import { ITextResourcePropertiesService } from '@theia/monaco-editor-core/esm/vs/editor/common/services/textResourceConfiguration';
+import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
+import { ITextResourcePropertiesService } from '@theia/monaco-editor-core/esm/vs/editor/common/services/textResourceConfiguration.js';
 
 export const MonacoEditorModelFactory = Symbol('MonacoEditorModelFactory');
 export interface MonacoEditorModelFactory {
@@ -57,7 +63,7 @@ export interface MonacoEditorModelFilter {
 }
 
 @injectable()
-export class MonacoTextModelService implements ITextModelService {
+export class MonacoTextModelService implements ITextModelService, TextEditorDocumentService {
     declare readonly _serviceBrand: undefined;
 
     protected readonly _models = new ReferenceCollection<string, MonacoEditorModel>(
@@ -65,6 +71,11 @@ export class MonacoTextModelService implements ITextModelService {
     );
 
     protected readonly _visibleModels = new Set<MonacoEditorModel>();
+
+    /**
+     * Owns the synthetic documents, see {@link createSyntheticDocument}. Created lazily as it requires the Monaco services.
+     */
+    protected syntheticDocumentService: InMemoryTextModelService | undefined;
 
     protected readonly onDidCreateEmitter = new Emitter<MonacoEditorModel>();
 
@@ -88,7 +99,7 @@ export class MonacoTextModelService implements ITextModelService {
     @named(MonacoEditorModelFilter)
     protected readonly filters: ContributionProvider<MonacoEditorModelFilter>;
 
-    @inject(ILogger)
+    @inject(ILogger) @named('monaco:MonacoTextModelService')
     protected readonly logger: ILogger;
 
     @inject(FileService)
@@ -129,12 +140,31 @@ export class MonacoTextModelService implements ITextModelService {
         return this._models.get(uri);
     }
 
+    getDocument(uri: URI): MonacoEditorModel | undefined {
+        return this.get(uri.toString());
+    }
+
     get onDidCreate(): Event<MonacoEditorModel> {
         return this.onDidCreateEmitter.event;
     }
 
     createModelReference(raw: monaco.Uri | URI): Promise<IReference<MonacoEditorModel>> {
         return this._models.acquire(raw.toString());
+    }
+
+    /**
+     * Creates an in-memory document that is not backed by a resource, e.g. the empty side of a diff of an added or deleted file.
+     * Such documents are not {@link MonacoEditorModel}s, so they are delegated to Monaco's in-memory implementation.
+     */
+    createSyntheticDocument(
+        value: string | ITextBufferFactory,
+        // eslint-disable-next-line no-null/no-null
+        languageSelection: ILanguageSelection | null
+    ): Promise<IReference<IResolvedTextEditorModel>> {
+        if (!this.syntheticDocumentService) {
+            this.syntheticDocumentService = new InMemoryTextModelService(StandaloneServices.get(IModelService));
+        }
+        return this.syntheticDocumentService.createSyntheticDocument(value, languageSelection);
     }
 
     async loadModel(uri: URI): Promise<MonacoEditorModel> {

@@ -1047,7 +1047,9 @@ describe('MobileProjectsTranscriptSurfacesUi — preview request without a start
 
     it('shows the no-start-command notice and releases the chip when detection finds nothing', async () => {
         const snackbar = sinon.stub(MobileSnackbar, 'show');
-        const bootstrapModule = await import('@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap');
+        const bootstrapImport = await import('@theia/qaap-shared-core/lib/browser/qaap-transcript-preview-bootstrap.js');
+        // The import namespace is immutable under CommonJS interop; `.default` is the real exports object the product calls through.
+        const bootstrapModule = (bootstrapImport as unknown as { default?: typeof bootstrapImport }).default ?? bootstrapImport;
         sinon.stub(bootstrapModule, 'ensureTranscriptDevPreview').resolves(undefined);
         const { host, ui } = buildRequestHost({ descriptor: undefined, selectedApp: undefined });
         host.transcriptPreviewRequestPending = true;

@@ -16,7 +16,7 @@
 
 import { Emitter } from '@theia/core';
 import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
-import { RemotePortForwardingProvider } from '../../electron-common/remote-port-forwarding-provider';
+import { RemotePortForwardingProvider } from '../../electron-common/remote-port-forwarding-provider.js';
 import { getCurrentPort } from '@theia/core/lib/electron-browser/messaging/electron-local-ws-connection-source';
 
 export interface ForwardedPort {
@@ -41,9 +41,18 @@ export class PortForwardingService {
     @postConstruct()
     init(): void {
         this.provider.getForwardedPorts().then(ports => {
-            this.forwardedPorts.push(...ports.map(p => ({ address: p.address, localPort: p.port, label: p.label, editing: false })));
-            this.onDidChangePortsEmitter.fire();
+            this.addForwardedPorts(ports.map(p => ({ address: p.address, localPort: p.port, label: p.label, editing: false })));
         });
+    }
+
+    /**
+     * Adds ports that are already forwarded, e.g. those of a container, and notifies the change.
+     */
+    addForwardedPorts(ports: ForwardedPort[]): void {
+        if (ports.length) {
+            this.forwardedPorts.push(...ports);
+            this.onDidChangePortsEmitter.fire();
+        }
     }
 
     forwardNewPort(origin?: string): ForwardedPort {

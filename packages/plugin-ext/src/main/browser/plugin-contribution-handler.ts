@@ -17,42 +17,45 @@
 import { injectable, inject, named } from '@theia/core/shared/inversify';
 import { ITokenTypeMap, IEmbeddedLanguagesMap } from 'vscode-textmate';
 import { TextmateRegistry, getEncodedLanguageId, MonacoTextmateService, GrammarDefinition } from '@theia/monaco/lib/browser/textmate';
-import { MenusContributionPointHandler } from './menus/menus-contribution-handler';
-import { PluginViewRegistry } from './view/plugin-view-registry';
-import { PluginCustomEditorRegistry } from './custom-editors/plugin-custom-editor-registry';
+import { MenusContributionPointHandler } from './menus/menus-contribution-handler.js';
+import { PluginViewRegistry } from './view/plugin-view-registry.js';
+import { PluginCustomEditorRegistry } from './custom-editors/plugin-custom-editor-registry.js';
 import {
     PluginContribution, IndentationRules, FoldingRules, ScopeMap, DeployedPlugin,
     GrammarsContribution, EnterAction, OnEnterRule, RegExpOptions, IconContribution, PluginPackage
-} from '../../common';
+} from '../../common/index.js';
 import {
     DefaultUriLabelProviderContribution,
     LabelProviderContribution,
 } from '@theia/core/lib/browser';
-import { KeybindingsContributionPointHandler } from './keybindings/keybindings-contribution-handler';
+import { KeybindingsContributionPointHandler } from './keybindings/keybindings-contribution-handler.js';
 import { MonacoSnippetSuggestProvider } from '@theia/monaco/lib/browser/monaco-snippet-suggest-provider';
-import { PluginSharedStyle } from './plugin-shared-style';
+import { PluginSharedStyle } from './plugin-shared-style.js';
 import { CommandRegistry, Command, CommandHandler } from '@theia/core/lib/common/command';
 import { Disposable, DisposableCollection } from '@theia/core/lib/common/disposable';
 import { Emitter } from '@theia/core/lib/common/event';
 import { TaskDefinitionRegistry, ProblemMatcherRegistry, ProblemPatternRegistry } from '@theia/task/lib/browser';
 import { NotebookRendererRegistry, NotebookTypeRegistry } from '@theia/notebook/lib/browser';
-import { PluginDebugService } from './debug/plugin-debug-service';
+import { PluginDebugService } from './debug/plugin-debug-service.js';
 import { DebugSchemaUpdater } from '@theia/debug/lib/browser/debug-schema-updater';
 import { MonacoThemingService } from '@theia/monaco/lib/browser/monaco-theming-service';
 import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
-import { PluginIconService } from './plugin-icon-service';
-import { PluginIconThemeService } from './plugin-icon-theme-service';
+import { PluginIconService } from './plugin-icon-service.js';
+import { PluginIconThemeService } from './plugin-icon-theme-service.js';
 import { ContributionProvider, isObject, OVERRIDE_PROPERTY_PATTERN, PreferenceSchemaService } from '@theia/core/lib/common';
 import * as monaco from '@theia/monaco-editor-core';
-import { ContributedTerminalProfileStore, TerminalProfileStore } from '@theia/terminal/lib/browser/terminal-profile-service';
+import { ContributedTerminalProfileStore, TerminalProfileStartOptions, TerminalProfileStore } from '@theia/terminal/lib/browser/terminal-profile-service';
 import { TerminalWidget } from '@theia/terminal/lib/browser/base/terminal-widget';
 import { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
-import { PluginTerminalRegistry } from './plugin-terminal-registry';
+import { PluginTerminalRegistry } from './plugin-terminal-registry.js';
 import { ContextKeyService } from '@theia/core/lib/browser/context-key-service';
 import { LanguageService } from '@theia/core/lib/browser/language-service';
-import { ThemeIcon } from '@theia/monaco-editor-core/esm/vs/base/common/themables';
+import { ThemeIcon } from '@theia/monaco-editor-core/esm/vs/base/common/themables.js';
 import { JSONObject, JSONValue } from '@theia/core/shared/@lumino/coreutils';
 import { ILogger } from '@theia/core';
+import URI from '@theia/core/lib/common/uri';
+import { FileService } from '@theia/filesystem/lib/browser/file-service';
+import { hasReadWriteCapability } from '@theia/filesystem/lib/common/files';
 
 // The enum export is missing from `vscode-textmate@9.2.0`
 const enum StandardTokenType {
@@ -151,6 +154,9 @@ export class PluginContributionHandler {
     @inject(ILogger) @named('plugin-ext:PluginContributionHandler')
     protected readonly logger: ILogger;
 
+    @inject(FileService)
+    protected readonly fileService: FileService;
+
     protected readonly commandHandlers = new Map<string, CommandHandler['execute'] | undefined>();
 
     protected readonly onDidRegisterCommandHandlerEmitter = new Emitter<string>();
@@ -218,9 +224,8 @@ export class PluginContributionHandler {
                         wordPattern: this.createRegex(langConfiguration.wordPattern),
                         autoClosingPairs: langConfiguration.autoClosingPairs,
                         brackets: langConfiguration.brackets,
-                        // @monaco-uplift: Monaco doesn't support LineCommentRule yet, extract the string
                         comments: comments ? {
-                            lineComment: comments.lineComment && typeof comments.lineComment === 'object' ? comments.lineComment.comment : comments.lineComment,
+                            lineComment: comments.lineComment,
                             blockComment: comments.blockComment,
                         } : undefined,
                         folding: this.convertFolding(langConfiguration.folding),
@@ -255,11 +260,13 @@ export class PluginContributionHandler {
                     // processing is deferred.
                     grammarsWithLanguage.push(grammar);
                 }
+                const loadGrammarContent = this.createGrammarContentLoader(plugin, grammar);
                 pushContribution(`grammar.textmate.scope.${grammar.scope}`, () => this.grammarsRegistry.registerTextmateGrammarScope(grammar.scope, {
+                    location: grammar.grammarLocation,
                     async getGrammarDefinition(): Promise<GrammarDefinition> {
                         return {
                             format: grammar.format,
-                            content: grammar.grammar || '',
+                            content: await loadGrammarContent(),
                             location: grammar.grammarLocation
                         };
                     },
@@ -277,7 +284,7 @@ export class PluginContributionHandler {
                         embeddedLanguages: this.convertEmbeddedLanguages(grammar.embeddedLanguages, logWarning),
                         tokenTypes: this.convertTokenTypes(grammar.tokenTypes),
                         balancedBracketSelectors: grammar.balancedBracketScopes ?? ['*'],
-                        unbalancedBracketSelectors: grammar.balancedBracketScopes,
+                        unbalancedBracketSelectors: grammar.unbalancedBracketScopes ?? [],
                     }));
                 }
                 // activate grammars only once everything else is loaded.
@@ -455,8 +462,8 @@ export class PluginContributionHandler {
             for (const profile of contributions.terminalProfiles) {
                 pushContribution(`terminalProfiles.${profile.id}`, () => {
                     this.contributedProfileStore.registerTerminalProfile(profile.title, {
-                        async start(): Promise<TerminalWidget> {
-                            const terminalId = await self.pluginTerminalRegistry.start(profile.id);
+                        async start(options?: TerminalProfileStartOptions): Promise<TerminalWidget> {
+                            const terminalId = await self.pluginTerminalRegistry.start(profile.id, options);
                             const result = self.terminalService.getById(terminalId);
                             if (!result) {
                                 throw new Error(`Error starting terminal from profile ${profile.id}`);
@@ -466,7 +473,7 @@ export class PluginContributionHandler {
                         }
                     });
                     return Disposable.create(() => {
-                        this.contributedProfileStore.unregisterTerminalProfile(profile.id);
+                        this.contributedProfileStore.unregisterTerminalProfile(profile.title);
                     });
                 });
             }
@@ -497,6 +504,38 @@ export class PluginContributionHandler {
         }
 
         return toDispose;
+    }
+
+    /**
+     * Browser-only builds leave the grammar content out of the plugin metadata, so it is fetched from
+     * the plugin's files when the registry asks for it. No caching here, vscode-textmate keeps loaded grammars.
+     */
+    protected createGrammarContentLoader(plugin: DeployedPlugin, grammar: GrammarsContribution): () => Promise<string | object> {
+        const content = grammar.grammar;
+        if (content !== undefined) {
+            return async () => content;
+        }
+        const location = grammar.grammarLocation;
+        // `resolveToAbsolute` rather than `resolve`, which would keep the `./` grammar paths usually start with
+        const grammarUri = location ? new URI(plugin.metadata.model.packageUri).resolveToAbsolute(location) : undefined;
+        if (!grammarUri) {
+            return async () => {
+                throw new Error(`Grammar '${grammar.scope}' has no content and no location to load it from.`);
+            };
+        }
+        return () => this.readGrammarFile(grammarUri);
+    }
+
+    /**
+     * `FileService.read` also stats the file, which is an extra `HEAD` per grammar in browser-only.
+     * Markdown alone pulls in about 70 embedded grammars.
+     */
+    protected async readGrammarFile(uri: URI): Promise<string> {
+        const provider = await this.fileService.activateProvider(uri.scheme);
+        if (hasReadWriteCapability(provider)) {
+            return new TextDecoder().decode(await provider.readFile(uri));
+        }
+        return (await this.fileService.read(uri)).value;
     }
 
     protected registerCommands(contribution: PluginContribution): Disposable {

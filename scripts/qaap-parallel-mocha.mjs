@@ -23,6 +23,7 @@
 'use strict';
 
 import { spawn } from 'node:child_process';
+import { SPEC_NODE_FLAGS } from './qaap-run-mocha.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -147,7 +148,7 @@ export function parseArgs(argv) {
 function runShard(mochaBin, configPath, pkgDir, extraRequires, reporter, files, shardId) {
     return new Promise(resolve => {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `qaap-mocha-s${shardId}-`));
-        const args = [mochaBin, '--config', configPath, '--reporter', reporter];
+        const args = [...SPEC_NODE_FLAGS, mochaBin, '--config', configPath, '--reporter', reporter];
         for (const req of extraRequires) {
             args.push('--require', req);
         }

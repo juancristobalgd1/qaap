@@ -14,25 +14,33 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ContextKeyService } from '../../context-key-service';
-import { ReactTabBarToolbarAction, RenderedToolbarAction, TabBarToolbarActionBase } from './tab-bar-toolbar-types';
+import { ContextKeyService, ContextMatcher } from '../../context-key-service.js';
+import { ReactTabBarToolbarAction, RenderedToolbarAction, TabBarToolbarActionBase } from './tab-bar-toolbar-types.js';
 import { Widget } from '@lumino/widgets';
-import { LabelIcon, LabelParser } from '../../label-parser';
-import { CommandRegistry, Event, Disposable, Emitter, DisposableCollection } from '../../../common';
-import { KeybindingRegistry } from '../../keybinding';
-import { ACTION_ITEM } from '../../widgets';
-import { TabBarToolbar } from './tab-bar-toolbar';
+import { LabelIcon, LabelParser } from '../../label-parser.js';
+import { CommandRegistry, Event, Disposable, Emitter, DisposableCollection } from '../../../common/index.js';
+import { KeybindingRegistry } from '../../keybinding.js';
+import { ACTION_ITEM } from '../../widgets/index.js';
+import { TabBarToolbar } from './tab-bar-toolbar.js';
 import * as React from 'react';
-import { buttonKeyboardProps, isActivationKey } from '../../keyboard/keyboard-utils';
-import { ActionMenuNode, GroupImpl, MenuNode } from '../../../common/menu';
+import { buttonKeyboardProps, isActivationKey } from '../../keyboard/keyboard-utils.js';
+import { ActionMenuNode, GroupImpl, MenuNode } from '../../../common/menu/index.js';
 
 export interface TabBarToolbarItem {
     id: string;
     when?: string;
-    isVisible(widget: Widget): boolean;
+    /**
+     * @param contextMatcher evaluates `when` clauses with the values that describe the given widget. Keys
+     * scoped to a DOM node keep resolving against the focused element, as no context node is passed here.
+     */
+    isVisible(widget: Widget, contextMatcher: ContextMatcher): boolean;
     isEnabled(widget: Widget): boolean;
     isToggled(widget: Widget): boolean;
-    render(widget?: Widget): React.ReactNode;
+    /**
+     * @param contextMatcher evaluates `when` clauses with the values that describe the given widget. Defaults
+     * to the ambient context, for toolbars that render items with no owning widget.
+     */
+    render(widget?: Widget, contextMatcher?: ContextMatcher): React.ReactNode;
     onDidChange?: Event<void>;
     group?: string;
     priority?: number;
@@ -68,12 +76,12 @@ class AbstractToolbarItemImpl<T extends TabBarToolbarActionBase> {
         return this.action.onDidChange;
     }
 
-    isVisible(widget: Widget): boolean {
+    isVisible(widget: Widget, contextMatcher: ContextMatcher): boolean {
         if (this.action.isVisible) {
             return this.action.isVisible(widget);
         }
         const actionVisible = !this.action.command || this.commandRegistry.isVisible(this.action.command, widget);
-        const contextMatches = !this.action.when || this.contextKeyService.match(this.action.when);
+        const contextMatches = !this.action.when || contextMatcher.match(this.action.when);
 
         return actionVisible && contextMatches;
     }

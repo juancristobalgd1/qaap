@@ -18,9 +18,10 @@ import { LogLevelCliContribution } from '@theia/core/lib/node/logger-cli-contrib
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { BACKEND_TELEMETRY_SESSION, TelemetryEvent } from '@theia/telemetry/lib/common';
 import { TelemetrySink } from '@theia/telemetry/lib/node';
-import { MetricsContribution } from './metrics-contribution';
+import { MetricsContribution } from './metrics-contribution.js';
 
 const metricsName = 'theia_measurements';
+const metricsHeader = `# HELP ${metricsName} Theia stopwatch measurement results.\n# TYPE ${metricsName} gauge\n`;
 
 @injectable()
 export class MeasurementMetricsBackendContribution implements MetricsContribution, TelemetrySink {
@@ -31,19 +32,18 @@ export class MeasurementMetricsBackendContribution implements MetricsContributio
     @inject(LogLevelCliContribution)
     protected logLevelCli: LogLevelCliContribution;
 
+    /** The accumulated samples. The `HELP`/`TYPE` header is prepended by `getMetrics` if there are any. */
     protected metrics = '';
     protected frontendCounters = new Map<string, string>();
 
     startCollecting(): void {
-        if (!this.isEnabled()) {
-            return;
-        }
-        this.metrics += `# HELP ${metricsName} Theia stopwatch measurement results.\n`;
-        this.metrics += `# TYPE ${metricsName} gauge\n`;
+        // Nothing to do: telemetry events are dispatched asynchronously and may be handled before
+        // collection starts, so the header is rendered by `getMetrics` instead. That also keeps it
+        // from being duplicated when collection is started more than once.
     }
 
     getMetrics(): string {
-        return this.metrics;
+        return this.metrics ? metricsHeader + this.metrics : '';
     }
 
     handle(event: TelemetryEvent): void {

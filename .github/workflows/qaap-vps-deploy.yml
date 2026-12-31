@@ -109,9 +109,9 @@ jobs:
             packages/*/lib
             packages/*/tsconfig.tsbuildinfo
             node_modules/.cache/qaap-ts-build-cache-manifest.json
-          key: ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ needs.resolve_source.outputs.sha }}
+          key: ${{ runner.os }}-node-26.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ needs.resolve_source.outputs.sha }}
           restore-keys: |
-            ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
+            ${{ runner.os }}-node-26.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
 
       - name: Build browser app
         shell: bash
@@ -244,7 +244,7 @@ jobs:
           fi
 
   ci_tests:
-    name: Require Linux Node 22 & 24 unit tests
+    name: Require Linux Node 24 & 26 unit tests
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     needs: resolve_source
@@ -264,7 +264,7 @@ jobs:
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
           node-version: '24.x'
-      - name: Verify CI/CD Linux Node 22 & 24 unit tests passed for this SHA
+      - name: Verify CI/CD Linux Node 24 & 26 unit tests passed for this SHA
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -446,7 +446,8 @@ jobs:
   stage_and_verify:
     name: Validate candidate image on staging
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # A new base image is pulled whole by both Docker daemons of the VPS: 27 min measured for Node 24.
+    timeout-minutes: 60
     needs: [gate, ci_tests, publish_image, verify_image]
     if: >-
       always()
@@ -533,7 +534,7 @@ jobs:
           username: ${{ secrets.QAAP_VPS_USER }}
           key: ${{ secrets.QAAP_VPS_SSH_KEY }}
           port: ${{ secrets.QAAP_VPS_SSH_PORT }}
-          command_timeout: 25m
+          command_timeout: 45m
           envs: GHCR_USERNAME,GHCR_TOKEN,QAAP_STAGING_IMAGE,STAGE_OP_ID,STAGING_CLIENT_ID,STAGING_CLIENT_SECRET,STAGING_SCRIPT_B64,QAAP_STAGING_CONFIG_B64
           script: |
             set -euo pipefail
@@ -626,7 +627,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     needs: [gate, ci_tests, publish_image, verify_image, stage_and_verify]
-    # Deploy when the gate passed (or was skipped via workflow_dispatch), Linux Node 22 & 24 unit tests
+    # Deploy when the gate passed (or was skipped via workflow_dispatch), Linux Node 24 & 26 unit tests
     # succeeded for this exact SHA, and staging validated the exact same immutable digest.
     if: >-
       always()

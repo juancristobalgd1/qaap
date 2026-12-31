@@ -21,6 +21,7 @@ export const MODELS_PREF = 'ai-features.openrouter.openrouterModels';
 export const OPENROUTER_DEFAULT_MODELS: string[] = [...OPENROUTER_DEFAULT_FREE_MODELS];
 
 export const OpenRouterPreferencesSchema: PreferenceSchema = {
+    defaultRestricted: true,
     properties: {
         [API_KEY_PREF]: {
             type: 'string',

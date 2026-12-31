@@ -11,7 +11,7 @@ import { parseListLaunchConfigurationArgs } from '../common/qaap-launch-list-arg
 @injectable()
 export class QaapLaunchListProvider extends LaunchListProvider {
 
-    protected override parseListLaunchConfigurationArgs(argString: string): { filter?: string } {
+    protected parseListLaunchConfigurationArgs(argString: string): { filter?: string } {
         return parseListLaunchConfigurationArgs(argString);
     }
 }

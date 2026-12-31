@@ -14,12 +14,11 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-// tslint:disable-next-line:no-implicit-dependencies
 import 'reflect-metadata';
-import { createTaskTestContainer } from './test/task-test-container';
+import { createTaskTestContainer } from './test/task-test-container.js';
 import { BackendApplication } from '@theia/core/lib/node/backend-application';
-import { TaskExitedEvent, TaskInfo, TaskServer, TaskWatcher, TaskConfiguration } from '../common';
-import { ProcessType, ProcessTaskConfiguration } from '../common/process/task-protocol';
+import { TaskExitedEvent, TaskInfo, TaskServer, TaskWatcher, TaskConfiguration } from '../common/index.js';
+import { ProcessType, ProcessTaskConfiguration } from '../common/process/task-protocol.js';
 import * as http from 'http';
 import * as https from 'https';
 import { isWindows, isOSX } from '@theia/core/lib/common/os';
@@ -54,7 +53,7 @@ const script2 = './test-arguments-2.js';
 
 // we use test-resources subfolder ('<theia>/packages/task/test-resources/'),
 // as workspace root, for these tests
-const wsRootUri: URI = FileUri.create(__dirname).resolve('../../test-resources');
+const wsRootUri: URI = FileUri.create(import.meta.dirname).resolve('../../test-resources');
 const wsRoot: string = FileUri.fsPath(wsRootUri);
 
 describe('Task server / back-end', function (): void {
@@ -109,7 +108,13 @@ describe('Task server / back-end', function (): void {
             const setup = new TestWebSocketChannelSetup({ server, path: `${terminalsPath}/${terminalId}` });
             const stringBuffer = new StringBufferingStream();
             setup.connectionProvider.listen(`${terminalsPath}/${terminalId}`, (path, channel) => {
-                channel.onMessage(e => stringBuffer.push(e().readString()));
+                channel.onMessage(e => {
+                    // the first message is empty when no output is buffered before connecting
+                    const message = e().readString();
+                    if (message) {
+                        stringBuffer.push(message);
+                    }
+                });
                 channel.onError(reject);
                 // onClose is not used to reject: the server now closes the channel after process exit (expected behavior).
             }, false);

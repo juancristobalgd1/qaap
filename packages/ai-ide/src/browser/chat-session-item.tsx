@@ -15,15 +15,16 @@
 // *****************************************************************************
 
 import {
-    ChatAgentService, ChatService, ChatSession, ChatSessionMetadata, ChatSessionStatus
+    ChatAgentService, ChatService, ChatSession, ChatSessionMetadata, ChatSessionStatus, ToolCallChatResponseContent
 } from '@theia/ai-chat';
 import { DisposableCollection, Event } from '@theia/core';
 import { buttonKeyboardProps, codicon, HoverService, isActivationKey } from '@theia/core/lib/browser';
 import { MarkdownRenderer } from '@theia/core/lib/browser/markdown-rendering/markdown-renderer';
 import { nls } from '@theia/core/lib/common/nls';
 import * as React from '@theia/core/shared/react';
-import { ChatSessionItemAction } from './chat-session-item-action-contribution';
-import { buildRestoredSessionTooltip, buildSessionTooltip } from './chat-session-tooltip';
+import { CountdownTimer } from '@theia/ai-chat-ui/lib/browser/chat-response-renderer/tool-confirmation.js';
+import { ChatSessionItemAction } from './chat-session-item-action-contribution.js';
+import { buildRestoredSessionTooltip, buildSessionTooltip } from './chat-session-tooltip.js';
 
 /** Minimal view of the unread state that React components can subscribe to. */
 export interface UnreadStateProvider {
@@ -120,6 +121,7 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
 
     const timeAgo = useTimeAgo(session.saveDate, formatTimeAgo);
     const [status, setStatus] = React.useState<ChatSessionStatus>();
+    const [pendingConfirmation, setPendingConfirmation] = React.useState<ToolCallChatResponseContent>();
     const [hasError, setHasError] = React.useState(session.hasError === true);
     const hasUnread = useUnreadMessages(session.sessionId, unreadState);
 
@@ -140,6 +142,16 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
             const recompute = () => {
                 setStatus(s.model.status);
                 setHasError(s.model.status === 'failed');
+                if (s.model.status !== 'awaitingApproval') {
+                    setPendingConfirmation(undefined);
+                    return;
+                }
+                const pending = s.model.getRequests()
+                    .flatMap(request => request.response.response.content)
+                    .filter(ToolCallChatResponseContent.is)
+                    .filter(content => content.isAwaitingUserConfirmation && content.confirmationDeadline !== undefined)
+                    .sort((a, b) => a.confirmationDeadline! - b.confirmationDeadline!);
+                setPendingConfirmation(pending[0]);
             };
             recompute();
             s.model.onDidChange(recompute, undefined, trash);
@@ -187,15 +199,13 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
 
     const handleMouseLeave = React.useCallback(() => {
         hoverActiveRef.current = false;
-        hoverService.cancelHover();
-    }, [hoverService]);
+    }, []);
 
     const handleMouseOver = React.useCallback((e: React.MouseEvent) => {
         if ((e.target as Element).closest('.theia-chat-session-item-action')) {
             hoverActiveRef.current = false;
-            hoverService.cancelHover();
         }
-    }, [hoverService]);
+    }, []);
 
     const handleKeyDown = React.useCallback((e: React.KeyboardEvent) => {
         if (isActivationKey(e)) {
@@ -217,7 +227,7 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
     const attentionLabel = ownWaitingForInput
         ? (status === 'awaitingApproval'
             ? nls.localize('theia/ai/ide/requiresApproval', 'Requires your approval')
-            : nls.localize('theia/ai/ide/waitingForInput', 'Waiting for your input'))
+            : nls.localizeByDefault('Waiting for your input'))
         : nls.localize('theia/ai/ide/childInteractionNeeded', 'A delegated session needs your attention');
     const itemClasses = [
         'theia-chat-session-item',
@@ -264,8 +274,8 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
                         tabIndex={0}
                         aria-expanded={isExpanded}
                         aria-label={isExpanded
-                            ? nls.localize('theia/ai/ide/collapseSession', 'Collapse {0}', title)
-                            : nls.localize('theia/ai/ide/expandSession', 'Expand {0}', title)}>
+                            ? nls.localizeByDefault('Collapse {0}', title)
+                            : nls.localizeByDefault('Expand {0}', title)}>
                         <span className={`codicon ${isExpanded ? 'codicon-chevron-down' : 'codicon-chevron-right'}`} />
                     </span>
                 ) : (
@@ -287,6 +297,7 @@ export function ChatSessionItem(props: ChatSessionItemComponentProps): React.Rea
                         <span className="theia-chat-session-item-attention-dot"
                             aria-label={attentionLabel} />
                     )}
+                    {pendingConfirmation && <CountdownTimer key={pendingConfirmation.id} response={pendingConfirmation} compact />}
                 </span>
             </div>
             <div className="theia-chat-session-item-content">

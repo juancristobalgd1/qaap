@@ -21,7 +21,7 @@ import { Decoration, DecorationsService } from '@theia/core/lib/browser/decorati
 import { TreeNode, TreeDecoration, TreeDecorator, Tree, TopDownTreeIterator } from '@theia/core/lib/browser';
 import { MaybePromise } from '@theia/core/lib/common/types';
 import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
-import { FileStatNode } from './file-tree';
+import { FileStatNode } from './file-tree.js';
 
 @injectable()
 export class FileTreeDecoratorAdapter implements TreeDecorator {
@@ -33,6 +33,14 @@ export class FileTreeDecoratorAdapter implements TreeDecorator {
     protected readonly onDidChangeDecorationsEmitter = new Emitter<(tree: Tree) => Map<string, TreeDecoration.Data>>();
     protected decorationsByUri = new Map<string, TreeDecoration.Data>();
     protected parentDecorations = new Map<string, TreeDecoration.Data>();
+    /**
+     * Resources already queried from the service since the last flush.
+     * Undecorated resources never enter {@link decorationsByUri}, so without this set
+     * every render pass would re-query (and re-parse the URI of) every undecorated node.
+     * Resources that are gone are only evicted by the next flush, which bounds this set
+     * by the number of distinct resources rendered since then.
+     */
+    protected readonly queriedUris = new Set<string>();
 
     get onDidChangeDecorations(): Event<(tree: Tree) => Map<string, TreeDecoration.Data>> {
         return this.onDidChangeDecorationsEmitter.event;
@@ -40,7 +48,18 @@ export class FileTreeDecoratorAdapter implements TreeDecorator {
 
     @postConstruct()
     protected init(): void {
-        this.decorationsService.onDidChangeDecorations(() => this.fireDidChangeDecorations());
+        this.decorationsService.onDidChangeDecorations(newDecorations => {
+            if (newDecorations.flushed !== false) {
+                // Flushes and legacy events may affect resources beyond the payload keys.
+                this.queriedUris.clear();
+            } else if (newDecorations.retryUris) {
+                for (const uri of newDecorations.retryUris) {
+                    this.queriedUris.delete(uri);
+                }
+            }
+            this.updateDecorations(this.decorationsByUri.keys(), newDecorations.changedUris?.values() ?? newDecorations.keys());
+            this.fireDidChangeDecorations();
+        });
     }
 
     decorations(tree: Tree): MaybePromise<Map<string, TreeDecoration.Data>> {
@@ -48,36 +67,35 @@ export class FileTreeDecoratorAdapter implements TreeDecorator {
     }
 
     protected collectDecorations(tree: Tree): Map<string, TreeDecoration.Data> {
-        const decorations = new Map<string, TreeDecoration.Data>();
-        if (!tree.root) {
-            return decorations;
-        }
-        this.decorationsByUri = new Map<string, TreeDecoration.Data>();
-        this.parentDecorations = new Map<string, TreeDecoration.Data>();
-        // Query the decorations service per visible URI so that decorations dropped
-        // by event truncation (see plugin-ext maxEventSize) are fetched on demand.
-        for (const node of new TopDownTreeIterator(tree.root)) {
-            const rawUri = this.getUriForNode(node);
-            if (!rawUri || this.decorationsByUri.has(rawUri)) {
-                continue;
-            }
-            const uri = new URI(rawUri);
-            const fetched = this.decorationsService.getDecoration(uri, false);
-            if (fetched.length) {
-                this.decorationsByUri.set(rawUri, this.toTheiaDecoration(fetched, false));
-                this.propagateDecorationsByUri(uri, fetched);
-            }
-        }
-        for (const node of new TopDownTreeIterator(tree.root)) {
-            const rawUri = this.getUriForNode(node);
-            if (!rawUri) {
-                continue;
-            }
-            const ownDecoration = this.decorationsByUri.get(rawUri);
-            const bubbledDecoration = this.parentDecorations.get(rawUri);
-            const combined = this.mergeDecorations(ownDecoration, bubbledDecoration);
-            if (combined) {
-                decorations.set(node.id, combined);
+        const decorations = new Map();
+        if (tree.root) {
+            for (const node of new TopDownTreeIterator(tree.root)) {
+                const uri = this.getUriForNode(node);
+                if (uri) {
+                    const stringified = uri.toString();
+                    if (!this.decorationsByUri.has(stringified) && !this.queriedUris.has(stringified)) {
+                        // Query the service on demand for resources this decorator
+                        // has not seen, so that decorations dropped from change events (e.g. by
+                        // the plugin-ext event cap, see #17507) are fetched on demand. The
+                        // service caches results, including "no decoration": known resources
+                        // resolve synchronously and undecorated ones are not fetched again.
+                        // Resolved fetches arrive as a single batched change event handled in
+                        // updateDecorations.
+                        const nodeUri = new URI(stringified);
+                        const fetched = this.decorationsService.getDecoration(nodeUri, false);
+                        this.queriedUris.add(stringified);
+                        if (fetched.length) {
+                            this.decorationsByUri.set(stringified, this.toTheiaDecoration(fetched, false));
+                            this.propagateDecorationsByUri(nodeUri, fetched);
+                        }
+                    }
+                    const ownDecoration = this.decorationsByUri.get(stringified);
+                    const bubbledDecoration = this.parentDecorations.get(stringified);
+                    const combined = this.mergeDecorations(ownDecoration, bubbledDecoration);
+                    if (combined) {
+                        decorations.set(node.id, combined);
+                    }
+                }
             }
         }
         return decorations;
@@ -95,6 +113,29 @@ export class FileTreeDecoratorAdapter implements TreeDecorator {
                 tailDecorations
             };
         }
+    }
+
+    protected updateDecorations(oldKeys: IterableIterator<string>, newKeys: IterableIterator<string>): void {
+        this.parentDecorations.clear();
+        const newDecorations = new Map<string, TreeDecoration.Data>();
+        const handleUri = (rawUri: string) => {
+            if (!newDecorations.has(rawUri)) {
+                const uri = new URI(rawUri);
+                const decorations = this.decorationsService.getDecoration(uri, false);
+                this.queriedUris.add(rawUri);
+                if (decorations.length) {
+                    newDecorations.set(rawUri, this.toTheiaDecoration(decorations, false));
+                    this.propagateDecorationsByUri(uri, decorations);
+                }
+            }
+        };
+        for (const rawUri of oldKeys) {
+            handleUri(rawUri);
+        }
+        for (const rawUri of newKeys) {
+            handleUri(rawUri);
+        }
+        this.decorationsByUri = newDecorations;
     }
 
     protected toTheiaDecoration(decorations: Decoration[], bubble?: boolean): TreeDecoration.Data {

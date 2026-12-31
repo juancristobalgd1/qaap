@@ -85,6 +85,8 @@ describe('QaapRemoteWindowIpcPolicy: the IPC rules of a window of an SSH server'
             electronApi.CHANNEL_INVOKE_MENU, electronApi.CHANNEL_ON_CLOSE_POPUP, electronApi.CHANNEL_ABOUT_TO_CLOSE, electronApi.CHANNEL_OPEN_URL,
             electronApi.CHANNEL_ON_WINDOW_EVENT, electronApi.CHANNEL_REQUEST_SECONDARY_CLOSE, electronApi.CHANNEL_REQUEST_CLOSE, electronApi.CHANNEL_KEYBOARD_LAYOUT_CHANGED,
             electronApi.CHANNEL_IPC_CONNECTION,
+            // Main -> window only: the main process sends the secondary window's events to the window that subscribed (`SubscribeSecondaryWindowEvent` is denied).
+            electronApi.CHANNEL_ON_SECONDARY_WINDOW_EVENT,
             // Registered per window (not in `onStart`): the reload is checked in `QaapRemoteElectronWindow`, the state report only names the window's own state.
             electronApi.CHANNEL_REQUEST_RELOAD, electronApi.CHANNEL_APP_STATE_CHANGED,
         ];
@@ -103,9 +105,36 @@ describe('QaapRemoteWindowIpcPolicy: the IPC rules of a window of an SSH server'
         }
     });
 
-    it('asks for the focus of the window only where the call acts on the user\'s behalf: writing the clipboard and taking the window\'s focus', () => {
+    it('denies the backend port: an SSH window already carries its port in its URL, so it never asks for the desktop\'s', () => {
+        expect(policy().ruleFor(electronApi.CHANNEL_GET_BACKEND_PORT)).to.deep.equal({ kind: 'deny', result: undefined });
+    });
+
+    it('denies subscribing to the events of another window by its name: a window of an SSH server never has a secondary window to watch', () => {
+        expect(policy().ruleFor(electronApi.CHANNEL_SUBSCRIBE_SECONDARY_WINDOW_EVENT)).to.deep.equal({ kind: 'deny', result: undefined });
+    });
+
+    it('lets a window of an SSH server copy or cut its own selection, only while it has the focus, and never aim the command at another window', () => {
+        const rule = policy().ruleFor(electronApi.CHANNEL_COPY_OR_CUT_SELECTION);
+        expect(rule.kind).to.equal('allow');
+        expect(rule.kind === 'allow' && rule.requiresFocus).to.equal(true);
+        expect(sanitize(electronApi.CHANNEL_COPY_OR_CUT_SELECTION, ['copy', 'QaapSecondaryWindow_1'])).to.deep.equal(['copy', undefined]);
+        expect(sanitize(electronApi.CHANNEL_COPY_OR_CUT_SELECTION, ['cut', undefined])).to.deep.equal(['cut', undefined]);
+    });
+
+    it('drops a copy or cut command that is not one of the two, and anything but a string as the command', () => {
+        expect(sanitize(electronApi.CHANNEL_COPY_OR_CUT_SELECTION, ['paste', undefined])).to.equal(undefined);
+        expect(sanitize(electronApi.CHANNEL_COPY_OR_CUT_SELECTION, [undefined, undefined])).to.equal(undefined);
+        expect(sanitize(electronApi.CHANNEL_COPY_OR_CUT_SELECTION, [{ toString: () => 'copy' }, undefined])).to.equal(undefined);
+    });
+
+    it('lets the window of an SSH server hide its menu bar in auto-hide mode, for its own window only', () => {
+        expect(sanitize(electronApi.CHANNEL_SET_AUTO_HIDE_MENU_BAR, [true, 'QaapSecondaryWindow_1'])).to.deep.equal([true, undefined]);
+        expect(sanitize(electronApi.CHANNEL_SET_AUTO_HIDE_MENU_BAR, ['yes', undefined])).to.equal(undefined);
+    });
+
+    it('asks for the focus of the window only where the call acts on the user\'s behalf: writing or copying the clipboard and taking the window\'s focus', () => {
         const focused = [...QAAP_REMOTE_WINDOW_IPC_RULES].filter(([, rule]) => rule.kind === 'allow' && rule.requiresFocus).map(([channel]) => channel).sort();
-        expect(focused).to.deep.equal([electronApi.CHANNEL_FOCUS_WINDOW, electronApi.CHANNEL_WRITE_CLIPBOARD].sort());
+        expect(focused).to.deep.equal([electronApi.CHANNEL_FOCUS_WINDOW, electronApi.CHANNEL_WRITE_CLIPBOARD, electronApi.CHANNEL_COPY_OR_CUT_SELECTION].sort());
     });
 
     it('cannot tell the focus of a sender that no window owns, and then says it has none', () => {

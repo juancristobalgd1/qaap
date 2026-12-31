@@ -5,8 +5,8 @@
 // *****************************************************************************
 
 import { injectable } from '@theia/core/shared/inversify';
-import { MiniBrowser } from './mini-browser';
-import { MiniBrowserOpenerOptions } from './mini-browser-opener-options';
+import { MiniBrowser } from './mini-browser.js';
+import { MiniBrowserOpenerOptions } from './mini-browser-opener-options.js';
 
 /**
  * Product / platform hook after a {@link MiniBrowser} instance is opened.

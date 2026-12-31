@@ -23,12 +23,22 @@ import {
     CopilotAuthService,
     COPILOT_AUTH_SERVICE_PATH,
     CopilotAuthServiceClient
-} from '../common';
-import { CopilotOAuthConfig, DEFAULT_COPILOT_OAUTH_CONFIG } from '../common/copilot-oauth-config';
-import { CopilotLanguageModelsManagerImpl } from './copilot-language-models-manager-impl';
-import { CopilotAuthServiceImpl } from './copilot-auth-service-impl';
+} from '../common/index.js';
+import { CopilotLanguageModelsManagerImpl } from './copilot-language-models-manager-impl.js';
+import { CopilotSdkClientProvider } from './copilot-sdk-client-provider.js';
+import { CopilotSdkLoader } from './copilot-sdk-loader.js';
+import { CopilotCliAuthProvider } from './copilot-cli-auth-provider.js';
+import { CopilotCliLocator } from './copilot-cli-locator.js';
+import { CopilotCredentialStore } from './copilot-credential-store.js';
+import { CopilotAuthServiceImpl } from './copilot-auth-service-impl.js';
 
 const copilotConnectionModule = ConnectionContainerModule.create(({ bind }) => {
+    bind(CopilotCliLocator).toSelf().inSingletonScope();
+    bind(CopilotSdkLoader).toSelf().inSingletonScope();
+    bind(CopilotCredentialStore).toSelf().inSingletonScope();
+    bind(CopilotSdkClientProvider).toSelf().inSingletonScope();
+    bind(CopilotCliAuthProvider).toSelf().inSingletonScope();
+
     bind(CopilotAuthServiceImpl).toSelf().inSingletonScope();
     bind(CopilotAuthService).toService(CopilotAuthServiceImpl);
 
@@ -55,6 +65,5 @@ const copilotConnectionModule = ConnectionContainerModule.create(({ bind }) => {
 });
 
 export default new ContainerModule(bind => {
-    bind(CopilotOAuthConfig).toConstantValue(DEFAULT_COPILOT_OAUTH_CONFIG);
     bind(ConnectionContainerModule).toConstantValue(copilotConnectionModule);
 });

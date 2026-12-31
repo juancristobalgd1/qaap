@@ -103,7 +103,7 @@ export const useQaapMarkdownRendering = (
     openerService: OpenerService,
     commandRegistry: CommandRegistry,
     skipSurroundingParagraph = false,
-): React.RefObject<HTMLDivElement> => {
+): React.RefObject<HTMLDivElement | null> => {
     // eslint-disable-next-line no-null/no-null
     const ref = useRef<HTMLDivElement | null>(null);
     const lastMarkdownRef = useRef('');

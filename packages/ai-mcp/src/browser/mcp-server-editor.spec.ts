@@ -17,15 +17,22 @@
 import { expect } from 'chai';
 import { Container } from '@theia/core/shared/inversify';
 import { MessageService, PreferenceService } from '@theia/core';
-import { MCP_SERVERS_PREF } from '../common/mcp-preferences';
-import { MCPFrontendService, MCPServerDescription, RemoteMCPServerDescription } from '../common/mcp-server-manager';
-import { MCPInstallEntry, MCPServerEditDialogFactory, MCPServerEditorImpl } from './mcp-server-editor';
-import type { MCPServerFormData } from './mcp-server-edit-dialog';
+import { MCP_SERVERS_PREF } from '../common/mcp-preferences.js';
+import { MCPFrontendService, MCPServerDescription, RemoteMCPServerDescription } from '../common/mcp-server-manager.js';
+import { MCPInstallEntry, MCPServerEditDialogFactory, MCPServerEditorImpl } from './mcp-server-editor.js';
+import type { MCPServerFormData } from './mcp-server-edit-dialog.js';
 
 class FakePreferenceService {
     private readonly store = new Map<string, unknown>();
-    get<T>(key: string, defaultValue?: T): T | undefined {
-        return (this.store.has(key) ? this.store.get(key) : defaultValue) as T | undefined;
+    get<T>(key: string, optionsOrFallback?: T | { fallback?: T }): T | undefined {
+        if (this.store.has(key)) {
+            return this.store.get(key) as T;
+        }
+        if (optionsOrFallback && typeof optionsOrFallback === 'object' && !Array.isArray(optionsOrFallback)
+            && 'fallback' in (optionsOrFallback as object)) {
+            return (optionsOrFallback as { fallback?: T }).fallback;
+        }
+        return optionsOrFallback as T | undefined;
     }
     async set(key: string, value: unknown): Promise<void> {
         this.store.set(key, value);
@@ -201,12 +208,29 @@ describe('MCPServerEditor OAuth form handling', () => {
         editor = container.get(MCPServerEditorImpl);
     });
 
+    function localFormData(overrides: Partial<MCPServerFormData>): MCPServerFormData {
+        return { ...remoteFormData({}), name: 'local-server', serverType: 'local', command: 'node', serverUrl: '', ...overrides };
+    }
+
+    it('stores each argument verbatim, so one containing a space stays a single argument', async () => {
+        await editor.save(localFormData({ args: ['--root', '/home/me/My Documents', '--verbose'] }));
+
+        expect(prefs.snapshot<Record<string, { args?: string[] }>>(MCP_SERVERS_PREF)!['local-server'].args)
+            .to.deep.equal(['--root', '/home/me/My Documents', '--verbose']);
+    });
+
+    it('drops blank arguments rather than writing empty strings', async () => {
+        await editor.save(localFormData({ args: ['--root', '   ', ''] }));
+
+        expect(prefs.snapshot<Record<string, { args?: string[] }>>(MCP_SERVERS_PREF)!['local-server'].args).to.deep.equal(['--root']);
+    });
+
     function remoteFormData(overrides: Partial<MCPServerFormData>): MCPServerFormData {
         return {
             name: 'oauth-server',
             serverType: 'remote',
             command: '',
-            args: '',
+            args: [],
             env: '',
             serverUrl: 'https://mcp.example.com/mcp',
             serverAuthToken: '',
@@ -348,6 +372,54 @@ describe('MCPServerEditor OAuth form handling', () => {
             'oauth-server': {
                 command: 'npx',
                 autostart: false,
+                deferLoading: false
+            }
+        });
+    });
+
+    it('preserves the Agent Plugin fields of a local server, which the dialog never edits', async () => {
+        await prefs.set(MCP_SERVERS_PREF, {
+            'oauth-server': {
+                command: 'node',
+                cwd: '/plugins/io.example_bq',
+                pluginRoot: '/plugins/io.example_bq',
+                pluginData: '/plugin-data/io.example_bq',
+                registryMetadata: { pluginId: 'io.example/bq' }
+            }
+        });
+
+        await editor.save(remoteFormData({ serverType: 'local', command: 'node', args: ['server.js'], autostart: true }));
+
+        expect(prefs.snapshot(MCP_SERVERS_PREF)).to.deep.equal({
+            'oauth-server': {
+                command: 'node',
+                args: ['server.js'],
+                cwd: '/plugins/io.example_bq',
+                pluginRoot: '/plugins/io.example_bq',
+                pluginData: '/plugin-data/io.example_bq',
+                autostart: true,
+                deferLoading: false,
+                registryMetadata: { pluginId: 'io.example/bq' }
+            }
+        });
+    });
+
+    it('drops the Agent Plugin fields when a local plugin server is switched to remote', async () => {
+        await prefs.set(MCP_SERVERS_PREF, {
+            'oauth-server': {
+                command: 'node',
+                cwd: '/plugins/io.example_bq',
+                pluginRoot: '/plugins/io.example_bq',
+                pluginData: '/plugin-data/io.example_bq'
+            }
+        });
+
+        await editor.save(remoteFormData({ serverType: 'remote', autostart: true }));
+
+        expect(prefs.snapshot(MCP_SERVERS_PREF)).to.deep.equal({
+            'oauth-server': {
+                serverUrl: 'https://mcp.example.com/mcp',
+                autostart: true,
                 deferLoading: false
             }
         });

@@ -10,7 +10,7 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
-import * as markdownit from '@theia/core/shared/markdown-it';
+import markdownit from '@theia/core/shared/markdown-it';
 import {
     applyStreamingMarkdownHtmlPatch,
     TRANSCRIPT_STREAM_TAIL_CLASS,

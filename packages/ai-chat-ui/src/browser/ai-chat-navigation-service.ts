@@ -15,7 +15,8 @@
 // *****************************************************************************
 
 import { Emitter, Event } from '@theia/core';
-import { inject, injectable, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core/lib/common/logger';
 import { ChatAgentLocation, ChatService, isActiveSessionChangedEvent, isSessionDeletedEvent } from '@theia/ai-chat';
 
 export const WELCOME_SCREEN_ENTRY = Symbol('ai-chat-navigation-welcome-screen');
@@ -23,6 +24,9 @@ export type NavEntry = typeof WELCOME_SCREEN_ENTRY | string;
 
 @injectable()
 export class AIChatNavigationService {
+
+    @inject(ILogger) @named('ai-chat-ui:AIChatNavigationService')
+    protected readonly logger: ILogger;
 
     @inject(ChatService)
     protected readonly chatService: ChatService;
@@ -133,7 +137,7 @@ export class AIChatNavigationService {
                 if (session) {
                     this.chatService.setActiveSession(entry, { focus: false });
                 } else {
-                    console.warn(`AI Chat navigation: session ${entry} not found`);
+                    this.logger.warn(`AI Chat navigation: session ${entry} not found`);
                 }
             }
         } finally {

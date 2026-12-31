@@ -17,7 +17,7 @@ describe('QaapProjectBootstrapService dev preview fallback polling', () => {
 
     before(async () => {
         disableJSDOM = enableJSDOM();
-        timeline = await import('./qaap-project-bootstrap-service-timeline');
+        timeline = await import('./qaap-project-bootstrap-service-timeline.js');
     });
     after(() => disableJSDOM?.());
     beforeEach(() => {

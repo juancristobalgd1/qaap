@@ -14,7 +14,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { INITIAL, IGrammar, StateStack } from 'vscode-textmate';
+// A CommonJS module whose exports cannot be detected statically, so it is imported as a whole.
+import vscodeTextmate, { type IGrammar, type StateStack } from 'vscode-textmate';
 import * as monaco from '@theia/monaco-editor-core';
 
 export class TokenizerState implements monaco.languages.IState {
@@ -40,7 +41,8 @@ export interface TokenizerOption {
 
     /**
      * Maximum line length that will be handled by the TextMate tokenizer. If the length of the actual line exceeds this
-     * limit, the tokenizer terminates and the tokenization of any subsequent lines might be broken.
+     * limit, the line is skipped and tokenization continues from the preceding state. Constructs opened on a skipped
+     * line (e.g. a block comment) are therefore not accounted for.
      *
      * If the `lineLimit` is not defined, it means, there are no line length limits. Otherwise, it must be a positive
      * integer or an error will be thrown.
@@ -54,11 +56,13 @@ export function createTextmateTokenizer(grammar: IGrammar, options: TokenizerOpt
         throw new Error(`The 'lineLimit' must be a positive integer. It was ${options.lineLimit}.`);
     }
     return {
-        getInitialState: () => new TokenizerState(INITIAL),
+        getInitialState: () => new TokenizerState(vscodeTextmate.INITIAL),
         tokenizeEncoded(line: string, state: TokenizerState): monaco.languages.IEncodedLineTokens {
             if (options.lineLimit !== undefined && line.length > options.lineLimit) {
-                // Skip tokenizing the line if it exceeds the line limit.
-                return { endState: state.stateStack, tokens: new Uint32Array() };
+                // Skip tokenizing the line if it exceeds the line limit. The state must be
+                // handed back as-is: `state.stateStack` is the raw `vscode-textmate` stack, and
+                // Monaco passes whatever is returned here straight into the next line.
+                return { endState: state, tokens: new Uint32Array() };
             }
             const result = grammar.tokenizeLine2(line, state.stateStack, 500);
             return {
@@ -68,8 +72,8 @@ export function createTextmateTokenizer(grammar: IGrammar, options: TokenizerOpt
         },
         tokenize(line: string, state: TokenizerState): monaco.languages.ILineTokens {
             if (options.lineLimit !== undefined && line.length > options.lineLimit) {
-                // Skip tokenizing the line if it exceeds the line limit.
-                return { endState: state.stateStack, tokens: [] };
+                // Skip tokenizing the line if it exceeds the line limit. See `tokenizeEncoded`.
+                return { endState: state, tokens: [] };
             }
             const result = grammar.tokenizeLine(line, state.stateStack, 500);
             return {

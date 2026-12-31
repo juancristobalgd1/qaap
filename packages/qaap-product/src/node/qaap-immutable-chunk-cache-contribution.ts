@@ -6,7 +6,7 @@
 import * as path from 'path';
 import * as fs from 'fs';
 import { inject, injectable } from '@theia/core/shared/inversify';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { BackendApplicationServer, BackendApplicationPath } from '@theia/core/lib/node';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
 import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomainForRequest } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';

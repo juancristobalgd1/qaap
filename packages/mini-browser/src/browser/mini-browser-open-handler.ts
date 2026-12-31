@@ -15,7 +15,8 @@
 // *****************************************************************************
 
 import { Widget } from '@theia/core/shared/@lumino/widgets';
-import { injectable, inject, optional } from '@theia/core/shared/inversify';
+import { injectable, inject, optional, named } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core/lib/common/logger';
 import URI from '@theia/core/lib/common/uri';
 import { MaybePromise } from '@theia/core/lib/common/types';
 import { codicon, QuickInputService } from '@theia/core/lib/browser';
@@ -27,12 +28,12 @@ import { NavigatableWidget, NavigatableWidgetOpenHandler } from '@theia/core/lib
 import { open, OpenerService } from '@theia/core/lib/browser/opener-service';
 import { LabelProvider } from '@theia/core/lib/browser/label-provider';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
-import { MiniBrowserService } from '../common/mini-browser-service';
-import { MiniBrowser, MiniBrowserProps } from './mini-browser';
-import { LocationMapperService } from './location-mapper-service';
+import { MiniBrowserService } from '../common/mini-browser-service.js';
+import { MiniBrowser, MiniBrowserProps } from './mini-browser.js';
+import { LocationMapperService } from './location-mapper-service.js';
 import { nls } from '@theia/core/lib/common/nls';
-import { MiniBrowserOpenerOptions } from './mini-browser-opener-options';
-import { MiniBrowserOpenHook } from './mini-browser-open-hook';
+import { MiniBrowserOpenerOptions } from './mini-browser-opener-options.js';
+import { MiniBrowserOpenHook } from './mini-browser-open-hook.js';
 
 export namespace MiniBrowserCommands {
 
@@ -65,6 +66,9 @@ export class MiniBrowserOpenHandler extends NavigatableWidgetOpenHandler<MiniBro
 
     readonly id = MiniBrowser.ID;
     readonly label = nls.localize(MiniBrowserCommands.PREVIEW_CATEGORY_KEY, MiniBrowserCommands.PREVIEW_CATEGORY);
+
+    @inject(ILogger) @named('mini-browser:MiniBrowserOpenHandler')
+    protected readonly logger: ILogger;
 
     @inject(OpenerService)
     protected readonly openerService: OpenerService;
@@ -112,7 +116,7 @@ export class MiniBrowserOpenHandler extends NavigatableWidgetOpenHandler<MiniBro
         try {
             this.openHook.afterOpen(widget, options);
         } catch (e) {
-            console.error('MiniBrowserOpenHook.afterOpen failed', e);
+            this.logger.error('MiniBrowserOpenHook.afterOpen failed', e);
         }
         const area = this.shell.getAreaFor(widget);
         if (area === 'right' || area === 'left') {
@@ -292,4 +296,4 @@ export class MiniBrowserOpenHandler extends NavigatableWidgetOpenHandler<MiniBro
 
 }
 
-export type { MiniBrowserOpenerOptions } from './mini-browser-opener-options';
+export type { MiniBrowserOpenerOptions } from './mini-browser-opener-options.js';

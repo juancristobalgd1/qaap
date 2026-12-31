@@ -396,7 +396,7 @@ describe('QaapDevPreviewEndpoint', () => {
 
     describe('port registry claim semantics (non-stealing)', () => {
         it('reserves one immutable port record per preview identity', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const first = registry.register({
                 previewId: 'p-project-c-conv-r-run-abc1234',
@@ -427,7 +427,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('does not implicitly replace an expired preview with different execution coordinates', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const first = registry.register({
                 previewId: 'p-project-c-conv-r-run-abc1234',
@@ -455,7 +455,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('rotates the isolated-host capability when the same registration is renewed after expiry', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const registration = {
                 previewId: 'p-project-c-conv-r-run-abc1234',
@@ -478,7 +478,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('first claim wins and the same login can refresh it', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             expect(registry.claim(5173, 'alice')).to.equal(true);
             expect(registry.claim(5173, 'alice')).to.equal(true);
@@ -486,7 +486,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('refuses a takeover of a live claim by a different login', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             expect(registry.claim(5173, 'alice')).to.equal(true);
             expect(registry.claim(5173, 'bob')).to.equal(false);
@@ -494,7 +494,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('allows re-claiming after the previous claim expired', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             registry.claim(5173, 'alice');
             const claims = (registry as unknown as { claims: Map<number, { ownerLogin: string; at: number }> }).claims;
@@ -504,7 +504,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('keeps the stale record after expiry: no proxying, but the previous owner is known', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             registry.claim(4173, 'alice');
             const claims = (registry as unknown as { claims: Map<number, { ownerLogin: string; at: number }> }).claims;
@@ -514,7 +514,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('touch refreshes only the owner and never rebinds the port', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             registry.claim(5173, 'alice');
             const claims = (registry as unknown as { claims: Map<number, { ownerLogin: string; at: number }> }).claims;
@@ -619,7 +619,7 @@ describe('QaapDevPreviewEndpoint', () => {
             const frontendClaim = { workspaceId: project, projectId: project, processId: 'frontend-run', conversationId: 'conv-1' };
 
             const setup = async (osProcessId: number): Promise<{ ep: ClaimTestEndpoint; terminated: number[]; agentId: string; registry: QaapDevPreviewPortRegistry }> => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const identity = resolveQaapPreviewIdentity({
                     userId: 'bob', workspaceId: project, projectId: project, conversationId: 'conv-1', processId: 'agent-dev',
@@ -673,7 +673,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('refuses replacing an expired identity while its previous port still listens', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const identity = { projectId: 'project', conversationId: 'conv', runId: 'run' };
             const first = registry.register({
@@ -697,7 +697,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('replaces an expired identity only after its previous port is free and rotates its capability', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const identity = { projectId: 'project', conversationId: 'conv', runId: 'run' };
             const resolved = resolveQaapPreviewIdentity(identity);
@@ -723,7 +723,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('refuses reassigning an EXPIRED claim while the previous tenant server still listens', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             registry.claim(4173, 'alice');
             const claims = (registry as unknown as { claims: Map<number, { ownerLogin: string; at: number }> }).claims;
@@ -741,7 +741,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('allows reassigning an expired claim once nothing listens on the port', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             registry.claim(4173, 'alice');
             const claims = (registry as unknown as { claims: Map<number, { ownerLogin: string; at: number }> }).claims;
@@ -758,7 +758,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('lets the SAME login refresh its own expired claim even while its server listens', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             registry.claim(4173, 'alice');
             const claims = (registry as unknown as { claims: Map<number, { ownerLogin: string; at: number }> }).claims;
@@ -775,7 +775,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('skips a preferred port held by a listener that does not answer HTTP (theia start on :3000)', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -808,7 +808,7 @@ describe('QaapDevPreviewEndpoint', () => {
             await new Promise<void>(resolve => blocker.listen({ port: 0, host: '127.0.0.1' }, resolve));
             const busyPort = (blocker.address() as net.AddressInfo).port;
             try {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new ClaimTestEndpoint();
                 ep.realBindProbe = true;
@@ -893,7 +893,7 @@ describe('QaapDevPreviewEndpoint', () => {
             });
 
             it('lets the owner\'s process claim reserve the forwarded port and sends everyone else past it', async () => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const root = `file://${sandboxRoot}`;
                 const identity = { workspaceId: root, projectId: root, processId: 'process-forwarded' };
 
@@ -917,7 +917,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('allocates distinct ports atomically for two projects of the same user', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -942,7 +942,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('keeps two users in distinct preview identities and ports', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             const aliceRes = makeRes();
@@ -969,7 +969,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('hands a stale-root preview identity of the same owner to the current root instead of failing', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -993,7 +993,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('returns one stable preview when processId and conversation match', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1039,7 +1039,7 @@ describe('QaapDevPreviewEndpoint', () => {
             };
 
             it('reattaches the same identity whose server is busy and does not terminate it', async () => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new ClaimTestEndpoint();
                 ep.setClaimFakes('alice', registry);
@@ -1057,7 +1057,7 @@ describe('QaapDevPreviewEndpoint', () => {
             });
 
             it('reattaches a busy section preview instead of terminating it', async () => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new ClaimTestEndpoint();
                 ep.setClaimFakes('alice', registry);
@@ -1076,7 +1076,7 @@ describe('QaapDevPreviewEndpoint', () => {
             });
 
             it('terminates a section preview whose port is silent, as before', async () => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new ClaimTestEndpoint();
                 ep.setClaimFakes('alice', registry);
@@ -1089,7 +1089,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('persists a client-supplied osProcessId on a fresh process claim', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1108,7 +1108,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('a reattach claim without osProcessId keeps the previously attached PID (merge, not clobber)', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1135,7 +1135,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('keeps independent previews for different conversations with different process ids', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1163,7 +1163,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('gives a worktree thread its own port and identity and names the owner on the bare-port probe', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1216,7 +1216,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('omits the section on the bare-port probe of a claim made without one', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1239,7 +1239,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('skips a previously occupied unregistered port instead of adopting another app', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1257,7 +1257,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('binds a process identity to a listener its own owner explicitly claimed instead of parking a copy', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('_dev', registry, 'skip');
@@ -1280,7 +1280,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('does not hold an adopted listener inside the start grace, so the reaper frees it once it stops', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('_dev', registry, 'skip');
@@ -1300,7 +1300,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('never binds a process identity to a listener claimed by a different owner', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             registry.claim(5173, 'bob');
@@ -1368,7 +1368,7 @@ describe('QaapDevPreviewEndpoint', () => {
             };
 
             it('hands the port to the same owner\'s other project once its own server answers there', async () => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new HandoverTestEndpoint();
                 ep.setClaimFakes('_dev', registry, 'skip');
@@ -1387,7 +1387,7 @@ describe('QaapDevPreviewEndpoint', () => {
             });
 
             it('keeps the identity while the server on the port still runs from its own project', async () => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new HandoverTestEndpoint();
                 ep.setClaimFakes('_dev', registry, 'skip');
@@ -1400,7 +1400,7 @@ describe('QaapDevPreviewEndpoint', () => {
             });
 
             it('keeps the identity when the listener cannot be inspected', async () => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new HandoverTestEndpoint();
                 ep.setClaimFakes('_dev', registry, 'skip');
@@ -1414,7 +1414,7 @@ describe('QaapDevPreviewEndpoint', () => {
             });
 
             it('never hands over another owner\'s identity, whatever runs on the port', async () => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new HandoverTestEndpoint();
                 ep.setClaimFakes('alice', registry);
@@ -1431,7 +1431,7 @@ describe('QaapDevPreviewEndpoint', () => {
             });
 
             it('keeps another project\'s identity whose recorded process is still alive', async () => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new HandoverTestEndpoint();
                 ep.setClaimFakes('_dev', registry, 'skip');
@@ -1459,7 +1459,7 @@ describe('QaapDevPreviewEndpoint', () => {
             });
 
             it('keeps a process-less reservation inside its start grace', async () => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new HandoverTestEndpoint();
                 ep.setClaimFakes('_dev', registry, 'skip');
@@ -1486,7 +1486,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('rebinds an empty process reservation onto the preferred port once it listens', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1513,7 +1513,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('refuses to adopt an unregistered listener through the legacy claim path', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1525,7 +1525,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('allows local skip-auth to claim an unregistered listening preview port', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('_dev', registry, 'skip');
@@ -1539,7 +1539,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('allows only the owner to release a process preview', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1565,7 +1565,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('reaps a stopped durable process despite UI polling but retains a responding one', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1600,7 +1600,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('supersedes the previous preview of the same conversation when its dev server is relaunched', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1631,7 +1631,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('shares the live dev server of another conversation on the same root instead of spawning a second', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1670,7 +1670,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('gives another root of the same project its own dev server while a sibling root is live', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1702,7 +1702,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('allocatePreviewPort reserves a free port for a backend-started preview without touching sibling claims', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1741,7 +1741,7 @@ describe('QaapDevPreviewEndpoint', () => {
             const previous = process.env.QAAP_PREVIEW_MAX_PER_OWNER;
             process.env.QAAP_PREVIEW_MAX_PER_OWNER = '1';
             try {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new ClaimTestEndpoint();
                 ep.setClaimFakes('alice', registry);
@@ -1767,7 +1767,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('reattaches a restored section to the live project process instead of allocating an unused port', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1795,7 +1795,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('does not supersede a different project of the same user', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1813,7 +1813,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('reaps a record whose OS process is dead even while its port still answers', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const { spawnSync } = await import('child_process');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
@@ -1837,7 +1837,7 @@ describe('QaapDevPreviewEndpoint', () => {
 
         describe('an adopted listener', () => {
             const adoptListener = async (osProcessId?: number): Promise<{ ep: ClaimTestEndpoint; registry: QaapDevPreviewPortRegistry; previewId: string }> => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new ClaimTestEndpoint();
                 ep.setClaimFakes('_dev', registry, 'skip');
@@ -1891,7 +1891,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('reclaims the same processId when its registered port is dead instead of returning it as ready', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const ep = new ClaimTestEndpoint();
             ep.setClaimFakes('alice', registry);
@@ -1939,7 +1939,7 @@ describe('QaapDevPreviewEndpoint', () => {
             const PORT = 47311;
 
             const reserve = async (): Promise<{ ep: PidReclaimEndpoint; registry: QaapDevPreviewPortRegistry; first: { previewId: string; previewUrl: string; port: number } }> => {
-                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+                const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
                 const registry = new Registry();
                 const ep = new PidReclaimEndpoint();
                 ep.setClaimFakes('alice', registry);
@@ -2113,7 +2113,7 @@ describe('QaapDevPreviewEndpoint', () => {
         })!;
 
         it('returns the newest live claim for the project, honoring ws:-prefixed candidates', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const superseded = registerProcessPreview(registry, 'run-old', 4173);
             const newest = registerProcessPreview(registry, 'run-new', 4174);
@@ -2141,7 +2141,7 @@ describe('QaapDevPreviewEndpoint', () => {
         it('finds a claim registered under the realpath when asked with a symlinked root (macOS /var worktree)', async () => {
             const fs = await import('fs');
             const os = await import('os');
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-current-realpath-'));
             try {
                 const realRoot = path.join(sandbox, 'real-worktree');
@@ -2173,14 +2173,14 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('adds the canonical file URI of a symlinked candidate and leaves other keys untouched', async () => {
-            const { withCanonicalFileProjectIds } = await import('./qaap-dev-preview-endpoint-streaming');
+            const { withCanonicalFileProjectIds } = await import('./qaap-dev-preview-endpoint-streaming.js');
             expect(withCanonicalFileProjectIds(['github:acme/site', 'ws:github:acme/site'])).to.deep.equal(['github:acme/site', 'ws:github:acme/site']);
             const missing = FileUri.create(path.resolve('/qaap-missing-root-for-spec')).toString();
             expect(withCanonicalFileProjectIds([missing])).to.deep.equal([missing]);
         });
 
         it('answers an empty claim (200, no previewId) when the project only has claims owned by another tenant', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             registerProcessPreview(registry, 'run-1', 4173);
 
@@ -2195,14 +2195,14 @@ describe('QaapDevPreviewEndpoint', () => {
 
         it('400s without a projectId candidate', async () => {
             const ep = new CurrentTestEndpoint();
-            ep.setCurrentFakes('alice', new (await import('./qaap-dev-preview-port-registry')).QaapDevPreviewPortRegistry());
+            ep.setCurrentFakes('alice', new (await import('./qaap-dev-preview-port-registry.js')).QaapDevPreviewPortRegistry());
             const res = makeJsonRes();
             await ep.exposeHandleCurrent({ query: {}, headers: {}, protocol: 'http', get: () => 'localhost:3000' }, res);
             expect(res.record.code).to.equal(400);
         });
 
         it('reports ready=false while the successor claim is still booting', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const record = registerProcessPreview(registry, 'run-boot', 4175);
 
@@ -2219,7 +2219,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('answers an empty claim and releases a dead claim once the start grace expires', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const record = registerProcessPreview(registry, 'run-dead', 4176);
             const previews = (registry as unknown as { previews: Map<string, QaapDevPreviewRecord> }).previews;
@@ -2241,7 +2241,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('returns the matching section when two conversations of the same project are live', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const sectionA = registerProcessPreview(registry, 'run-a', 4177, 'alice', 'conversation-a');
             const sectionB = registerProcessPreview(registry, 'run-b', 4178, 'alice', 'conversation-b');
@@ -2269,7 +2269,7 @@ describe('QaapDevPreviewEndpoint', () => {
         });
 
         it('falls back to the live claim of a sibling section when the asked section has none', async () => {
-            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry');
+            const { QaapDevPreviewPortRegistry: Registry } = await import('./qaap-dev-preview-port-registry.js');
             const registry = new Registry();
             const sectionA = registerProcessPreview(registry, 'run-a', 4177, 'alice', 'conversation-a');
 

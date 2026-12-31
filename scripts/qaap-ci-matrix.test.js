@@ -65,27 +65,27 @@ test('ci-cd matrix combinations match approved policy for every event', () => {
     const ciCd = readWorkflow('ci-cd.yml');
 
     const threeLegs = [
-        'windows-2022|24.x',
-        'ubuntu-22.04|22.x',
+        'windows-2022|26.x',
         'ubuntu-22.04|24.x',
+        'ubuntu-22.04|26.x',
     ];
     const ciFullLegs = [
-        'windows-2022|22.x',
         'windows-2022|24.x',
-        'ubuntu-22.04|22.x',
+        'windows-2022|26.x',
         'ubuntu-22.04|24.x',
+        'ubuntu-22.04|26.x',
     ];
     const sixLegs = [
-        'windows-2022|22.x',
         'windows-2022|24.x',
-        'ubuntu-22.04|22.x',
+        'windows-2022|26.x',
         'ubuntu-22.04|24.x',
-        'macos-15|22.x',
+        'ubuntu-22.04|26.x',
         'macos-15|24.x',
+        'macos-15|26.x',
     ];
     const twoUbuntuLegs = [
-        'ubuntu-22.04|22.x',
         'ubuntu-22.04|24.x',
+        'ubuntu-22.04|26.x',
     ];
 
     // Standard PR (opened / synchronize without ci:full) -> 3 legs
@@ -181,12 +181,12 @@ test('the QAAP_CI_MACOS variable switches the macOS legs back on', () => {
         { eventName: 'pull_request', action: 'synchronize', labels: [] },
         { eventName: 'push' },
     ]) {
-        assert.deepEqual(macosLegs({ ...event, macosSwitch: 'on' }), ['macos-15|24.x']);
+        assert.deepEqual(macosLegs({ ...event, macosSwitch: 'on' }), ['macos-15|26.x']);
         assert.deepEqual(macosLegs({ ...event, macosSwitch: 'off' }), []);
         assert.deepEqual(macosLegs(event), []);
     }
     assert.deepEqual(macosLegs({ eventName: 'pull_request', action: 'labeled', labels: ['ci:full'], macosSwitch: 'on' }),
-        ['macos-15|22.x', 'macos-15|24.x']);
+        ['macos-15|24.x', 'macos-15|26.x']);
     // A redundant run never takes a macOS runner.
     assert.deepEqual(macosLegs({ eventName: 'pull_request', action: 'opened', labels: ['ci:full'], redundant: 'true', macosSwitch: 'on' }), []);
 });

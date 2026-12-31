@@ -69,10 +69,10 @@
       "path": "../plugin"
     },
     {
-      "path": "../preferences"
+      "path": "../plugin-utils"
     },
     {
-      "path": "../qaap-archive"
+      "path": "../preferences"
     },
     {
       "path": "../scm"
@@ -82,6 +82,9 @@
     },
     {
       "path": "../task"
+    },
+    {
+      "path": "../telemetry"
     },
     {
       "path": "../terminal"

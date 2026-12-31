@@ -23,11 +23,11 @@ import { TheiaNotebookEditor } from '../theia-notebook-editor';
 import { TheiaWorkspace } from '../theia-workspace';
 
 // See .github/workflows/playwright.yml for preferred python version
-const preferredKernel = process.env.CI ? 'Python 3.13' : 'Python 3';
+const preferredKernel = process.env.CI ? '3.13' : 'Python 3';
 
 async function ensureKernelSelected(editor: TheiaNotebookEditor): Promise<void> {
     const selectedKernel = await editor.selectedKernel();
-    if (selectedKernel?.match(new RegExp(`^${preferredKernel}`)) === null) {
+    if (!selectedKernel?.includes(preferredKernel)) {
         await editor.selectKernel(preferredKernel);
     }
 }
@@ -53,7 +53,7 @@ test.describe('Python Kernel Installed', () => {
     });
 
     test.afterAll(async () => {
-        if (app.page) {
+        if (app?.page) {
             await app.page.close();
         }
     });
@@ -68,14 +68,14 @@ test.describe('Python Kernel Installed', () => {
         console.log(msg); // Print available kernels, useful when running in CI.
         expect(kernels.length, msg).toBeGreaterThan(0);
 
-        const py3kernel = kernels.filter(kernel => kernel.match(new RegExp(`^${preferredKernel}`)));
+        const py3kernel = kernels.filter(kernel => kernel.includes(preferredKernel));
         expect(py3kernel.length, msg).toBeGreaterThan(0);
     });
 
     test('should select a kernel', async () => {
         await editor.selectKernel(preferredKernel);
         const selectedKernel = await editor.selectedKernel();
-        expect(selectedKernel).toMatch(new RegExp(`^${preferredKernel}`));
+        expect(selectedKernel).toContain(preferredKernel);
     });
 });
 
@@ -94,7 +94,7 @@ test.describe('Theia Notebook Editor interaction', () => {
     });
 
     test.afterAll(async () => {
-        if (app.page) {
+        if (app?.page) {
             await app.page.close();
         }
     });
@@ -173,7 +173,7 @@ test.describe('Theia Notebook Cell interaction', () => {
     });
 
     test.afterAll(async () => {
-        if (app.page) {
+        if (app?.page) {
             await app.page.close();
         }
     });
@@ -361,5 +361,36 @@ async function loadApp(args: TheiaPlaywrightTestConfig & PlaywrightWorkerArgs): 
 
     // NOTE: Workspace trust is disabled in examples/browser/package.json using default preferences.
     // If workspace trust check is on, python extension will not be able to explore Python installations.
+    await waitForDetectedKernelVersion(app);
     return app;
+}
+
+/**
+ * Until the Python extension has run an interpreter, it takes the version from the file name,
+ * where `python` stands for Python 2.7. The Jupyter extension labels a kernel with the version
+ * known when the kernel is added and keeps that label for the rest of the session.
+ * So reload the application once the Python extension has detected the versions.
+ */
+async function waitForDetectedKernelVersion(app: TheiaApp): Promise<void> {
+    // Called from `beforeAll` hooks, whose timeout is the test timeout by default
+    test.setTimeout(120 * 1000);
+    let reload = false;
+    await expect(async () => {
+        if (reload) {
+            console.log('Reloading until the kernel versions are detected.');
+            await app.page.reload();
+            await app.waitForShellAndInitialized();
+        }
+        reload = true;
+        const editor = await app.openEditor('sample.ipynb', TheiaNotebookEditor);
+        const kernels = await editor.availableKernels();
+        await closeEditorWithoutSave(editor);
+        // Kernels are labelled `Python 3.13.2` or `venv (Python 3.13.2)`, while their paths may contain the version, too
+        const detected = kernels.some(kernel => /(^|\()Python /.test(kernel) && kernel.includes(preferredKernel));
+        if (!detected) {
+            // The Python extension shows its progress in the status bar until it has run the interpreters
+            await expect(app.page.locator('#theia-statusBar')).not.toContainText(/(Discovering|Refreshing) Python Interpreters/, { timeout: 60 * 1000 });
+        }
+        expect(detected, `Available kernels:\n ${kernels.join('\n')}`).toBe(true);
+    }).toPass({ timeout: 90 * 1000 });
 }

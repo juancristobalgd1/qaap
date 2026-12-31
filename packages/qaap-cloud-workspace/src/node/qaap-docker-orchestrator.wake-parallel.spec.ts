@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { expect } from 'chai';
-import * as Dockerode from 'dockerode';
+import Dockerode from 'dockerode';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { QaapTenantBackendWakeTimeline } from './qaap-tenant-backend-wake-timeline';
 

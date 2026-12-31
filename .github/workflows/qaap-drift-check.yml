@@ -36,10 +36,10 @@ jobs:
           # Only HEAD is needed; the upstream base commit is fetched below with --depth=1 --filter=blob:none.
           fetch-depth: 1
 
-      - name: Use Node.js 22.x
+      - name: Use Node.js 24.x
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
-          node-version: 22.x
+          node-version: 24.x
 
       - name: Fetch reviewed upstream Theia base
         shell: bash

@@ -93,7 +93,11 @@ export async function handleQaapBillingReturn(): Promise<QaapBillingReturnResult
         planId = await waitForPlan(expectedPlan);
     }
     if (planId) {
-        const { rememberQaapAccountBillingPlanId } = await import('./qaap-workbench-account-menu');
+        const accountMenuImport = await import('./qaap-workbench-account-menu.js');
+        const accountMenuModule = (accountMenuImport as unknown as {
+            default?: typeof accountMenuImport;
+        }).default ?? accountMenuImport;
+        const { rememberQaapAccountBillingPlanId } = accountMenuModule;
         rememberQaapAccountBillingPlanId(planId);
     }
     return { kind: 'success', openBilling: true, planId };

@@ -14,13 +14,13 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { environment, MessageService, nls } from '@theia/core';
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { environment, MessageService, nls, ILogger } from '@theia/core';
+import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { Navigatable, Saveable, SaveableSource, SaveOptions, Widget, open, OpenerService, ConfirmDialog, CommonCommands, LabelProvider } from '@theia/core/lib/browser';
 import { SaveableService } from '@theia/core/lib/browser/saveable-service';
 import URI from '@theia/core/lib/common/uri';
-import { FileService } from './file-service';
-import { FileDialogService } from './file-dialog';
+import { FileService } from './file-service.js';
+import { FileDialogService } from './file-dialog/index.js';
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 
 @injectable()
@@ -36,6 +36,9 @@ export class FilesystemSaveableService extends SaveableService {
     protected readonly openerService: OpenerService;
     @inject(LabelProvider)
     protected readonly labelProvider: LabelProvider;
+
+    @inject(ILogger) @named('filesystem:FilesystemSaveableService')
+    protected override readonly logger: ILogger;
 
     /**
      * This method ensures a few things about `widget`:
@@ -86,7 +89,7 @@ export class FilesystemSaveableService extends SaveableService {
                 await this.saveSnapshot(sourceWidget, selected, overwrite);
                 return selected;
             } catch (e) {
-                console.warn(e);
+                this.logger.warn(e);
             }
         }
     }

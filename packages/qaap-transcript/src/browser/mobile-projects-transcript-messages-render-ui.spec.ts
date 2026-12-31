@@ -907,8 +907,6 @@ describe('MobileProjectsTranscriptMessagesRenderUi', () => {
         scrollTop = 120;
         const controller = ensureTranscriptScrollController(messageHost);
         controller.notifyUserDetach('wheel');
-        controller.jumpToLatest();
-        scrollTop = 800;
 
         const content = messageHost.querySelector('.theia-mobile-agent-transcript-content');
         if (content?.firstChild) {
@@ -919,6 +917,10 @@ describe('MobileProjectsTranscriptMessagesRenderUi', () => {
             selection.addRange(range);
             expect(selection.isCollapsed).to.equal(false);
         }
+        // `selectionchange` is asynchronous: the text was already selected when the user jumps.
+        await new Promise(resolve => setTimeout(resolve, 0));
+        controller.jumpToLatest();
+        scrollTop = 800;
 
         host.transcriptLastConv = streaming;
         host.transcriptLastRenderedConversationId = streaming.id;

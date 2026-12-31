@@ -16,17 +16,18 @@
 
 import { inject, injectable, postConstruct, named } from '@theia/core/shared/inversify';
 import { MarkdownRendererService as CodeMarkdownRenderer }
-    from '@theia/monaco-editor-core/esm/vs/platform/markdown/browser/markdownRenderer';
-import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices';
+    from '@theia/monaco-editor-core/esm/vs/platform/markdown/browser/markdownRenderer.js';
+import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
 import * as monaco from '@theia/monaco-editor-core';
 import { OpenerService, WidgetOpenerOptions, open } from '@theia/core/lib/browser';
-import { IOpenerService, OpenExternalOptions, OpenInternalOptions } from '@theia/monaco-editor-core/esm/vs/platform/opener/common/opener';
+import { IOpenerService, OpenExternalOptions, OpenInternalOptions } from '@theia/monaco-editor-core/esm/vs/platform/opener/common/opener.js';
 import { HttpOpenHandlerOptions } from '@theia/core/lib/browser/http-open-handler';
 import { URI } from '@theia/core/lib/common/uri';
 import { MarkdownRenderer, MarkdownRenderOptions, MarkdownRenderResult } from '@theia/core/lib/browser/markdown-rendering/markdown-renderer';
-import { MarkdownRenderOptions as MonacoMarkdownRenderOptions } from '@theia/monaco-editor-core/esm/vs/base/browser/markdownRenderer';
+import { markMarkdownLinksWired } from '@theia/core/lib/browser/markdown-rendering/markdown-link-handler';
+import { MarkdownRenderOptions as MonacoMarkdownRenderOptions } from '@theia/monaco-editor-core/esm/vs/base/browser/markdownRenderer.js';
 import { MarkdownString } from '@theia/core/lib/common/markdown-rendering';
-import { DisposableStore } from '@theia/monaco-editor-core/esm/vs/base/common/lifecycle';
+import { DisposableStore } from '@theia/monaco-editor-core/esm/vs/base/common/lifecycle.js';
 import { DisposableCollection, DisposableGroup, ILogger } from '@theia/core';
 
 @injectable()
@@ -39,7 +40,12 @@ export class MonacoMarkdownRenderer implements MarkdownRenderer {
     protected _openerService: OpenerService | undefined;
 
     render(markdown: MarkdownString, options?: MarkdownRenderOptions): MarkdownRenderResult {
-        return this.delegate.render(markdown, this.transformOptions(options));
+        const rendered = this.delegate.render(markdown, this.transformOptions(options));
+        // The delegate activates links through its own opener service, which `interceptOpen`
+        // routes to Theia's. Declaring that keeps callers from wiring a second handler, which
+        // would open every link twice.
+        markMarkdownLinksWired(rendered.element);
+        return rendered;
     }
 
     protected transformOptions(options?: MarkdownRenderOptions): MonacoMarkdownRenderOptions | undefined {

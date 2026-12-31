@@ -14,13 +14,13 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, optional, postConstruct } from 'inversify';
-import { ILogger } from '../common/logger';
-import { Event, Emitter } from '../common/event';
-import { DefaultFrontendApplicationContribution } from './frontend-application-contribution';
-import { StatusBar, StatusBarAlignment } from './status-bar/status-bar';
-import { Disposable, DisposableCollection, nls } from '../common';
-import { WebSocketConnectionSource } from './messaging/ws-connection-source';
+import { inject, injectable, optional, postConstruct, named } from 'inversify';
+import { ILogger } from '../common/logger.js';
+import { Event, Emitter } from '../common/event.js';
+import { DefaultFrontendApplicationContribution } from './frontend-application-contribution.js';
+import { StatusBar, StatusBarAlignment } from './status-bar/status-bar.js';
+import { Disposable, DisposableCollection, nls } from '../common/index.js';
+import { WebSocketConnectionSource } from './messaging/ws-connection-source.js';
 
 /**
  * Service for listening on backend connection changes.
@@ -82,7 +82,7 @@ export abstract class AbstractConnectionStatusService implements ConnectionStatu
 
     protected connectionStatus: ConnectionStatus = ConnectionStatus.ONLINE;
 
-    @inject(ILogger)
+    @inject(ILogger) @named('core:AbstractConnectionStatusService')
     protected logger: ILogger;
 
     constructor(@inject(ConnectionStatusOptions) @optional() protected readonly options: ConnectionStatusOptions = ConnectionStatusOptions.DEFAULT) { }
@@ -121,6 +121,9 @@ export class FrontendConnectionStatusService extends AbstractConnectionStatusSer
 
     @inject(WebSocketConnectionSource) protected readonly wsConnectionProvider: WebSocketConnectionSource;
     @inject(PingService) protected readonly pingService: PingService;
+
+    @inject(ILogger) @named('core:FrontendConnectionStatusService')
+    protected override readonly logger: ILogger;
 
     @postConstruct()
     protected init(): void {
@@ -177,7 +180,8 @@ export class ApplicationConnectionStatusContribution extends DefaultFrontendAppl
     constructor(
         @inject(ConnectionStatusService) protected readonly connectionStatusService: ConnectionStatusService,
         @inject(StatusBar) protected readonly statusBar: StatusBar,
-        @inject(ILogger) protected readonly logger: ILogger
+        @inject(ILogger) @named('core:ApplicationConnectionStatusContribution')
+        protected readonly logger: ILogger
     ) {
         super();
         this.connectionStatusService.onStatusChange(state => this.onStateChange(state));

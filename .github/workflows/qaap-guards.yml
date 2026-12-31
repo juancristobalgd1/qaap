@@ -37,10 +37,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-      - name: Use Node.js 22.x
+      - name: Use Node.js 24.x
         uses: actions/setup-node@6044e13b5dc448c55e2357c09f80417699197238 # v6.2.0
         with:
-          node-version: 22.x
+          node-version: 24.x
           cache: npm
 
       - name: Fetch reviewed upstream Theia base
@@ -162,9 +162,9 @@ jobs:
             packages/*/lib
             packages/*/tsconfig.tsbuildinfo
             node_modules/.cache/qaap-ts-build-cache-manifest.json
-          key: ${{ runner.os }}-node-22.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ github.sha }}
+          key: ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-node-22.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
+            ${{ runner.os }}-node-24.x-tsbuild-v1-${{ hashFiles('package-lock.json', 'configs/*tsconfig*') }}-
 
       - name: Install
         shell: bash

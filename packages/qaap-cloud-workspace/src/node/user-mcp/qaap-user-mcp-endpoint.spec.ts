@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { Emitter } from '@theia/core/lib/common/event';
 import { nls } from '@theia/core/lib/common/nls';
 import {

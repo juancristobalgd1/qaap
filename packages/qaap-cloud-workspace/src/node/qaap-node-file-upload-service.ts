@@ -28,7 +28,7 @@ export class QaapNodeFileUploadService extends NodeFileUploadService {
 
     protected override async handleFileUpload(request: express.Request, response: express.Response): Promise<void> {
         const fields = request.body;
-        if (!request.file || typeof fields !== 'object' || typeof fields.uri !== 'string') {
+        if (!(request as express.Request & { file?: unknown }).file || typeof fields !== 'object' || typeof fields.uri !== 'string') {
             response.sendStatus(400); // bad request
             return;
         }

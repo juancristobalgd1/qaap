@@ -88,7 +88,11 @@ export class QaapPluginEndpoint implements BackendApplicationContribution {
                     // An icon is only ever shown as an image: no scripts, no external loads if the file is opened directly.
                     headers['Content-Security-Policy'] = 'default-src \'none\'; style-src \'unsafe-inline\'';
                 }
-                res.set(headers).sendFile(file, { maxAge: '1d' });
+                // `dotfiles: 'allow'`: Express 5 (send v1) would otherwise 404 any path with a dot segment, such as a
+                // checkout under `.claude/` or an install under `~/.qaap`. Safe here because `file` comes from
+                // `findQaapPluginIcon`, which only maps names from fixed tables (`Object.hasOwn(SOURCES, name)`,
+                // `QAAP_BUILTIN_PLUGINS.find`, `isQaapOfficeAppName`) to files inside this package's icon folder.
+                res.set(headers).sendFile(file, { maxAge: '1d', dotfiles: 'allow' });
             } else {
                 this.sendError(res, 'not-found');
             }

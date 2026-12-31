@@ -8,7 +8,7 @@ import {
     formatMiniBrowserNavigateError,
     isMiniBrowserUriParseError,
     normalizeMiniBrowserOpenUrl,
-} from './mini-browser-url-utils';
+} from './mini-browser-url-utils.js';
 
 describe('normalizeMiniBrowserOpenUrl', () => {
 

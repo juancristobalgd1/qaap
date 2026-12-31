@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "AI Ayarlarını Göster",
   "ai.executePlanWithCoder": "Coder ile Mevcut Planı Yürüt",
   "aiConfiguration:open": "AI Yapılandırması görünümünü aç",
+  "aiConfiguration:openToSide": "Yan taraftaki AI Yapılandırma görünümünü açın",
   "aiHistory:clear": "AI Geçmişi: Geçmişi Temizle",
   "aiHistory:open": "Açık AI Geçmişi görünümü",
   "aiHistory:sortChronologically": "AI Geçmişi: Kronolojik olarak sıralama",
@@ -27,8 +28,7 @@
           "title": "Yetenek Geçersiz Kılmaları"
         },
         "completionNotification": {
-          "mdDescription": "Bu aracı bir görevi tamamladığında bildirim davranışı. Ayarlanmamışsa, genel varsayılan bildirim ayarı kullanılır.\n- `os-notification`: İşletim sistemi/sistem bildirimlerini göster\n- `message`: Durum çubuğu/mesaj alanında bildirimleri göster\n- `blink`: Kullanıcı arayüzünü yanıp sönme veya vurgula\n- `off`: Bu aracı için bildirimleri devre dışı bırak",
-          "title": "Tamamlama Bildirimi"
+          "mdDescription": "Bu aracı bir görevi tamamladığında bildirim davranışı. Ayarlanmamışsa, genel varsayılan bildirim ayarı kullanılır.\n- `os-notification`: İşletim sistemi/sistem bildirimlerini göster\n- `message`: Durum çubuğu/mesaj alanında bildirimleri göster\n- `blink`: Kullanıcı arayüzünü yanıp sönme veya vurgula\n- `off`: Bu aracı için bildirimleri devre dışı bırak"
         },
         "enable": {
           "mdDescription": "Ajanın etkinleştirilmesi (true) veya devre dışı bırakılması (false) gerektiğini belirtir.",
@@ -67,41 +67,11 @@
         "title": "Ajan Ayarları"
       },
       "anthropic": {
+        "allowEnvApiKey": {
+          "description": "Theia'nın ortamda bulunan bir Anthropic API anahtarını (`ANTHROPIC_API_KEY`) kullanmasına izin verin. Anahtar kullanılmadan önce bunu bir kez onaylamanız istenir; izni geri çekmek için değeri `false` olarak ayarlayın."
+        },
         "apiKey": {
           "description": "Resmi Anthropic Hesabınızın API Anahtarını girin. **Lütfen dikkat:** Bu tercihi kullanarak, Anthropic API anahtarı Theia'yı çalıştıran makinede açık metin olarak saklanacaktır. Anahtarı güvenli bir şekilde ayarlamak için `ANTHROPIC_API_KEY` ortam değişkenini kullanın."
-        },
-        "customEndpoints": {
-          "apiKey": {
-            "title": "Verilen URL'de sunulan API'ye erişmek için anahtar veya global Anthropic API anahtarını kullanmak için `true`."
-          },
-          "enableStreaming": {
-            "title": "Akış API'sının kullanılıp kullanılmayacağını belirtir. Varsayılan olarak `true`."
-          },
-          "id": {
-            "title": "UI'da özel modeli tanımlamak için kullanılan benzersiz bir tanımlayıcı."
-          },
-          "maxRetries": {
-            "title": "Bir istek başarısız olduğunda maksimum yeniden deneme sayısı. Varsayılan olarak 3'tür."
-          },
-          "mdDescription": "Anthropic API ile uyumlu özel modelleri entegre edin. Gerekli öznitelikler `model` ve `url`'dir.            \n            İsteğe bağlı olarak,            \n            - kullanıcı arayüzünde özel modeli tanımlamak için benzersiz bir `id` belirtebilirsiniz. Hiçbiri belirtilmezse, `model` `id` olarak kullanılır.            \n            - verilen url'de sunulan API'ye erişmek için bir `apiKey` sağlayın. Global anthropic API anahtarının kullanıldığını belirtmek için `true` kullanın.            \n            - akışın kullanılmayacağını belirtmek için `enableStreaming: false` belirtin.            \n            - Prompt önbelleklemenin kullanılmayacağını belirtmek için `useCaching: false` belirtin. \n- Bir istek başarısız olduğunda maksimum yeniden deneme sayısını belirtmek için `maxRetries: <sayı>` belirtin. Varsayılan değer 3'tür.",
-          "modelId": {
-            "title": "Model Kimliği"
-          },
-          "reasoningApi": {
-            "title": "Hangi Anthropic akıl yürütme API şekli kullanılacak: uyarlanabilir düşünme için `effort` (Claude 4.6+), eski genişletilmiş düşünme için `budget` (Claude 4.0–4.5) veya devre dışı bırakmak için `null`. Varsayılan olarak model adından çıkarılır."
-          },
-          "supportsXHighEffort": {
-            "title": "Modelin Anthropic `xhigh` çaba değerini kabul edip etmediğini gösterir. Varsayılan olarak model adından çıkarılır."
-          },
-          "url": {
-            "title": "Modelin barındırıldığı Anthropic API uyumlu uç nokta"
-          },
-          "useCaching": {
-            "title": "Modelin komut istemini önbelleğe alıp almadığını gösterir. Varsayılan olarak `true`"
-          }
-        },
-        "models": {
-          "description": "Kullanılacak resmi Anthropic modelleri"
         },
         "compaction": {
           "default": "Genel sohbet sunucu tarafı sıkıştırma ayarını takip edin.",
@@ -111,6 +81,53 @@
         },
         "compactionTokenThreshold": {
           "description": "Anthropic modelleri için sunucu tarafı sıkıştırmada genel giriş belirteci eşiğini geçersiz kılın. Ayarlanmadığında, genel ayar veya sağlayıcı varsayılanı geçerlidir. Ayarlanırsa, değer en az 50.000 belirteç olmalıdır."
+        },
+        "customEndpoints": {
+          "apiKey": {
+            "title": "Verilen URL'de sunulan API'ye erişmek için anahtar veya global Anthropic API anahtarını kullanmak için `true`."
+          },
+          "enableStreaming": {
+            "title": "Akış API'sının kullanılıp kullanılmayacağını belirtir. Varsayılan olarak `true`."
+          },
+          "headers": {
+            "title": "Uç noktaya gönderilen her istekle birlikte gönderilen ek HTTP başlıkları"
+          },
+          "id": {
+            "title": "UI'da özel modeli tanımlamak için kullanılan benzersiz bir tanımlayıcı."
+          },
+          "maxRetries": {
+            "title": "Bir istek başarısız olduğunda maksimum yeniden deneme sayısı. Varsayılan olarak 3'tür."
+          },
+          "mdDescription": "Anthropic API ile uyumlu özel modelleri entegre edin. Gerekli öznitelikler `model` ve `url`'dir.            \n            İsteğe bağlı olarak,            \n            - kullanıcı arayüzünde özel modeli tanımlamak için benzersiz bir `id` belirtebilirsiniz. Herhangi bir `id` belirtilmezse, `model` özniteliği `id` olarak kullanılır.            \n            - Verilen URL'de sunulan API'ye erişmek için bir `apiKey` sağlayın. Global Anthropic API anahtarının kullanılacağını belirtmek için `true` değerini kullanın.            \n            - Akışın kullanılmayacağını belirtmek için `enableStreaming: false` değerini belirtin.            \n            - Prompt önbelleklemenin kullanılmamasını belirtmek için `useCaching: false` değerini belirtin.            \n            - Bir istek başarısız olduğunda maksimum yeniden deneme sayısını belirtmek için `maxRetries: <sayı>` değerini belirtin. Varsayılan değer 3'tür.            \n            - Uç noktaya gönderilen her istekte ek HTTP başlıkları göndermek için `headers` değerini belirtin; örneğin, API’nin önündeki bir ağ geçidi tarafından gerekli görülen başlıklar.            \n            Akıl yürütme yetenekleri ve maksimum çıktı belirteci sınırı, uç noktanın `/v1/models` yanıtından elde edilir.",
+          "modelId": {
+            "title": "Model Kimliği"
+          },
+          "url": {
+            "title": "Modelin barındırıldığı Anthropic API uyumlu uç nokta"
+          },
+          "useCaching": {
+            "title": "Modelin komut istemini önbelleğe alıp almadığını gösterir. Varsayılan olarak `true`"
+          },
+          "reasoningApi": {
+            "title": "Hangi Anthropic akıl yürütme API şekli kullanılacak: uyarlanabilir düşünme için `effort` (Claude 4.6+), eski genişletilmiş düşünme için `budget` (Claude 4.0–4.5) veya devre dışı bırakmak için `null`. Varsayılan olarak model adından çıkarılır."
+          },
+          "supportsXHighEffort": {
+            "title": "Modelin Anthropic `xhigh` çaba değerini kabul edip etmediğini gösterir. Varsayılan olarak model adından çıkarılır."
+          }
+        },
+        "customProvider": {
+          "label": "{0} (Özel)"
+        },
+        "discovery": {
+          "cached": "Önbelleğe alınmış modeller gösteriliyor; son yenileme başarısız oldu: {0}",
+          "consentPrompt": "Ortamda bir Anthropic API anahtarı bulundu (ANTHROPIC_API_KEY). Theia'nın bu anahtarı kullanarak Anthropic modellerini bulmasına ve çağırmasına izin veriliyor mu?",
+          "consentRequired": "Ortamda bir Anthropic API anahtarı bulundu. Modelleri keşfetmek için bu anahtarın kullanıldığını onaylayın.",
+          "noKey": "Anthropic API anahtarı ayarlanmamış. Modelleri keşfetmek için bir anahtar ekleyin.",
+          "overridden": "Model listesi manuel olarak yapılandırılır. Sağlayıcıdan modelleri yeniden bulmak için model geçersiz kılmalarını temizleyin.",
+          "useEnvKey": "Anahtar kullan"
+        },
+        "modelOverrides": {
+          "description": "Anthropic'ten keşfedilen modelleri geçersiz kılın. Boş bırakıldığında (varsayılan), kullanılabilir modeller sağlayıcıdan keşfedilir. Bunun yerine tam olarak bu modelleri kullanmak için açık model kimliklerini ayarlayın; bu durumda keşif işlemi hiç kullanılmaz."
         }
       },
       "chat": {
@@ -148,6 +165,9 @@
         "clipboardSeparator": "pano",
         "confirmApplySuggestion": "{0} dosyası bu öneri oluşturulduğundan beri değiştirilmiştir. Değişikliği uygulamak istediğinizden emin misiniz?",
         "confirmRevertSuggestion": "{0} dosyası bu öneri oluşturulduğundan beri değiştirilmiştir. Değişikliği geri almak istediğinizden emin misiniz?",
+        "contextSummaryVariable": {
+          "description": "Mevcut sohbet oturumu bağlamındaki her bir öğenin türünü ve tanımlayıcılarını listeleyen bir JSON özeti."
+        },
         "couldNotFindMatchingLM": "Eşleşen bir dil modeli bulunamadı. Lütfen ayarlarınızı kontrol edin!",
         "couldNotFindReadyLMforAgent": "{0} ajanı için hazır bir dil modeli bulunamadı. Lütfen ayarlarınızı kontrol edin!",
         "defaultAgent": {
@@ -174,6 +194,16 @@
           "label": "Görüntü Dosyası"
         },
         "imagePickerPlaceholder": "Bir görüntü dosyası seçin veya ada göre arayın",
+        "networkError": {
+          "dns": "AI sağlayıcısının ana bilgisayarı çözümlenemedi. Model/uç nokta URL'sini ve DNS veya internet bağlantınızı kontrol edin.",
+          "generic": "AI sağlayıcısına ulaşılamadı. İnternet bağlantınızı, yapılandırılmış uç nokta URL'sini ve proxy veya güvenlik duvarı ayarlarınızı kontrol edin.",
+          "refused": "AI sağlayıcı uç noktası tarafından bağlantı reddedildi. Ana bilgisayarı ve bağlantı noktasını kontrol edin ve herhangi bir yerel model sunucusunun (örn. Ollama) çalışır durumda olup olmadığını doğrulayın.",
+          "reset": "AI sağlayıcısına olan bağlantı, yanıt alınmadan önce sıfırlandı. Bu durum genellikle geçicidir — lütfen tekrar deneyin.",
+          "responseTimeout": "AI sağlayıcısı zamanında yanıt vermedi. Yerel bir model sunucusu (örn. Ollama) için, sağlayıcı ayarlarından istek zaman aşımını artırın.",
+          "timeout": "AI sağlayıcısına bağlantı zaman aşımına uğradı. Ağ, VPN veya proxy ayarlarınızı kontrol edin.",
+          "tls": "AI sağlayıcısının uç noktasının TLS sertifikası doğrulanamadı. Özel veya kendi kendine imzalanmış bir uç nokta kullanıyorsanız, sertifikasını veya proxy yapılandırmasını kontrol edin.",
+          "unreachable": "AI sağlayıcısının ana bilgisayarına erişilemiyor. Ağ bağlantınızı, VPN veya proxy ayarlarınızı kontrol edin."
+        },
         "orchestrator": {
           "description": "Bu ajan, kullanıcı isteğini mevcut tüm sohbet ajanlarının açıklamalarıyla karşılaştırarak analiz eder ve isteği yanıtlamak için en uygun ajanı seçer (AI kullanarak). Kullanıcının isteği, daha fazla onay gerekmeden doğrudan seçilen ajana iletilir.",
           "vars": {
@@ -193,6 +223,7 @@
           "description": "Ajan sabitlemeyi etkinleştirerek, belirtilen sohbet ajanını istemlerde otomatik olarak aktif tutun ve tekrar tekrar belirtme ihtiyacını azaltın. Ajanları istediğiniz zaman manuel olarak sabitleyebilir veya değiştirebilirsiniz."
         },
         "revertSuggestion": "Öneriyi geri al",
+        "saveLeftUnsavedChanges": "{0} kaydedilemedi: düzenleyicide hâlâ kaydedilmemiş değişiklikler var.",
         "sessionStorageScope": {
           "description": "Sohbet oturumlarını ayrı çalışma alanı depolarında mı yoksa tek bir genel depoda mı saklayacağınızı seçin. Açık bir çalışma alanı yoksa, oturumlar genel depolamaya geri döner.",
           "global": "Sohbet oturumlarını, tüm çalışma alanlarında paylaşılan tek bir depoda saklayın.",
@@ -220,6 +251,20 @@
           "denialReason": "{0} saniye sonra onay zaman aşımına uğradı",
           "description": "Araç onay iletişim kutuları için saniye cinsinden zaman aşımı süresi. Pozitif bir değere ayarlandığında, araç onayları belirtilen süre sonunda otomatik olarak reddedilir. Devre dışı bırakmak için 0 olarak ayarlayın (varsayılan)."
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "Bir sohbet temsilcisinin aynı argümanlarla aynı aracı tekrar tekrar çağırıp aynı hatayı aldığını algılar. Etkinleştirildiğinde, Theia önce döngüyü kırmak için izlenen dosya durumunun yenilenmesini zorlar, ardından devam etmek isteyip istemediğinizi sorar ve son olarak aynı hata hala devam ediyorsa isteği başarısız olarak değerlendirir."
+          },
+          "failThreshold": {
+            "description": "Yenileme işlemiyle döngünün kırılamayacağı varsayımıyla, Theia'nın isteği reddetmesine neden olan ardışık aynı araç çağrısı hatalarının sayısı. Yenileme eşiğinden büyük olmalıdır. Yalnızca araç çağrısı döngü koruması etkinleştirildiğinde geçerlidir."
+          },
+          "promptThreshold": {
+            "description": "Theia'nın, ajanın denemeye devam edip etmemesi gerektiğini size sormasından önce arka arkaya meydana gelen aynı araç çağrısı hatalarının sayısı. Devam etmeyi veya durdurmayı seçebilir ve bu kararı oturumun geri kalanı boyunca veya kalıcı olarak kaydedebilirsiniz. Asla uyarı gösterilmemesi için 0 olarak ayarlayın. Yenileme eşiğinden büyük ve hata eşiğinden küçük olmalıdır. Yalnızca araç çağrısı döngü koruması etkinleştirildiğinde geçerlidir."
+          },
+          "refreshThreshold": {
+            "description": "Theia'nın döngüyü kırmak için izlenen dosya durumunun yenilenmesini zorladığı, ardışık olarak meydana gelen aynı araç çağrısı hatalarının sayısı. Yalnızca araç çağrısı döngü koruması etkinleştirildiğinde geçerlidir."
+          }
+        },
         "universal": {
           "description": "Bu ajan, genel programlama ve yazılım geliştirme sorularına kısa ve doğru cevaplar vererek yazılım geliştiricilere yardımcı olmak için tasarlanmıştır. Ayrıca, kullanıcının sorabileceği genel sorular için de yedek çözümdür. Evrensel ajan şu anda varsayılan olarak herhangi bir bağlama sahip değildir, yani mevcut kullanıcı bağlamına veya çalışma alanına erişemez."
         },
@@ -232,8 +277,10 @@
       },
       "chat-ui": {
         "addContextVariable": "Bağlam değişkeni ekle",
+        "agentDefaultModel": "ajan varsayılan",
         "agentDelegationDescription": "Delege edilebilecek diğer AI ajanları",
         "aiDisabled": "AI özellikleri devre dışıdır",
+        "allowedResourceUrls": "AI sohbet yanıtlarında atıfta bulunulan harici kaynaklar (görseller, stil sayfaları, medya vb.) varsayılan olarak engellenir ve açıkça izin verilene kadar bir yer tutucu ile değiştirilir. URL'si yapılandırılmış öneklerden biriyle başlayan kaynaklar engellenmeden doğrudan görüntülenir. İstenmeyen eşleşmeleri önlemek için kaynağın sonuna bir eğik çizgi ekleyerek tam kaynağı belirtin (örn. \"https://example.com/\"). Yalnızca tamamen güvendiğiniz kaynakları ekleyin.",
         "applyAll": "Tümünü Uygula",
         "applyAllTitle": "Bekleyen tüm değişiklikleri uygula",
         "askQuestion": "Soru sor",
@@ -243,9 +290,7 @@
           "ai": "AI",
           "generating": "Oluşturma",
           "noRenderer": "Hata: Renderer bulunamadı",
-          "scrollToBottom": "En son mesaja atla",
-          "waitingForInput": "Giriş bekleniyor",
-          "you": "Siz"
+          "scrollToBottom": "En son mesaja atla"
         },
         "chatInput": {
           "clearHistory": "Giriş İstem Geçmişini Temizle",
@@ -259,18 +304,23 @@
         "chatResponses": "Sohbet yanıtları",
         "clearAllSelections": "Arama dizesini ve yetenek seçimlerini temizle",
         "code-part-renderer": {
-          "copied": "Kopyalandı",
-          "generatedCode": "Oluşturulan Kod"
+          "generatedCode": "Oluşturulan Kod",
+          "copied": "Kopyalandı"
         },
         "collapseAll": "Tümünü daralt",
         "collapseChangeSet": "Daralt Değişiklik Seti",
+        "collapseMessage": "Mesajı Daralt",
         "command-part-renderer": {
           "commandNotExecutable": "Komutun kimliği \"{0}\"dir, ancak Sohbet penceresinden çalıştırılamaz."
         },
-        "confirmDeleteChatMsg": "Bu sohbeti silmek istediğinizden emin misiniz?",
+        "compaction-part-renderer": {
+          "compactionMarker": "Konuşma özetlendi"
+        },
         "copyCodeBlock": "Kod Bloğunu Kopyala",
         "couldNotSendRequestToSession": "\"{0}\" isteği {1} oturumuna gönderilemedi.",
+        "delegatedSession": "Delege edilmiş",
         "delegation-response-renderer": {
+          "cancel": "Delegasyonu iptal et",
           "interactionNeeded": "Kullanıcı etkileşimi gereklidir",
           "prompt": {
             "label": "Delege edilmiş istem:"
@@ -283,7 +333,8 @@
           "status": {
             "canceled": "iptal edildi",
             "generating": "oluşturuluyor...",
-            "starting": "başlıyor..."
+            "starting": "başlıyor...",
+            "waitingForInput": "giriş bekleniyor"
           }
         },
         "deleteChangeSet": "Değişiklik Setini Sil",
@@ -293,30 +344,28 @@
         "enterChatName": "Sohbet adını girin",
         "errorChatInvocation": "Sohbet hizmeti çağrısı sırasında bir hata oluştu.",
         "expandChangeSet": "Değişiklik Setini Genişlet",
+        "expandMessage": "Mesajı Genişlet",
         "failedToDeleteSession": "Sohbet oturumu silinemedi",
         "failedToLoadChats": "Sohbet oturumları yüklenemedi",
         "failedToRestoreSession": "Sohbet oturumunu geri yükleyemedi",
         "failedToRetry": "Yeniden deneme başarısız mesajı",
+        "find": "Sohbette Bul",
+        "findHide": "Sohbette Bul'u Gizle",
         "focusInput": "Odak Sohbet Girişi",
         "focusResponse": "Odak Sohbet Yanıtı",
         "functions": "İşlevler",
         "functionsDescription": "Theia uzantıları tarafından sağlanan yerleşik işlevler",
         "genericCapabilities": "Genel Yetenekler",
+        "manageModels": "Modelleri yönet…",
         "mcpFunctionsDescription": "Bağlı sunuculardan Model Bağlam Protokolü (MCP) işlevleri",
+        "modelBadgeTooltip": "Bu yanıt için kullanılan dil modeli: {0}",
         "noChatAgentsAvailable": "Sohbet temsilcisi mevcut değil.",
         "noMatchingCapabilities": "Eşleşen özellik yok",
-        "openDiff": "Açık Fark",
         "openImage": "Resmi aç",
         "openOriginalFile": "Orijinal Dosyayı Aç",
         "performThisTask": "Bu görevi gerçekleştirin.",
         "persistedSession": "Kalıcı oturum (geri yüklemek için tıklayın)",
         "promptFragmentsDescription": "Sohbete eklenecek özel komut istemi parçaları",
-        "reasoning": {
-          "high": "Yüksek",
-          "low": "Düşük",
-          "medium": "Orta",
-          "minimal": "Minimal"
-        },
         "removeChat": "Sohbeti Kaldır",
         "requestNotFoundForRetry": "Yeniden denemek için istek bulunamadı",
         "responseFrom": "{0}'dan gelen yanıt",
@@ -332,6 +381,9 @@
         "selectTaskContextQuickPickPlaceholder": "Eklemek için bir görev bağlamı seçin",
         "selectVariableArguments": "Değişken argümanları seçin",
         "send": "Gönder (Enter)",
+        "sessionModel": "Bu sohbet için model",
+        "sessionModelDefault": "Bu sohbet için model ({0})",
+        "sessionModelUnavailable": "Bu sohbet için model mevcut değildir ({0}); istekler, ajan varsayılanını kullanır",
         "sessionNotFoundForRetry": "Yeniden denemek için oturum bulunamadı",
         "skillsDescription": "Sohbete eklenebilen yeniden kullanılabilir beceri talimatları",
         "switchAgentMode": "Ajan Modunu Değiştir",
@@ -344,11 +396,12 @@
         "tokenUsageOverflow": "Token kullanımı uyarı eşiğini çok aştı. Sıkıştırmayı veya yeni bir oturum başlatmayı düşünün.",
         "tokenUsageTooltipCacheCreate": "Önbellek oluşturma: {0}",
         "tokenUsageTooltipCacheRead": "Önbellek okuma: {0}",
+        "tokenUsageTooltipCompactions": "Sıkıştırılmış {0} x",
+        "tokenUsageTooltipCumulative": "Toplu güncelleme: {0}",
         "tokenUsageTooltipTotal": "Toplam: {0} / {1} ({2} %)",
         "tokenUsageWarning": "Token kullanım uyarı eşiğine ulaşıldı.",
         "tokenUsageWarningEnabled": "Bir sohbet oturumunun token kullanımı yapılandırılan eşiği aştığında bir bildirim gösterilip gösterilmeyeceğini kontrol eder. Dil modeli sağlayıcısının token kullanımını bildirmesi gerekir.",
         "tokenUsageWarningMessage": "Sohbet oturumu jetonu kullanımı, bağlam penceresinin %{0}'sine ulaştı. Sınıra ulaşmamak için bu oturumu özetlemeyi veya yeni bir oturum başlatmayı düşünün.",
-        "tokenUsageWarningNewSessionAction": "Yeni Sohbet Başlat",
         "tokenUsageWarningSummarizeAction": "Mevcut Oturumu Özetle",
         "tokenUsageWarningThresholdPercentage": "Token kullanım uyarısının tetiklendiği model bağlam penceresinin yüzdesi. Bu değer aynı zamanda token kullanım göstergesinin uyarı/hata renk şeritlerini de belirler. Şu anda varsayılan 200k bağlam penceresi temel alınarak hesaplanır; kullanılabilir olduğunda model başına gerçek bağlam boyutu kullanılacaktır.",
         "toolcall-part-renderer": {
@@ -372,7 +425,16 @@
           "deny-session": "Bu Sohbeti Reddet",
           "deny-with-reason": "Sebep göstererek reddet...",
           "executionDenied": "Araç yürütme reddedildi",
-          "header": "Aracın Çalıştırılmasını Onayla"
+          "header": "Aracın Çalıştırılmasını Onayla",
+          "loopguard": {
+            "continue-forever": "Devam et, bir daha sorma",
+            "continue-session": "Devam et, bu sohbette bir daha sorma",
+            "header": "Olası döngü tespit edildi",
+            "message": "Aracı, aynı başarısız araç çağrısını tekrar edip duruyor gibi görünüyor. Denemeye devam etmek istiyor musunuz?",
+            "messageDetailed": "Aracı, aynı argümanlarla \"{0}\" işlevini çağırdı ve {1} kez üst üste aynı hatayı aldı. Denemeye devam etmek ister misiniz?",
+            "stop-forever": "Durdur, bir daha sorma",
+            "stop-session": "Dur, bu sohbeti bir daha sorma"
+          }
         },
         "unableToSummarizeCurrentSession": "Mevcut oturumu özetleyemiyorum. Özetleme aracısının devre dışı bırakılmadığını lütfen kontrol edin.",
         "unknown-part-renderer": {
@@ -383,19 +445,61 @@
         "variablesDescription": "Bağlam bilgisi sağlayan dinamik değişkenler",
         "variantTooltip": "Komut istemi varyantı: {0}",
         "yourMessage": "Mesajınız",
-        "agentDefaultModel": "ajan varsayılan",
-        "allowedResourceUrls": "AI sohbet yanıtlarında atıfta bulunulan harici kaynaklar (görseller, stil sayfaları, medya vb.) varsayılan olarak engellenir ve açıkça izin verilene kadar bir yer tutucu ile değiştirilir. URL'si yapılandırılmış öneklerden biriyle başlayan kaynaklar engellenmeden doğrudan görüntülenir. İstenmeyen eşleşmeleri önlemek için kaynağın sonuna bir eğik çizgi ekleyerek tam kaynağı belirtin (örn. \"https://example.com/\"). Yalnızca tamamen güvendiğiniz kaynakları ekleyin.",
-        "compaction-part-renderer": {
-          "compactionMarker": "Konuşma özetlendi"
+        "confirmDeleteChatMsg": "Bu sohbeti silmek istediğinizden emin misiniz?",
+        "reasoning": {
+          "high": "Yüksek",
+          "low": "Düşük",
+          "medium": "Orta",
+          "minimal": "Minimal"
+        }
+      },
+      "chatgpt": {
+        "authenticationMode": {
+          "description": "Eski Codex kimlik doğrulamasını veya resmi OpenAI OSS jeton paylaşımını seçin. Aynı anda yalnızca bir hesap oturum açabilir. Mod değiştirildiğinde oturum kapatılır, bekleyen oturum açma işlemleri iptal edilir ve istekler geçersiz hale gelir; arka uçtaki tüm ön uçlar seçilen modu paylaşır."
         },
-        "delegatedSession": "Delege edilmiş",
-        "modelBadgeTooltip": "Bu yanıt için kullanılan dil modeli: {0}",
-        "modelUnavailable": "kullanılamıyor",
-        "sessionModel": "Bu sohbet için model",
-        "sessionModelDefault": "Bu sohbet için model ({0})",
-        "sessionModelUnavailable": "Bu sohbet için model mevcut değildir ({0}); istekler, ajan varsayılanını kullanır",
-        "tokenUsageTooltipCompactions": "Sıkıştırılmış {0} x",
-        "tokenUsageTooltipCumulative": "Toplu güncelleme: {0}"
+        "callbackPrompt": "Tarayıcınızdan, istemci kimliği de dahil olmak üzere tam yönlendirme URL'sini yapıştırın",
+        "category": "ChatGPT",
+        "codexCallbackPrompt": "Tarayıcınızdan yetkilendirme kodunu veya yönlendirme URL'sini yapıştırın",
+        "commands": {
+          "signIn": "Giriş yap",
+          "signOut": "Oturumu kapat"
+        },
+        "compaction": {
+          "default": "Genel sohbet sunucu tarafı sıkıştırma ayarını takip edin.",
+          "description": "ChatGPT modelleri için sağlayıcıya özgü sunucu tarafı sıkıştırma işlemini geçersiz kılın. \"default\" seçeneği, genel sohbet ayarını ({0}) takip eder. Etkin bir şekilde etkinleştirildiğinde, konuşma sağlayıcının eşiğini aştığında Response API'sinden eski turları özetlemesi istenir.",
+          "disabled": "ChatGPT modelleri için asla sunucu tarafında sıkıştırma talebinde bulunmayın.",
+          "enabled": "ChatGPT modelleri için her zaman sunucu tarafında sıkıştırma talep edin."
+        },
+        "compactionTokenThreshold": {
+          "description": "ChatGPT modelleri için sunucu tarafı sıkıştırma işlemine ilişkin genel giriş belirteci eşiğini geçersiz kılın. Ayar yapılmadığında, genel ayar veya sağlayıcının varsayılan ayarı geçerlidir. Ayar yapıldığında, değer en az 50.000 belirteç olmalıdır."
+        },
+        "connected": "ChatGPT'ye bağlıdır. İstekler, ChatGPT aboneliğinizi kullanır.",
+        "connectedAs": "{0} olarak ChatGPT'ye bağlandınız. İstekler, ChatGPT aboneliğinizi kullanır.",
+        "discovery": {
+          "enableSharing": "ChatGPT'ye bağlısınız, ancak jeton paylaşımı etkinleştirilmemiştir. Bu hesap için etkinleştirmek üzere yeniden bağlanın.",
+          "overridden": "Model listesi manuel olarak yapılandırılır. ChatGPT planınızın izin verdiği modelleri sunmak için listeyi temizleyin.",
+          "sharingDisabled": "Jeton paylaşımı devre dışı",
+          "signedOut": "ChatGPT'ye giriş yapılmadı. ChatGPT planınızın modellerini kullanmak için giriş yapın."
+        },
+        "enabled": {
+          "mdDescription": "ChatGPT sağlayıcısını etkinleştirin. Etkinleştirildiğinde, kimlik doğrulama için bir durum çubuğu girişi görünür ve ChatGPT aboneliğinizden kullanılabilir modeller tespit edilir."
+        },
+        "enterCallback": "Geri arama URL'sini yapıştır",
+        "models": {
+          "mdDescription": "ChatGPT aboneliğiniz aracılığıyla sunulacak modeller. Bu modeller yalnızca oturum açtığınızda kullanılabilir. ChatGPT planınızın gerçekten sağladığı modelleri sunmak için bu alanı boş bırakın; bu modeller, oturum açtığınızda sorgulanır.",
+          "signIn": "ChatGPT ile oturum açın"
+        },
+        "sharingRequired": "ChatGPT'ye bağlı, ancak jeton paylaşımı etkinleştirilmemiştir. Etkinleştirmek için tekrar oturum açın.",
+        "signInFailed": "ChatGPT oturum açma işlemi başarısız oldu: {0}",
+        "signOutConfirm": "ChatGPT'den çıkış yapmak istediğinizden emin misiniz?",
+        "signOutTitle": "ChatGPT'den çıkış yap",
+        "statusBar": {
+          "connected": "{0} olarak ChatGPT'ye bağlandınız. İstekler, ChatGPT aboneliğinizi kullanır. Çıkmak için tıklayın.",
+          "enableSharing": "{0} olarak bağlandınız, ancak jeton paylaşımı etkin değil. Yeniden bağlanmak için tıklayın.",
+          "sharingDisabled": "Jeton paylaşımı devre dışı",
+          "signedOut": "ChatGPT'ye bağlı değil. Oturum açmak için tıklayın."
+        },
+        "waiting": "Tarayıcınızda ChatGPT oturum açma işlemini tamamlayın."
       },
       "claude-code": {
         "agentDescription": "Anthropic'in kodlama ajanı",
@@ -417,10 +521,7 @@
         },
         "currentDirectory": "geçerli dizin",
         "differentAgentRequestWarning": "Önceki sohbet isteği başka bir temsilci tarafından ele alınmıştır. Claude Code diğer mesajları görmez.",
-        "directory": "Dizin",
-        "domain": "Etki alanı",
         "editAutomatically": "Otomatik olarak düzenle",
-        "editing": "Düzenleme",
         "editsCount": "{0} düzenlemeler",
         "emptyTodoList": "No todos mevcut",
         "entireFile": "Tüm Dosya",
@@ -447,7 +548,7 @@
         "findMatchingFiles": "Geçerli dizinde \"{0}\" glob desenine uyan dosyaları bul",
         "findMatchingFilesWithPath": "{1} içinde \"{0}\" glob desenine uyan dosyaları bulun.",
         "finding": "Bulma",
-        "from": "Kaynak",
+        "from": "Kaynak:",
         "globPattern": "glob kalıbı",
         "grepOptions": {
           "caseInsensitive": "büyük/küçük harf duyarlı değil",
@@ -490,7 +591,6 @@
         "project": "proje",
         "projectRoot": "proje kökü",
         "readMode": "Okuma Modu",
-        "reading": "Okuma",
         "replaceAllCount": "{0} tümünü değiştir",
         "replaceAllOccurrences": "Tüm örnekleri değiştir",
         "resumeCommand": {
@@ -500,7 +600,6 @@
           "description": "Kod incelemesi isteği"
         },
         "searchPath": "Arama Yolu",
-        "searching": "Arama",
         "startingLine": "Başlangıç Satırı",
         "timeout": "Zaman aşımı",
         "timeoutInMs": "Zaman aşımı: {0} ms",
@@ -519,7 +618,9 @@
           }
         },
         "webFetch": "Web Fetch",
-        "writing": "Yazma"
+        "writing": "Yazma",
+        "directory": "Dizin",
+        "domain": "Etki alanı"
       },
       "code-completion": {
         "progressText": "AI kod tamamlama hesaplanıyor..."
@@ -536,8 +637,6 @@
         "itemCount": "{0} öğeler",
         "noItems": "Hiçbir öğe yok",
         "oneItem": "1 öğe",
-        "searched": "Aranan",
-        "searching": "Arama",
         "todoList": "Tüm Liste"
       },
       "completion": {
@@ -594,9 +693,6 @@
           "description": "Geçerli imleç konumunun ardından gelen kod. Yalnızca kod tamamlama bağlamında kullanılabilir."
         }
       },
-      "configuration": {
-        "selectItem": "Lütfen bir öğe seçin."
-      },
       "copilot": {
         "auth": {
           "aiConfiguration": "AI Yapılandırması",
@@ -620,53 +716,102 @@
           "signIn": "GitHub Copilot'a giriş yapın",
           "signOut": "GitHub Copilot'tan çıkış yapın"
         },
+        "discovery": {
+          "disabled": "GitHub Copilot sağlayıcısı devre dışıdır. Modelleri keşfetmek için bunu etkinleştirin.",
+          "overridden": "Model listesi manuel olarak yapılandırılır. GitHub Copilot'tan modelleri yeniden keşfetmek için model geçersiz kılmalarını temizleyin.",
+          "signedOut": "GitHub Copilot'ta oturum açılmadı. Sunulan modelleri keşfetmek için oturum açın."
+        },
         "enabled": {
-          "mdDescription": "GitHub Copilot sağlayıcısını etkinleştirin. Etkinleştirildiğinde, kimlik doğrulama için bir durum çubuğu girişi görünür ve Copilot aboneliğinizden kullanılabilir modeller tespit edilir."
+          "mdDescription": "GitHub Copilot sağlayıcısını etkinleştirin. Etkinleştirildiğinde, kimlik doğrulama için bir durum çubuğu girişi görünür ve Copilot aboneliğinizden kullanılabilir modeller tespit edilir.\n\nİstekler, arka ucu barındıran makinede arka plan işlemi olarak çalışan resmi GitHub Copilot CLI üzerinden yönlendirilir. Bu CLI'ye yalnızca Copilot oturum açma kimlik bilgileriniz verilir; başka hiçbir bilgi verilmez; dolayısıyla ortamdaki bir jeton veya GitHub CLI'nin mevcut oturum açma bilgileri kullanılmaz."
         },
         "enterpriseUrl": {
-          "mdDescription": "Copilot API için GitHub Enterprise etki alanı (ör. `github.mycompany.com`). GitHub.com için boş bırakın."
+          "mdDescription": "Kimlik doğrulama yapmak ve istek göndermek için kullanılacak GitHub Enterprise etki alanı (örn., `github.mycompany.com`). GitHub.com için boş bırakın."
+        },
+        "enterpriseUrlChanged": "GitHub Copilot etki alanı değişti. Değişikliğin yürürlüğe girmesi için yeniden oturum açın.",
+        "executablePath": {
+          "mdDescription": "Arka ucu barındıran makinede GitHub Copilot CLI yürütülebilir dosyasının konumu. Boş bırakıldığında (varsayılan), CLI, uygulamanın kurulum dizininde, `PATH` değişkeninde ve genel `npm` dizininde aranır. CLI başka bir yere kurulmuşsa bu ayarı yapın.\n\nCLI, uygulama ile birlikte gelmez; `npm install -g @github/copilot` komutuyla yükleyin."
         },
         "modelOverrides": {
           "mdDescription": "Otomatik olarak keşfedilen GitHub Copilot modellerini geçersiz kılın. Boş bırakıldığında (varsayılan), Copilot aboneliğinizden kullanılabilir modeller keşfedilir. Otomatik keşfi geçersiz kılmak için açık model kimlikleri ayarlayın."
         },
+        "signInAgain": "GitHub Copilot artık GitHub Copilot CLI üzerinden oturum açmaktadır. Önceki oturum açma bilgilerinizi aktaramadık ve bu bilgiler silinmiştir. Copilot modellerini kullanmak için lütfen yeniden oturum açın.",
         "signOut": {
           "confirmMessage": "GitHub Copilot'tan çıkış yapmak istediğinizden emin misiniz?"
         },
         "statusBar": {
           "signedIn": "{0} olarak GitHub Copilot'a giriş yaptınız. Çıkmak için tıklayın.",
           "signedOut": "GitHub Copilot'a giriş yapmadınız. Giriş yapmak için tıklayın."
-        },
-        "tokenMigration": "GitHub Copilot oturumunuzda eski bir kimlik doğrulama yöntemi kullanıldı ve oturum silindi. Kullanılabilir tüm modellere erişmek için lütfen tekrar oturum açın."
+        }
       },
       "core": {
         "agentConfiguration": {
-          "actions": "Eylemler",
           "addCustomAgent": "Özel Ajan Ekle",
           "availableCapabilities": "Mevcut Yetenekler",
-          "completionNotificationDescriptionPrefix": "Bu aracı görevini tamamladığında nasıl bilgilendirilmek istediğinizi seçin. \"Varsayılan\" seçeneği ",
+          "completionNotificationIntro": "Bu ajanın dikkatinizi gerektirdiği durumlarda (görevini tamamladığında veya girdi talep ettiğinde) nasıl bilgilendirilmek istediğiniz. \"Varsayılan\", genel ",
           "defaultNotificationDescription": "Küresel AI bildirim ayarını kullanır",
           "enableAgent": "Aracıyı Etkinleştir",
-          "llmRequirements": "LLM Gereksinimleri",
           "notUsedInPrompt": "Komut isteminde kullanılmaz.",
           "notUsedInPromptTooltip": "Bu değişken, aracı tarafından bildirilir ancak mevcut komut istemi şablonunda referans gösterilmez.",
           "notificationSettings": "Bildirim Ayarları",
           "notificationSettingsLink": "AI bildirim ayarı",
-          "promptTemplates": "Komut İstemi Şablonları",
-          "selectAgentMessage": "Lütfen önce bir Ajan seçin!",
           "showInChat": "Sohbette göster",
-          "templateName": "Şablon",
           "undeclared": "Bildirilmemiş",
           "undeclaredTooltip": "Bu değişken isteminde kullanılır, ancak aracı tarafından açıklanmış bir açıklaması yoktur.",
           "usedAgentSpecificVariables": "Kullanılan Aracıya Özgü Değişkenler",
-          "usedFunctions": "Kullanılan İşlevler",
           "usedGlobalVariables": "Kullanılan Global Değişkenler",
-          "variant": "Varyant"
+          "usedTools": "Kullanılan Araçlar",
+          "actions": "Eylemler"
+        },
+        "agentsMd": {
+          "inactiveOverride": "Etkin değil",
+          "legacyOverrides": "Bu project-info komut istemi geçersiz kılmaları otomatik olarak taşınmaz ve artık AGENTS.md dosyasını kullanan yerleşik ajanlara ulaşmaz. Saklamak istediğiniz talimatları ilgili projenin AGENTS.md dosyasına taşıyın. Bu talimatlar, project-info: {0} referansını içeren komut istemleri için hâlâ geçerlidir.",
+          "migrationResult": {
+            "backedUp": "Önceki proje bilgisi `{0}` olarak korunmuştur.",
+            "backupFailed": "{0}, `{1}` olarak yeniden adlandırılamadı, bu nedenle hala yerinde duruyor ve {2}'den önceliklidir. {2}'yi kullanmaya başlamak için bunu yeniden adlandırın veya kaldırın.",
+            "empty": "AGENTS.md geçişi: geçirilecek hiçbir şey yok.",
+            "promptSyntax": "Taşınan dosyaların {0}'si hâlâ {1}'in artık çözümlemediği komut istemi şablonu sözdizimini içeriyor. Bunları gözden geçirip kaldırın.",
+            "untrusted": "AGENTS.md taşıma işlemi: çalışma alanı güvenilir bulunmadığından, hiçbir proje bilgisi taşınmamıştır."
+          },
+          "openOverrideSources": "Açık Kaynak Dosyaları",
+          "rerunMigration": "AGENTS.md geçişini yeniden çalıştırın"
+        },
+        "agentsMdAutoLoadedVariable": {
+          "description": "Çalışma alanının tek bir kök dizinine sahip olması durumunda, çalışma alanı kök dizinindeki AGENTS.md dosyasının içeriğini döndürür; böylece içerik her zaman bağlam içinde olur"
+        },
+        "agentsMdContentVariable": {
+          "description": "Çalışma alanındaki AGENTS.md dosyalarının tam içeriğini döndürür"
+        },
+        "agentsMdVariable": {
+          "description": "Bir ajanın talep üzerine okuması gereken, yani henüz yüklenmemiş AGENTS.md dosyalarını listeler"
         },
         "agentsVariable": {
           "description": "Sistemde kullanılabilir ajanların listesini döndürür."
         },
         "aiConfiguration": {
-          "label": "AI Yapılandırması"
+          "addValue": "Değer Katın...",
+          "categoryComingSoon": "{0} Yapılandırma henüz kullanıma açık değildir.",
+          "collectionEmpty": "Henüz yapılandırılacak öğe yok.",
+          "contributedByExtensions": "Eklemeler tarafından sağlanmıştır",
+          "decrease": "Azalt",
+          "increase": "Artır",
+          "label": "AI Yapılandırması",
+          "models": {
+            "label": "Sağlayıcılar ve Modeller"
+          },
+          "origin": {
+            "fromRegistry": "Kayıt defterinden",
+            "openAgentPlugin": "Bunu sağlayan Agent Eklentisini açın: {0}",
+            "openInRegistry": "AI kayıt defterinde aç: {0}",
+            "registryEntry": "AI kayıt defteri girdisi: {0}",
+            "viaAgentPlugin": "{0} aracılığıyla"
+          },
+          "scopeBanner": "{0}'ın kapsamını düzenleme.",
+          "searchPlaceholder": "AI ayarlarını ara",
+          "selectCategory": "Yapılandırmak istediğiniz kategoriyi seçin.",
+          "sessionOverride": {
+            "tooltip": "Bu oturum için --session-preference komutuyla ayarlanır. Burada değiştirilmesi veya sıfırlanması, pencere yeniden yüklenene kadar oturum değerini siler.",
+            "tooltipWithValue": "Bu oturum için --session-preference: {0} ile ayarlanır. Burada değiştirilmesi veya sıfırlanması, pencere yeniden yüklenene kadar oturum değerini siler."
+          }
         },
         "blinkTitle": {
           "agentCompleted": "Theia - Ajan Tamamlandı",
@@ -682,6 +827,7 @@
           },
           "description": "Varsayılan açık/kapalı ayarına göre komut istem parçalarını koşullu olarak çözer."
         },
+        "category": "AI",
         "changeSetSummaryVariable": {
           "description": "Değişiklik kümesindeki dosyaların ve içeriklerinin özetini sağlar."
         },
@@ -718,16 +864,25 @@
         "discardCustomPrompt": {
           "tooltip": "Özelleştirmeleri Sil"
         },
+        "favoriteModels": {
+          "mdDescription": "AI sohbet girişindeki model seçicinin, her sağlayıcının en yeni modellerine ek olarak gösterdiği modeller, tam nitelikli kimlikler (ör. `anthropic/claude-opus-5`) olarak gösterilir. Bu, eski veya sürümüne sabitlenmiş bir modeli el altında tutmak içindir. Bir modeli eklemek için AI Yapılandırma görünümünde ilgili sağlayıcının sayfasından modeli işaretleyin.",
+          "title": "Favori Modeller"
+        },
         "fileVariable": {
           "description": "Bir dosyanın içeriğini çözer",
           "uri": {
             "description": "İstenen dosyanın URI'si."
           }
         },
+        "hiddenModels": {
+          "mdDescription": "AI sohbet girişindeki model seçicisi, varsayılan olarak gösterilmesi gerekse de, tam nitelikli kimlikler (ör. `google/gemini-flash-lite-latest`) olarak gösterilmeyen modelleri modeller. Yalnızca favoriler listesinde yer almayan modeller, yani bir sağlayıcının en yeni modelleri buraya gelir. Bir modeli eklemek için, AI Yapılandırma görünümünde ilgili sağlayıcının sayfasında o modelin işaretini kaldırın."
+        },
         "languageModelRenderer": {
           "alias": "[alias] {0}",
-          "languageModel": "Dil Modeli",
-          "purpose": "Amaç"
+          "purposeTitle": "Amaç: {0}",
+          "reasoningInherited": "Bu ajanın modelden talep ettiği akıl yürütme çabası. Ayarlanmamış olduğundan, akıl yürütme varsayılanları tercihinden veya modelden gelen \"{0}\" (Kullanıcı tarafından belirlenen) geçerlidir.",
+          "reasoningStored": "Bu ajanın modelden istediği mantık çıkarım çabası. Buradan veya sohbet girişindeki seçici aracılığıyla ayarlanabilir; seçici, aynı ayarı yazdırır.",
+          "serverTools": "Sunucu Araçları"
         },
         "maxRetries": {
           "mdDescription": "AI sağlayıcısına yapılan bir istek başarısız olduğunda yeniden deneme girişimlerinin maksimum sayısı. 0 değeri, yeniden deneme yapılmayacağı anlamına gelir.",
@@ -735,16 +890,17 @@
         },
         "modelAliasesConfiguration": {
           "agents": "Bu takma adı kullanan aracılar",
+          "aliasTypeLabel": "Model Takma Adı",
           "defaultList": "[Varsayılan liste]",
+          "description": "Tercih edilen bir modele yapılan adlandırılmış referanslar; böylece ajanlar belirli bir model yerine bir rolü hedefleyebilir.",
           "evaluatesTo": "Değerlendirilir",
           "label": "Model Takma Adları",
-          "modelNotReadyTooltip": "Hazır değil",
-          "modelReadyTooltip": "Hazır",
           "noAgents": "Hiçbir ajan bu takma adı kullanmaz.",
-          "noModelReadyTooltip": "Hazır model yok",
+          "noModel": "Model yok",
           "noResolvedModel": "Bu takma ad için hazır model yok.",
+          "notReady": "Henüz hazır değil",
           "priorityList": "Öncelik Listesi",
-          "selectAlias": "Lütfen bir Model Takma Adı seçin.",
+          "resolvesTo": "{0} adresine yönlendirilir",
           "selectedModelId": "Seçilen Model",
           "unavailableModel": "Seçilen model artık mevcut değildir"
         },
@@ -760,10 +916,10 @@
           "windowBlink": "Pencere Yanıp Sönme"
         },
         "openEditorsShortVariable": {
-          "description": "Şu anda açık olan tüm dosyalara kısa referans (göreceli yollar, virgülle ayrılmış)"
+          "description": "Şu anda açık olan tüm düzenleyicilere ilişkin kısa referans (durumlarıyla birlikte göreceli yollar, virgülle ayrılmış)"
         },
         "openEditorsVariable": {
-          "description": "Çalışma alanı kök dizinine göre, şu anda açık olan tüm dosyaların virgülle ayrılmış listesi."
+          "description": "Şu anda açık olan tüm düzenleyicilerin, çalışma alanına göre yollarıyla virgülle ayrılmış bir listesi; her birinin ardından varsa durumu belirtilir (örn., 'my-project/src/index.ts' (aktif, kaydedilmemiş değişiklikler))."
         },
         "preference": {
           "languageModelAliases": {
@@ -776,39 +932,15 @@
           "description": "Kullanıcının çalıştığı ürünün/uygulamanın adı"
         },
         "promptFragmentsConfiguration": {
-          "activeCustomizationTitle": "Etkin özelleştirme",
-          "createCustomizationTitle": "Özelleştirme Oluştur",
-          "customization": "özelleştirme",
-          "customizationLabel": "Özelleştirme",
-          "defaultVariantTitle": "Varsayılan varyant",
-          "deleteCustomizationTitle": "Özelleştirmeyi Sil",
-          "editTemplateTitle": "Şablonu düzenle",
-          "headerTitle": "Komut İstemi Parçaları",
-          "label": "Komut İstemi Parçaları",
-          "noFragmentsAvailable": "Kullanılabilir komut istemi parçası yoktur.",
-          "otherPromptFragmentsHeader": "Diğer Komut İstemi Parçaları",
-          "promptTemplateText": "Komut İstemi Şablonu Metni",
-          "promptVariantsHeader": "Komut İstemi Varyant Setleri",
-          "removeCustomizationDialogMsg": "\"{1}\" komut istem parçası için {0} özelleştirmesini kaldırmak istediğinizden emin misiniz?",
-          "removeCustomizationDialogTitle": "Özelleştirmeyi Kaldır",
-          "removeCustomizationWithDescDialogMsg": "\"{1}\" ({2}) komut istemi parçası için {0} özelleştirmesini kaldırmak istediğinizden emin misiniz?",
-          "resetAllButton": "Tümünü Sıfırla",
-          "resetAllCustomizationsDialogMsg": "Tüm komut istemi parçalarını yerleşik sürümlerine sıfırlamak istediğinizden emin misiniz? Bu, tüm özelleştirmeleri kaldıracaktır.",
-          "resetAllCustomizationsDialogTitle": "Tüm Özelleştirmeleri Sıfırla",
-          "resetAllCustomizationsTitle": "Tüm özelleştirmeleri sıfırla",
-          "resetAllPromptFragments": "Tüm komut istem parçalarını sıfırla",
+          "editPromptTemplate": "Komut istemi şablonunu düzenle",
+          "removePromptTemplate": "Komut istemi şablonunu kaldır",
+          "removePromptTemplateDialogMsg": "\"{1}\" komut istemi şablonu için {0} özelleştirmesini silmek istediğinizden emin misiniz? Bu şablonun yerleşik bir sürümü bulunmadığından tamamen silinecektir.",
+          "removePromptTemplateDialogTitle": "Komut İsteği Şablonunu Kaldır",
+          "removePromptTemplateWithDescDialogMsg": "\"{1}\" ({2}) komut istemi şablonu için {0} özelleştirmesini silmek istediğinizden emin misiniz? Bu şablonun yerleşik bir sürümü bulunmadığından tamamen silinecektir.",
+          "resetPromptTemplate": "Komut istemi şablonunu sıfırla",
           "resetToBuiltInDialogMsg": "\"{0}\" komut istemini yerleşik sürümüne sıfırlamak istediğinizden emin misiniz? Bu işlem tüm özelleştirmeleri silecektir.",
           "resetToBuiltInDialogTitle": "Yerleşik olarak sıfırla",
-          "resetToBuiltInTitle": "Bu yerleşik özelliğe sıfırla",
-          "resetToCustomizationDialogMsg": "\"{0}\" komut istemini sıfırlayarak {1} özelleştirmesini kullanmak istediğinizden emin misiniz? Bu işlem, tüm yüksek öncelikli özelleştirmeleri kaldıracaktır.",
-          "resetToCustomizationDialogTitle": "Özelleştirmeye Sıfırla",
-          "resetToCustomizationTitle": "Bu özelleştirmeye sıfırla",
-          "selectedVariantLabel": "Seçili",
-          "selectedVariantTitle": "Seçilen varyant",
-          "usedByAgentTitle": "Ajan tarafından kullanılır: {0}",
-          "variantSetError": "Seçilen varyant mevcut değildir ve varsayılan bir değer bulunamadı. Lütfen yapılandırmanızı kontrol edin.",
-          "variantSetWarning": "Seçilen varyant mevcut değildir. Bunun yerine varsayılan varyant kullanılmaktadır.",
-          "variantsOfSystemPrompt": "Bu komut istemi varyantı setinin varyantları:"
+          "variantSetError": "Seçilen varyant mevcut değildir ve varsayılan bir değer bulunamadı. Lütfen yapılandırmanızı kontrol edin."
         },
         "promptTemplates": {
           "description": "Özelleştirilmiş komut istemi şablonlarını depolamak için kullanılan klasör. Özelleştirilmezse, kullanıcı yapılandırma dizini kullanılır. Komut istemi şablonlarının varyantlarını yönetmek için sürüm kontrolü altında olan bir klasör kullanmayı düşünün."
@@ -827,7 +959,9 @@
           "category": "AI Komut Şablonları"
         },
         "reasoning": {
-          "mdDescription": "Sohbet girdisinin akıl yürütme seçicisi için varsayılan değer, akıl yürütmeyi destekleyen modellere uygulanır.\n\nBu bir UI düzeyinde ayardır: seçilen düzey, istek sırasında sağlayıcının yerel API parametrelerine çevrilir (ör. Anthropic `thinking` / `output_config.effort`, OpenAI `reasoning.effort`, Gemini `thinkingConfig`) ve aynı alanlar için `#ai-features.modelSettings.requestSettings#` aracılığıyla sağlanan ham değerlerden önceliklidir.\n\nHer giriş şunlardan oluşur:\n- `scope`: Ayarın ne zaman geçerli olacağını tanımlar (`modelId`, `providerId`, `agentId`).\n- `reasoning.level`: `off`, `minimal`, `low`, `medium`, `high`, `auto` seçeneklerinden biri.\n\nÇalışma zamanında öncelik (en yüksekten başlayarak): seçici aracılığıyla oturum geçersiz kılma → bu tercih → modelin beyan edilen varsayılanı. Seçicinin görüntülediği değer gönderilir. Bir sağlayıcının reasoning alanını `#ai-features.modelSettings.requestSettings#` aracılığıyla manuel olarak geçersiz kılmak için, burada `reasoning.level` değerini `off` olarak ayarlayın, böylece seviyeye dayalı çeviri devre dışı bırakılır.\n\nGirdiler, kapsam özgüllüğüne göre eşleştirilir (ajan: 100, model: 10, sağlayıcı: 1 puan).\n\nÖrnek:\n```json\n[\n  { \"scope\": { \"providerId\": \"anthropic\" }, \"reasoning\": { \"level\": \"medium\" } },\n  { \"scope\": { \"modelId\": \"openai/gpt-5\" }, \"reasoning\": { \"level\": \"high\" } },\n  { \"scope\": { \"agentId\": \"Coder\" }, \"reasoning\": { \"level\": \"off\" } }\n]\n```",
+          "mdDescription": "Sohbet girişinin akıl yürütme seçicisi için varsayılan değer; akıl yürütmeyi destekleyen modellere uygulanır.\n\nBu, kullanıcı arayüzü düzeyinde bir ayardır: seçilen düzey, istek anında sağlayıcının yerel API parametrelerine dönüştürülür (örn. Anthropic `thinking` / `output_config.effort`, OpenAI `reasoning.effort`, Gemini `thinkingConfig`) ve aynı alanlar için `#ai-features.modelSettings.requestSettings#` aracılığıyla sağlanan ham değerlerden önceliklidir.\n\nHer bir giriş şunlardan oluşur:\n- `scope`: Ayarın ne zaman geçerli olacağını tanımlar (`modelId`, `providerId`, `agentId`).\n- `reasoning.level`: `off`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto` seçeneklerinden biridir.\nDesteklenen seviyeler modele bağlıdır. `none`, açıkça hiçbir akıl yürütme yapılmamasını ister; `off`, Ollama'da akıl yürütmeyi devre dışı bırakır. Diğer sağlayıcılar için `off`, açık akıl yürütme çabasını atlar ve sağlayıcının varsayılan ayarlarının veya ham istek ayarlarının uygulanmasına izin verir. `auto`, sağlayıcının varsayılan ayarını kullanır.\n\nÇalışma zamanında öncelik sırası (en yüksekten başlayarak): seçici aracılığıyla oturum geçersiz kılma → bu tercih → modelin beyan edilen varsayılan ayarı. Seçicinin görüntülediği değer, gönderilen değerdir. Bir sağlayıcının akıl yürütme alanını `#ai-features.modelSettings.requestSettings#` aracılığıyla manuel olarak geçersiz kılmak için, burada `reasoning.level` değerini `off` olarak ayarlayın; böylece seviyeye dayalı çeviri devre dışı bırakılır (Ollama hariç).\n\nGirdiler, kapsam özgüllüğüne göre eşleştirilir (ajan: 100, model: 10, sağlayıcı: 1 puan).\n\nÖrnek:\n```json\n[\n  { \"scope\": { \"providerId\": \"anthropic\" }, \"reasoning\": { \"level\": \"medium\" } },\n  { \"scope\": { \"modelId\": \"openai/gpt-5\" }, \"reasoning\": { \"level\": \"high\" } },\n  { \"scope\": { \"agentId\": \"Coder\" }, \"reasoning\": { \"level\": \"off\" } }\n]\n```",
+          "noneDescription": "Açıkça herhangi bir gerekçe istenmemektedir.",
+          "offDescription": "Açık bir akıl yürütme çabasını atlar, sağlayıcının varsayılan ayarlarının veya ham istek ayarlarının uygulanmasına izin verir; Ollama'da düşünme işlevini devre dışı bırakır.",
           "title": "Gerekçe Varsayılanlar"
         },
         "requestSettings": {
@@ -857,6 +991,12 @@
           },
           "title": "Özel İstek Ayarları"
         },
+        "serverSideCompaction": {
+          "description": "Sohbet istekleri için varsayılan olarak sağlayıcıya özgü sunucu tarafı sıkıştırmayı etkinleştirin. Bu özellik etkin olduğunda, bunu destekleyen modeller, sohbet kendi eşik değerini aştığında eski turları otomatik olarak özetleyebilir ve böylece uzun oturumların bağlam sınırını aşarak devam etmesine olanak tanır. Her sağlayıcı kendi geçersiz kılma seçeneğini sunar ve tek tek sohbet oturumları, oturum ayarlarından bu seçeneği geçersiz kılabilir. Bu özelliği desteklemeyen modeller ise bunu yok sayar."
+        },
+        "serverSideCompactionTokenThreshold": {
+          "description": "Sağlayıcıya özgü sunucu tarafı sıkıştırma işleminin çalışması gereken varsayılan girdi belirteci eşiği. Sağlayıcılar ve tek tek sohbet oturumları bu değeri geçersiz kılabilir. Ayarlanmadığında, sağlayıcı kendi varsayılan eşiğini seçer. Ayarlanmışsa, değer en az 50.000 belirteç olmalıdır."
+        },
         "skillDirectories": {
           "description": "Beceri tanımlarını içeren ek dizinler (SKILL.md dosyaları). Beceriler, AI ajanları tarafından referans alınabilecek yeniden kullanılabilir talimatlar sağlar. Çalışma alanınızdaki .prompts/skills dizini ve ürününüzün yapılandırma klasöründeki beceri dizini her zaman dahil edilir."
         },
@@ -866,12 +1006,8 @@
         "taskContextSummary": {
           "description": "Oturum bağlamında bulunan tüm görev bağlam öğelerini çözer."
         },
-        "templateSettings": {
-          "edited": "düzenlendi",
-          "unavailableVariant": "Kullanılamıyor"
-        },
         "todayVariable": {
-          "description": "Bugün için bir şeyler yapın",
+          "dateDescription": "Güncel tarih. Varsayılan olarak insan tarafından okunabilir bir tarih dizesi olarak çözümlenir; format argümanı kullanıldığında ise ISO 8601 veya Unix saniyeleri biçimine dönüştürülür.",
           "format": {
             "description": "Tarihin biçimi"
           }
@@ -881,17 +1017,16 @@
         "variable-contribution": {
           "builtInVariable": "Theia Yerleşik Değişken",
           "currentAbsoluteFilePath": "Şu anda açık olan dosyanın mutlak yolu. Çoğu aracının göreceli dosya yolu (mevcut çalışma alanına göre) beklediğini lütfen unutmayın.",
-          "currentFileContent": "Şu anda açık olan dosyanın düz içeriği. Bu, içeriğin nereden geldiği bilgisini içermez. Çoğu aracının göreceli dosya yolu (mevcut çalışma alanına göre) ile daha iyi çalıştığını lütfen unutmayın.",
-          "currentRelativeDirPath": "Şu anda açık olan dosyayı içeren dizinin göreceli yolu.",
-          "currentRelativeFilePath": "Şu anda açık olan dosyanın göreceli yolu.",
-          "currentSelectedText": "Açık dosyada şu anda seçili olan düz metin. Bu, içeriğin nereden geldiği bilgisini hariç tutar. Çoğu aracının göreceli dosya yolu (mevcut çalışma alanına göre) ile daha iyi çalıştığını lütfen unutmayın.",
-          "dotRelativePath": "Şu anda açık olan dosyanın göreceli yoluna kısa bir referans ('currentRelativeFilePath')."
+          "currentFileContent": "Şu anda açık olan dosyanın düz metin içeriği. Bu, içeriğin nereden geldiğine dair bilgileri içermez.",
+          "currentRelativeDirPath": "Şu anda açık olan dosyayı içeren dizinin, kök adı hariç (örn. src), çalışma alanı kök dizinine göre göreceli yolu.",
+          "currentRelativeFilePath": "Çalışma alanı kök dizinine göre, kök adı hariç, o anda açık olan dosyanın yolu (örn. src/index.ts).",
+          "currentSelectedText": "Açık dosyada şu anda seçili olan düz metin. Bu, içeriğin nereden geldiğine dair bilgileri içermez.",
+          "dotRelativePath": "Kök adı hariç, çalışma alanı kök dizinine göre şu anda açık olan dosyanın yoluna ilişkin kısa referans (\"currentRelativeFilePath\")."
         },
-        "serverSideCompaction": {
-          "description": "Sohbet istekleri için varsayılan olarak sağlayıcıya özgü sunucu tarafı sıkıştırmayı etkinleştirin. Bu özellik etkin olduğunda, bunu destekleyen modeller, sohbet kendi eşik değerini aştığında eski turları otomatik olarak özetleyebilir ve böylece uzun oturumların bağlam sınırını aşarak devam etmesine olanak tanır. Her sağlayıcı kendi geçersiz kılma seçeneğini sunar ve tek tek sohbet oturumları, oturum ayarlarından bu seçeneği geçersiz kılabilir. Bu özelliği desteklemeyen modeller ise bunu yok sayar."
-        },
-        "serverSideCompactionTokenThreshold": {
-          "description": "Sağlayıcıya özgü sunucu tarafı sıkıştırma işleminin çalışması gereken varsayılan girdi belirteci eşiği. Sağlayıcılar ve tek tek sohbet oturumları bu değeri geçersiz kılabilir. Ayarlanmadığında, sağlayıcı kendi varsayılan eşiğini seçer. Ayarlanmışsa, değer en az 50.000 belirteç olmalıdır."
+        "variantSet": {
+          "unavailableVariant": "{0} (kullanılamıyor)",
+          "variantCount": "{0} varyantlar",
+          "variantCountSingular": "1. varyant"
         }
       },
       "editor": {
@@ -908,14 +1043,25 @@
         }
       },
       "google": {
+        "allowEnvApiKey": {
+          "description": "Theia'nın ortamda bulunan bir Google AI (Gemini) API anahtarını (`GOOGLE_API_KEY` / `GEMINI_API_KEY`) kullanmasına izin verin. Anahtar kullanılmadan önce bunu bir kez onaylamanız istenir; izni iptal etmek için değeri `false` olarak ayarlayın."
+        },
         "apiKey": {
           "description": "Resmi Google AI (Gemini) Hesabınızın API Anahtarını girin. **Lütfen dikkat:** Bu tercihi kullanarak GOOGLE AI API anahtarı, Theia'yı çalıştıran makinede açık metin olarak saklanacaktır. Anahtarı güvenli bir şekilde ayarlamak için `GOOGLE_API_KEY` ortam değişkenini kullanın."
+        },
+        "discovery": {
+          "cached": "Önbelleğe alınmış modeller gösteriliyor; son yenileme başarısız oldu: {0}",
+          "consentPrompt": "Ortamda bir Google AI API anahtarı bulundu (GOOGLE_API_KEY / GEMINI_API_KEY). Theia'nın bunu Gemini modellerini bulmak ve çağırmak için kullanmasına izin verilsin mi?",
+          "consentRequired": "Ortamda bir Google AI API anahtarı bulundu. Modelleri keşfetmek için bu anahtarın kullanıldığını onaylayın.",
+          "noKey": "Google AI API anahtarı ayarlanmamış. Modelleri keşfetmek için bir anahtar ekleyin.",
+          "overridden": "Model listesi manuel olarak yapılandırılır. Sağlayıcıdan modelleri yeniden keşfetmek için model geçersiz kılmalarını temizleyin.",
+          "useEnvKey": "Anahtar kullan"
         },
         "maxRetriesOnErrors": {
           "description": "Hata durumunda maksimum yeniden deneme sayısı. 1'den küçükse, yeniden deneme mantığı devre dışı bırakılır."
         },
-        "models": {
-          "description": "Kullanılacak resmi Google Gemini modelleri"
+        "modelOverrides": {
+          "description": "Google Gemini'den keşfedilen modelleri geçersiz kılın. Boş bırakıldığında (varsayılan), kullanılabilir modeller sağlayıcıdan keşfedilir. Bunun yerine tam olarak bunları kullanmak için açık model kimlikleri belirleyin; bu durumda keşif işlemi hiç kullanılmaz."
         },
         "retryDelayOnOtherErrors": {
           "description": "Diğer hatalarda yeniden deneme arasında saniye cinsinden gecikme (bazen Google GenAI, modelden döndürülen eksik JSON sözdizimi veya 500 Dahili Sunucu Hatası gibi hatalar bildirir). Bunu -1 olarak ayarlamak, bu durumlarda yeniden denemeyi engeller. Aksi takdirde, yeniden deneme ya hemen (0 olarak ayarlandığında) ya da bu gecikme süresi kadar saniye sonra (pozitif bir sayı olarak ayarlandığında) gerçekleşir."
@@ -935,8 +1081,8 @@
         "open-history-tooltip": "AI geçmişini aç...",
         "request-card": {
           "promptVariant": "Komut İstemi Varyantı",
-          "request": "Talep",
           "timestamp": "Zaman damgası",
+          "request": "Talep",
           "title": "Talep"
         },
         "sortChronologically": {
@@ -975,12 +1121,21 @@
       "ide": {
         "agent-description": "[AI Yapılandırma Görünümü]({0}) içinde etkinleştirme, LLM seçimi, komut istemi şablonu özelleştirme ve özel ajan oluşturma dahil olmak üzere AI ajan ayarlarını yapılandırın.",
         "agentConfiguration": {
+          "agentMode": "Coder için ajan modu",
+          "behavior": "Davranış",
+          "closeGenericCapabilitiesEditor": "Genel yetenekler düzenleyicisini kapatın",
           "customAgentLocationQuickPick": {
-            "createNewFile": "Yeni dosya oluştur",
-            "openExistingFile": "Mevcut dosyayı aç",
             "placeholder": "Özel ajan dosyasını nerede oluşturacağınızı veya açacağınızı seçin",
-            "title": "Özel Ajanlar Dosyası için Konum Seç"
+            "title": "Özel Ajanlar Dosyası için Konum Seç",
+            "createNewFile": "Yeni dosya oluştur",
+            "openExistingFile": "Mevcut dosyayı aç"
           },
+          "defaultAgentTag": "Sohbette herhangi bir temsilci belirtilmediğinde verilen yanıtlar. Bunu {0} ayarıyla değiştirebilirsiniz.",
+          "defaultChatAgent": "Varsayılan Sohbet Temsilcisi",
+          "defaultChatAgentNone": "Yerleşik varsayılan",
+          "defaultChatAgentNoneDescription": "Belirli bir varsayılan ayar yoktur; Theia, varsayılan Sohbet Aracısını seçer.",
+          "defaults": "Varsayılanlar",
+          "editGenericCapabilities": "Genel yetenekleri düzenle",
           "genericCapabilitiesSettings": "Genel Yetenekler",
           "genericCapabilityType": {
             "agentDelegation": "Aracı Yetki Devri",
@@ -988,10 +1143,14 @@
             "mcpFunctions": "MCP İşlevleri",
             "promptFragments": "Komut İstemi Parçaları"
           },
-          "noDescription": "Açıklama mevcut değil",
+          "noAgents": "Kullanılabilir aracı bulunmamaktadır.",
+          "orchestratorExclude": "Orkestratörden gizlenmiş ajanlar",
+          "orchestratorExcludePlaceholder": "Ajan kimliğini ekle...",
           "resetAllCapabilities": "Tüm özellikleri varsayılan değerlerine sıfırla",
-          "resetAllDefaults": "Tümünü Varsayılanlara Sıfırla",
-          "selections": "Seçimler"
+          "resetAllGenericCapabilities": "Tüm genel yetenek seçimlerini sıfırla",
+          "resetAllServerTools": "Bu sağlayıcının tüm sunucu araçlarını kapatın",
+          "showCapabilitySnippet": "Kod parçacığını göster",
+          "showToolSettings": "Aracı göster"
         },
         "agentMode": {
           "enabled": {
@@ -1004,6 +1163,21 @@
           "info": "Ajan Modu ile devam etmek, onayınızı kaydeder. Bunu daha sonra `ai-features.agentMode.enabled` ayarı aracılığıyla tekrar iptal edebilirsiniz.\n\nDüzenleme Modu ile devam etmek, varsayılan modunuzu Düzenleme Modu olarak değiştirir.\n\nMod seçiciyi kullanarak veya AI Yapılandırması'ndan istediğiniz zaman modları değiştirebilirsiniz.",
           "msg": "Bu ajan **ajans modu** kullanır. Otonom akışı etkinleştirmek için, ek bir onay almadan çalışma alanı dosyalarınıza doğrudan yazabilir.\n\nDeğişiklikleri gözden geçirebilmeniz ve geri alabilmeniz için sürüm kontrolü (ör. Git) kullanmanız önerilir.\n\nAşağıdaki sohbet giriş alanındaki mod seçiciyi kullanarak **Düzenleme Modu**'na geçebilir veya salt okunur planlama için **Architect** ajanını kullanabilirsiniz.\n\nBu onay, bu çalışma alanı için kaydedilir ve bir daha gösterilmez. Bunu sıfırlamak veya genel olarak yapılandırmak için Ayarlar'da `ai-features.agentMode.confirmed` öğesini arayın.",
           "waiting": "Onay bekleniyor..."
+        },
+        "agentsConfiguration": {
+          "description": "IDE'de bulunan AI ajanları. Bir ajanı açarak komut istemlerini, modelini ve yeteneklerini yapılandırabilirsiniz."
+        },
+        "aiConfiguration": {
+          "breadcrumbRoot": "AI Yapılandırması",
+          "manageMenu": "AI Yapılandırması",
+          "openButton": "Open AI Yapılandırması",
+          "pageTypeLabel": "Sayfa"
+        },
+        "allowAllMode": {
+          "hideForThisSession": "Bu oturum için gizle",
+          "stripTooltip": "Bu oturumda AI araç çağrıları onay gerektirmeden çalışır. Yalnızca güvendiğiniz ortamlarda etkinleştirin.",
+          "stripTooltipFooter": "--session-preference seçeneği ile ayarlanır. Kaydedilen ayarları geri yüklemek için bu bayrağı kullanmadan yeniden başlatın.",
+          "title": "Theia AI Her Şeye İzin Ver Modu"
         },
         "app-tester": {
           "errorCheckingDevToolsServerStatus": "Hata kontrolü DevTools MCP sunucu durumu: {0}",
@@ -1027,9 +1201,9 @@
         },
         "architectAgent": {
           "mode": {
-            "plan": "Plan Modu",
             "planNext": "Plan Modu (Sonraki)",
-            "simple": "Basit Mod"
+            "simple": "Basit Mod",
+            "plan": "Plan Modu"
           },
           "suggestion": {
             "executePlanWithCoder": "Coder ile \"{0}\" komutunu çalıştırın."
@@ -1043,6 +1217,7 @@
         "chatRestrictedMessage": {
           "title": "AI Özellikleri Kısıtlanmıştır"
         },
+        "childInteractionNeeded": "Bir delege oturumu dikkatinizi gerektiriyor",
         "codeReviewerAgent": {
           "description": "Kod değişikliklerini analiz eden ve yapılandırılmış kararlar veren bir kod inceleme asistanı. Tamamlanma kriterlerini, derleme/lint/test kanıtlarını ve kod kalitesini kontrol eder."
         },
@@ -1078,20 +1253,37 @@
           }
         },
         "configurationState": "Yapılandırma sorunları",
-        "configureAgent": {
-          "header": "Varsayılan aracıyı yapılandırın"
-        },
         "continueAnyway": "Yine de Devam Et",
         "createSkillAgent": {
           "mode": {
             "edit": "Varsayılan Mod"
           }
         },
+        "defaultChatAgentSet": "Varsayılan sohbet temsilcisi artık {0}'dur.",
         "enableAI": {
           "mdDescription": "Bu ayar, en son AI özelliklerine erişmenizi sağlar.            \n            Bu özelliklerin, erişim sağladığınız dil modellerine (LLM'ler) sürekli istekler gönderebileceğini bilmeniz önemlidir. Bu, yakından izlemeniz gereken maliyetlere neden olabilir. Bu seçeneği etkinleştirerek, bu riskleri kabul etmiş olursunuz.            \n            **Lütfen dikkat! Bu bölümdeki aşağıdaki ayarlar,\n            ana özellik ayarı etkinleştirildikten sonra geçerli olacaktır. Özelliği etkinleştirdikten sonra, aşağıda en az bir LLM sağlayıcısı yapılandırmanız gerekir. Ayrıca [belgelere](https://theia-ide.org/docs/user_ai/) bakın**."
         },
         "exploreAgent": {
-          "description": "Kod tabanından bilgileri ayıklayan ve özetleyen bir kod tabanı keşif asistanı.         Mevcut durumla ilgili bilgileri raporlar, kod alıntıları sunar ve gözlemlenen kalıpları açıklar."
+          "description": "Kod tabanından bilgileri ayıklayan ve özetleyen bir kod tabanı keşif asistanı.         Mevcut durumla ilgili gerçekleri raporlar, kod alıntıları sunar ve gözlemlenen kalıpları açıklar.         Tasarım net olduğunda ancak dosyalar arasında gerçeklerin toplanması gerektiğinde (çağırma noktaları, veri akışı, kalıplar, dalgalanma kontrolleri) bu asistanı kullanın.         Planlama yapmaz. 1-2 adet bilinen dosya veya tek bir hedefli arama için, bunun yerine doğrudan araçları kullanın."
+        },
+        "generalConfiguration": {
+          "aboutCosts": "Maliyetler ve veri kullanımı hakkında",
+          "bypassModelTitle": "Dil modeli kontrolünü atla",
+          "configureProvider": "Bir sağlayıcıyı yapılandırın",
+          "costsBody": "AI özellikleri, yapılandırdığınız dil modeli sağlayıcılarına istekler gönderir. Sağlayıcınıza ve kullanımınıza bağlı olarak bu işlemler maliyet doğurabilir — bunları yakından takip edin. Ajanlar aktifken istekler kesintisiz olarak çalışabilir. Ayrıntılar için [belgelere]({0}) bakın.",
+          "description": "AI özelliklerini açın veya kapatın ve asistanın IDE genelinde nasıl davranacağını yapılandırın.",
+          "dontPersist": "Kalıcı hale getirmeyin",
+          "enableAiDescription": "{0}'un tüm AI özelliklerini etkinleştirir. En az bir adet yapılandırılmış dil modeli sağlayıcısı gerektirir.",
+          "gateNote": "Aşağıdaki ayarlar, \"AI özelliklerini etkinleştir\" seçeneği açıldığında yürürlüğe girer.",
+          "hideList": "Listeyi gizle",
+          "homeSessionsTitle": "Ana sayfadaki oturumlar",
+          "label": "Genel",
+          "noProvider": "Henüz herhangi bir dil modeli sağlayıcısı yapılandırılmamıştır.",
+          "persistedSessionsTitle": "Kalıcı sohbet oturumları",
+          "pinAgentTitle": "Bahsedilen aracıları sabitle",
+          "providerReady": "Bir dil modeli sağlayıcısı yapılandırılmış ve kullanıma hazırdır.",
+          "sessionStorageTitle": "Oturum depolama konumu",
+          "unlimited": "Sınırsız"
         },
         "github": {
           "configureGitHubServer": {
@@ -1119,12 +1311,44 @@
           "description": "Mevcut GitHub deposunun adı (ör. \"eclipse-theia/theia\")"
         },
         "howToGetStarted": "Başlangıç",
-        "model-selection-description": "[AI Yapılandırma Görünümü]({0}) içinde her bir AI ajanı tarafından hangi Büyük Dil Modellerinin (LLM) kullanılacağını seçin.",
-        "moreAgentsAvailable": {
-          "header": "Daha fazla ajan mevcuttur"
+        "memoryCapability": {
+          "description": "Ajanın çalışma alanı için kalıcı, wiki tarzı bir bilgi tabanı tutmasını sağlar; böylece bu ve gelecek oturumlar sıfırdan başlamak yerine öncekilerin üzerine inşa edilir.",
+          "name": "Bellek"
         },
-        "noRecommendedAgents": "Önerilen ajan bulunmamaktadır.",
-        "openSettings": "AI Ayarlarını Aç",
+        "memoryDirectoryVariable": {
+          "description": "Aracının geçerli çalışma alanı için belleğini sakladığı dizinin mutlak yolu."
+        },
+        "model-selection-description": "[AI Yapılandırma Görünümü]({0}) içinde her bir AI ajanı tarafından hangi Büyük Dil Modellerinin (LLM) kullanılacağını seçin.",
+        "modelsConfiguration": {
+          "awaitingConsent": "Onay bekleniyor",
+          "defaultModel": "Bu sağlayıcının en yeni modellerinden biri; AI sohbet girişindeki model seçici, burada gizlenmediği sürece bu modeli gösterir.",
+          "description": "Dil modeli sağlayıcılarını ve ajanların kullanabileceği modelleri yapılandırın.",
+          "discovery": "Model Keşfi",
+          "fetching": "Alınıyor…",
+          "filterModels": "Filtre modelleri",
+          "hideModel": "Bu modeli AI sohbet girdisinin model seçicisinden gizle",
+          "modelNotReady": "Henüz hazır değil",
+          "modelSettings": "Model Ayarları",
+          "noKey": "API anahtarı yok",
+          "noModels": "Henüz herhangi bir model bulunamadı.",
+          "noProviders": "Herhangi bir dil modeli sağlayıcısı yüklü değildir.",
+          "providers": "Sağlayıcılar",
+          "refresh": "Model listesini yenile",
+          "refreshUnavailable": "Sağlayıcı bir kimlik bilgisine sahip olana kadar yenilenecek bir şey yoktur",
+          "released": "{0} sürümü yayınlandı",
+          "resetShown": "Varsayılan ayarlara sıfırla",
+          "resetShownUnavailable": "Zaten varsayılan ayarlarda",
+          "showAllModels": "Tespit edilen tüm modelleri göster",
+          "showCheckedModels": "Yalnızca AI sohbet girişindeki model seçicinin gösterdiği modelleri göster",
+          "showModel": "Bu modeli AI sohbet girişinin model seçicisinde göster",
+          "shownExplanation": "{0} AI sohbet girişinin model seçicisinde gösterilen {1}",
+          "updated": "{0} güncellendi"
+        },
+        "noDefaultAgent": {
+          "header": "Varsayılan aracı yok"
+        },
+        "openAiConfiguration": "Open AI Yapılandırması",
+        "openGettingStartedWalkthrough": "AI'ya Başlangıç",
         "orchestrator": {
           "error": {
             "noAgents": "İsteği işleyebilecek sohbet ajanı mevcut değil. Lütfen yapılandırmanızda herhangi bir ajanın etkin olup olmadığını kontrol edin."
@@ -1137,30 +1361,101 @@
             "delegatingToAgent": "`@{0}`'e devretme"
           }
         },
+        "prReview": {
+          "capability": {
+            "codebaseExploration": {
+              "description": "Mimari, kullanım, kurallar ve testlerin keşfini Explore ajansına devreder. Devre dışı bırakıldığında, PR gözden geçiren kendi araçlarıyla keşif yapar.",
+              "name": "Delege Edilmiş Keşif"
+            },
+            "githubInfo": {
+              "description": "Pull istek meta verilerini, farkları, yorumları, denetimleri ve bağlantılı sorunları almak için GitHub aracısına yetki verir.",
+              "name": "GH PR Bilgisi"
+            },
+            "localCheckout": {
+              "description": "Pull isteğini yerel olarak kontrol eder ve mevcut çalışma ağacındaki değişiklikleri korur."
+            },
+            "localValidation": {
+              "description": "Pull isteği için yerel yükleme, derleme, lint, test veya benzer doğrulama görevlerini çalıştırır."
+            },
+            "pendingGitHubReview": {
+              "description": "Kullanıcının açık onayından sonra, hazırlanan satır içi yorumlarla bekleyen bir çekme isteği incelemesi oluşturmak veya güncellemek için GitHub aracısına yetki verir.",
+              "name": "GH İncelemesi Bekleniyor"
+            }
+          }
+        },
         "prReviewAgent": {
           "description": "Tam bir kod inceleme iş akışını koordine eden, yapay zeka destekli bir PR inceleme aracısı: PR bilgilerini alır, kod tabanını inceler, yapılandırılmış analizler gerçekleştirir, diff görüntüleyicilerle kullanıcıyı bulgular arasında etkileşimli bir şekilde yönlendirir ve isteğe bağlı olarak GitHub'da bekleyen bir inceleme oluşturur."
         },
         "prompt-template-description": "[AI Yapılandırma Görünümü]({0}) içinde AI ajanları için komut istem varyantlarını seçin ve komut istem şablonlarını özelleştirin.",
-        "recentChats": "Son Sohbetler",
+        "promptSnippetsConfiguration": {
+          "capabilitiesGroupDescription": "Etkinleştirildiğinde bir ajanın komut istemine eklediği talimatlar. Bunlar paylaşılır; dolayısıyla yapılan bir düzenleme, bunları kullanan tüm ajanları etkiler.",
+          "capabilityTypeLabel": "Yetenek",
+          "customized": "Özelleştirilmiş",
+          "description": "Yeniden kullanılabilir komut istemi metni: kendi snippet'leriniz ile ajanların çektiği yetenek snippet'leri. Bir snippet'i düzenlemek, onu kullanan tüm ajanları etkiler.",
+          "editSnippet": "Kod parçasını düzenle",
+          "empty": "Komut istemi kod parçacıkları mevcut değildir.",
+          "filterPlaceholder": "Komut istemi kod parçacıklarını ada, kimliğe veya açıklamaya göre filtreleyin",
+          "genericCapabilitiesGroup": "Genel Özellikler",
+          "genericCapabilitiesGroupDescription": "Seçilen özellikleri ajanın komut istemine entegre etmek için temel talimatlar.  Bunlar paylaşılır; dolayısıyla yapılan bir düzenleme, bunları kullanan tüm ajanları etkiler.",
+          "genericCapabilityTypeLabel": "Genel yetenek",
+          "label": "Komut İsteği Parçacıkları",
+          "noMatches": "\"{0}\" ifadesiyle eşleşen komut istemi parçacığı bulunamadı.",
+          "removeDialogMsg": "\"{1}\" snippet'i için {0} özelleştirmesini silmek istediğinizden emin misiniz? Bu snippet'in yerleşik bir sürümü bulunmadığından, tamamen silinecektir.",
+          "removeDialogTitle": "Parça Kaldır",
+          "removeSnippet": "Kod parçasını kaldır",
+          "removeWithDescDialogMsg": "\"{1}\" ({2}) snippet'i için {0} özelleştirmesini silmek istediğinizden emin misiniz? Bu snippet'in yerleşik bir sürümü bulunmadığından, tamamen silinecektir.",
+          "resetAll": "Tüm Özelleştirmeleri Sıfırla",
+          "resetAllDialogMsg": "Her özelleştirilmiş komut istemi parçasını yerleşik sürümüne sıfırlamak istediğinizden emin misiniz? Bu, yalnızca burada listelenen kod parçacıklarını değil, ajanların komut istemi şablonlarını da içerir. Yerleşik sürümü olmayan kod parçacıkları korunur.",
+          "resetAllDialogTitle": "Tüm Özelleştirmeleri Sıfırla",
+          "resetAllMessage": "Bazı komut istemi parçaları özelleştirilmiştir. Sıfırlama işlemi, ajanların komut istemi şablonları da dahil olmak üzere hepsini yerleşik sürümlerine geri döndürür. Yerleşik sürümü olmayan kod parçacıkları korunur.",
+          "resetDialogMsg": "\"{0}\" snippet'ini yerleşik sürümüne sıfırlamak istediğinizden emin misiniz? Bu işlem, tüm özelleştirmeleri kaldıracaktır.",
+          "resetDialogTitle": "Snippet'i Yerleşik Ayarlara Sıfırla",
+          "resetSnippet": "Snippet'i yerleşik ayarlara sıfırla",
+          "snippetsGroupDescription": "Kendiniz bakımını yaptığınız, diğer komut istemlerinden {{prompt:id}} ile referans verilen komut istemi metni.",
+          "usedByAgents": "Ajanlar tarafından kullanılır"
+        },
+        "promptsAndSkillsConfiguration": {
+          "label": "Beceriler ve Eğik Çizgi Komutları",
+          "pageSubtitle": "Modelin kullanabileceği beceriler ve / işaretiyle çalıştırabileceğiniz slash komutları. Bir beceriyi açarak SKILL.md dosyasını düzenleyin veya bir slash komutunun şablonunu düzenleyin."
+        },
+        "requiresApproval": "Onayınız gereklidir",
         "restrictedModeDetails": "AI sohbeti, satır içi öneriler, kod eylemleri ve komut şablonları devre dışıdır",
         "restrictedModeLabel": "AI Özellikleri (Kısıtlı Modda devre dışı bırakılmıştır)",
-        "shellAllowlist": {
-          "placeholder": "Örneğin, \"git log\" (tam) veya \"git log *\" (argümanlarla)."
+        "sessionOverride": {
+          "defaultToolConfirmation": "Varsayılan araç onayı: {0}",
+          "toolConfirmation": "Araç başına onay geçersiz kılmaları: {0}",
+          "toolConfirmationGeneric": "Araç başına onay geçersiz kılma ayarları"
         },
-        "shellDenylist": {
-          "placeholder": "Örneğin, \"git push *\" veya \"rm -rf /\""
-        },
+        "setDefaultChatAgent": "Varsayılan Sohbet Aracısını Ayarla",
         "shellExecutionCapability": {
           "description": "Ajanın ana sistemde rastgele kabuk komutları çalıştırmasına izin verir. Ajan daha sonra görev olarak kullanılamayan komut dosyalarını yürütmek, sistem bilgilerini sorgulamak ve özel bir aracı olmayan işlemleri gerçekleştirmek için yetki devredebilir.",
           "name": "Kabuk Yürütme"
         },
         "skillsConfiguration": {
-          "noSkills": "Kullanılabilir beceri yok",
-          "noSlashCommands": "Kullanılabilir eğik çizgi komutu yok",
+          "compatibility": "Uyumluluk",
+          "editCommandTemplate": "Komut istemi şablonunu düzenle",
+          "empty": "Herhangi bir beceri veya eğik çizgi komutu mevcut değildir.",
+          "filterPlaceholder": "Becerileri ve eğik çizgi komutlarını ada veya açıklamaya göre filtreleyin",
+          "frontmatter": "Ön Bilgiler",
+          "noAllowedTools": "İzin verilen araç beyan edilmemiştir. Beceri, ajanın halihazırda sahip olduğu herhangi bir aracı kullanabilir.",
+          "noMatches": "\"{0}\" ile eşleşen hiçbir beceri veya slash komutu bulunmamaktadır.",
+          "noSkillAgents": "Şu anda hiçbir ajan beceri bilgisini göstermiyor, dolayısıyla bunlara ulaşılamıyor: bir becerinin, bir ajanın komut isteminde {{skills}} değişkenine veya beceri kullanım yeteneğine ihtiyacı vardır.",
+          "openSkillFile": "SKILL.md dosyasını açın",
+          "skillsGroupDescription": "Modelin takip etmeyi seçebileceği dosya tabanlı SKILL.md birimleri; {{skills}} değişkeni ve beceri kullanım yeteneği aracılığıyla görüntülenir.",
           "slashCommand": {
-            "allAgents": "Tüm ajanlar"
+            "allAgents": "Tüm ajanlar",
+            "allAgentsTooltip": "Bu komut hiçbir ajanı tanımlamadığından, tüm ajanlar tarafından kullanılabilir.",
+            "availableForAgents": "Ajanlar için kullanılabilir"
           },
+          "slashCommandsGroupDescription": "Sohbet penceresinde /name yazarak çağırabileceğiniz ve bir veya daha fazla temsilci tarafından kullanılabilen komut istemi parçaları.",
           "slashCommandsSectionHeader": "Slash Komutları"
+        },
+        "theiaAgent": {
+          "description": "Proje talimatlarını izleyen, ilgili becerileri yükleyen ve gerektiğinde uzmanlara görevleri devreden genel amaçlı bir düzenleme aracısı."
+        },
+        "toolConfirmationOverrides": {
+          "stripTooltip": "Bu oturum için bir veya daha fazla AI aracı, komut satırı bayrakları aracılığıyla otomatik olarak onaylanmıştır.",
+          "title": "AI Aracı Onay Geçersiz Kılmaları"
         },
         "toolsConfiguration": {
           "confirmAlwaysAllow": {
@@ -1172,24 +1467,21 @@
             "label": "Onay Modu"
           },
           "default": {
-            "label": "Varsayılan Araç Onay Modu:"
+            "rowLabel": "Varsayılan Araç Onay Modu"
           },
+          "description": "Ajanların hangi araçları çağırabileceğini ve her birinin çalıştırılmadan önce onay gerektirip gerektirmeyeceğini seçin.",
+          "filterPlaceholder": "Filtre araçları",
           "resetAll": "Tümünü Sıfırla",
           "resetAllConfirmDialog": {
             "msg": "Tüm araç onay modlarını varsayılana sıfırlamak istediğinizden emin misiniz? Bu, tüm özel ayarları silecektir.",
             "title": "Tüm Araç Onay Modlarını Sıfırla"
           },
           "resetAllTooltip": "Tüm araçları varsayılana sıfırla",
-          "shellAllowlist": {
-            "description": "Bu kalıplara uyan komutlar, onaylanmadan otomatik olarak izin verilir. * karakterini joker karakter olarak kullanın: \"git log\" (tam eşleşme), \"git log *\" (herhangi bir argümanla). Joker karakterin önüne boşluk bırakılmalıdır.",
-            "empty": "Yapılandırılmış desen yoktur. Tüm kabuk komutları onay gerektirecektir.",
-            "title": "Kabuk Yürütme İzin Listesi"
+          "sessionOverride": {
+            "tooltip": "Bu oturum için --session-preference komutuyla ayarlanır. Burada herhangi bir aracın modunu değiştirmek veya tüm araçları sıfırlamak, pencere yeniden yüklenene kadar her araç için oturum değerini siler.",
+            "tooltipWithValue": "Bu oturum için --session-preference: {0} ile ayarlanır. Burada herhangi bir aracın modunu değiştirmek veya tüm araçları sıfırlamak, pencere yeniden yüklenene kadar her araç için oturum değerini siler."
           },
-          "shellDenylist": {
-            "description": "Bu kalıplara uyan komutlar, onaylanmadan otomatik olarak reddedilecektir. Bunu, \"git push *\" veya \"rm -rf /\" gibi tehlikeli komutları engellemek için kullanın.",
-            "empty": "Yapılandırılmış desen yok. Hiçbir kabuk komutu otomatik olarak reddedilmeyecektir.",
-            "title": "Kabuk Yürütme Reddetme Listesi"
-          },
+          "shellExecution": "Kabuk Komutlarının Yürütülmesi",
           "toolOptions": {
             "confirm": {
               "label": "Onayla"
@@ -1204,27 +1496,59 @@
           "unread": "Okunmamış"
         },
         "variableConfiguration": {
-          "selectVariable": "Lütfen bir Değişken seçin.",
+          "argCountPlural": "{0} argümanlar",
+          "argCountSingular": "1 argüman",
+          "contextGroup": "Bağlam Değişkenleri",
+          "contextGroupDescription": "Komut isteminde {0} adıyla referans verilir ve ayrıca ajanın ve araçlarının inceleyebileceği bir bağlam olarak bir isteğe eklenebilir.",
+          "copyVariableName": "Değişken adını kopyala",
+          "filterPlaceholder": "Değişkenleri ada veya açıklamaya göre filtreleyin",
+          "noMatches": "\"{0}\" ile eşleşen değişken bulunamadı.",
+          "noVariables": "Kullanılabilir değişken yoktur.",
+          "optional": "isteğe bağlı",
+          "pageSubtitle": "Komut istemind{0}su ile başvurabileceğiniz değerler. Bunlar, istek anında çözümlenir ve eklenir.",
+          "plainGroup": "Düz Değişkenler",
+          "plainGroupDescription": "Komut isteminde \"{0}\" adıyla referans verilir ve istek anında satır içi olarak bir metin değerine dönüştürülür.",
+          "required": "gerekli",
           "usedByAgents": "Ajanlar tarafından kullanılır."
         },
-        "allowAllMode": {
-          "stripTooltip": "Bu oturumda AI araç çağrıları onay gerektirmeden çalışır. Yalnızca güvendiğiniz ortamlarda etkinleştirin.",
-          "stripTooltipFooter": "--session-preference seçeneği ile ayarlanır. Kaydedilen ayarları geri yüklemek için bu bayrağı kullanmadan yeniden başlatın.",
-          "title": "Theia AI Her Şeye İzin Ver Modu"
+        "walkthrough": {
+          "aiSupport": {
+            "description": "\n{0}\nAI desteği ile birlikte gelir: projeniz hakkında uzman temsilcilerle sohbet edin, kodları değiştirmelerine ve görevleri yürütmelerine izin verin, yazarken kod tamamlama özelliğinden yararlanın ve terminalde yardım alın.\n\nBu özellikler varsayılan olarak devre dışıdır; böylece kendi takdirinize göre bu özellikleri etkinleştirebilirsiniz.\n\nEtkinleştirildikten sonra, erişim izni verdiğiniz dil modellerine sürekli istekler gönderebilirler. Bu durum, yakından takip etmeniz gereken maliyetlere yol açabilir.\n\n[Belgeleri okuyun]({1}\n).\n\nGeri bildirimlerinizi, katkılarınızı ve sponsorluklarınızı bekliyoruz! Devam eden geliştirme çalışmalarını desteklemek için [GitHub projesini]({2}\n) ziyaret edin. Topluluğumuzun bir parçası olduğunuz için teşekkür ederiz!\n\nTüm bunlar, yapay zeka destekli araçlar ve IDE'ler için bir çerçeve olan ve kararlı bir sürüm olarak yayınlanan Theia AI üzerine inşa edilmiştir. [Çerçeve belgelerini okuyun]({3}\n).\n",
+            "title": "{0}'da yapay zeka desteği"
+          },
+          "chooseAgent": {
+            "intro": "Her sohbet isteği bir temsilciye yönlendirilir ve siz kendiniz bir temsilci belirtmediğinizde bunlardan biri yanıt verir.\n\n**Varsayılan temsilcinizi ayarlayın:**\n",
+            "outro": "Ayrıca ayarlardan [varsayılan ajanı seçebilir]({0}\n) ve *@AgentName* ile başlayarak tek bir mesaj için başka bir ajana hitap edebilirsiniz.\n[Ajanlar]({1}\n) sayfasında hepsi listelenmiştir.\n",
+            "title": "Varsayılan aracınızı seçin"
+          },
+          "connectModel": {
+            "description": "Barındırılan bir sağlayıcı için API anahtarı ekleyin:\n\n- [OpenAI]({0}\n)\n- [Anthropic]({1}\n)\n- [Google]({2}\n)\n\nYerel kalmayı mı tercih edersiniz yoksa başka bir hizmet mi kullanmak istersiniz? Ollama, llamafile ve OpenAI ile uyumlu herhangi bir uç nokta, [Modeller]({3}\n) sayfasında ayarlanabilir.\n\nBazı ajanlar, örneğin Claude Code, kendi modellerini getirir ve bir sağlayıcıya ihtiyaç duymadan çalışır.\n",
+            "title": "Bir dil modelini bağlayın"
+          },
+          "description": "{0}'ın yapay zeka özelliklerini kurun ve bu özelliklerle nasıl çalışılacağını öğrenin.",
+          "enableAi": {
+            "description": "AI özelliklerini etkinleştirene kadar hiçbir bilgi hiçbir yere gönderilmez ve bu özellikleri istediğiniz zaman tekrar devre dışı bırakabilirsiniz.\n\n[AI Yapılandırmasını Açın]({0}\n) ve buradan özellikleri etkinleştirin.\n",
+            "title": "AI özelliklerini etkinleştirin"
+          },
+          "firstQuestion": {
+            "description": "[AI Sohbetini Açın]({0}\n) ve projenizle ilgili bir şey sorun.\n\nCevapların çok daha iyi olmasını sağlayan iki şey vardır:\n\n- *@AgentName*, bu mesaj için ajanı seçer; örneğin *@Coder*.\n- *#* bağlam ekler; örneğin *#file* veya *#selectedText*. Giriş alanının yanındaki ataç düğmesi de aynı işlevi görür.\n\nSohbet, oturumlarınızı hatırlar; böylece daha sonra bir konuşmaya devam edebilirsiniz.\n",
+            "title": "İlk sorunuzu sorun"
+          },
+          "goFurther": {
+            "description": "Sohbet sadece başlangıç. AI ayrıca yazarken kod tamamlama özelliği sunar ve *Ctrl+I* tuşuyla terminalde size yardımcı olur.\n\n- [Komut istemleri ve beceriler]({0}\n): ajanların çalıştığı talimatları okuyun ve uyarlayın.\n- [MCP sunucuları]({1}\n): {3}\nile birlikte gelen araçların ötesinde araçlar ekleyin.\n- [Token kullanımı]({2}\n): isteklerinizin ne kadar token tükettiğini görün.\n- [Perspektif Değiştir]({5}\n) (deneysel): *AI First* düzeni, sohbeti ana alana taşır; gezgin ve kaynak kontrolü ise sağ tarafta yer alır.\n\nMevcut olduğu durumlarda, AI Geçmişi görünümü modele gerçekte neyin gönderildiğini gösterir.\n\n[Belgelerde]({4}\n) daha fazla bilgi bulabilirsiniz; geri bildirimlerinizi her zaman memnuniyetle bekliyoruz.\n",
+            "title": "Daha fazlasını öğrenin"
+          },
+          "modelAliases": {
+            "description": "Ajanlar, rollere göre modeller talep eder; örneğin *default/code*.\n\n[Model Takma Adları sayfasını açın]({0}\n) ve her rolün hangi modeli kullanacağını seçin.\n",
+            "title": "Model takma adlarını ayarlama"
+          },
+          "title": "AI ile ilk adımlar",
+          "toolConfirmation": {
+            "description": "Ajanlar, araçlar aracılığıyla çalışma alanınızda işlem yapar: dosyaları okur, terminal komutlarını çalıştırır veya kodu düzenler.\n\nHer araç çağrısı önce onayınızı ister. [Araçlar]({0}\n) sayfasında bu varsayılan ayarı değiştirebilir veya güvendiğiniz araçları önceden onaylayabilirsiniz.\n\nÇalışma alanı güvenilir olarak işaretlenmedikçe AI özellikleri tamamen devre dışıdır. Proje bazında karar vermek için [Çalışma alanı güvenilirliğini yönetin]({1}\n).\n",
+            "title": "Ajanların yaptıklarını kontrol altında tutun"
+          }
         },
-        "childInteractionNeeded": "Bir delege oturumu dikkatinizi gerektiriyor",
-        "collapseSession": "{0}'i daralt",
-        "expandSession": "{0}'i genişlet",
-        "requiresApproval": "Onayınız gereklidir",
-        "sessionOverride": {
-          "defaultToolConfirmation": "Varsayılan araç onayı: {0}",
-          "toolConfirmation": "Araç başına onay geçersiz kılmaları: {0}",
-          "toolConfirmationGeneric": "Araç başına onay geçersiz kılma ayarları"
-        },
-        "toolConfirmationOverrides": {
-          "stripTooltip": "Bu oturum için bir veya daha fazla AI aracı, komut satırı bayrakları aracılığıyla otomatik olarak onaylanmıştır.",
-          "title": "AI Aracı Onay Geçersiz Kılmaları"
-        }
+        "recentChats": "Son Sohbetler"
       },
       "llamaFile": {
         "prefs": {
@@ -1259,6 +1583,7 @@
           "startFailed": "MCP sunucusu başlatılırken bir hata oluştu."
         },
         "info": {
+          "noToolsAvailable": "Kullanılabilir araç yok.",
           "serverStarted": "MCP sunucusu \"{0}\" başarıyla başlatıldı. Kayıtlı araçlar: {1}"
         },
         "servers": {
@@ -1282,6 +1607,30 @@
             "mdDescription": "Sunucuya yapılan her istekte bulunan isteğe bağlı ek başlıklar."
           },
           "mdDescription": "MCP sunucularını komut, argümanlar ve isteğe bağlı olarak ortam değişkenleri ile yerel olarak veya sunucu URL'si, kimlik doğrulama jetonu ve isteğe bağlı olarak kimlik doğrulama başlık adı ile uzaktan yapılandırın. Ayrıca, otomatik başlatmayı yapılandırmak da mümkündür (varsayılan olarak doğrudur). Her sunucu, \"brave-search\" veya \"filesystem\" gibi benzersiz bir anahtarla tanımlanır. Bir sunucuyu başlatmak için, istediğiniz sunucuyu seçmenizi sağlayan \"MCP: Start MCP Server\" komutunu kullanın. Bir sunucuyu durdurmak için \"MCP: Stop MCP Server\" komutunu kullanın. Otomatik başlatma özelliğinin yalnızca yeniden başlatma sonrasında etkili olacağını ve ilk kez bir sunucuyu manuel olarak başlatmanız gerektiğini lütfen unutmayın.\nÖrnek yapılandırma:\n```{\n  \"brave-search\": {\n    \"command\": \"npx\",\n    \"args\": [\n      \"-y\",\n      \"@modelcontextprotocol/server-brave-search\"\n    ],\n    \"env\": {\n      \"BRAVE_API_KEY\": \"YOUR_API_KEY\"\n    },\n  },\n  \"filesystem\": {\n    \"command\": \"npx\",\n    \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/Users/YOUR_USERNAME/Desktop\"],\n    \"env\": {\n      \"CUSTOM_ENV_VAR\": \"custom-value\"\n    },\n    \"autostart\": false\n  },\n  \"jira\": {\n    \"serverUrl\": \"YOUR_JIRA_MCP_SERVER_URL\",\n    \"serverAuthToken\": \"YOUR_JIRA_MCP_SERVER_TOKEN\"\n  }\n}\n```",
+          "registryMetadata": {
+            "configHash": {
+              "mdDescription": "Bu sunucuyu kurmak için kullanılan kayıt defteri onayı veya buna katkıda bulunan Ajan Eklentisinin içerik hash'i.",
+              "title": "Kayıt Defteri Yapılandırma Hash'i"
+            },
+            "installedAt": {
+              "mdDescription": "Bu sunucuyu ekleyen Agent Eklentisi en son ne zaman diske yazıldı. Bu değer değiştirildiğinde sunucu yeniden başlatılır ve bu sayede güncelleme yürürlüğe girer. `@theia/ai-registry` tarafından yazılmıştır; kullanıcı tarafından düzenlenemez.",
+              "title": "Ajan Eklentisi Şu Konuma Yüklendi:"
+            },
+            "mdDescription": "Bir AI kayıt defterinden kurulan sunucu için menşe meta verileri. `@theia/ai-registry` tarafından yazılmıştır; kullanıcı tarafından düzenlenemez.",
+            "pluginId": {
+              "mdDescription": "Bu sunucuya katkıda bulunan, yüklü Ajan Eklentisini tanımlar. `@theia/ai-registry` tarafından yazılmıştır; kullanıcı tarafından düzenlenemez.",
+              "title": "Aracı Eklenti Kimliği"
+            },
+            "serverId": {
+              "mdDescription": "Bu sunucunun kurulduğu AI kayıt defteri girdisini tanımlar. Bir Ajan Eklentisi tarafından sağlanan sunucularda bu bilgi yoktur; bunun yerine `pluginId` değeri bulunur.",
+              "title": "Kayıt Defteri Sunucu Kimliği"
+            },
+            "title": "Kayıt Defteri Meta Verileri",
+            "version": {
+              "mdDescription": "Yükleme sırasında kaydedilen, kayıt defterinde yayınlanan sürüm.",
+              "title": "Kayıt Defteri Sürümü"
+            }
+          },
           "serverAuthToken": {
             "mdDescription": "Gerekirse, sunucu için kimlik doğrulama belirteci. Bu, uzak sunucu ile kimlik doğrulaması yapmak için kullanılır.",
             "title": "Kimlik Doğrulama Jetonu"
@@ -1291,8 +1640,7 @@
             "title": "Kimlik Doğrulama Başlığı Adı"
           },
           "serverUrl": {
-            "mdDescription": "Uzak MCP sunucusunun URL'si. Sağlanırsa, sunucu yerel bir işlem başlatmak yerine bu URL'ye bağlanacaktır.",
-            "title": "Sunucu URL'si"
+            "mdDescription": "Uzak MCP sunucusunun URL'si. Sağlanırsa, sunucu yerel bir işlem başlatmak yerine bu URL'ye bağlanacaktır."
           },
           "title": "MCP Sunucu Yapılandırması"
         },
@@ -1308,11 +1656,14 @@
         }
       },
       "mcpConfiguration": {
+        "addArgument": "Argüman ekle…",
+        "addKeyValue": "KEY=değer… ekleyin",
+        "addScope": "Kapsam ekle…",
         "autostart": "Otomatik başlatma",
-        "connectServer": "Bağlan",
         "copiedAllList": "Tüm araçları panoya kopyalandı (tüm araçların listesi)",
-        "copiedAllSingle": "Tüm araçları panoya kopyaladı (tüm araçları içeren tek komut istemi parçası)",
-        "copiedForPromptTemplate": "Tüm araçları komut istemi şablonu için panoya kopyaladı                                     (tüm araçları içeren tek komut istemi parçası)",
+        "copiedAllSingle": "Tüm araçlar panoya kopyalandı (tüm araçları içeren tek bir komut istemi parçası)",
+        "copiedForPrompt": "{0} adresi panoya kopyalandı (sohbet veya komut istemi şablonu için)",
+        "copiedForPromptTemplate": "Komut istemi şablonu için tüm araçları panoya kopyalandı (tüm araçları içeren tek bir komut istemi parçası)",
         "copyAllList": "Tümünü kopyala (tüm araçların listesi)",
         "copyAllSingle": "Sohbet için tümünü kopyala (tüm araçları içeren tek komut istemi parçası)",
         "copyForPrompt": "Kopyalama aracı (sohbet veya komut istemi şablonu için)",
@@ -1321,9 +1672,6 @@
         "deleteServerDialogMsg": "\"{0}\" sunucusunu silmek istediğinizden emin misiniz?",
         "deleteServerDialogTitle": "MCP Sunucusunu Sil",
         "deleteServerError": "MCP sunucusu silinemedi: {0}",
-        "editServer": "Sunucuyu Düzenle",
-        "editServerTitle": "MCP Sunucusunu Düzenle",
-        "environmentVariables": "Ortam Değişkenleri",
         "form": {
           "argsPlaceholder": "Boşlukla ayrılmış, örneğin -y @modelcontextprotocol/server-brave-search",
           "authHeaderPlaceholder": "Varsayılan: Taşıyıcı ile yetkilendirme",
@@ -1343,15 +1691,37 @@
           "serverUrlPlaceholder": "Örneğin, https://mcp.example.com",
           "serverUrlRequired": "Uzak sunucular için sunucu URL'si gereklidir."
         },
+        "noServersConfigured": "Yapılandırılmış MCP sunucusu yok",
+        "pluginData": "Eklenti Verileri",
+        "pluginRoot": "Eklenti Kök Dizin",
         "saveServerError": "MCP sunucu yapılandırması kaydedilemedi: {0}",
         "serverAuthToken": "Kimlik Doğrulama Jetonu",
         "serverAuthTokenHeader": "Kimlik Doğrulama Başlığı Adı",
-        "serverUrl": "Sunucu URL'si",
-        "tools": "Araçlar: "
+        "serversListTitle": "Sunucular",
+        "showToolSettings": "Aracı göster",
+        "typeRemoteOAuth": "Uzak (OAuth)",
+        "connectServer": "Bağlan"
+      },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Ollama sunucusundan veri gelmesini beklemek için maksimum süre (milisaniye cinsinden). Devre dışı bırakmak için 0 olarak ayarlayın."
+        }
       },
       "openai": {
+        "allowEnvApiKey": {
+          "description": "Theia'nın ortamda bulunan bir OpenAI API anahtarını (`OPENAI_API_KEY`) kullanmasına izin verin. Anahtar kullanılmadan önce bunu bir kez onaylamanız istenir; izni iptal etmek için değeri tekrar `false` olarak ayarlayın."
+        },
         "apiKey": {
           "mdDescription": "Resmi OpenAI Hesabınızın API Anahtarını girin. **Lütfen dikkat:** Bu tercihi kullanarak Open AI API anahtarı, Theia'yı çalıştıran makinede açık metin olarak saklanacaktır. Anahtarı güvenli bir şekilde ayarlamak için `OPENAI_API_KEY` ortam değişkenini kullanın."
+        },
+        "compaction": {
+          "default": "Genel sohbet sunucu tarafı sıkıştırma ayarını takip edin.",
+          "description": "Resmi OpenAI modelleri için sağlayıcıya özgü sunucu tarafı sıkıştırma işlemini geçersiz kılın. Bu, yalnızca OpenAI Response API'si için geçerlidir; Chat Completions API'si bunu dikkate almaz. \"default\" seçeneği, genel sohbet ayarını ({0}) takip eder. Etkin bir şekilde etkinleştirildiğinde, konuşma sağlayıcının eşiğini aştığında Response API'sinden eski turları özetlemesi istenir.",
+          "disabled": "Resmi OpenAI modelleri için asla sunucu tarafında sıkıştırma talebinde bulunmayın.",
+          "enabled": "Resmi OpenAI modelleri için her zaman sunucu tarafında sıkıştırma talep edin."
+        },
+        "compactionTokenThreshold": {
+          "description": "Resmi OpenAI modelleri için sunucu tarafı sıkıştırma işlemine ilişkin genel giriş belirteci eşiğini geçersiz kılın. Ayar yapılmadığında, genel ayar veya sağlayıcının varsayılan ayarı geçerlidir. Ayar yapıldığında, değer en az 50.000 belirteç olmalıdır."
         },
         "customEndpoints": {
           "apiKey": {
@@ -1369,10 +1739,13 @@
           "enableStreaming": {
             "title": "Akış API'sının kullanılıp kullanılmayacağını belirtir. Varsayılan olarak `true`."
           },
+          "headers": {
+            "title": "Uç noktaya gönderilen her istekle birlikte gönderilen ek HTTP başlıkları"
+          },
           "id": {
             "title": "UI'da özel modeli tanımlamak için kullanılan benzersiz bir tanımlayıcı."
           },
-          "mdDescription": "OpenAI API ile uyumlu özel modelleri, örneğin `vllm` aracılığıyla entegre edin. Gerekli öznitelikler `model` ve `url`'dir.            \n            İsteğe bağlı olarak,            \n            - kullanıcı arayüzünde özel modeli tanımlamak için benzersiz bir `id` belirtebilirsiniz. Hiçbiri belirtilmezse, `model` `id` olarak kullanılır.            \n            - verilen url'de sunulan API'ye erişmek için bir `apiKey` sağlayın. Global OpenAI API anahtarının kullanıldığını belirtmek için `true` kullanın.            \n            - Azure'da verilen url'de sunulan API'ye erişmek için bir `apiVersion` sağlayın. Global OpenAI API sürümünün kullanıldığını belirtmek için `true` kullanın.            \n            - Azure dağıtımınız için bir `deployment` adı sağlayın.            \n            - Geliştirici mesajının nasıl dahil edileceğini kontrol etmek için `developerMessageSettings`'i `user`, `system`, `developer`, `mergeWithFollowingUserMessage` veya `skip` olarak ayarlayın (`user`, `system` ve `developer` rol olarak kullanılırken, `mergeWithFollowingUserMessage`, aşağıdaki kullanıcı mesajının önüne sistem mesajını ekler veya bir sonraki mesaj kullanıcı mesajı değilse sistem mesajını kullanıcı mesajına dönüştürür. `skip`, sistem mesajını kaldırır). Varsayılan değer `developer`'dır.            \n            - Yapılandırılmış çıktının kullanılmayacağını belirtmek için `supportsStructuredOutput: false` belirtin.\n- Akışın kullanılmayacağını belirtmek için `enableStreaming: false` belirtin.\n- Chat Completion API yerine daha yeni OpenAI Response API'yi kullanmak için `useResponseApi: true` belirtin (uyumlu uç nokta gerektirir).            \n            Daha fazla bilgi için [belgelerimize](https://theia-ide.org/docs/user_ai/#openai-compatible-models-eg-via-vllm) bakın.",
+          "mdDescription": "Örneğin `vllm` aracılığıyla OpenAI API ile uyumlu özel modelleri entegre edin. Gerekli öznitelikler `model` ve `url`'dir.            \n            İsteğe bağlı olarak,            \n            - kullanıcı arayüzünde özel modeli tanımlamak için benzersiz bir `id` belirtebilirsiniz. Hiçbir şey belirtilmezse `model`, `id` olarak kullanılır.            \n            - Verilen URL'de sunulan API'ye erişmek için bir `apiKey` sağlayın. Global OpenAI API anahtarının kullanıldığını belirtmek için `true` değerini kullanın.            \n            - Azure'da belirtilen URL'de sunulan API'ye erişmek için bir `apiVersion` sağlayın. Global OpenAI API sürümünün kullanıldığını belirtmek için `true` değerini kullanın.            \n            - Azure dağıtımınız için bir `deployment` adı sağlayın.            \n            - `developerMessageSettings` değerini `user`, `system`, `developer`, `mergeWithFollowingUserMessage` veya `skip` seçeneklerinden birine ayarlayarak geliştirici mesajının nasıl dahil edileceğini kontrol edin (burada `user`, `system` ve `developer` bir rol olarak kullanılır; `mergeWithFollowingUserMessage`, takip eden kullanıcı mesajının başına sistem            mesajını ekler veya bir sonraki mesaj kullanıcı mesajı değilse sistem mesajını kullanıcı mesajına dönüştürür. `skip` ise sadece sistem mesajını kaldırır).            Varsayılan değer `developer`'dır.            \n            - Yapılandırılmış çıktının kullanılmayacağını belirtmek için `supportsStructuredOutput: false` değerini belirtin.            \n            - Akışın kullanılmayacağını belirtmek için `enableStreaming: false` değerini belirtin.            \n            - Chat Completion API yerine daha yeni OpenAI Response API'sini kullanmak için `useResponseApi: true` değerini belirtin (uyumlu bir uç nokta gerektirir).            \n            - Sohbet akıl yürütme seçicisini etkinleştirmek için `reasoningSupport` değerini belirtin. `supportedLevels` (seçenekler: `off`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`) ve isteğe bağlı bir `defaultLevel` içeren bir nesne sağlayın.            `none`, açıkça akıl yürütme yapılmamasını belirtir; `off`, oluşturulan gerekçelendirme ayarlarını atlar; `auto`, sağlayıcının varsayılan çabasını kullanır.            Yalnızca uç noktanız tarafından desteklenen seviyeleri belirtin.            \n            - Uç noktaya yapılan her istekte ek HTTP başlıkları göndermek için `headers` parametresini belirtin; örneğin, API'nin önündeki bir ağ geçidi tarafından gerekli görülen başlıklar.            \n            Daha fazla bilgi için [belgelerimize](https://theia-ide.org/docs/user_ai/#openai-compatible-models-eg-via-vllm) bakın.",
           "modelId": {
             "title": "Model Kimliği"
           },
@@ -1389,20 +1762,22 @@
             "title": "Chat Completion API yerine daha yeni OpenAI Response API'yi kullanın. Özel sağlayıcılar için varsayılan olarak `false`. Not: Araçlar kullanıldığında otomatik olarak Chat Completions API'ye geri döner."
           }
         },
-        "models": {
-          "description": "Kullanılacak resmi OpenAI modelleri"
+        "customProvider": {
+          "label": "{0} (Özel)"
+        },
+        "discovery": {
+          "cached": "Önbelleğe alınmış modeller gösteriliyor; son yenileme başarısız oldu: {0}",
+          "consentPrompt": "Ortamda bir OpenAI API anahtarı bulundu (OPENAI_API_KEY). Theia'nın bu anahtarı kullanarak OpenAI modellerini bulmasına ve çağırmasına izin verecek misiniz?",
+          "consentRequired": "Ortamda bir OpenAI API anahtarı bulundu. Modelleri keşfetmek için bu anahtarın kullanıldığını onaylayın.",
+          "noKey": "OpenAI API anahtarı ayarlanmamış. Modelleri keşfetmek için bir anahtar ekleyin.",
+          "overridden": "Model listesi manuel olarak yapılandırılır. Sağlayıcıdan modelleri yeniden bulmak için model geçersiz kılmalarını temizleyin.",
+          "useEnvKey": "Anahtar kullan"
+        },
+        "modelOverrides": {
+          "description": "OpenAI'dan keşfedilen modelleri geçersiz kılın. Boş bırakıldığında (varsayılan), kullanılabilir modeller sağlayıcıdan keşfedilir. Bunun yerine tam olarak bunları kullanmak için açık model kimlikleri ayarlayın; bu durumda keşif işlemi hiç kullanılmaz."
         },
         "useResponseApi": {
           "mdDescription": "Resmi OpenAI modelleri için Chat Completion API yerine daha yeni olan OpenAI Response API'sini kullanın. Bu ayar yalnızca resmi OpenAI modelleri için geçerlidir; özel sağlayıcılar bunu ayrı ayrı yapılandırmalıdır."
-        },
-        "compaction": {
-          "default": "Genel sohbet sunucu tarafı sıkıştırma ayarını takip edin.",
-          "description": "Resmi OpenAI modelleri için sağlayıcıya özgü sunucu tarafı sıkıştırma işlemini geçersiz kılın. Bu, yalnızca OpenAI Response API'si için geçerlidir; Chat Completions API'si bunu dikkate almaz. \"default\" seçeneği, genel sohbet ayarını ({0}) takip eder. Etkin bir şekilde etkinleştirildiğinde, konuşma sağlayıcının eşiğini aştığında Response API'sinden eski turları özetlemesi istenir.",
-          "disabled": "Resmi OpenAI modelleri için asla sunucu tarafında sıkıştırma talebinde bulunmayın.",
-          "enabled": "Resmi OpenAI modelleri için her zaman sunucu tarafında sıkıştırma talep edin."
-        },
-        "compactionTokenThreshold": {
-          "description": "Resmi OpenAI modelleri için sunucu tarafı sıkıştırma işlemine ilişkin genel giriş belirteci eşiğini geçersiz kılın. Ayar yapılmadığında, genel ayar veya sağlayıcının varsayılan ayarı geçerlidir. Ayar yapıldığında, değer en az 50.000 belirteç olmalıdır."
         }
       },
       "promptTemplates": {
@@ -1418,6 +1793,9 @@
           "description": "Geçerli çalışma alanında, komut istemi şablonu olarak kullanılacak belirli dosyalara göreli yolların listesi. Aynı kimliğe (dosya adı) sahip şablonlar birden fazla konumda mevcutsa, çakışmalar öncelik sırasına göre çözülür: belirli şablon dosyaları (en yüksek) > çalışma alanı dizinleri > genel dizinler (en düşük).",
           "title": "Çalışma alanına özgü Komut İstemi Şablon Dosyaları"
         }
+      },
+      "registry": {
+        "from": "Kaynak:"
       },
       "scanoss": {
         "changeSet": {
@@ -1481,8 +1859,9 @@
             }
           }
         },
-        "askAi": "AI'ya sor",
+        "askAiTerminal": "Bu komut hakkında AI'ya sorun",
         "askTerminalCommand": "Terminal komutu hakkında soru sor...",
+        "generateCommand": "AI ile Komut Oluştur",
         "hitEnterConfirm": "Onaylamak için Enter tuşuna basın.",
         "howCanIHelp": "Nasıl yardımcı olabilirim?",
         "tryAgain": "Tekrar deneyin...",
@@ -1490,7 +1869,7 @@
       },
       "tokenUsage": {
         "cachedInputTokens": "Önbelleğe Yazılan Giriş Belirteçleri",
-        "cachedInputTokensTooltip": "\"Giriş Jetonları\"na ek olarak izlenir. Genellikle önbelleğe alınmamış jetonlardan daha pahalıdır.",
+        "description": "Sağlayıcılar ve modeller genelinde token tüketimini inceleyin.",
         "failedToGetTokenUsageData": "Token kullanım verilerini almada hata oluştu: {0}",
         "inputTokens": "Giriş Belirteçleri",
         "label": "Token Kullanımı",
@@ -1499,49 +1878,16 @@
         "note": "Token kullanımı, uygulamanın başlangıcından itibaren izlenir ve kalıcı değildir.",
         "outputTokens": "Çıktı Belirteçleri",
         "readCachedInputTokens": "Önbellekten Okunan Giriş Belirteçleri",
-        "readCachedInputTokensTooltip": "\"Giriş Jetonu\"na ek olarak izlenir. Genellikle önbelleğe alınmamış halinden çok daha ucuzdur. Genellikle oran sınırlarına dahil edilmez.",
-        "total": "Toplam",
-        "totalTokensTooltip": "'Giriş Belirteçleri' + 'Çıkış Belirteçleri'"
-      },
-      "vercelai": {
-        "anthropicApiKey": {
-          "mdDescription": "Vercel AI SDK tarafından kullanılan Anthropic modelleri için bir API Anahtarı girin. **Lütfen dikkat:** Bu tercihi kullanarak API anahtarı, Theia'yı çalıştıran makinede açık metin olarak saklanacaktır. Anahtarı güvenli bir şekilde ayarlamak için `ANTHROPIC_API_KEY` ortam değişkenini kullanın."
-        },
-        "customEndpoints": {
-          "apiKey": {
-            "title": "Verilen url'de sunulan API'ye erişmek için anahtar veya global API anahtarını kullanmak için `true`."
-          },
-          "enableStreaming": {
-            "title": "Akış API'sının kullanılıp kullanılmayacağını belirtir. Varsayılan olarak `true`."
-          },
-          "id": {
-            "title": "UI'da özel modeli tanımlamak için kullanılan benzersiz bir tanımlayıcı."
-          },
-          "mdDescription": "Vercel AI SDK ile uyumlu özel modelleri entegre edin. Gerekli öznitelikler `model` ve `url`'dir.            \n            İsteğe bağlı olarak,            \n            - kullanıcı arayüzünde özel modeli tanımlamak için benzersiz bir `id` belirtebilirsiniz. Hiçbiri belirtilmezse, `model` `id` olarak kullanılır.            \n            - verilen url'de sunulan API'ye erişmek için bir `apiKey` sağlayın. Global API anahtarının kullanıldığını belirtmek için `true` kullanın.            \n            - Yapılandırılmış çıktının kullanılmayacağını belirtmek için `supportsStructuredOutput: false` belirtin.            \n            - Akışın kullanılmayacağını belirtmek için `enableStreaming: false` belirtin.            \n            - Modelin hangi sağlayıcıdan geldiğini belirtmek için `provider` belirtin (openai, anthropic).",
-          "modelId": {
-            "title": "Model Kimliği"
-          },
-          "supportsStructuredOutput": {
-            "title": "Modelin yapılandırılmış çıktıyı destekleyip desteklemediğini gösterir. Varsayılan olarak `true`."
-          },
-          "url": {
-            "title": "Modelin barındırıldığı API uç noktası"
-          }
-        },
-        "models": {
-          "description": "Vercel AI SDK ile kullanılacak resmi modeller",
-          "id": {
-            "title": "Model Kimliği"
-          },
-          "model": {
-            "title": "Model Adı"
-          }
-        },
-        "openaiApiKey": {
-          "mdDescription": "Vercel AI SDK tarafından kullanılan OpenAI modelleri için bir API Anahtarı girin. **Lütfen dikkat:** Bu tercihi kullanarak API anahtarı, Theia'yı çalıştıran makinede açık metin olarak saklanacaktır. Anahtarı güvenli bir şekilde ayarlamak için `OPENAI_API_KEY` ortam değişkenini kullanın."
-        }
+        "total": "Toplam"
       },
       "workspace": {
+        "agentsMdAgent": {
+          "description": "Diğer AI ajanlarının kullandığı proje bağlamını yönetmek için bir AI asistanı. Bu ajan, diğer ajan araçlarının da okuduğu açık AGENTS.md standardını takip ederek, çalışma alanınızın kök dizininde bulunan AGENTS.md dosyasını oluşturmanıza, güncellemenize ve gözden geçirmenize yardımcı olur. Çalışma alanınızı analiz ederek proje bilgileri önerebilir, CLAUDE.md veya copilot-instructions.md gibi mevcut talimat dosyalarını birleştirebilir ya da gereksinimlerinize göre dosyayı güncelleyebilir."
+        },
+        "allowedExternalPaths": {
+          "description": "AI araçlarının erişebileceği çalışma alanı dışındaki mutlak yolların veya dosya URI'lerinin (dizinler veya dosyalar) listesi. Kullanıcı ana dizinine atıfta bulunmak için `~` karakterini destekler. Varsayılan olarak boştur; yalnızca isteğe bağlıdır. Dosya yazan araçlar da dahil olmak üzere, yol alan her araç tarafından kabul edilir. Çalışma alanı güvenilir değilse, çalışma alanı kapsamındaki değerler yok sayılır. İzin verilen dizinler içindeki sembolik bağlantılar takip edilir ve izin verilenler listesi dışındaki dosyalara işaret edebilir; yalnızca içeriğine güvendiğiniz dizinleri ekleyin.",
+          "title": "İzin Verilen Harici Yollar"
+        },
         "coderAgent": {
           "description": "Yazılım geliştiricilere yardımcı olmak için tasarlanmış, Theia IDE'ye entegre bir AI asistanı. Bu ajan, kullanıcıların çalışma alanına erişebilir, mevcut tüm dosya ve klasörlerin listesini alabilir ve bunların içeriğini geri getirebilir. Ayrıca, kullanıcıya dosya değişiklikleri önerebilir. Böylece, kullanıcıya kodlama görevlerinde veya dosya değişikliklerini içeren diğer görevlerde yardımcı olabilir."
         },
@@ -1560,15 +1906,16 @@
           "description": "getFileContent aracı tarafından döndürülen içeriğin kilobayt cinsinden maksimum boyutu. Tam bir dosya okunurken (ofset/sınır yok), bu sınırı aşan dosyalar bir hata döndürür. Ofset ve sınır kullanıldığında, yalnızca istenen aralık bu sınıra göre kontrol edilir.",
           "title": "Dosya İçeriği Maksimum Boyutu (KB)"
         },
-        "projectInfoAgent": {
-          "description": "Proje bilgisi şablonlarını yönetmek için bir AI asistanı. Bu ajan, diğer AI ajanlarına projenizle ilgili bağlam bilgisi sağlayan .prompts/project-info.prompttemplate dosyasını oluşturmaya, güncellemeye ve incelemeye yardımcı olur. Çalışma alanınızı analiz ederek proje bilgileri önerebilir veya gereksinimlerinize göre mevcut şablonları güncelleyebilir."
-        },
         "searchMaxResults": {
           "description": "Çalışma alanı arama işlevi tarafından döndürülen maksimum arama sonucu sayısı.",
           "title": "Maksimum Arama Sonuçları"
         },
         "workspaceAgent": {
-          "description": "Theia IDE'ye entegre edilmiş, yazılım geliştiricilere yardımcı olmak için tasarlanmış bir AI asistanı. Bu ajan, kullanıcıların çalışma alanına erişebilir, mevcut tüm dosya ve klasörlerin listesini alabilir ve bunların içeriğini geri getirebilir. Dosyaları değiştiremez. Bu nedenle, mevcut proje, proje dosyaları ve çalışma alanındaki kaynak kodu ile ilgili sorular, örneğin projenin nasıl oluşturulacağı, kaynak kodunun nereye konulacağı, belirli kod veya yapılandırmaların nerede bulunacağı vb. gibi soruların yanıtlarını verebilir."
+          "description": "{0}'ye entegre edilmiş, yazılım geliştiricilere yardımcı olmak üzere tasarlanmış bir yapay zeka asistanı. Bu ajan, kullanıcının çalışma alanına erişebilir, mevcut tüm dosya ve klasörlerin listesini alabilir ve bunların içeriğini getirebilir. Dosyaları değiştiremez. Bu nedenle, projenin nasıl derleneceği, kaynak kodun nereye yerleştirileceği, belirli kod veya yapılandırmaların nerede bulunacağı gibi, çalışma alanındaki mevcut proje, proje dosyaları ve kaynak koduyla ilgili soruları yanıtlayabilir. Durumu inceler ve bir uygulama planı (görev bağlamı) oluşturur. \"Neyin değişmesi gerekiyor?\" sorusunun kendisi belirsiz olduğunda bu asistanı görevlendirin: tasarım kararları, 3 veya daha fazla dosyada ya da 2 veya daha fazla pakette yapılan değişiklikler veya mimari katmanları aşan değişiklikler."
+        },
+        "writeContentMaxSizeKB": {
+          "description": "Tüm dosya yazma araçları (writeFileContent ve suggestFileContent) tarafından kabul edilen içeriğin kilobayt cinsinden maksimum boyutu. Bu boyutu aşan yazma işlemleri reddedilir ve bunun yerine değiştirme tabanlı araçların kullanılması önerilir.",
+          "title": "İçerik Yazma Maksimum Boyutu (KB)"
         }
       }
     },
@@ -1576,20 +1923,6 @@
       "fileChangeSetTitle": "Önerilen değişiklikler"
     },
     "ai-chat-ui": {
-      "confirm": "Onayla",
-      "deleteChat": "Sohbeti Sil",
-      "initiate-session-task-context": "Görev Bağlamı: Oturumu Başlat",
-      "navigate-back": "Geri Dön",
-      "navigate-forward": "İleriye Git",
-      "noOutput": "Çıktı yok",
-      "open-current-session-summary": "Geçerli Oturum Özetini Aç",
-      "open-settings-tooltip": "AI ayarlarını aç...",
-      "renameChat": "Sohbeti Yeniden Adlandır",
-      "scroll-lock": "Kaydırmayı Kilitle",
-      "scroll-unlock": "Kilit Açma Kaydırma",
-      "session-settings": "Oturum Ayarlarını Yap",
-      "showChats": "Sohbetleri göster...",
-      "summarize-current-session": "Mevcut Oturumu Özetle",
       "blockedResource": {
         "allow": "Engellenen bu içeriğe izin ver",
         "aria": "Engellenen harici kaynaklar: {0}",
@@ -1597,7 +1930,21 @@
         "label": "Harici kaynak engellendi:",
         "resourcesToAllow": "{0} kaynaklar etkinleştirilecektir"
       },
-      "openSession": "Sohbet Oturumu Aç"
+      "confirm": "Onayla",
+      "deleteChat": "Sohbeti Sil",
+      "initiate-session-task-context": "Görev Bağlamı: Oturumu Başlat",
+      "noOutput": "Çıktı yok",
+      "open-current-session-summary": "Geçerli Oturum Özetini Aç",
+      "open-settings-tooltip": "AI ayarlarını aç...",
+      "openSession": "Sohbet Oturumu Aç",
+      "renameChat": "Sohbeti Yeniden Adlandır",
+      "scroll-lock": "Kaydırmayı Kilitle",
+      "scroll-unlock": "Kilit Açma Kaydırma",
+      "session-settings": "Oturum Ayarlarını Yap",
+      "summarize-current-session": "Mevcut Oturumu Özetle",
+      "navigate-back": "Geri Dön",
+      "navigate-forward": "İleriye Git",
+      "showChats": "Sohbetleri göster..."
     },
     "ai-claude-code": {
       "open-config": "Claude Kod Yapılandırmasını Aç",
@@ -1608,11 +1955,12 @@
       "agentCompletionMessageWithSession": "Ajan \"{0}\" \"{1}\" içindeki görevini tamamladı.",
       "agentCompletionTitle": "Ajan \"{0}\" Görevi Tamamlandı",
       "aiDisabledInRestrictedMode": "Güvenilmeyen çalışma alanlarında AI özellikleri kullanılamaz.",
-      "preferences": {
-        "linuxEnvHint": "Linux'ta, uygulamayı masaüstü kısayolundan başlatıyorsanız, değişkenin `~/.profile` dosyasında (sadece `~/.bashrc` dosyasında değil) tanımlandığından emin olun. Ayrıntılar için [belgelere](https://theia-ide.org/docs/user_ai/#setting-api-keys) bakın.",
-        "title": "AI Özellikleri"
+      "openConfiguration": {
+        "description": "AI ayarları, AI Yapılandırma görünümüne taşınmıştır. Sağlayıcıları, modelleri, aracıları ve daha fazlasını yapılandırmak için bu görünümü açın."
       },
-      "showChat": "Sohbeti Göster"
+      "preferences": {
+        "linuxEnvHint": "Linux'ta, uygulamayı masaüstü kısayolundan başlatıyorsanız, değişkenin `~/.profile` dosyasında (sadece `~/.bashrc` dosyasında değil) tanımlandığından emin olun. Ayrıntılar için [belgelere](https://theia-ide.org/docs/user_ai/#setting-api-keys) bakın."
+      }
     },
     "ai-editor": {
       "contextMenu": "AI'ya sor",
@@ -1630,15 +1978,41 @@
       "codeReview": {
         "description": "Her uygulamadan sonra kod inceleme aracısına devreder. İnceleme geçene kadar sonraki adımları engeller."
       },
+      "commit-message": {
+        "agent-disabled-tooltip": "Commit Message ajanı devre dışıdır. AI Yapılandırma görünümünde bunu etkinleştirin.",
+        "cancel-tooltip": "Commit mesajı oluşturmayı iptal et",
+        "empty": "Model, boş bir commit mesajı döndürdü.",
+        "failed": "Commit mesajı oluşturulamadı: {0}",
+        "generate-from-staged": "Aşamalı Değişikliklerden Commit Mesajı Oluştur",
+        "no-changes": "Commit mesajı oluşturulacak aşamalı değişiklikler bulunmamaktadır.",
+        "no-repository": "Hiçbir kaynak kontrol deposu seçilmemiştir.",
+        "replace-prompt": "Commit mesajı alanı boş değil. İçeriğini oluşturulan mesajla değiştirmek ister misiniz?",
+        "replace-title": "Commit Mesajını Değiştir",
+        "staged-tooltip": "Aşamaya alınmış değişikliklerden commit mesajı oluştur"
+      },
+      "commitMessageAgent": {
+        "description": "Çalışma alanı deposundaki aşamalandırılmış değişikliklerden git commit mesajları oluşturur. AI sparkle düğmesi aracılığıyla SCM commit-message girişinden çağrılır.",
+        "vars": {
+          "changes": {
+            "description": "Commit mesajının oluşturulduğu, aşamaya alınmış değişikliklerin birleştirilmiş git diff'i."
+          }
+        }
+      },
       "fixGhTicketCommand": {
         "argumentHint": "<bilet numarası>",
         "description": "GitHub biletini analiz edin ve çözümü uygulayın."
       },
+      "newChat": "Yeni Sohbet",
+      "noSessions": "Henüz sohbet oturumu yok.",
       "open-ai-configuration-tooltip": "Open AI Yapılandırması",
+      "perspective": {
+        "aiFirst": "AI First"
+      },
       "rememberCommand": {
         "argumentHint": "[konu ipucu]",
         "description": "Konuşmalardan konuları çıkarın ve proje bilgilerini güncelleyin"
       },
+      "sessionsView": "AI Oturumları",
       "ticketCommand": {
         "argumentHint": "<bilet numarası>",
         "description": "GitHub biletini analiz edin ve bir uygulama planı oluşturun"
@@ -1646,7 +2020,6 @@
       "todoTool": {
         "noTasks": "Görev yok"
       },
-      "userInteractionCanceled": "İptal edildi",
       "userInteractionCommentPlaceholder": "Bu adım için bir yorum ekleyin...",
       "userInteractionEmpty": "Boş",
       "userInteractionFinishStep": "Bitir",
@@ -1656,17 +2029,171 @@
       "userInteractionPreparing": "Kullanıcı etkileşimi hazırlanıyor...",
       "userInteractionPreparingSteps": "Hazırlık: {0} ({1} adımları)",
       "userInteractionPreparingTitle": "Hazırlık: {0}",
-      "userInteractionStepLabel": "{1}'un {0}. adımı",
       "userInteractionWorkingCopy": "Çalışma Kopyası",
-      "newChat": "Yeni Sohbet",
-      "noSessions": "Henüz sohbet oturumu yok.",
-      "perspective": {
-        "aiFirst": "AI First"
-      },
-      "sessionsView": "AI Oturumları"
+      "userInteractionCanceled": "İptal edildi",
+      "userInteractionStepLabel": "{1}'un {0}. adımı"
     },
     "ai-mcp": {
       "blockedServersLabel": "MCP Sunucuları (otomatik başlatma engellenmiş)"
+    },
+    "ai-registry": {
+      "action": {
+        "copyId": "Kopyala ID",
+        "fix": "Yapılandırmayı düzelt",
+        "link": "Kayıt defterine bağlantı",
+        "unlink": "Bağlantıyı kaldır",
+        "updateTooltip": "{0} adresinden {1} adresine güncelleme"
+      },
+      "autoUpdate": {
+        "aiSettings": "AI Ayarları",
+        "ask": "Yüklü bir beceri, MCP sunucusu veya Ajan Eklentisi için güncelleme mevcut olduğunda bildirimde bulun.",
+        "changeLater": "Bunu daha sonra {0} dosyasında değiştirebilirsiniz.",
+        "configureDefault": "{0} dosyasında varsayılan ayarları yapılandırın.",
+        "defaultPrompt": "Bundan sonra becerileri, MCP sunucularını ve Aracı Eklentilerini AI kayıt defterinden otomatik olarak güncellemek ister misiniz?",
+        "description": "AI kayıt defterinden yüklenen beceriler, MCP sunucuları ve Aracı Eklentileri için varsayılan güncelleme davranışı. Güncellemeler, pencere her yüklendiğinde bir kez kontrol edilir. Tek tek öğeler, Uzantılar görünümündeki dişli menüsünden bu ayarı geçersiz kılabilir.",
+        "enableDefault": "Otomatik Güncellemeyi Etkinleştir",
+        "keepAsking": "Sormaya Devam Et",
+        "mcpAvailable": "MCP sunucusu \"{0}\" için bir güncelleme mevcuttur.",
+        "off": "Yüklü becerileri, MCP sunucularını ve Ajan Eklentilerini asla güncellemeyin ve mevcut güncellemeler hakkında asla bildirimde bulunmayın.",
+        "on": "Yüklü becerileri, MCP sunucularını ve Ajan Eklentilerini otomatik olarak güncelleyin.",
+        "pluginAvailable": "\"{0}\" adlı ajan eklentisi için bir güncelleme mevcuttur.",
+        "skillAvailable": "\"{0}\" becerisi için bir güncelleme mevcuttur.",
+        "summary": "{0} AI kayıt defteri güncellemeleri mevcuttur.",
+        "updateAll": "Tümünü Güncelle",
+        "updateFailed": "{0}'ın AI kayıt defteri öğeleri otomatik olarak güncellenemedi.",
+        "updatedMany": "{0}'daki AI kayıt defteri öğeleri güncellendi."
+      },
+      "autoUpdateOverrides": {
+        "mdDescription": "`skill:<skillId>`, `mcp:<serverId>` veya `plugin:<pluginId>` anahtarlarıyla `#ai-features.registry.autoUpdate#` öğesinin her bir artefakt için geçersiz kılınması. Girdiler normalde Uzantılar görünümündeki dişli menüsü aracılığıyla yönetilir; girdisi olmayan bir artefakt varsayılan ayarı kullanır."
+      },
+      "mcp": {
+        "registryLatestVersion": "MCP kayıt defteri: {0}",
+        "updated": "MCP sunucusu \"{0}\" güncellendi."
+      },
+      "plugin": {
+        "action": {
+          "fix": "Eklentiyi Düzelt",
+          "link": "Kayıt defterine bağlantı",
+          "unlink": "Bağlantıyı kaldır"
+        },
+        "diagnostics": {
+          "manySkipped": "{0} atlanan bileşenler",
+          "mcpDisabled": "MCP yapılandırması göz ardı edildi",
+          "mcpDisabledAndSkipped": "MCP yapılandırması yok sayıldı, {0}",
+          "oneSkipped": "\"{0}\" bileşeni atlandı: {1}"
+        },
+        "dialog": {
+          "endorsedBy": "Onaylayan",
+          "install": {
+            "title": "\"{0}\" Aracı Eklentisini Yükleyin"
+          },
+          "mcpWarning": "Bu eklentinin MCP sunucuları, makinenizde istediğiniz komutları çalıştırabilir. Onay, eklentinin tamamını kapsar; içindeki hiçbir sunucu tek başına onaylanmaz. Sunucular, kurulumdan sonra otomatik olarak başlar.",
+          "mismatch": {
+            "actual": "alındı",
+            "endorsed": "\"{0}\" için indirilen dosyalar, {1}'un {2} adresinde onayladığı dosyalarla uyuşmamaktadır.",
+            "expected": "onaylanmış",
+            "explanation": "Bu durum, eklenti yazarlarının commit yapmasından sonra en fazla bir gün boyunca beklenir; çünkü kayıt defteri kaynakları her gün yeniden okur ve hiçbir commit'i sabitlemez; ayrıca, arşivlerinden dosyaları hariç tutan bir depo bunu kalıcı olarak üretir. Bu aynı zamanda, güvenliği ihlal edilmiş bir kaynağın nasıl göründüğüdür.",
+            "installAnyway": "Yine de yükle",
+            "title": "Kaynak değişti",
+            "unendorsed": "\"{0}\" için indirilen dosyalar, kayıt defterinin yayınladığı içerik hash değeriyle eşleşmemektedir."
+          },
+          "noEndorsements": "Destekleyen kuruluş yoktur",
+          "viaTrust": "{0} aracılığıyla"
+        },
+        "fixed": "\"{0}\" adlı Agent Eklentisi geri yüklendi.",
+        "installUri": {
+          "fetchFailed": "\"{0}\" Agent Eklentisini yüklemek için AI kayıt defteri yüklenemedi.",
+          "missingId": "Yükleme bağlantısında gerekli \"id\" parametresi eksik.",
+          "success": "AI kayıt defterinden \"{0}\" adlı Ajan Eklentisi yüklendi.",
+          "unknownId": "\"{0}\" adlı ajan eklentisi, AI kayıt defterinizde listelenmemiştir."
+        },
+        "installed": "Yüklü Ajan Eklentisi \"{0}\".",
+        "invalidDirectoryName": "Geçersiz eklenti dizini adı \"{0}\": ayrıcı içermeyen tek bir yol parçası olmalıdır.",
+        "linked": "Bağlantılı Ajan Eklentisi \"{0}\".",
+        "manifestFieldNotString": "\"plugin.json\" dosyasındaki \"{0}\" alanı bir dize olmalıdır.",
+        "manifestInvalidAuthor": "\"plugin.json\" dosyasındaki \"author\" alanı, isteğe bağlı \"name\", \"email\" ve \"url\" dize alanlarını içeren bir nesne olmalıdır.",
+        "manifestInvalidKeywords": "\"plugin.json\" dosyasındaki \"keywords\" alanı bir dize dizisi olmalıdır.",
+        "manifestInvalidName": "\"{0}\" eklenti adı geçersizdir: 1 ila 64 arasında küçük harf, alfasayısal karakter, tire veya nokta içermeli, alfasayısal bir karakterle başlamalı ve bitmeli ve \"--\" veya \"..\" içermemelidir.",
+        "manifestNotJson": "\"plugin.json\" geçerli bir JSON dosyası değildir.",
+        "manifestNotObject": "\"plugin.json\" dosyası, en üst düzeyde bir JSON nesnesi içermelidir.",
+        "manifestRequiredField": "\"plugin.json\" dosyasındaki \"{0}\" alanı zorunludur ve boş olmayan bir dize olmalıdır.",
+        "manifestUnsupportedVersion": "\"plugin.json\" dosyası, desteklenmeyen Agent Plugins şeması \"{0}\" dosyasını hedeflemektedir.",
+        "mcpInvalidDocument": "\"mcp.json\" dosyası, tam olarak gerekli olan \"$schema\" ve \"mcpServers\" alanlarını içeren bir üst düzey JSON nesnesi içermelidir.",
+        "mcpNotJson": "\"mcp.json\" geçerli bir JSON dosyası değildir.",
+        "mcpUnsupportedVersion": "\"mcp.json\", desteklenmeyen Agent Plugins şeması \"{0}\"yi hedefler.",
+        "mcpVersionMismatch": "\"mcp.json\" dosyası, Agent Plugins sürümü \"{0}\"yi hedeflerken, \"plugin.json\" dosyası ise \"{1}\"yi hedefler.",
+        "nonObjectExtensions": "\"plugin.json\" dosyasındaki \"extensions\" alanı bir nesne olmadığı için göz ardı edilmektedir.",
+        "progress": {
+          "text": "\"{0}\" Ajan Eklentisi: {1}"
+        },
+        "registrationFailed": "\"{0}\" adlı Ajan Eklentisi yüklendi, ancak MCP sunucuları kaydedilemedi: {1}. Yeniden denemek için eklentiyi kaldırıp yeniden yükleyin.",
+        "serverDuplicateHeader": "\"{0}\" başlık adı birden fazla kez tanımlanmıştır.",
+        "serverEmptyField": "\"{0}\" adlı sunucu yapılandırma alanı boş bırakılmamalıdır.",
+        "serverFieldNotString": "\"{0}\" adlı sunucu yapılandırma alanı bir dize olmalıdır.",
+        "serverInvalid": "Sunucu yapılandırması geçersiz.",
+        "serverInvalidArgs": "\"args\" alanı bir dize dizisi olmalıdır.",
+        "serverInvalidCommand": "\"{0}\" komut değeri, yalın bir yürütülebilir dosya adı veya \"./\" ile başlayan eklentiye göreli bir yol olmalıdır.",
+        "serverInvalidCwd": "\"cwd\" değeri \"{0}\", \"./\", \"${PLUGIN_ROOT}\" veya \"${PLUGIN_DATA}\" ile başlamalıdır.",
+        "serverInvalidEnv": "\"env\" alanı, dizelerden oluşan bir nesne olmalıdır.",
+        "serverInvalidHeader": "\"{0}\" başlığı, geçerli bir HTTP başlık alanı değildir.",
+        "serverInvalidHeaders": "\"headers\" alanı, dizelerden oluşan bir nesne olmalıdır.",
+        "serverInvalidUrl": "\"url\" değeri olan \"{0}\", kullanıcı bilgisi ve parça içermeyen mutlak bir http veya https URL'si olmalıdır; döngüsel olmayan bir URL ise https kullanmalıdır.",
+        "serverMissingField": "Sunucu yapılandırmasında gerekli olan \"{0}\" alanı eksik.",
+        "serverNotObject": "Sunucu yapılandırması bir JSON nesnesi değildir.",
+        "serverPathEscapes": "\"{0}\" değerindeki \"{1}\" ifadesi, \"{2}\" adresi dışında çözümlenir.",
+        "serverReservedEnv": "\"env\" girdisi \"{0}\" ayrılmıştır ve bir eklenti tarafından tanımlanmamalıdır.",
+        "serverUnknownField": "Sunucu yapılandırmasında, aktarım türü açısından izin verilmeyen \"{0}\" alanı tanımlanmıştır.",
+        "serverUnknownType": "Sunucu yapılandırması, bilinmeyen \"{0}\" aktarım türünü tanımlamaktadır.",
+        "serverUnsupportedTransport": "\"{0}\" adlı MCP aktarım yöntemi desteklenmemektedir.",
+        "uninstalled": "\"{0}\" adlı Ajan Eklentisi kaldırıldı.",
+        "unknownManifestField": "Bilinmeyen \"plugin.json\" alanı \"{0}\" göz ardı ediliyor.",
+        "unlinked": "Bağlantısı kesilmiş Ajan Eklentisi \"{0}\".",
+        "updated": "Güncellenen Ajan Eklentisi \"{0}\".",
+        "warning": {
+          "fix": "Bu eklentinin dosyaları, yüklenen dosyalarla farklılık gösteriyor. Onaylanmış içeriği yeniden indirmek için \"Eklentiyi Düzelt\" seçeneğine tıklayın.",
+          "linkStale": "Bu eklenti kayıt defterinden yüklenmişti, ancak kayıt defterinde artık listelenmiyor. Kayıt defteri bağlantısını kaldırıp dosyaları korumak için Bağlantıyı Kaldır'a, eklentiyi kaldırmak için Kaldır'a tıklayın.",
+          "manual": "Bu dizin kayıt defterinden yüklenmemiştir. Dosyaları değiştirilmeden, kaynağına ilişkin bağlantılar eklenmiştir.",
+          "notInRegistry": "Kayıt defterinde yok"
+        },
+        "watcherStopped": "Agent Plugins klasöründeki değişiklikleri izleme işlemi durduruldu. Yüklü eklentiler artık otomatik olarak yenilenmeyebilir. Devam etmek için pencereyi yeniden yükleyin."
+      },
+      "skill": {
+        "action": {
+          "fix": "Fix Skill",
+          "link": "Kayıt defterine bağlantı",
+          "unlink": "Bağlantıyı kaldır"
+        },
+        "fixed": "\"{0}\" becerisi geri yüklendi.",
+        "githubToken": {
+          "mdDescription": "GitHub'dan becerileri indirirken kullanılan isteğe bağlı GitHub kişisel erişim jetonu. Bu jeton, GitHub'ın saat başına istek sınırını 60'tan 5000'e yükseltir. **Lütfen dikkat:** Bu tercihi kullandığınızda, jeton Theia'nın çalıştığı makinede düz metin olarak saklanır. Jetonu güvenli bir şekilde sağlamak için `GITHUB_TOKEN` ortam değişkenini kullanmanızı öneririz."
+        },
+        "installUri": {
+          "confirm": {
+            "msg": "{1} adresinden dosyalarını indirerek \"{0}\" becerisini yükleyin.",
+            "title": "Beceri yükle"
+          },
+          "fetchFailed": "\"{0}\" becerisini yüklemek için AI kayıt defteri yüklenemedi.",
+          "missingId": "Yükleme bağlantısında gerekli \"id\" parametresi eksik.",
+          "success": "AI kayıt defterinden \"{0}\" becerisi yüklendi.",
+          "unknownId": "\"{0}\" becerisi, AI kayıt defterinizde listelenmemiştir."
+        },
+        "installed": "\"{0}\" becerisi yüklendi.",
+        "linked": "İlgili beceri: \"{0}\".",
+        "uninstalled": "\"{0}\" becerisi kaldırıldı.",
+        "unlinked": "Bağlantısı kesilmiş beceri \"{0}\".",
+        "updated": "\"{0}\" becerisi güncellendi.",
+        "warning": {
+          "fix": "Bu becerinin dosyaları kayıt defterinden farklıdır. Dosyaları geri yüklemek için \"Beceriyi Düzelt\" seçeneğine tıklayın.",
+          "linkStale": "Bu beceri kayıt defterinden yüklenmiştir, ancak kayıt defterinde artık listelenmemektedir. Kayıt defteri bağlantısını kaldırıp dosyaları korumak için Bağlantıyı Kaldır'ı, beceriyi kaldırmak için Kaldır'ı tıklayın.",
+          "notInRegistry": "Kayıt defterinde yok"
+        },
+        "watcherStopped": "Skills klasöründeki değişiklikleri izleme işlemi durduruldu. Yüklü beceriler artık otomatik olarak yenilenmeyebilir. Devam etmek için pencereyi yeniden yükleyin."
+      },
+      "warning": {
+        "fixConfig": "Bu sunucunun yapılandırması kayıt defterindekinden farklıdır. Geri yüklemek için \"Yapılandırmayı düzelt\" seçeneğine tıklayın.",
+        "linkStale": "Bu sunucu kayıt defterinden yüklenmiştir, ancak kayıt defterinde artık listelenmemektedir. Sunucuyu tutmak istediğinizden eminseniz ve sunucu hâlâ çalışıyor ise, kayıt defteri bağlantısını kaldırmak için Bağlantıyı Kaldır'ı tıklayın. Aksi takdirde, sunucuyu kaldırmak için Kaldır'ı tıklayın.",
+        "notInRegistry": "Kayıt defterinde yok"
+      }
     },
     "ai-terminal": {
       "allowAllConfirm": "Anladım, tümünü izin ver",
@@ -1688,8 +2215,6 @@
       "configurePermissions": "Kabuk komut izinlerini yapılandırın",
       "confirmExecution": "Kabuk Komutunu Onayla",
       "denialReason": "Sebep",
-      "executionCanceled": "İptal edildi",
-      "executionDenied": "Reddedildi",
       "executionDeniedWithReason": "Sebep gösterilerek reddedildi",
       "partialOutput": "Kısmi Çıktı",
       "shellCommandAllowlist": {
@@ -1699,7 +2224,42 @@
         "description": "Her zaman reddedilmesi gereken kabuk komut kalıplarının listesi. Bu kalıplara uyan komutlar, onaylanmadan otomatik olarak reddedilir. Kalıp sözdizimi kullanır: \"git push\" (tam eşleşme) veya \"git push *\" (herhangi bir argümanla). Tehlikeli komutlar için varsayılan kalıplarla birlikte gelir (eval, exec, sudo, rm -rf vb.)."
       },
       "timeout": "Zaman aşımı",
-      "workingDirectory": "Çalışma dizini"
+      "executionCanceled": "İptal edildi"
+    },
+    "ai-tool-sketchpad": {
+      "addItemProperty": "Öğe Özelliği Ekle",
+      "addParameter": "Parametre Ekle",
+      "addProperty": "Özellik Ekle",
+      "addTool": "Araç Ekle",
+      "askAtRuntimeHint": "LLM bu aracı çağırdığında, dönüş değerini girmenizi isteyen hızlı bir giriş penceresi açılacaktır.",
+      "askReturnPlaceholder": "Bu araç çağrısı için dönüş değerini girin...",
+      "askReturnPrompt": "\"{0}\" aracı şu komutla çağrıldı: {1}",
+      "confirmDelete": "\"{0}\" aracını silmek istediğinizden emin misiniz?",
+      "descriptionPlaceholder": "Aracın ne işe yaradığını açıklayın...",
+      "itemType": "Öğe Türü:",
+      "label": "AI Tool Sketchpad",
+      "nParameters": "{0} parametreler",
+      "nameDuplicate": "Bu isimde bir araç zaten mevcuttur.",
+      "nameEmpty": "Araç adı boş bırakılmamalıdır.",
+      "nameInvalid": "Araç adı yalnızca harfler, rakamlar, alt çizgi ve tire işaretleri içerebilir (1-128 karakter).",
+      "noItemProperties": "Tanımlanmış öğe özelliği yoktur.",
+      "noParameters": "Tanımlanmış parametre yok.",
+      "noTools": "Henüz araç yok.",
+      "oneParameter": "1 parametre",
+      "parameters": "Parametreler",
+      "required": "Gerekli",
+      "returnMode": "Geri Dönüş Modu",
+      "returnModeAskAtRuntime": "Çalışma Zamanında Sor",
+      "returnModeAskShort": "Çalışma zamanında sor",
+      "returnModeStatic": "Statik Dönüş Değeri",
+      "returnModeStaticShort": "Statik",
+      "selectTool": "Düzenlemek için bir araç seçin veya çizime başlamak için yeni bir araç ekleyin.",
+      "staticReturn": "Statik Dönüş Değeri",
+      "staticReturnHint": "Bu statik değer, girdi argümanlarından bağımsız olarak araç her çağrıldığında döndürülür.",
+      "staticReturnPlaceholder": "Bu araç çağrıldığında döndürülen değer (örn. JSON dizesi)",
+      "toolName": "Araç Adı",
+      "toolNamePlaceholder": "Örneğin: getWeather",
+      "untitledTool": "İsimsiz araç"
     },
     "callhierarchy": {
       "noCallers": "Hiçbir arayan tespit edilmedi.",
@@ -1720,7 +2280,6 @@
       "collaborate": "İşbirliği",
       "collaboration": "İşbirliği",
       "collaborationWorkspace": "İşbirliği Çalışma Alanı",
-      "connected": "Bağlı",
       "connectedSession": "İşbirliği oturumuna bağlı",
       "copiedInvitation": "Davet kodu panoya kopyalandı.",
       "copyAgain": "Tekrar Kopyala",
@@ -1744,7 +2303,6 @@
       "optional": "isteğe bağlı",
       "selectAuth": "Kimlik Doğrulama Yöntemini Seçin",
       "selectCollaboration": "İşbirliği seçeneğini seçin",
-      "serverUrl": "Sunucu URL'si",
       "serverUrlDescription": "Canlı işbirliği oturumları için Açık İşbirliği Araçları Sunucusu örneğinin URL'si",
       "sharedSession": "Bir işbirliği oturumu paylaştı",
       "startSession": "İşbirliği oturumu başlatın veya katılın",
@@ -1771,6 +2329,9 @@
         "collapseLeftPanel": "Sol Paneli Aç/Kapat",
         "collapseRightPanel": "Sağ Paneli Aç/Kapat",
         "collapseTab": "Yan Paneli Daralt",
+        "hideSidePanelItem": "Kenar Çubuğundan Gizle",
+        "keepSidePanelItem": "Kenar Çubuğunda Tut",
+        "resetHiddenSidePanelItems": "Gizli Kenar Çubuğu Öğelerini Sıfırla",
         "showNextTabGroup": "Sonraki Sekme Grubuna Geç",
         "showNextTabInGroup": "Grupta Sonraki Sekmeye Geç",
         "showPreviousTabGroup": "Önceki Sekme Grubuna Geç",
@@ -1786,10 +2347,23 @@
         "visual": "Sekmenin görsel önizlemesini görüntüleyin."
       },
       "highlightModifiedTabs": "Değiştirilmiş (kirli) düzenleyici sekmelerine üst kenarlık çizilip çizilmeyeceğini kontrol eder.",
+      "http": {
+        "proxy": "Kullanılacak proxy ayarı. Ayarlanmamışsa, `http_proxy` ve `https_proxy` ortam değişkenlerinden devralınır.",
+        "proxyAuthorization": "Her ağ isteği için `Proxy-Authorization` başlığı olarak gönderilecek değer.",
+        "proxyStrictSSL": "Proxy sunucusu sertifikasının, sağlanan CA listesine göre doğrulanıp doğrulanmayacağını kontrol eder.",
+        "proxySupport": "Uzantılar için proxy desteğini kullanın.",
+        "systemCertificates": "CA sertifikalarının işletim sisteminden yüklenip yüklenmeyeceğini kontrol eder. Windows ve macOS'ta, bu seçeneği devre dışı bıraktıktan sonra pencerenin yeniden yüklenmesi gerekir."
+      },
       "jumpListName": "Son Çalışma Alanları",
       "keybinding": {
+        "characterRequiresCodeDispatch": "Karakter tuş atamaları için \"keyboard.dispatch\" tercihinin \"code\" olarak ayarlanması gerekir.",
+        "commandModifierAltGraphCharacterUnavailable": "Mevcut klavye düzeninde mantık karakteri ile {0} komut değiştiricisi bir arada üretilemez.",
         "duplicateModifierError": "{0}'da tuş ataması yapılamıyor Yinelenen değiştiriciler",
+        "invalidCharacter": "Geçersiz Unicode karakteri {0}.",
         "metaError": "{0} meta anahtar bağlamasını yalnızca OSX için ayrıştıramıyor",
+        "shiftedAltGraphCharacterUnavailable": "Mevcut klavye düzeninde mantık karakteri ve Shift komut değiştiricisi bir arada kullanılamaz.",
+        "unavailableCharacter": "Bu tuş, mevcut klavye düzeninde mevcut değildir.",
+        "unknownScanCode": "Bilinmeyen tarama kodu {0}. Desteklenen bir KeyboardEvent.code adı kullanın.",
         "unrecognizedKeyError": "{1}'da tanınmayan anahtar {0}"
       },
       "keybindingStatus": "{0} tuşuna basıldı, daha fazla tuş bekliyor",
@@ -1812,6 +2386,7 @@
         "selectPerspective": "Bir perspektif seçin",
         "switchPerspective": "Perspektif Değiştir (Deneysel)"
       },
+      "pinnedTabSizing": "Sabitlenmiş düzenleyici sekmelerinin boyutunu kontrol eder. Sabitlenmiş sekmeler, genellikle sabitleme kaldırılana kadar kapanmaz. Bir sekmeyi sabitlemek, onu sekme çubuğunun başındaki sabitlenmiş grubun sonuna taşır. \"Küçült\" olarak ayarlandığında, sabitlenmiş sekmeler ayrıca kompakt ve sabit bir boyutta gösterilir.",
       "quitMessage": "Kaydedilmemiş değişiklikler kaydedilmeyecektir.",
       "resetWorkbenchLayout": "Çalışma Alanı Düzenini Sıfırla",
       "searchbox": {
@@ -1823,14 +2398,20 @@
       },
       "secondaryWindow": {
         "alwaysOnTop": "Etkinleştirildiğinde, ikincil pencere diğer tüm pencerelerin üzerinde kalır, farklı uygulamaların pencereleri de dahil.",
+        "closeBehavior": {
+          "close": "İkincil pencerenin görünümleri kapatılır. Durum bilgisini kaybedecek görünümler, örneğin kaydedilmemiş değişiklikler içeren düzenleyiciler, ana pencereye geri taşınır.",
+          "moveToMainWindow": "İkincil pencerenin tüm görünümleri ana pencereye geri taşınır."
+        },
         "description": "Çıkarılan ikincil pencerenin başlangıç konumunu ve boyutunu ayarlar.",
         "fullSize": "Çıkarılan widget'ın konumu ve boyutu, çalışan Theia uygulamasıyla aynı olacaktır.",
         "halfWidth": "Çıkarılan widget'ın konumu ve boyutu, çalışan Theia uygulamasının genişliğinin yarısı kadar olacaktır.",
-        "originalSize": "Çıkarılan widget'ın konumu ve boyutu, orijinal widget ile aynı olacaktır."
+        "originalSize": "Çıkarılan widget'ın konumu ve boyutu, orijinal widget ile aynı olacaktır.",
+        "restore": "Başlangıçta ikincil pencerelerin geri yüklenip yüklenmeyeceğini kontrol eder. Devre dışı bırakıldığında, bu pencerelerin görünümleri bunun yerine ana pencerede geri yüklenir."
       },
       "severity": {
         "log": "Günlük"
       },
+      "shellEnvironmentResolutionTimeout": "Uygulama başlatıldığında, oturum açma kabuğunuzun ortamını çözümlemeyi bırakmadan önce geçecek zaman aşımını saniye cinsinden kontrol eder. `PATH` özelliği, terminallerin, görevlerin, hata ayıklama adaptörlerinin ve uzantıların kabuk yapılandırmanızın sağladığı araçları bulmasını sağlar. Uygulamanın bir sonraki başlatılışında yürürlüğe girer.",
       "silentNotifications": "Bildirim açılır pencerelerinin gösterilip gösterilmeyeceğini kontrol eder.",
       "tabDefaultSize": "Sekmelerin varsayılan boyutunu belirtir.",
       "tabMaximize": "Çift tıklamada sekmeleri maksimize edip etmemeyi kontrol eder.",
@@ -1885,7 +2466,8 @@
       "missingConfiguration": "Dinamik yapılandırma \"{0}: {1}\" eksik veya geçerli değil",
       "pause": "ara",
       "pauseAll": "Tümünü Duraklat",
-      "reveal": "Göstermek",
+      "restartFrameFailed": "Çerçeveyi yeniden başlatılamadı.",
+      "restartFrameNotSupported": "Hata ayıklama adaptörü, çerçevelerin yeniden başlatılmasını desteklemez.",
       "step": "adım",
       "taskTerminatedBySignal": "\"{0}\" görevi, {1} sinyaliyle sonlandırıldı.",
       "taskTerminatedForUnknownReason": "\"{0}\" görevi bilinmeyen bir nedenle sonlandırıldı.",
@@ -1913,16 +2495,14 @@
       "editor.bracketPairColorization.enabled": "Köşeli parantez çiftlerinin renklendirilmesinin etkin olup olmadığını kontrol eder. Köşeli parantezlerin vurgu renklerini geçersiz kılmak için `#workbench.colorCustomizations#` kullanın.",
       "editor.codeActions.triggerOnFocusChange": "`#files.autoSave#` `afterDelay` olarak ayarlandığında `#editor.codeActionsOnSave#` tetiklemesini etkinleştirin. Pencere ve odak değişiklikleri için tetiklenebilmesi için Code Actions `always` olarak ayarlanmalıdır.",
       "editor.detectIndentation": "Bir dosya açıldığında, dosya içeriğine göre `#editor.tabSize#` ve `#editor.insertSpaces#` özelliklerinin otomatik olarak algılanıp algılanmayacağını kontrol eder.",
+      "editor.hover.enabled2": "`Control` veya `Alt` tuşuna basılı tutulduğunda (bu, `#editor.multiCursorModifier#`'ın zıt değiştirici tuşudur) fare imlecini üzerine getirdiğinizde bilgi balonu görüntülenir.",
       "editor.inlayHints.enabled1": "Inlay ipuçları varsayılan olarak gösterilir ve Ctrl+Alt tuşları basılı tutulduğunda gizlenir.",
       "editor.inlayHints.enabled2": "Inlay ipuçları varsayılan olarak gizlidir ve Ctrl+Alt tuşları basılı tutulduğunda gösterilir.",
       "editor.inlayHints.fontFamily": "Editördeki inlay ipuçlarının yazı tipi ailesini kontrol eder. Boş olarak ayarlandığında, `#editor.fontFamily#` kullanılır.",
       "editor.inlayHints.fontSize": "Editördeki içme ipuçlarının yazı tipi boyutunu kontrol eder. Varsayılan olarak, yapılandırılan değer `5`'ten küçük veya editör yazı tipi boyutundan büyük olduğunda `#editor.fontSize#` kullanılır.",
-      "editor.inlineSuggest.edits.experimental.enabled": "Satır içi önerilerde deneysel düzenlemelerin etkinleştirilip etkinleştirilmeyeceğini kontrol eder.",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "İmleç önerinin yakınına geldiğinde yalnızca satır içi önerileri gösterip göstermeyeceğini kontrol eder.",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "Satır içi önerilerde deneysel interleaved lines diff özelliğinin etkinleştirilip etkinleştirilmeyeceğini kontrol eder.",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "Satır içi önerilerde deneysel düzenlemelerin etkinleştirilip etkinleştirilmeyeceğini kontrol eder.",
       "editor.insertSpaces": "Tab tuşuna basıldığında boşluk ekleyin. Bu ayar, #editor.detectIndentation# açık olduğunda dosya içeriğine göre geçersiz kılınır.",
       "editor.quickSuggestions": "Yazarken önerilerin otomatik olarak gösterilip gösterilmeyeceğini kontrol eder. Bu, yorumlar, dizeler ve diğer kodlar yazarken kontrol edilebilir. Hızlı öneri, hayalet metin olarak veya öneri widget'ı ile gösterilecek şekilde yapılandırılabilir. Ayrıca, önerilerin özel karakterlerle tetiklenip tetiklenmeyeceğini kontrol eden `#editor.suggestOnTriggerCharacters#` ayarını da unutmayın.",
+      "editor.suggest.selectionMode": "Widget görüntülendiğinde bir önerinin seçili olup olmayacağını kontrol eder. Bunun yalnızca otomatik olarak tetiklenen öneriler için (`#editor.quickSuggestions#` ve `#editor.suggestOnTriggerCharacters#`) geçerli olduğunu ve örneğin `Ctrl+Space` tuşlarıyla açıkça çağrıldığında bir önerinin her zaman seçili olacağını unutmayın.",
       "editor.suggestFontSize": "Öneri widget'ı için yazı tipi boyutu. `0` olarak ayarlandığında, `#editor.fontSize#` değeri kullanılır.",
       "editor.suggestLineHeight": "Öneri widget'ının satır yüksekliği. `0` olarak ayarlandığında, `#editor.lineHeight#` değeri kullanılır. Minimum değer 8'dir.",
       "editor.tabSize": "Bir sekmenin eşdeğer olduğu boşluk sayısı. Bu ayar, `#editor.detectIndentation#` açık olduğunda dosya içeriğine göre geçersiz kılınır.",
@@ -1948,10 +2528,30 @@
       "userSettingsDetail": "Tüm çalışma alanlarına uygula",
       "workspaceSettingsDetail": "Yalnızca mevcut çalışma alanına uygula"
     },
+    "external-api": {
+      "delivery": {
+        "description": "Harici HTTP API'sinin sunulup sunulmayacağını ve nasıl sunulacağını kontrol eder.",
+        "off": "Harici API'yi sunmayın.",
+        "samePort": "Harici API'yi arka uçla aynı bağlantı noktasında sunun.",
+        "samePortLabel": "Arka uçla aynı bağlantı noktası",
+        "separatePort": "\"externalApi.port\" aracılığıyla yapılandırılan, ayrılmış bir bağlantı noktasında harici API'yi sunun.",
+        "separatePortLabel": "Ayrı bağlantı noktası"
+      },
+      "hostname": {
+        "description": "Harici HTTP API sunucusunun bağlandığı ana bilgisayar adı veya IP adresi. Uzak bağlantıları kabul etmek için \"0.0.0.0\" değerini kullanın. \"localhost\" gibi bir ad, çözümlendiği şekilde bağlanır; bu nedenle, diğer geri döngü adresini kullanan istemciler sunucuya erişemeyebilir; bir adresi sabitlemek için \"127.0.0.1\" veya \"::1\" kullanın. Yalnızca \"externalApi.delivery\" \"separatePort\" olarak ayarlandığında kullanılır."
+      },
+      "port": {
+        "description": "Harici HTTP API'sının sunulduğu bağlantı noktası. Yalnızca \"externalApi.delivery\" ayarı \"separatePort\" olarak belirlendiğinde kullanılır."
+      },
+      "token": {
+        "description": "Korunan harici API uç noktalarına erişmek için gerekli olan taşıyıcı belirteci (\"Authorization: Bearer <token>\"). Boş bırakıldığında, harici API doğrulama yapılmadan sunulur."
+      }
+    },
     "external-terminal": {
       "cwd": "Yeni harici terminal için geçerli çalışma dizinini seçin"
     },
     "file-search": {
+      "placeholder": "Dosyaları ada göre ara (satıra gitmek için {0}, sembole gitmek için {1} ekleyin)",
       "toggleExcludedFiles": " (Hariç tutulan dosyaları göstermek/gizlemek için {0} tuşlarına basın)"
     },
     "fileDialog": {
@@ -1991,17 +2591,18 @@
       "uploadedOutOf": "{1} adresinden {0} adresine yüklendi."
     },
     "getting-started": {
-      "ai": {
-        "header": "Theia IDE'de AI Desteği mevcuttur!",
-        "openAIChatView": "Başlamak için şimdi AI Sohbet Görünümünü açın!"
-      },
       "apiComparator": "{0} API Uyumluluğu",
+      "markStepUndone": "Geri Al",
       "newExtension": "Yeni Bir Uzantı Oluşturma",
       "newPlugin": "Yeni Eklenti Oluşturma",
+      "noWalkthroughs": "Kullanım kılavuzları mevcut değildir.",
+      "openAiConfiguration": "Open AI Yapılandırması",
+      "resetWalkthroughProgress": "Adım Adım Kılavuzun İlerleme Durumunu Sıfırla",
       "startup-editor": {
         "welcomePage": "{0}'ye ve uzantılara başlamak için yardımcı olacak içeriği içeren Hoş Geldiniz sayfasını açın."
       },
-      "telemetry": "Veri Kullanımı ve Telemetri"
+      "telemetry": "Veri Kullanımı ve Telemetri",
+      "walkthroughLinkFailed": "\"{0}\" dosyası açılamadı: {1}"
     },
     "keybinding-schema-updater": {
       "deprecation": "Bunun yerine `when` cümlesini kullanın."
@@ -2012,6 +2613,8 @@
       "editKeybindingTitle": "{0} için Tuş Atamalarını Düzenle",
       "editWhenExpression": "Duchamp'ın \"Müzik\" adlı eserinde, sanatçı, bir dizi ses perdesini, bir dizi ses perdesini, bir",
       "editWhenExpressionTitle": "{0} için İfade Düzenleme",
+      "inactiveKeybinding": "Mevcut klavye düzeninde etkin değildir",
+      "interpretationShadowing": "Komut değiştirici yorumlaması, bu tuş atamasına göre önceliklidir.",
       "keybinding": {
         "copy": "Klavye Tuş Atamalarını Kopyala",
         "copyCommandId": "Kopyala Tuş Atama Komut Kimliği",
@@ -2020,10 +2623,13 @@
         "editWhenExpression": "İfade..."
       },
       "keybindingCollidesValidation": "tuş ataması şu anda çakışıyor",
+      "keybindingDescription": "Boşluklarla ayrılmış mantıksal tuş veya tuş dizisi. Fiziksel bir tuş için [ScanCode]'u, ayrılmış Unicode karakterleri için [char:0x...]'yi kullanın.",
+      "physicalRealizationUnavailable": "Fiziksel gerçekleştirme mevcut değil",
       "requiredKeybindingValidation": "tuş atama değeri gereklidir",
       "resetKeybindingConfirmation": "Bu tuş atamasını gerçekten varsayılan değerine sıfırlamak istiyor musunuz?",
       "resetKeybindingTitle": "{0} için tuş atamalarını sıfırla",
-      "resetMultipleKeybindingsWarning": "Bu komut için birden fazla tuş ataması varsa, hepsi sıfırlanacaktır."
+      "resetMultipleKeybindingsWarning": "Bu komut için birden fazla tuş ataması varsa, hepsi sıfırlanacaktır.",
+      "windowsRecorderGuidance": "İstediğiniz tuş kombinasyonuna basın, ardından ENTER tuşuna basın. AltGr kombinasyonları, mantıksal karakterleri olarak kaydedilir."
     },
     "localize": {
       "offlineTooltip": "Arka uca bağlanılamıyor."
@@ -2189,9 +2795,18 @@
       "webviewWarnIfUnsecure": "Kullanıcılara, web görünümlerinin şu anda güvenli olmayan bir şekilde dağıtıldığını bildirir."
     },
     "preferences": {
-      "ai-features": "AI Özellikleri",
+      "ai-features": {
+        "ai-enable": "AI Destekleme",
+        "code-completion": "Kod Tamamlama",
+        "model-settings": "Model Ayarları",
+        "open-ai-custom": "{0} Özel Modeller",
+        "open-ai-official": "{0} Resmi Modeller",
+        "promptTemplates": "Komut İsteği Şablonları",
+        "workspace-functions": "Çalışma Alanı İşlevleri"
+      },
       "hostedPlugin": "Barındırılan Eklenti",
-      "toolbar": "Araç çubuğu",
+      "restrictedSettings": "Kısıtlı Mod'da uygulanmayan çalışma alanı ayarları",
+      "saveFailed": "{0} kaydedilemedi.",
       "sessionOverride": {
         "suffix": "Oturum tarafından geçersiz kılınır",
         "suffixTooltip": "Bu tercihin, --session-preference komutuyla ayarlanan bir oturum değeri vardır. Burada düzenleme yapıldığında, bu oturumun geri kalanı için oturum geçersiz kılma ayarı silinir."
@@ -2200,24 +2815,31 @@
         "statusBar": "Oturum Tercihleri ({0})",
         "tooltipBody": "Bu ayarlar --session-preference seçeneği ile aktarılmıştır ve yalnızca bellekte tutulur. Bir ayar adını tıklayarak Ayarlar görünümünde o ayara gidebilirsiniz.",
         "tooltipChangeNote": "Bunlardan herhangi birini düzenlemek, bu çalıştırma için oturum geçersiz kılma ayarını siler. Bir sonraki başlatmadan itibaren kaydedilen değerleri kullanmak için, --session-preference argümanları olmadan yeniden başlatın.",
-        "tooltipHeader": "Bu ayarlar bu oturum için geçersiz kılınmıştır",
-        "valueOff": "kapalı",
-        "valueOn": "on"
-      }
-    },
-    "preview": {
-      "openByDefault": "Varsayılan olarak düzenleyici yerine önizlemeyi açın."
+        "tooltipHeader": "Bu ayarlar bu oturum için geçersiz kılınmıştır"
+      },
+      "toolbar": "Araç çubuğu",
+      "writeFailed": "{0} dosyasına ayarlar yazılmadı."
     },
     "property-view": {
-      "directory": "Dizin",
       "lastModified": "Son değiştirilme tarihi",
       "noProperties": "Kullanılabilir özellik yok.",
       "properties": "Özellikler",
-      "symbolicLink": "Sembolik bağlantı"
+      "symbolicLink": "Sembolik bağlantı",
+      "directory": "Dizin"
     },
     "remote": {
       "dev-container": {
         "attach": "Çalışan Konteynere Ekle",
+        "attachScreen": {
+          "errorHeader": "Konteynere bağlanılamadı",
+          "firstStartNote": "Bir konteynerin ilk başlatılması bir veya iki dakika sürebilir. Sonraki başlatmalar çok daha hızlıdır.",
+          "locating": "{0} konteyneri aranıyor...",
+          "preparing": "Bağlanmaya hazırlanılıyor...",
+          "preparingWorkspace": "Çalışma alanı hazırlanıyor...",
+          "starting": "Uygulamayı kapsayıcı içinde başlatılıyor...",
+          "title": "Konteynere bağlanma",
+          "titleNamed": "{0}'e ekleme"
+        },
         "connect": "Konteynerde Yeniden Aç",
         "noDevcontainerFiles": "Çalışma alanında devcontainer.json dosyası bulunamadı. Devcontainer.json dosyasının bulunduğu bir .devcontainer dizini olduğundan emin olun.",
         "noRunningContainers": "Çalışan konteyner bulunamadı.",
@@ -2261,17 +2883,26 @@
       "dirtyDiff": {
         "close": "Kapat Değiştir Peek Görünümü"
       },
-      "history": "Geçmiş",
       "justNow": "az önce",
       "mergeEditor": {
         "resetConfirmationTitle": "Bu düzenleyicide birleştirme sonucunu gerçekten sıfırlamak istiyor musunuz?"
       },
+      "multiDiffEditor": {
+        "goToNextFile": "Sonraki Dosyaya Git",
+        "goToPreviousFile": "Önceki Dosyaya Git",
+        "loadFailed": "Fark yükleme başarısız: {0}"
+      },
       "noChanges": "Değiştirilen dosya yok.",
       "noHistory": "Kaynak kontrol geçmişi mevcut değildir.",
-      "noHistoryForError": "{0} için geçmiş bilgisi mevcut değildir.",
-      "prepositionIn": "ve",
+      "openCommit": "Commit'i Aç",
+      "pickHistoryItemRefs": "Geçmiş Öğesini Seç Referansı...",
+      "pickHistoryItemRefsPlaceholder": "Bir veya daha fazla geçmiş öğesi referansı seçin",
+      "refPickerBranches": "dallar",
+      "refPickerRemoteBranches": "uzak dallar",
+      "refPickerTags": "etiketler",
       "unamend": "Değiştirilemez",
-      "unamendCommit": "Değiştirilemez taahhüt"
+      "unamendCommit": "Değiştirilemez taahhüt",
+      "history": "Geçmiş"
     },
     "search-in-workspace": {
       "includeIgnoredFiles": "Yoksayılan Dosyaları Dahil Et",
@@ -2281,7 +2912,9 @@
       "searchOnEditorModification": "Değiştirildiğinde etkin düzenleyiciyi ara."
     },
     "secondary-window": {
-      "extract-widget": "Görünümü İkincil Pencereye Taşı"
+      "extract-widget": "Görünümü İkincil Pencereye Taşı",
+      "restore-all-widgets": "Tüm Görünümleri Ana Pencereye Taşı",
+      "restore-widget": "Görünümü Ana Pencereye Taşı"
     },
     "shell-area": {
       "secondary": "İkincil Pencere"
@@ -2318,10 +2951,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "Kısıtlı Modda görev yürütme devre dışıdır.",
       "taskTerminatedBySignal": "\"{0}\" görevi, {1} sinyaliyle sonlandırıldı.",
-      "terminalWillBeReusedByTasks": "Terminal, görevler tarafından yeniden kullanılacaktır."
+      "terminalWillBeReusedByTasks": "Terminal, görevler tarafından yeniden kullanılacaktır.",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "Varsayılan derleme görevinin adı"
+        }
+      }
+    },
+    "telemetry": {
+      "filters": "Her bir telemetri alıcısına gönderilen konu kalıplarını sınırlayın. Girişlerin eksik bırakılması, alıcının tüm ilgi alanlarına izin verir; boş diziler ise bir alıcıyı devre dışı bırakır."
     },
     "terminal": {
+      "blockActions": "Terminal Bloğu İşlemleri",
       "defaultProfile": "{0}'da kullanılan varsayılan profil",
+      "enableCommandBlockActions": "Terminalde komut bloğu eylemlerini etkinleştirin. Her komut bloğuna bir eylem düğmesi eklenir. Bu düğmenin menüsü, komutu veya çıktıyı kopyalar, bloğun en üstüne veya en altına kaydırır ya da AI özellikleri etkinse blok hakkında AI'ya soru sorar. Değişiklikler, yalnızca bu ayar değiştirildikten sonra yürütülen komutlar için geçerlidir. Yalnızca {0} etkinleştirildiğinde çalışır.",
       "enableCommandHistory": "Shell enjeksiyonunu kullanarak terminal komutlarını ve çıktılarını ayrı ayrı izleyin. Bu, kullanıcı arayüzünde komutları görsel olarak ayırt etme ve AI ajanlarına terminallere daha yapılandırılmış erişim sağlama gibi kullanım senaryolarını mümkün kılar. Bu ayarın değiştirilmesi, halihazırda açık olan terminalleri etkilemez.\n\n&nbsp;\n\nBu özellik şu anda yalnızca bash veya zsh çalıştıran görev terminalleri ve kullanıcı terminalleri tarafından desteklenmektedir.",
       "enableCommandSeparator": "Terminalde yürütülen komutlar ile bunların çıktıları arasında görsel bir ayırıcı etkinleştirin. Değişiklikler, yalnızca bu ayar değiştirildikten sonra yürütülen komutlar için geçerlidir. Yalnızc{0}i etkinleştirildiğinde çalışır.",
       "enableCopy": "Seçili metni kopyalamak için ctrl-c (macOS'ta cmd-c) tuşlarını etkinleştirin.",
@@ -2335,7 +2978,10 @@
       "profiles": "Yeni bir terminal oluştururken sunulacak profiller. İsteğe bağlı argümanlarla yol özelliğini manuel olarak ayarlayın.\nProfili listeden gizlemek için mevcut profili `null` olarak ayarlayın, örneğin: `\"{0}\": null`.",
       "rendererType": "Terminalin nasıl görüntüleneceğini kontrol eder.",
       "rendererTypeDeprecationMessage": "Renderer türü artık bir seçenek olarak desteklenmemektedir.",
+      "scrollBlockBottom": "Bloğun en altına kaydırın",
+      "scrollBlockTop": "Bloğun Başına Git",
       "selectProfile": "Yeni terminal için bir profil seçin",
+      "selectSplitProfile": "Bölünmüş terminal için bir profil seçin",
       "shell.deprecated": "Bu yöntem artık kullanılmamaktadır. Varsayılan kabuğunuzu yapılandırmak için önerilen yeni yöntem, 'terminal.integrated.profiles.{0}' içinde bir terminal profili oluşturmak ve profil adını 'terminal.integrated.defaultProfile.{0}' içinde varsayılan olarak ayarlamaktır.",
       "shellArgsLinux": "Linux terminalinde kullanılacak komut satırı argümanları.",
       "shellArgsOsx": "macOS terminalinde kullanılacak komut satırı argümanları.",
@@ -2356,8 +3002,6 @@
       "deleteGroup": "Grubu Sil",
       "deletePage": "Sayfayı Sil",
       "deleteTerminal": "Terminali Sil",
-      "group": "Grup",
-      "label": "Terminaller",
       "maximizeBottomPanel": "Alt Paneli Maksimize Et",
       "minimizeBottomPanel": "Alt Paneli Küçült",
       "openTerminalManager": "Terminal Yöneticisini Aç",
@@ -2366,7 +3010,8 @@
       "resetTerminalManagerLayout": "Terminal Yöneticisi Düzenini Sıfırla",
       "tabsDisplay": "Terminallerin nasıl görüntüleneceğini kontrol eder. \"Ağaç\" seçeneği, yönetim için ağaç görünümüyle tek bir görünümde birden fazla terminali gösterir; \"sekmeli\" seçeneği ise her terminali ayrı bir sekmede kendi görünümünde gösterir.",
       "toggleTreeView": "Ağaç Görünümünü Aç/Kapat",
-      "treeViewLocation": "Terminal yöneticisinin ağaç görünümünün konumu. Yalnızca \"terminal.grouping.mode\" \"tree\" olarak ayarlandığında geçerlidir."
+      "treeViewLocation": "Terminal yöneticisinin ağaç görünümünün konumu. Yalnızca \"terminal.grouping.mode\" \"tree\" olarak ayarlandığında geçerlidir.",
+      "group": "Grup"
     },
     "test": {
       "cancelAllTestRuns": "Tüm Test Çalıştırmalarını İptal Et",
@@ -2406,7 +3051,7 @@
       "confirmDialogMessage": "\"{0}\" uzantısı doğrulanmamıştır ve güvenlik riski oluşturabilir.",
       "confirmDialogTitle": "Yüklemeye devam etmek istediğinizden emin misiniz?",
       "downloadCount": "İndirme sayısı: {0}",
-      "duplicateVSIX": "{0}'i VSIX'ten yükleyemedi. Uzantı zaten yüklü. VSIX'ten yeni bir sürümü yüklemeden önce mevcut uzantıyı kaldırın.",
+      "duplicateVSIX": "{0}'i VSIX'ten yükleyemedi. {1}",
       "errorFetching": "Uzantıları almada hata oluştu.",
       "errorFetchingConfigurationHint": "Bu durum, ağ yapılandırma sorunlarından kaynaklanıyor olabilir.",
       "failedInstallingVSIX": "VSIX'ten {0}'ın yüklenmesi başarısız oldu.",
@@ -2415,6 +3060,10 @@
       "onlyShowVerifiedExtensionsDescription": "Bu, {0}'un yalnızca doğrulanmış uzantıları göstermesini sağlar.",
       "onlyShowVerifiedExtensionsTitle": "Yalnızca Doğrulanmış Uzantıları Göster",
       "recommendedExtensions": "Bu çalışma alanında kullanılması önerilen uzantıların adlarının listesi.",
+      "replaceBuiltInVSIXMessage": "\"{0}\" uzantısının {1} sürümü yerleşik olarak bulunmaktadır. Yerleşik {1} sürümünü bu VSIX dosyasındaki {2} sürümüyle değiştirmek ister misiniz?",
+      "replaceVSIXMessage": "\"{0}\" uzantısının {1} sürümü zaten yüklü. Bu VSIX dosyasındaki {2} sürümüyle değiştirmek istiyor musunuz?",
+      "replaceVSIXTitle": "Uzantı Zaten Yüklü",
+      "replacedVSIX": "\"{0}\" uzantısı, {1} sürümüyle değiştirildi. Kullanmak için pencereyi yeniden yükleyin.",
       "restrictedModeInstallWarning": "\"{0}\" uzantısı, Kısıtlı Modda çalışmayı desteklemiyorsa devre dışı bırakılabilir. Uzantının beklendiği gibi çalışmasını sağlamak için bu çalışma alanına güvenin.",
       "searchPlaceholder": "{0}'da Uzantıları Ara",
       "showInstalled": "Yüklü Uzantıları Göster",
@@ -2430,7 +3079,6 @@
     },
     "workspace": {
       "bothAreDirectories": "Her iki kaynak da dizindir.",
-      "clickToManageTrust": "Güven ayarlarını yönetmek için tıklayın.",
       "compareWithEachOther": "Birbirleriyle Karşılaştır",
       "confirmDeletePermanently.description": "Çöp Kutusu kullanılarak \"{0}\" dosyası silinemedi. Bunun yerine kalıcı olarak silmek ister misiniz?",
       "confirmDeletePermanently.solution": "Tercihler bölümünden Çöp Kutusu'nun kullanımını devre dışı bırakabilirsiniz.",
@@ -2455,10 +3103,12 @@
       "removeFolder": "Aşağıdaki klasörü çalışma alanından kaldırmak istediğinizden emin misiniz?",
       "removeFolders": "Aşağıdaki klasörleri çalışma alanından silmek istediğinizden emin misiniz?",
       "restrictedModeDescription": "Bu çalışma alanı güvenilir olmadığı için bazı özellikler devre dışı bırakılmıştır.",
-      "restrictedModeNote": "*Lütfen dikkat: Çalışma alanı güven özelliği şu anda Theia'da geliştirme aşamasındadır; henüz tüm özellikler çalışma alanı güveniyle entegre edilmemiştir*",
       "schema": {
         "folders": {
-          "description": "Çalışma alanındaki kök klasörler"
+          "description": "Çalışma alanındaki kök klasörler",
+          "name": {
+            "description": "Klasör adının yerine gösterilen, isteğe bağlı bir klasör adı"
+          }
         },
         "title": "Çalışma Alanı Dosyası"
       },
@@ -2507,45 +3157,9 @@
         }
       },
       "workspaceFolderAdded": "Birden fazla kök içeren bir çalışma alanı oluşturuldu. Çalışma alanı yapılandırmanızı bir dosya olarak kaydetmek ister misiniz?",
-      "workspaceFolderAddedTitle": "Çalışma Alanına Eklenen Klasör"
-    },
-    "ai-tool-sketchpad": {
-      "addItemProperty": "Öğe Özelliği Ekle",
-      "addParameter": "Parametre Ekle",
-      "addProperty": "Özellik Ekle",
-      "addTool": "Araç Ekle",
-      "askAtRuntimeHint": "LLM bu aracı çağırdığında, dönüş değerini girmenizi isteyen hızlı bir giriş penceresi açılacaktır.",
-      "askReturnPlaceholder": "Bu araç çağrısı için dönüş değerini girin...",
-      "askReturnPrompt": "\"{0}\" aracı şu komutla çağrıldı: {1}",
-      "confirmDelete": "\"{0}\" aracını silmek istediğinizden emin misiniz?",
-      "descriptionPlaceholder": "Aracın ne işe yaradığını açıklayın...",
-      "itemType": "Öğe Türü:",
-      "label": "AI Tool Sketchpad",
-      "nParameters": "{0} parametreler",
-      "nameDuplicate": "Bu isimde bir araç zaten mevcuttur.",
-      "nameEmpty": "Araç adı boş bırakılmamalıdır.",
-      "nameInvalid": "Araç adı yalnızca harfler, rakamlar, alt çizgi ve tire işaretleri içerebilir (1-128 karakter).",
-      "noItemProperties": "Tanımlanmış öğe özelliği yoktur.",
-      "noParameters": "Tanımlanmış parametre yok.",
-      "noTools": "Henüz araç yok.",
-      "oneParameter": "1 parametre",
-      "parameters": "Parametreler",
-      "required": "Gerekli",
-      "returnMode": "Geri Dönüş Modu",
-      "returnModeAskAtRuntime": "Çalışma Zamanında Sor",
-      "returnModeAskShort": "Çalışma zamanında sor",
-      "returnModeStatic": "Statik Dönüş Değeri",
-      "returnModeStaticShort": "Statik",
-      "selectTool": "Düzenlemek için bir araç seçin veya çizime başlamak için yeni bir araç ekleyin.",
-      "staticReturn": "Statik Dönüş Değeri",
-      "staticReturnHint": "Bu statik değer, girdi argümanlarından bağımsız olarak araç her çağrıldığında döndürülür.",
-      "staticReturnPlaceholder": "Bu araç çağrıldığında döndürülen değer (örn. JSON dizesi)",
-      "toolName": "Araç Adı",
-      "toolNamePlaceholder": "Örneğin: getWeather",
-      "untitledTool": "İsimsiz araç"
-    },
-    "telemetry": {
-      "filters": "Her bir telemetri alıcısına gönderilen konu kalıplarını sınırlayın. Girişlerin eksik bırakılması, alıcının tüm ilgi alanlarına izin verir; boş diziler ise bir alıcıyı devre dışı bırakır."
+      "workspaceFolderAddedTitle": "Çalışma Alanına Eklenen Klasör",
+      "clickToManageTrust": "Güven ayarlarını yönetmek için tıklayın.",
+      "restrictedModeNote": "*Lütfen dikkat: Çalışma alanı güven özelliği şu anda Theia'da geliştirme aşamasındadır; henüz tüm özellikler çalışma alanı güveniyle entegre edilmemiştir*"
     }
   },
   "vsx.disabling": "Devre dışı bırakma",

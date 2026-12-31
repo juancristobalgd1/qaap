@@ -19,10 +19,11 @@ import {
     isLanguageModelStreamResponse,
     isLanguageModelTextResponse,
     isTextResponsePart,
+    LanguageModelMetaData,
     LanguageModelResponse,
     ToolRequest
-} from './language-model';
-import { LanguageModelMonitoredStreamResponse } from './language-model-interaction-model';
+} from './language-model.js';
+import { LanguageModelMonitoredStreamResponse } from './language-model-interaction-model.js';
 
 /**
  * Retrieves the text content from a `LanguageModelResponse` object.
@@ -80,3 +81,97 @@ export const getJsonOfText = (text: string): unknown => {
 };
 
 export const toolRequestToPromptText = (toolRequest: ToolRequest): string => `${toolRequest.id}`;
+
+/**
+ * Builds an error message string that also incorporates the `cause` chain.
+ *
+ * Node's `fetch` (undici) throws `TypeError: fetch failed` while the actionable reason
+ * (e.g. `ECONNREFUSED`, `ENOTFOUND`, a TLS error) lives on `error.cause`. Provider SDKs often
+ * wrap that again. This walks the chain and appends each distinct cause message/code.
+ *
+ * Because the RPC error extension only serializes `code`, `data`, `message`, `name` and `stack`
+ * (see `rpc-message-encoder.ts`), the `cause` is gone by the time a frontend agent sees a backend
+ * error. The node-side language model frontend delegate therefore flattens the chain into the
+ * `message` *before* the error crosses the RPC boundary, so the actionable reason survives. Frontend
+ * consumers can still call this defensively for locally thrown errors that keep their `cause`.
+ */
+export const extractErrorMessageWithCause = (error: unknown): string => {
+    const parts: string[] = [];
+    const seen = new Set<unknown>();
+    let current: unknown = error;
+    // Bound the walk to avoid pathological/cyclic cause chains.
+    // eslint-disable-next-line no-null/no-null
+    for (let depth = 0; current !== undefined && current !== null && depth < 10; depth++) {
+        if (seen.has(current)) { break; }
+        seen.add(current);
+
+        let segment: string | undefined;
+        if (typeof current === 'string') {
+            // A string can appear at any depth (e.g. `Object.assign(new Error('fetch failed'),
+            // { cause: 'connect ECONNREFUSED 127.0.0.1:11434' })`). Consume it and stop, since a
+            // string carries no further `cause` to follow.
+            segment = current;
+            current = undefined;
+        } else if (typeof current === 'object') {
+            const obj = current as { message?: unknown; code?: unknown; cause?: unknown };
+            const message = typeof obj.message === 'string' ? obj.message : undefined;
+            const code = typeof obj.code === 'string' ? obj.code : undefined;
+            // Include the code when it is not already part of the message (undici puts the code on
+            // the cause but not always in its message).
+            segment = code && (!message || !message.includes(code))
+                ? [message, code].filter(Boolean).join(': ')
+                : message;
+            current = obj.cause;
+        } else {
+            break;
+        }
+
+        if (segment && !parts.includes(segment)) {
+            parts.push(segment);
+        }
+    }
+
+    return parts.join(' | ') || String(error);
+};
+
+/**
+ * Orders models for the lists a user picks from: newest first, since a provider's newest model is
+ * almost always the one being looked for, with the id as the tie-break so that models whose provider
+ * reports no release date (Gemini reports none) still come out in a stable, readable order.
+ */
+export const compareModelsByRecency = (left: LanguageModelMetaData, right: LanguageModelMetaData): number => {
+    if (left.released !== right.released) {
+        // A model without a reported date sorts after the dated ones rather than to the top.
+        return (right.released ?? 0) - (left.released ?? 0);
+    }
+    return left.id.localeCompare(right.id);
+};
+
+/**
+ * The provider a model belongs to: its declared vendor, falling back to the `<provider>/` prefix of
+ * its id. Used to group the model lists so that a provider's models stay together.
+ */
+export const providerOf = (model: LanguageModelMetaData): string => {
+    if (model.vendor) {
+        return model.vendor;
+    }
+    const separator = model.id.indexOf('/');
+    return separator > 0 ? model.id.substring(0, separator) : '';
+};
+
+/** Groups models by {@link providerOf}, each group ordered by {@link compareModelsByRecency}, groups by provider name. */
+export const groupModelsByProvider = <T extends LanguageModelMetaData>(models: T[]): Array<{ provider: string; models: T[] }> => {
+    const groups = new Map<string, T[]>();
+    for (const model of models) {
+        const provider = providerOf(model);
+        const group = groups.get(provider);
+        if (group) {
+            group.push(model);
+        } else {
+            groups.set(provider, [model]);
+        }
+    }
+    return [...groups.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([provider, grouped]) => ({ provider, models: grouped.slice().sort(compareModelsByRecency) }));
+};

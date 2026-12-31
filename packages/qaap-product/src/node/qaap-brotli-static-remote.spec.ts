@@ -10,7 +10,7 @@ import { AddressInfo } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import * as zlib from 'zlib';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { qaapServeBrotli } from './qaap-brotli-static-contribution';
 
 /**

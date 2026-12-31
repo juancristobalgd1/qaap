@@ -40,12 +40,16 @@ const METRIC_REGEX_TIMEOUT_MS = 250;
 /** Separate cap on worker boot, so a stuck spawn still fails closed without eating the regex budget. */
 const METRIC_REGEX_WORKER_START_TIMEOUT_MS = 10_000;
 export const GIT_COMMAND_TIMEOUT_MS = 15_000;
-/** Keep failed command diagnostics useful without turning the JSONL ledger into a copy of a
+/**
+ * Keep failed command diagnostics useful without turning the JSONL ledger into a copy of a
  *  multi-hour training log. The full 12k tail remains in the task log; this smaller excerpt is
- *  included in the experiment record that the next research round actually reads. */
+ *  included in the experiment record that the next research round actually reads.
+ */
 export const COMMAND_FAILURE_OUTPUT_TAIL_CHARS = 2_000;
-/** Resume attempts for a `run`-phase whose process was lost to a backend restart, not to a real
- *  command failure. After this many, treat it as an infra failure rather than retry forever. */
+/**
+ * Resume attempts for a `run`-phase whose process was lost to a backend restart, not to a real
+ *  command failure. After this many, treat it as an infra failure rather than retry forever.
+ */
 export const MAX_RUN_RESUME_ATTEMPTS = 2;
 
 /**
@@ -82,11 +86,13 @@ try {
 parentPort.postMessage({ value });
 `;
 
-/** Path (relative to `goal.cwd`) of the runner-owned ledger file — never product of an experiment.
+/**
+ * Path (relative to `goal.cwd`) of the runner-owned ledger file — never product of an experiment.
  *  Excluded from every round's diff AND from the round's commit, so it never contaminates
  *  `git diff --stat` (the anti-stall fallback reads it), `git status` (the repeat-config guard
  *  reads it, see {@link collectRealFileChanges}), or shows up on the `qaap/research/<goalId>`
- *  branch. See {@link roundDiffStat}. */
+ *  branch. See {@link roundDiffStat}.
+ */
 export const LEDGER_RELATIVE_PATH = '.qaap/experiments.jsonl';
 export const LEDGER_PATHSPEC_EXCLUDE = `:(exclude)${LEDGER_RELATIVE_PATH}`;
 
@@ -227,12 +233,16 @@ export class QaapResearchRunner implements QaapResearchRunnerContext {
     /** @internal Used by the extracted qaap-research-runner-* modules. */
     public readonly tenantSpawn: QaapTenantSpawnService;
 
-    /** goalId → the task id / synthetic id currently executing, so `cancel` can kill it immediately
-     *  instead of waiting out a multi-hour `runCommand`. */
+    /**
+     * goalId → the task id / synthetic id currently executing, so `cancel` can kill it immediately
+     *  instead of waiting out a multi-hour `runCommand`.
+     */
     /** @internal Used by the extracted qaap-research-runner-* modules. */
     public readonly activeExecutionId = new Map<string, string>();
-    /** Guards against two loops running concurrently for the same goal (e.g. a duplicate `start`
-     *  call racing the boot-time reconciliation). */
+    /**
+     * Guards against two loops running concurrently for the same goal (e.g. a duplicate `start`
+     *  call racing the boot-time reconciliation).
+     */
     /** @internal Used by the extracted qaap-research-runner-* modules. */
     public readonly loopRunning = new Set<string>();
 
@@ -285,9 +295,11 @@ export class QaapResearchRunner implements QaapResearchRunnerContext {
         return runLoopExtracted(this, goalId);
     }
 
-    /** The ledger, excluding the `round: 0` preflight-probe record (see {@link ensurePreflightPassed})
+    /**
+     * The ledger, excluding the `round: 0` preflight-probe record (see {@link ensurePreflightPassed})
      *  — everything that counts rounds (round numbering, `maxRounds`, stagnation, and infra-failure
-     *  streaks via `resolveTerminationReason`) must never see it. */
+     *  streaks via `resolveTerminationReason`) must never see it.
+     */
     /** @internal Used by the extracted qaap-research-runner-* modules. */
     public readRoundLedger(goal: ResearchGoal): ResearchExperimentRecord[] {
         return this.store.readLedgerForGoal(goal).filter(record => !record.preflight);

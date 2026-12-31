@@ -12,7 +12,7 @@
 import { expect } from 'chai';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import {
     QAAP_AGENT_DELEGATION_API_PATH,
     QAAP_AGENT_DELEGATION_TOKEN_ENV,

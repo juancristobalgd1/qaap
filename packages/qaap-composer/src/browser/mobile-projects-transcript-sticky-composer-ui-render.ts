@@ -467,7 +467,7 @@ export function resolveTranscriptTheiaChatModelExtracted(ctx: MobileProjectsTran
 
 export function enqueueTranscriptFollowUpExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, conversationId: string,
         entry: TranscriptFollowUpEntry,): boolean {
-        const ok =ctx.host.transcriptFollowUpQueue.enqueue(conversationId, entry);
+        const ok = ctx.host.transcriptFollowUpQueue.enqueue(conversationId, entry);
         if (!ok) {
             MobileSnackbar.show(
                 nls.localize(

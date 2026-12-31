@@ -6,17 +6,9 @@
 informe-qaap.md # User-requested repository assessment; documentation artifact, not product drift.
 plan-qaap-10.md # User-requested improvement plan; documentation artifact, not product drift.
 dev-packages/cli/package.json
-dev-packages/cli/src/download-plugins.ts
 dev-packages/cli/src/test-page.ts
 dev-packages/cli/src/theia.ts
 dev-packages/cli/tsconfig.json
-examples/api-samples/package.json
-examples/api-samples/src/browser/mcp/resolve-frontend-mcp-contribution.ts
-examples/api-samples/src/browser/menu/sample-menu-contribution.ts
-examples/api-samples/src/browser/monaco-editor-preferences/monaco-editor-preference-extractor.ts
-examples/api-samples/src/browser/output/sample-output-channel-with-severity.ts
-examples/api-samples/src/browser/style/branding.css
-examples/api-samples/src/node/sample-mock-open-vsx-server.ts
 examples/browser-only/package.json
 examples/browser-only/tsconfig.json
 examples/browser/.env.example
@@ -34,13 +26,11 @@ examples/browser/package.json
 examples/browser/scripts/copy-frontend-static.mjs
 examples/browser/scripts/with-build-version.mjs
 examples/browser/tsconfig.json
-examples/browser/webpack.config.js
 examples/electron/.env.example
 examples/electron/package.json
 examples/electron/resources/qaap-logo.png
 examples/electron/resources/qaap-logo.svg
 examples/electron/tsconfig.json
-examples/electron/webpack.config.js
 examples/playwright/configs/playwright.qaap-mobile.config.ts
 examples/playwright/package.json
 examples/playwright/scripts/mock-opencode-rioja-agent

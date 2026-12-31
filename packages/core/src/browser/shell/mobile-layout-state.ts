@@ -4,8 +4,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { Widget } from '../widgets/widget';
-import { ApplicationShell } from './application-shell';
+import { Widget } from '../widgets/widget.js';
+import { ApplicationShell } from './application-shell.js';
 
 /**
  * DOM class applied to `#theia-app-shell` when the narrow-viewport (one-column) mobile layout is active.

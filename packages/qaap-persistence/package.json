@@ -1,6 +1,6 @@
 {
   "name": "@theia/qaap-persistence",
-  "version": "1.74.0",
+  "version": "1.78.1",
   "description": "Qaap embedded SQLite persistence primitives",
   "license": "EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0",
   "files": [
@@ -16,9 +16,19 @@
     "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.74.0"
+    "@theia/ext-scripts": "1.78.1"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"
+  },
+  "dependencies": {
+    "tslib": "^2.9.1"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
   }
 }

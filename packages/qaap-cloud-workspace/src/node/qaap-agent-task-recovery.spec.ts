@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
 import { expect } from 'chai';
-import * as fs from 'fs';
-import * as fsp from 'fs/promises';
+import fs from 'fs';
+import fsp from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import * as sinon from 'sinon';

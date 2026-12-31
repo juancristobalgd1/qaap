@@ -1,13 +1,13 @@
 {
   "name": "@theia/ai-google",
-  "version": "1.74.0",
+  "version": "1.78.1",
   "description": "Theia - Google AI Integration",
+  "type": "module",
   "dependencies": {
     "@google/genai": "^1.52.0",
-    "@hono/node-server": "^2.1.0",
-    "@modelcontextprotocol/sdk": "^1.30.0",
-    "@theia/ai-core": "1.74.0",
-    "@theia/core": "1.74.0"
+    "@theia/ai-core": "1.78.1",
+    "@theia/core": "1.78.1",
+    "tslib": "^2.9.1"
   },
   "publishConfig": {
     "access": "public"
@@ -46,9 +46,17 @@
     "watch": "theiaext watch"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.74.0"
+    "@theia/ext-scripts": "1.78.1"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./lib/common": "./lib/common/index.js",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
   }
 }

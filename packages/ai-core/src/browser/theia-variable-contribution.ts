@@ -18,7 +18,7 @@ import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/front
 import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { VariableRegistry, VariableResolverService } from '@theia/variable-resolver/lib/browser';
-import { AIVariableContribution, AIVariableResolver, AIVariableService, AIVariableResolutionRequest, AIVariableContext, ResolvedAIVariable } from '../common';
+import { AIVariableContribution, AIVariableResolver, AIVariableService, AIVariableResolutionRequest, AIVariableContext, ResolvedAIVariable } from '../common/index.js';
 
 /**
  * Mapping configuration for a Theia variable to one or more AI variables
@@ -51,42 +51,40 @@ export class TheiaVariableContribution implements AIVariableContribution, AIVari
         ['file', [
             {
                 name: 'currentAbsoluteFilePath',
-                description: nls.localize('theia/ai/core/variable-contribution/currentAbsoluteFilePath', 'The absolute path of the \
-                currently opened file. Please note that most agents will expect a relative file path (relative to the current workspace).')
+                description: nls.localize('theia/ai/core/variable-contribution/currentAbsoluteFilePath',
+                    'The absolute path of the currently opened file.')
             }
         ]],
         ['selectedText', [
             {
-                description: nls.localize('theia/ai/core/variable-contribution/currentSelectedText', 'The plain text that is currently selected in the \
-                opened file. This excludes the information where the content is coming from. Please note that most agents will work better with a relative file path \
-                (relative to the current workspace).')
+                description: nls.localize('theia/ai/core/variable-contribution/currentSelectedText',
+                    'The plain text that is currently selected in the opened file. This excludes the information where the content is coming from.')
             }
         ]],
         ['currentText', [
             {
                 name: 'currentFileContent',
-                description: nls.localize('theia/ai/core/variable-contribution/currentFileContent', 'The plain content of the \
-                currently opened file. This excludes the information where the content is coming from. Please note that most agents will work better with a relative file path \
-                (relative to the current workspace).')
+                description: nls.localize('theia/ai/core/variable-contribution/currentFileContent',
+                    'The plain content of the currently opened file. This excludes the information where the content is coming from.')
             }
         ]],
         ['relativeFile', [
             {
                 name: 'currentRelativeFilePath',
-                description: nls.localize('theia/ai/core/variable-contribution/currentRelativeFilePath', 'The relative path of the \
-                currently opened file.')
+                description: nls.localize('theia/ai/core/variable-contribution/currentRelativeFilePath',
+                    'The path of the currently opened file relative to its workspace root, without the root name (e.g., src/index.ts).')
             },
             {
                 name: '_f',
-                description: nls.localize('theia/ai/core/variable-contribution/dotRelativePath', 'Short reference to the relative path of the \
-                currently opened file (\'currentRelativeFilePath\').')
+                description: nls.localize('theia/ai/core/variable-contribution/dotRelativePath',
+                    'Short reference to the path of the currently opened file relative to its workspace root, without the root name (\'currentRelativeFilePath\').')
             }
         ]],
         ['relativeFileDirname', [
             {
                 name: 'currentRelativeDirPath',
-                description: nls.localize('theia/ai/core/variable-contribution/currentRelativeDirPath', 'The relative path of the directory \
-                containing the currently opened file.')
+                description: nls.localize('theia/ai/core/variable-contribution/currentRelativeDirPath',
+                    'The path of the directory containing the currently opened file relative to its workspace root, without the root name (e.g., src).')
             }
         ]],
         ['lineNumber', [{}]],

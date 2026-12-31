@@ -13,8 +13,10 @@ import { QaapPluginGithubTokenResolver } from './qaap-plugin-github-token';
 import { QaapInstalledPluginsReader } from './qaap-installed-plugins-reader';
 import { QaapPluginInstaller } from './qaap-plugin-installer';
 import { QaapPluginStore } from './qaap-plugin-store';
+import { bindQaapArchiveExtractor } from './qaap-archive-extractor-bindings';
 
-export default new ContainerModule(bind => {
+export default new ContainerModule((bind, _unbind, isBound, rebind) => {
+    bindQaapArchiveExtractor(bind, isBound, rebind);
     bind(QaapPluginStore).toDynamicValue(() => new QaapPluginStore({ connections: QaapSqliteConnectionRegistry.shared })).inSingletonScope();
     bind(QaapPluginGithubClient).toSelf().inSingletonScope();
     bind(QaapPluginGithubTokenResolver).toSelf().inSingletonScope();

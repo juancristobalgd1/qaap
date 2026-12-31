@@ -22,6 +22,9 @@
       "path": "../ai-claude-code"
     },
     {
+      "path": "../ai-copilot"
+    },
+    {
       "path": "../ai-core"
     },
     {
@@ -41,9 +44,6 @@
     },
     {
       "path": "../ai-openai"
-    },
-    {
-      "path": "../ai-vercel-ai"
     },
     {
       "path": "../core"

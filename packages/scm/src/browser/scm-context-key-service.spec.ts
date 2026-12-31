@@ -20,9 +20,9 @@ const disableJSDOM = enableJSDOM();
 import { expect } from 'chai';
 import { ContextKey, ContextKeyServiceDummyImpl, ContextKeyValue } from '@theia/core/lib/browser/context-key-service';
 import { Emitter } from '@theia/core/lib/common/event';
-import { ScmContextKeyService } from './scm-context-key-service';
-import { ScmContribution } from './scm-contribution';
-import { ScmRepository } from './scm-repository';
+import { ScmContextKeyService } from './scm-context-key-service.js';
+import { ScmContribution } from './scm-contribution.js';
+import { ScmRepository } from './scm-repository.js';
 
 disableJSDOM();
 
@@ -68,6 +68,15 @@ describe('ScmContextKeyService', () => {
         scmContextKeyService.scmProviderCount.set(3);
         scmContextKeyService.scmProviderCount.reset();
         expect(scmContextKeyService.scmProviderCount.get()).to.equal(0);
+    });
+
+    it('should initialize scmCurrentHistoryItemRefInFilter to false', () => {
+        expect(scmContextKeyService.scmCurrentHistoryItemRefInFilter.get()).to.equal(false);
+    });
+
+    it('should update scmCurrentHistoryItemRefInFilter when set is called', () => {
+        scmContextKeyService.scmCurrentHistoryItemRefInFilter.set(true);
+        expect(scmContextKeyService.scmCurrentHistoryItemRefInFilter.get()).to.equal(true);
     });
 });
 

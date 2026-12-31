@@ -2,7 +2,7 @@
 # Works on Railway, Fly.io, Hetzner, or any host with Docker.
 
 # Base images are pinned by version and digest (enforced by scripts/qaap-dockerfile-base-pin-check.sh):
-# a moving tag such as node:22-bookworm makes a rebuild of the same commit differ from the image
+# a moving tag such as node:24-bookworm makes a rebuild of the same commit differ from the image
 # CI built and verified. Bump a pin deliberately: resolve the new index digest, let the publish and
 # verify jobs prove it, then deploy. These are the bases of the verified GHCR image for 3452a58d3.
 
@@ -19,8 +19,8 @@
 # bundle, and the VPS (host and rootless tenant daemons) downloads only the slimmed build layer.
 
 # --- Dependency manifests & source split ---------------------------------------
-# Node 22.23.3 (bookworm), multi-arch index digest.
-FROM node:22.23.3-bookworm@sha256:363e1587494626837fa7f9a23bdb453d13b0ff3c67c705c2805cfc69c2d2fad7 AS manifests
+# Node 24.24.0 (bookworm), multi-arch index digest.
+FROM node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS manifests
 
 WORKDIR /src
 COPY package.json package-lock.json lerna.json ./
@@ -38,7 +38,8 @@ COPY sample-plugins ./sample-plugins
 # slices are cache hits even though this stage reruns on every commit.
 RUN mkdir -p /manifests /plugin-manifest \
         /upstream-src/packages /upstream-src/scripts /qaap-src/packages \
-    && { printf '%s\n' package.json package-lock.json lerna.json dev-packages/cli/patches; \
+    && { printf '%s\n' package.json package-lock.json lerna.json; \
+         if [ -d dev-packages/cli/patches ]; then printf '%s\n' dev-packages/cli/patches; fi; \
          find dev-packages packages examples -mindepth 2 -maxdepth 2 -name package.json; \
          find sample-plugins -mindepth 3 -maxdepth 3 -name package.json; \
          find dev-packages -mindepth 2 -maxdepth 2 -name bin -type d; } \
@@ -59,8 +60,8 @@ RUN mkdir -p /manifests /plugin-manifest \
     && find /manifests /plugin-manifest /upstream-src -exec touch -h -d @0 {} +
 
 # --- Dependencies --------------------------------------------------------------
-# Node 22.23.3 (bookworm), multi-arch index digest.
-FROM node:22.23.3-bookworm@sha256:363e1587494626837fa7f9a23bdb453d13b0ff3c67c705c2805cfc69c2d2fad7 AS deps
+# Node 24.24.0 (bookworm), multi-arch index digest.
+FROM node:24.24.0-bookworm@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f AS deps
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 \
@@ -255,7 +256,7 @@ RUN mkdir /app-out \
 # NO_RUST: the Rust parts are still optional before git 3.0 and the stage has no cargo. NO_OPENSSL: git then uses
 # its own SHA-1 (sha1dc) and SHA-256; OpenSSL would only serve imap-send, and the
 # slim base has no libssl headers. HTTPS still goes through libcurl (gnutls).
-FROM node:22.23.3-bookworm-slim@sha256:1b3abbc0bf2421c8733f58c6fd7bbb961a960f37e05ed7369eccd1fbb0edcc84 AS git-build
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS git-build
 ARG GIT_VERSION=2.56.1
 ARG GIT_SHA256=f0b0bf89264b9bd2e1c640363e7529643989da76281600473c50745cd34a607f
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -274,9 +275,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Python 3.12.15 (slim bookworm), multi-arch index digest.
 FROM python:3.12.15-slim-bookworm@sha256:54c85f3c47607a77f32adec749d3c81d1348bf25833671f512b26a9b6d778cb3 AS python-runtime
 
-# Node 22.23.3 (slim bookworm), multi-arch index digest of the Debian rebuild published on
-# 2026-10-06 under node:22-bookworm-slim (the 22.23.3-bookworm-slim tag still names the older build).
-FROM node:22.23.3-bookworm-slim@sha256:1b3abbc0bf2421c8733f58c6fd7bbb961a960f37e05ed7369eccd1fbb0edcc84 AS runtime
+# Node 24.24.0 (slim bookworm), multi-arch index digest.
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS runtime
 
 # Debian Bookworm's system Python is 3.11, but Qaap's backup restore guard uses
 # tarfile.data_filter, which was introduced in Python 3.12. Copy the official

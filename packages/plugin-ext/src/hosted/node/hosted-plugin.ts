@@ -14,11 +14,11 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable, inject, multiInject, postConstruct, optional } from '@theia/core/shared/inversify';
+import { injectable, inject, multiInject, postConstruct, optional, named } from '@theia/core/shared/inversify';
 import { ILogger, ConnectionErrorHandler } from '@theia/core/lib/common';
-import { HostedPluginClient, PluginModel, ServerPluginRunner } from '../../common/plugin-protocol';
-import { LogPart } from '../../common/types';
-import { HostedPluginProcess } from './hosted-plugin-process';
+import { HostedPluginClient, PluginModel, ServerPluginRunner } from '../../common/plugin-protocol.js';
+import { LogPart } from '../../common/types.js';
+import { HostedPluginProcess } from './hosted-plugin-process.js';
 
 export interface IPCConnectionOptions {
     readonly serverName: string;
@@ -32,7 +32,7 @@ export class HostedPluginSupport {
     private isPluginProcessRunning = false;
     private client: HostedPluginClient;
 
-    @inject(ILogger)
+    @inject(ILogger) @named('plugin-ext:HostedPluginSupport')
     protected readonly logger: ILogger;
 
     @inject(HostedPluginProcess)

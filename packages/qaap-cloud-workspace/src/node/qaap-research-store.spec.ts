@@ -13,8 +13,10 @@ import type { ResearchGoal, ResearchMetricSpec } from '@theia/qaap-shared-core/l
 import type { ResearchExperimentRecord } from '@theia/qaap-shared-core/lib/common/qaap-research-ledger';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 
-/** Bypasses the constructor/@postConstruct (which would initialize the goal SQLite store) —
- *  same trick `qaap-agent-task-runner.verification.spec.ts` uses for the sibling task runner. */
+/**
+ * Bypasses the constructor/@postConstruct (which would initialize the goal SQLite store) —
+ *  same trick `qaap-agent-task-runner.verification.spec.ts` uses for the sibling task runner.
+ */
 function makeStore(): QaapResearchStore {
     const store = Object.create(QaapResearchStore.prototype) as QaapResearchStore;
     return Object.assign(store, {
@@ -22,9 +24,11 @@ function makeStore(): QaapResearchStore {
     });
 }
 
-/** {@link makeStore} plus the goal-metadata fields the bypassed constructor never initialized, and
+/**
+ * {@link makeStore} plus the goal-metadata fields the bypassed constructor never initialized, and
  *  a stubbed-out `persistGoals` — needed for tests that call `store.create()`, which otherwise
- *  writes to the developer's real goal SQLite store (a fixed path, not `tmpDir`). */
+ *  writes to the developer's real goal SQLite store (a fixed path, not `tmpDir`).
+ */
 function makeStoreForGoalCreation(): QaapResearchStore {
     const store = makeStore();
     return Object.assign(store, {

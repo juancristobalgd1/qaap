@@ -1,10 +1,54 @@
 .chat-view-widget {
   display: flex;
   flex-direction: column;
+  /* Background of the area the chat is docked in, for elements that must be opaque. */
+  --chat-ambient-background: var(--theia-editor-background);
+}
+
+.theia-side-panel .chat-view-widget {
+  --chat-ambient-background: var(--theia-sideBar-background);
+}
+
+#theia-bottom-content-panel .chat-view-widget {
+  --chat-ambient-background: var(--theia-panel-background);
 }
 
 .chat-tree-view-widget {
   flex: 1;
+}
+
+/* Persistent banner strip rendered above the AI chat content when an AI session
+ * override (e.g. --session-preference) is active. */
+.chat-banner-host {
+  flex: none;
+  width: 100%;
+}
+
+.chat-banner-host:empty {
+  display: none;
+}
+
+/* Welcome message container */
+.theia-WelcomeMessage-Container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow-y: auto;
+  height: 100%;
+  width: 100%;
+}
+
+.theia-WelcomeMessage-Container-Inner {
+  margin: auto 0;
+  /* Centred vertically */
+  width: 100%;
+}
+
+.theia-WelcomeMessage-Divider {
+  align-self: stretch;
+  height: 0;
+  border-top: 1px solid var(--theia-dropdown-border);
+  margin: calc(var(--theia-ui-padding) * 2) calc(var(--theia-ui-padding) * 3);
 }
 
 .chat-input-widget>.ps__rail-x,
@@ -16,7 +60,7 @@
   cursor: default;
   display: flex;
   flex-direction: column;
-  padding: 16px 20px 6px 20px;
+  padding: 10px 20px 6px 20px;
   user-select: text;
   -webkit-user-select: text;
   border-bottom: 1px solid var(--theia-sideBarSectionHeader-border);
@@ -27,13 +71,36 @@ div:last-child>.theia-ChatNode {
   border: none;
 }
 
+/* Pinned while its node is on screen; opaque to cover the content scrolling underneath. */
 .theia-ChatNodeHeader {
   align-items: center;
   display: flex;
   justify-content: space-between;
   height: 24px;
   gap: 8px;
-  width: 100%;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  /* Full-bleed: cancel the node's horizontal padding, then re-apply it. */
+  margin: 0 -20px;
+  padding: var(--theia-ui-padding) 20px;
+  width: auto;
+  background-color: var(--chat-ambient-background);
+  container-type: scroll-state;
+}
+
+/* Shadow only while pinned; without scroll-state query support the header stays flat. */
+@container scroll-state(stuck: top) {
+  .theia-ChatNodeHeader::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: calc(var(--theia-ui-padding) * 2 / 3);
+    pointer-events: none;
+    background: linear-gradient(var(--theia-widget-shadow), transparent);
+  }
 }
 
 .theia-ChatNodeHeader .theia-AgentAvatar {
@@ -64,12 +131,6 @@ div:last-child>.theia-ChatNode {
   flex-shrink: 0;
   white-space: nowrap;
   color: var(--theia-progressBar-background);
-}
-
-.theia-ChatNodeHeader .theia-ChatContentInProgress-Cancel {
-  position: absolute;
-  z-index: 999;
-  right: 20px;
 }
 
 .theia-ChatNode .codicon {
@@ -738,7 +799,7 @@ div:last-child>.theia-ChatNode {
 }
 
 /* Anchor for the off-level slash overlay drawn via ::after. */
-.theia-ChatInput-ReasoningSelector.theia-select-component {
+.theia-ReasoningLevelSelector.theia-select-component {
   position: relative;
 }
 
@@ -827,12 +888,22 @@ div:last-child>.theia-ChatNode {
   pointer-events: none;
 }
 
-/* Inject a leading lightbulb icon inside the reasoning selector so it shares the dropdown's
-   click area, hover/focus styles, and visual bounds (no DOM gap, single control). Sized to match
-   the toolbar's other codicons (e.g. capabilities wrench) rather than the small chevron.
+/* Reasoning level glyphs, shared by the chat input's selector and the AI Configuration view's agent
+   detail so a level looks the same wherever it is set. Keyed off `.theia-ReasoningLevelSelector` plus
+   `reasoning-level-<level>`; the chat toolbar's own sizing stays on `.theia-ChatInput-ReasoningSelector`.
+
+   Injected inside the select so the icon shares the dropdown's click area, hover/focus styles, and
+   visual bounds (no DOM gap, single control). Sized to match the toolbar's other codicons.
    The base glyph is the filled lightbulb (\ea61); per-level overrides below swap glyph, opacity
    or color to give a visual cue that scales with the chosen reasoning intensity. */
-.theia-ChatInput-ReasoningSelector.theia-select-component::before {
+.theia-ReasoningLevelSelector.theia-select-component {
+  /* Left inset of the glyph, i.e. the control's own left padding. The off-level slash is centered over the
+     glyph and has no way to read that padding, so each consumer states it here; the default matches the chat
+     toolbar's compact padding. Without this the slash drifts off the bulb in any differently padded host. */
+  --theia-reasoning-glyph-inset: calc(var(--theia-ui-padding) * 2 / 3);
+}
+
+.theia-ReasoningLevelSelector.theia-select-component::before {
   font-family: codicon;
   content: '\ea61';
   /* codicon-lightbulb (filled) — default for low/medium/high */
@@ -844,17 +915,17 @@ div:last-child>.theia-ChatNode {
 }
 
 /* Off: empty bulb glyph + CSS-drawn diagonal slash overlay (mimics MDI's lightbulb-off). */
-.theia-ChatInput-ReasoningSelector.reasoning-level-off::before {
+.theia-ReasoningLevelSelector.reasoning-level-off::before {
   content: '\ec40';
   /* codicon-lightbulb-empty */
   opacity: 0.85;
 }
 
-.theia-ChatInput-ReasoningSelector.reasoning-level-off::after {
+.theia-ReasoningLevelSelector.reasoning-level-off::after {
   content: '';
   position: absolute;
-  /* Center over the ::before icon area: padding-left + half icon width. */
-  left: calc(var(--theia-ui-padding) * 2 / 3 + var(--theia-icon-size) / 2);
+  /* Center over the ::before icon area: the control's left padding + half the icon width. */
+  left: calc(var(--theia-reasoning-glyph-inset) + var(--theia-icon-size) / 2);
   top: 50%;
   width: calc(var(--theia-icon-size) * 0.95);
   height: 1.5px;
@@ -865,32 +936,49 @@ div:last-child>.theia-ChatNode {
   opacity: 0.85;
 }
 
+/* None: empty bulb for an explicit request without reasoning. */
+.theia-ReasoningLevelSelector.reasoning-level-none::before {
+  content: '\ec40';
+  opacity: 0.35;
+}
+
 /* Minimal: empty (outline only) bulb at low opacity — "on, but barely".
    Lower opacity than `low` so the brightness order matches the level order:
    the crisper outline at full opacity would otherwise read brighter than a filled bulb at 0.55. */
-.theia-ChatInput-ReasoningSelector.reasoning-level-minimal::before {
+.theia-ReasoningLevelSelector.reasoning-level-minimal::before {
   content: '\ec40';
   /* codicon-lightbulb-empty */
   opacity: 0.5;
 }
 
 /* Low: filled bulb, perceptibly more present than minimal. */
-.theia-ChatInput-ReasoningSelector.reasoning-level-low::before {
+.theia-ReasoningLevelSelector.reasoning-level-low::before {
   opacity: 0.7;
 }
 
 /* Medium: filled bulb, moderately bright. */
-.theia-ChatInput-ReasoningSelector.reasoning-level-medium::before {
+.theia-ReasoningLevelSelector.reasoning-level-medium::before {
   opacity: 0.9;
 }
 
 /* High: filled bulb at full opacity, tinted with the warning foreground (warm/yellow). */
-.theia-ChatInput-ReasoningSelector.reasoning-level-high::before {
+.theia-ReasoningLevelSelector.reasoning-level-high::before {
   color: var(--theia-editorWarning-foreground);
 }
 
+/* Extra high and maximum: sparkle bulb with increasingly prominent highlighting. */
+.theia-ReasoningLevelSelector.reasoning-level-xhigh::before,
+.theia-ReasoningLevelSelector.reasoning-level-max::before {
+  content: '\ec1f';
+  color: var(--theia-editorWarning-foreground);
+}
+
+.theia-ReasoningLevelSelector.reasoning-level-max::before {
+  text-shadow: 0 0 3px currentColor;
+}
+
 /* Auto: lightbulb-sparkle — "the model decides automatically". */
-.theia-ChatInput-ReasoningSelector.reasoning-level-auto::before {
+.theia-ReasoningLevelSelector.reasoning-level-auto::before {
   content: '\ec1f';
   /* codicon-lightbulb-sparkle */
 }
@@ -1279,6 +1367,46 @@ details.theia-tool-confirmation-args>summary::marker {
   text-wrap: auto;
 }
 
+.theia-thinking.active {
+  cursor: default;
+}
+
+.theia-thinking-status {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--theia-ui-padding) / 2);
+}
+
+/* Registered so that the fade can be transitioned. */
+@property --theia-thinking-preview-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Last lines of the reasoning, anchored to the bottom and clipped at the top. */
+.theia-thinking-preview {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-height: 3lh;
+  margin-left: calc(var(--theia-icon-size) + var(--theia-ui-padding) / 2);
+  overflow: hidden;
+  user-select: none;
+  mask-image: linear-gradient(to bottom, transparent, black var(--theia-thinking-preview-fade));
+  transition: --theia-thinking-preview-fade 600ms ease-out;
+}
+
+.theia-thinking-preview-text {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
+
+.theia-thinking-preview.overflowing {
+  --theia-thinking-preview-fade: 1lh;
+}
+
 .theia-toolCall-args-label {
   font-weight: normal;
   color: var(--theia-descriptionForeground);
@@ -1568,6 +1696,24 @@ details.theia-tool-confirmation-args>summary::marker {
 .delegation-status-text {
   color: var(--theia-descriptionForeground);
   font-weight: normal;
+}
+
+.delegation-cancel-button {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--theia-descriptionForeground);
+  padding: 2px 4px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.delegation-cancel-button:hover {
+  color: var(--theia-errorForeground);
+}
+
+.delegation-cancel-button .codicon {
+  font-size: var(--theia-icon-size);
 }
 
 .delegation-content {

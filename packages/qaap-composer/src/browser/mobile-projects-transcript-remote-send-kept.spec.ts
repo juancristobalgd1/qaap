@@ -38,7 +38,7 @@ describe('a message for a task on a linked computer is never lost', () => {
     let globalEvent: typeof globalThis.Event;
     let liveStatus: typeof import('./mobile-projects-transcript-sticky-composer-ui-live-status');
     let flushQueue: typeof import('./mobile-projects-transcript-sticky-composer-ui-timeline')['flushTranscriptFollowUpQueueExtracted'];
-    let paidModel: { resolveSendAgentModel: unknown; confirmPaidModelSend: unknown };
+    let paidModel: typeof import('./qaap-paid-model-send-confirm');
 
     const handoff = { state: 'local', epoch: 1, movedToDevice: { deviceId: 'pc', at: 1 }, live: { running: true, title: 'T', updatedAt: 1, seq: 1, at: 1 } };
     /** What the composer captured when it was built: nothing about the computer. */
@@ -73,8 +73,8 @@ describe('a message for a task on a linked computer is never lost', () => {
         postToCloud = sinon.stub().rejects(new Error('This conversation went back to the desktop app. Continue it there.'));
         queue = new TranscriptFollowUpQueue();
         snackbar = sinon.stub(MobileSnackbar, 'show');
-        sinon.stub(paidModel, 'resolveSendAgentModel' as never).resolves({ ok: true, model: undefined } as never);
-        sinon.stub(paidModel, 'confirmPaidModelSend' as never).resolves(true as never);
+        sinon.stub(paidModel, 'resolveSendAgentModel').resolves({ ok: true, model: undefined });
+        sinon.stub(paidModel, 'confirmPaidModelSend').resolves(true);
         const conv = { ...captured(), handoff, messages: [{ id: 'u1', role: 'user', content: 'count', createdAt: 1 }] } as unknown as QaapAgentConversationDTO;
         host = {
             cloudHandoff: {

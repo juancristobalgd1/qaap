@@ -15,13 +15,13 @@
 // *****************************************************************************
 
 import { injectable, inject, named } from 'inversify';
-import { Event, Emitter, WaitUntilEvent } from '../../common/event';
-import { Disposable, DisposableCollection } from '../../common/disposable';
-import { CancellationToken, CancellationTokenSource } from '../../common/cancellation';
-import { timeout } from '../../common/promise-util';
-import { isObject, Mutable } from '../../common';
-import { AccessibilityInformation } from '../../common/accessibility';
-import { ILogger } from '../../common/logger';
+import { Event, Emitter, WaitUntilEvent } from '../../common/event.js';
+import { Disposable, DisposableCollection } from '../../common/disposable.js';
+import { CancellationToken, CancellationTokenSource } from '../../common/cancellation.js';
+import { timeout } from '../../common/promise-util.js';
+import { isObject, Mutable } from '../../common/index.js';
+import { AccessibilityInformation } from '../../common/accessibility.js';
+import { ILogger } from '../../common/logger.js';
 
 export const Tree = Symbol('Tree');
 
@@ -354,6 +354,12 @@ export class TreeImpl implements Tree {
                 result = parent;
                 const children = await this.resolveChildren(parent);
                 if (cancellationToken?.isCancellationRequested) { return; }
+                if (this.validateNode(parent) !== parent) {
+                    // the tree changed while children were being resolved (e.g. a new root was
+                    // set or the node was removed): drop the stale refresh
+                    this.logger.debug(`Refresh of node '${parent.id}' dropped, it no longer belongs to the tree.`);
+                    return undefined;
+                }
                 result = await this.setChildren(parent, children);
                 if (cancellationToken?.isCancellationRequested) { return; }
             } finally {

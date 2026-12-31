@@ -61,7 +61,7 @@ export class QaapRegistryFetchService extends RegistryFetchServiceImpl {
 
     protected async download(): Promise<QaapRegistryResponse> {
         const url = this.buildEndpointUrl();
-        const context = await this.requestService.request({ url });
+        const context = await this.requestWithTimeout(url);
         if (!RequestContext.isSuccess(context)) {
             throw new Error(`Failed to fetch AI registry from ${url}: HTTP ${context.res.statusCode ?? 'unknown'}`);
         }
@@ -78,6 +78,7 @@ export class QaapRegistryFetchService extends RegistryFetchServiceImpl {
         this.cachedResponse = data;
         this.cachedEntries = undefined;
         this.cachedSkills = undefined;
+        this.cachedPlugins = undefined;
         this.onDidChangeEmitter.fire();
         return data;
     }

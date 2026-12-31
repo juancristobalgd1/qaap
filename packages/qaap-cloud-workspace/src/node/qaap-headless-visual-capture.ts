@@ -628,7 +628,8 @@ export function resolveQaapCaptureTurnStartedAt(conv: Pick<QaapAgentConversation
     return conv.messages[index]!.createdAt;
 }
 
-/** Resources the browser requests on its own (tab icon, home-screen icon, crawler policy, devtools
+/**
+ * Resources the browser requests on its own (tab icon, home-screen icon, crawler policy, devtools
  * source maps) rather than because the app asked for them. A 404 on one of these is not an app
  * defect, so it must never turn visual verification red.
  */

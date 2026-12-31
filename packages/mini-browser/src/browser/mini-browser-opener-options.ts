@@ -9,7 +9,7 @@
 // *****************************************************************************
 
 import { WidgetOpenerOptions } from '@theia/core/lib/browser/widget-open-handler';
-import { MiniBrowserProps } from './mini-browser-content';
+import { MiniBrowserProps } from './mini-browser-content.js';
 
 /**
  * Further options for opening a new `Mini Browser` widget.

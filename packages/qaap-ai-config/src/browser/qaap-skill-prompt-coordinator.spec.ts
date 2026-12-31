@@ -6,7 +6,10 @@
 
 import { expect } from 'chai';
 import type { BasePromptFragment, PromptFragment, PromptService } from '@theia/ai-core/lib/common/prompt-service';
+import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+const disableImportJSDOM = enableJSDOM();
 import { QaapSkillPromptCoordinator } from './qaap-skill-prompt-coordinator';
+disableImportJSDOM();
 
 describe('QaapSkillPromptCoordinator', () => {
 

@@ -88,7 +88,7 @@ export NX_WORKSPACE_ROOT_PATH="${WORKDIR}" NX_DAEMON=false
 step "Installing dependencies"
 COW_CLONED=0
 if [[ -d "${REPO_ROOT}/node_modules" && ! -L "${REPO_ROOT}/node_modules" ]] && cmp -s "${REPO_ROOT}/package-lock.json" "${WORKDIR}/package-lock.json" \
-    && diff -rq "${REPO_ROOT}/dev-packages/cli/patches" "${WORKDIR}/dev-packages/cli/patches" >/dev/null; then # postinstall patches node_modules
+    && ( [[ ! -d "${REPO_ROOT}/dev-packages/cli/patches" && ! -d "${WORKDIR}/dev-packages/cli/patches" ]] || diff -rq "${REPO_ROOT}/dev-packages/cli/patches" "${WORKDIR}/dev-packages/cli/patches" >/dev/null ); then # postinstall patches node_modules
     step "Cloning node_modules via APFS CoW from ${REPO_ROOT} (zero extra disk blocks)"
     if cp -cR "${REPO_ROOT}/node_modules" "${WORKDIR}/node_modules"; then
         COW_CLONED=1

@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { withoutFileNameLinks } from '@theia/qaap-shared-core/lib/common/qaap-markdown-file-names';
-import * as markdownit from '@theia/core/shared/markdown-it';
+import markdownit from '@theia/core/shared/markdown-it';
 import * as markdownitemoji from '@theia/core/shared/markdown-it-emoji';
 import { parseHTML } from 'linkedom';
 import { normalizeChatMarkdownListBreaks } from '../common/qaap-chat-markdown-list-normalize';

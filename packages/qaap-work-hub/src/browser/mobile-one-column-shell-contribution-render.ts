@@ -456,7 +456,11 @@ export function onStartExtracted(ctx: MobileOneColumnShellContributionContext, _
     void ctx.frontendStateService.reachedState('ready').then(async () => {
         ctx.onFrontendReadyEnsureWorkHub();
         try {
-            const { handleQaapBillingReturn } = await import('./qaap-billing-return');
+            const billingReturnImport = await import('./qaap-billing-return.js');
+            const billingReturnModule = (billingReturnImport as unknown as {
+                default?: typeof billingReturnImport;
+            }).default ?? billingReturnImport;
+            const { handleQaapBillingReturn } = billingReturnModule;
             const billingReturn = await handleQaapBillingReturn();
             if (billingReturn.openBilling) {
                 await ctx.openWorkHubBillingSheet({ afterCheckout: true, planId: billingReturn.planId });

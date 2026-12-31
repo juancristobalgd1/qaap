@@ -13,7 +13,8 @@ import {
     CHANNEL_MAXIMIZE, CHANNEL_MINIMIZE, CHANNEL_OPEN_DEVTOOLS_FOR_WINDOW, CHANNEL_OPEN_POPUP, CHANNEL_OPEN_WITH_SYSTEM_APP,
     CHANNEL_READ_CLIPBOARD, CHANNEL_RESTART, CHANNEL_SET_BACKGROUND_COLOR, CHANNEL_SET_MENU, CHANNEL_SET_MENU_BAR_VISIBLE,
     CHANNEL_SET_THEME, CHANNEL_SET_TITLE_STYLE, CHANNEL_SET_ZOOM_LEVEL, CHANNEL_SHOW_ITEM_IN_FOLDER, CHANNEL_TOGGLE_DEVTOOLS,
-    CHANNEL_TOGGLE_FULL_SCREEN, CHANNEL_UNMAXIMIZE, CHANNEL_UPDATE_RECENT_WORKSPACES, CHANNEL_WC_METADATA, CHANNEL_WRITE_CLIPBOARD, InternalMenuDto, MenuRole
+    CHANNEL_TOGGLE_FULL_SCREEN, CHANNEL_UNMAXIMIZE, CHANNEL_UPDATE_RECENT_WORKSPACES, CHANNEL_WC_METADATA, CHANNEL_WRITE_CLIPBOARD, InternalMenuDto, MenuRole,
+    CHANNEL_COPY_OR_CUT_SELECTION, CHANNEL_GET_BACKEND_PORT, CHANNEL_SET_AUTO_HIDE_MENU_BAR, CHANNEL_SUBSCRIBE_SECONDARY_WINDOW_EVENT
 } from '@theia/core/lib/electron-common/electron-api';
 import { CHANNEL_SHOW_OPEN, CHANNEL_SHOW_SAVE } from '@theia/filesystem/lib/electron-common/electron-api';
 
@@ -100,6 +101,7 @@ export const QAAP_REMOTE_WINDOW_IPC_RULES: ReadonlyMap<string, QaapRemoteWindowI
     [CHANNEL_WC_METADATA, allow()],
     [CHANNEL_SET_MENU, allow(args => (args[1] === undefined || Array.isArray(args[1])) ? args : undefined)],
     [CHANNEL_SET_MENU_BAR_VISIBLE, allow(withoutWindowName(1, args => typeof args[0] === 'boolean'))],
+    [CHANNEL_SET_AUTO_HIDE_MENU_BAR, allow(withoutWindowName(1, args => typeof args[0] === 'boolean'))],
     [CHANNEL_OPEN_POPUP, allow(withoutWindowName(4, args => isFiniteNumber(args[0]) && Array.isArray(args[1]) && isFiniteNumber(args[2]) && isFiniteNumber(args[3])))],
     [CHANNEL_CLOSE_POPUP, allow()],
     [CHANNEL_FOCUS_WINDOW, allow(withoutWindowName(0), true)],
@@ -118,13 +120,16 @@ export const QAAP_REMOTE_WINDOW_IPC_RULES: ReadonlyMap<string, QaapRemoteWindowI
     [CHANNEL_GET_ZOOM_LEVEL, allow()],
     [CHANNEL_SET_ZOOM_LEVEL, allow(withoutWindowName(1, args => isFiniteNumber(args[0])))],
     [CHANNEL_WRITE_CLIPBOARD, allow(args => typeof args[0] === 'string' && args[0].length <= MAX_CLIPBOARD_TEXT_LENGTH ? args : undefined, true)],
+    [CHANNEL_COPY_OR_CUT_SELECTION, allow(withoutWindowName(1, args => args[0] === 'copy' || args[0] === 'cut'), true)],
     [CHANNEL_GET_SECURITY_TOKEN, deny(NO_SECURITY_TOKEN)],
     [CHANNEL_ATTACH_SECURITY_TOKEN, deny()],
+    [CHANNEL_GET_BACKEND_PORT, deny()],
     [CHANNEL_READ_CLIPBOARD, deny('')],
     [CHANNEL_SHOW_ITEM_IN_FOLDER, deny()],
     [CHANNEL_OPEN_DEVTOOLS_FOR_WINDOW, deny()],
     [CHANNEL_RESTART, deny()],
     [CHANNEL_SET_TITLE_STYLE, deny()],
+    [CHANNEL_SUBSCRIBE_SECONDARY_WINDOW_EVENT, deny()],
     [CHANNEL_UPDATE_RECENT_WORKSPACES, deny()],
     [CHANNEL_SHOW_OPEN, deny([])],
     [CHANNEL_SHOW_SAVE, deny()],

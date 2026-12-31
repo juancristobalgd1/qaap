@@ -215,9 +215,7 @@ import { QaapTranscriptImageLightboxContribution } from '@theia/qaap-transcript/
 import { QaapTurnSettleNotifyContribution } from '@theia/qaap-transcript/lib/browser/qaap-turn-settle-notify-contribution';
 import { QaapAgentFinishedToastContribution } from '@theia/qaap-shared-core/lib/browser/qaap-agent-finished-toast-contribution';
 import { QaapMobileAppTesterContribution } from './qaap-mobile-app-tester-contribution';
-import { QaapCopilotOwnerBinding } from '@theia/qaap-shared-core/lib/browser/qaap-copilot-owner-binding';
 import { QaapUserAiSettingsSyncContribution } from '@theia/qaap-shared-core/lib/browser/qaap-user-ai-settings-sync';
-import { CopilotAuthService } from '@theia/ai-copilot/lib/common/copilot-auth-service';
 import { AIChatContribution } from '@theia/ai-chat-ui/lib/browser/ai-chat-ui-contribution';
 import { OutlineViewContribution } from '@theia/outline-view/lib/browser/outline-view-contribution';
 import { FileNavigatorWidget } from '@theia/navigator/lib/browser/navigator-widget';
@@ -543,14 +541,6 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(QaapMobileAppTesterContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapMobileAppTesterContribution);
 
-    bind(QaapCopilotOwnerBinding).toDynamicValue(ctx => {
-        const binding = new QaapCopilotOwnerBinding();
-        binding.setAuthServiceResolver(() => ctx.container.isBound(CopilotAuthService)
-            ? ctx.container.getAsync<CopilotAuthService>(CopilotAuthService)
-            : Promise.resolve(undefined));
-        return binding;
-    }).inSingletonScope();
-    bind(FrontendApplicationContribution).toService(QaapCopilotOwnerBinding);
     bind(QaapUserAiSettingsSyncContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(QaapUserAiSettingsSyncContribution);
 });

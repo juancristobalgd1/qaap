@@ -15,13 +15,14 @@
 // *****************************************************************************
 
 import { PreferenceScope } from '@theia/core/lib/common/preferences/preference-scope';
-import { CommonMenus, LabelProvider, QuickInputService, QuickPickItem } from '@theia/core/lib/browser';
+import { CommonMenus, ConfirmDialog, LabelProvider, QuickInputService, QuickPickItem } from '@theia/core/lib/browser';
 import { PreferenceService } from '@theia/core/lib/common/preferences/preference-service';
 import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 import { ColorContribution } from '@theia/core/lib/browser/color-application-contribution';
 import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
 import { FrontendApplication } from '@theia/core/lib/browser/frontend-application';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
+import { WindowService } from '@theia/core/lib/browser/window/window-service';
 import { AbstractViewContribution } from '@theia/core/lib/browser/shell/view-contribution';
 import { MenuModelRegistry, MessageService, SelectionService, nls } from '@theia/core/lib/common';
 import { Color } from '@theia/core/lib/common/color';
@@ -33,18 +34,21 @@ import { FileDialogService, OpenFileDialogProps } from '@theia/filesystem/lib/br
 import { NAVIGATOR_CONTEXT_MENU } from '@theia/navigator/lib/browser/navigator-contribution';
 import { VSXExtensionRaw } from '@theia/ovsx-client';
 import { VscodeCommands } from '@theia/plugin-ext-vscode/lib/browser/plugin-vscode-commands-contribution';
+import { DuplicateExtensionError, PluginIdentifiers, PluginType } from '@theia/plugin-ext/lib/common/plugin-protocol';
 import { DateTime } from 'luxon';
-import { VSXRegistryService } from '../common/vsx-registry-service';
-import { IGNORE_RECOMMENDATIONS_ID } from '../common/recommended-extensions-preference-contribution';
-import { VSXExtension, VSXExtensionsContextMenu } from './vsx-extension';
-import { VSXExtensionsCommands } from './vsx-extension-commands';
-import { VSXExtensionsModel } from './vsx-extensions-model';
-import { BUILTIN_QUERY, INSTALLED_QUERY, RECOMMENDED_QUERY } from './vsx-extensions-search-model';
-import { VSXExtensionsViewContainer } from './vsx-extensions-view-container';
+import { VSXRegistryService } from '../common/vsx-registry-service.js';
+import { IGNORE_RECOMMENDATIONS_ID } from '../common/recommended-extensions-preference-contribution.js';
+import { VSXExtension, VSXExtensionsContextMenu } from './vsx-extension.js';
+import { VSXExtensionsCommands } from './vsx-extension-commands.js';
+import { VSXExtensionsModel } from './vsx-extensions-model.js';
+import { BUILTIN_QUERY, INSTALLED_QUERY, RECOMMENDED_QUERY } from './vsx-extensions-search-model.js';
+import { VSXExtensionsViewContainer } from './vsx-extensions-view-container.js';
 import { ApplicationServer } from '@theia/core/lib/common/application-protocol';
 import { ContributionProvider } from '@theia/core/lib/common/contribution-provider';
-import { ExtensionsSourceContribution } from './extensions-source-contribution';
-import debounce = require('@theia/core/shared/lodash.debounce');
+import { ExtensionsSourceContribution } from './extensions-source-contribution.js';
+import debounce from '@theia/core/shared/lodash.debounce';
+import { ILogger } from '@theia/core';
+import { WorkspaceRecommendationsService } from './recommended-extensions/workspace-recommendations-service.js';
 
 export namespace VSXCommands {
     export const TOGGLE_EXTENSIONS: Command = {
@@ -52,10 +56,22 @@ export namespace VSXCommands {
     };
 }
 
+/** An installed extension that a VSIX file replaces. */
+export interface VsixReplacement {
+    id: PluginIdentifiers.UnversionedId;
+    /** The version that is installed at the moment. */
+    installedVersion: string;
+    /** The version in the VSIX file. */
+    version: string;
+    /** `true` if the installed version is the built-in extension. */
+    builtIn: boolean;
+}
+
 @injectable()
 export class VSXExtensionsContribution extends AbstractViewContribution<VSXExtensionsViewContainer> implements ColorContribution, FrontendApplicationContribution {
 
     @inject(VSXExtensionsModel) protected model: VSXExtensionsModel;
+    @inject(WindowService) protected windowService: WindowService;
     @inject(CommandRegistry) protected commandRegistry: CommandRegistry;
     @inject(FileDialogService) protected fileDialogService: FileDialogService;
     @inject(MessageService) protected messageService: MessageService;
@@ -66,8 +82,12 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
     @inject(ApplicationServer) protected applicationServer: ApplicationServer;
     @inject(QuickInputService) protected quickInput: QuickInputService;
     @inject(SelectionService) protected readonly selectionService: SelectionService;
+    @inject(WorkspaceRecommendationsService) protected readonly workspaceRecommendationsService: WorkspaceRecommendationsService;
     @inject(ContributionProvider) @named(ExtensionsSourceContribution)
     protected readonly extensionsContributions: ContributionProvider<ExtensionsSourceContribution>;
+
+    @inject(ILogger) @named('vsx-registry:VSXExtensionsContribution')
+    protected readonly logger: ILogger;
 
     constructor() {
         super({
@@ -156,6 +176,22 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
         commands.registerCommand(VSXExtensionsCommands.REFRESH, {
             execute: () => this.refresh()
         });
+
+        commands.registerCommand(VSXExtensionsCommands.ADD_TO_WORKSPACE_RECOMMENDATIONS, {
+            isVisible: (extension: VSXExtension) => this.canChangeWorkspaceRecommendation(extension)
+                && !this.workspaceRecommendationsService.isWorkspaceRecommended(extension.id),
+            execute: (extension: VSXExtension) => this.workspaceRecommendationsService.addRecommendation(extension.id)
+        });
+
+        commands.registerCommand(VSXExtensionsCommands.REMOVE_FROM_WORKSPACE_RECOMMENDATIONS, {
+            isVisible: (extension: VSXExtension) => this.canChangeWorkspaceRecommendation(extension)
+                && this.workspaceRecommendationsService.isWorkspaceRecommended(extension.id),
+            execute: (extension: VSXExtension) => this.workspaceRecommendationsService.removeRecommendation(extension.id)
+        });
+    }
+
+    protected canChangeWorkspaceRecommendation(extension: VSXExtension): boolean {
+        return !extension.builtin && this.workspaceRecommendationsService.canModifyRecommendations();
     }
 
     /** Refreshes every contribution that opts in - e.g. MCP re-fetches its registry JSON. */
@@ -167,7 +203,7 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
         );
         for (const result of failures) {
             if (result.status === 'rejected') {
-                console.warn('Extensions view refresh failed for one contribution:', result.reason);
+                this.logger.warn('Extensions view refresh failed for one contribution:', result.reason);
             }
         }
     }
@@ -206,6 +242,16 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
             commandId: VSXExtensionsCommands.INSTALL_VSIX_FILE.id,
             label: VSXExtensionsCommands.INSTALL_VSIX_FILE.label,
             when: 'resourceScheme == file && resourceExtname == .vsix'
+        });
+        menus.registerMenuAction(VSXExtensionsContextMenu.RECOMMENDATIONS, {
+            commandId: VSXExtensionsCommands.ADD_TO_WORKSPACE_RECOMMENDATIONS.id,
+            label: nls.localizeByDefault('Add to Workspace Recommendations'),
+            order: '0',
+        });
+        menus.registerMenuAction(VSXExtensionsContextMenu.RECOMMENDATIONS, {
+            commandId: VSXExtensionsCommands.REMOVE_FROM_WORKSPACE_RECOMMENDATIONS.id,
+            label: nls.localizeByDefault('Remove from Workspace Recommendations'),
+            order: '1',
         });
     }
 
@@ -281,24 +327,81 @@ export class VSXExtensionsContribution extends AbstractViewContribution<VSXExten
      * The implementation doesn't check if the file is a valid VSIX file, or the URI has a *.vsix extension.
      * The caller should ensure the file is a valid VSIX file.
      *
+     * A VSIX always replaces an installed extension with the same ID. Thus, if the extension is installed in any version,
+     * this asks the user before it installs the file, and offers a reload after the replacement.
+     * The install refuses a VSIX file with the same version as a built-in extension, because it would never run.
+     *
      * @param fileURI the URI of the file to install.
      */
     protected async installVsixFile(fileURI: URI): Promise<void> {
         const extensionName = this.labelProvider.getName(fileURI);
         try {
+            const replacement = await this.findVsixReplacement(fileURI);
+            // The install refuses the same version as the built-in extension, so do not ask before it shows that error.
+            const sameAsBuiltIn = replacement?.builtIn && replacement.installedVersion === replacement.version;
+            if (replacement && !sameAsBuiltIn && !await this.confirmReplaceExtension(replacement)) {
+                return;
+            }
             await this.commandRegistry.executeCommand(VscodeCommands.INSTALL_EXTENSION_FROM_ID_OR_URI.id, fileURI);
-            this.messageService.info(nls.localizeByDefault('Completed installing extension.', extensionName));
+            if (replacement) {
+                await this.promptReloadAfterReplace(replacement);
+            } else {
+                this.messageService.info(nls.localizeByDefault('Completed installing extension.', extensionName));
+            }
         } catch (e) {
-            if (e instanceof Error && e.name === 'DuplicateExtensionError') {
-                this.messageService.error(
-                    nls.localize('theia/vsx-registry/duplicateVSIX',
-                        'Failed to install {0} from VSIX. The extension is already installed. Uninstall the existing extension before installing a new version from VSIX.',
-                        extensionName)
-                );
+            if (DuplicateExtensionError.is(e)) {
+                this.messageService.error(nls.localize('theia/vsx-registry/duplicateVSIX', 'Failed to install {0} from VSIX. {1}', extensionName, e.message));
             } else {
                 this.messageService.error(nls.localize('theia/vsx-registry/failedInstallingVSIX', 'Failed to install {0} from VSIX.', extensionName));
             }
-            console.warn(e);
+            this.logger.warn(e);
+        }
+    }
+
+    /**
+     * @returns the installed extension that the VSIX file replaces, if there is one.
+     * Ignores an extension that is uninstalled and waits for a restart.
+     */
+    protected async findVsixReplacement(fileURI: URI): Promise<VsixReplacement | undefined> {
+        const identity = await this.vsxRegistryService.readVsixIdentity(fileURI.toString());
+        if (!identity) {
+            return undefined;
+        }
+        const id = PluginIdentifiers.componentsToUnversionedId(identity);
+        const extension = this.model.getExtension(id);
+        const installedVersion = extension?.installed && !extension.uninstalled ? extension.installedVersion : undefined;
+        if (!installedVersion) {
+            return undefined;
+        }
+        // `installedVersion` is the version of the running plugin, if there is one.
+        const builtIn = !!extension?.plugin && extension.plugin.type !== PluginType.User;
+        return { id, installedVersion, version: identity.version, builtIn };
+    }
+
+    protected confirmReplaceExtension({ id, installedVersion, version, builtIn }: VsixReplacement): Promise<boolean | undefined> {
+        return new ConfirmDialog({
+            title: nls.localize('theia/vsx-registry/replaceVSIXTitle', 'Extension Already Installed'),
+            msg: builtIn
+                ? nls.localize('theia/vsx-registry/replaceBuiltInVSIXMessage',
+                    'Version {1} of the extension \'{0}\' is built in. Do you want to replace the built-in version {1} with version {2} from this VSIX file?',
+                    id, installedVersion, version)
+                : nls.localize('theia/vsx-registry/replaceVSIXMessage',
+                    'Version {1} of the extension \'{0}\' is already installed. Do you want to replace it with version {2} from this VSIX file?', id, installedVersion, version),
+            ok: nls.localizeByDefault('Replace')
+        }).open();
+    }
+
+    /**
+     * The running plugin host keeps the old extension until the next reload.
+     */
+    protected async promptReloadAfterReplace({ id, version }: VsixReplacement): Promise<void> {
+        const reload = nls.localizeByDefault('Reload Window');
+        const choice = await this.messageService.info(
+            nls.localize('theia/vsx-registry/replacedVSIX', 'Replaced the extension \'{0}\' with version {1}. Reload the window to use it.', id, version),
+            reload
+        );
+        if (choice === reload) {
+            this.windowService.reload();
         }
     }
 

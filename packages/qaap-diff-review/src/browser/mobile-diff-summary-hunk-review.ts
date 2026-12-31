@@ -216,14 +216,14 @@ export function attachMobileDiffHunkReview(
     toggle.addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
-        setOpen(panel.hidden);
+        setOpen(!!panel.hidden);
     });
     toggle.addEventListener('keydown', event => event.stopPropagation());
     row.after(panel);
     if (expandedFiles.has(fileKey)) {
         setOpen(true);
     }
-    return { toggle: () => setOpen(panel.hidden), isOpen: () => !panel.hidden };
+    return { toggle: () => setOpen(!!panel.hidden), isOpen: () => !panel.hidden };
 }
 
 /** Lets the row that hosts the review expand or collapse it (the whole row is the hit target). */

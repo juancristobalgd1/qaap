@@ -22,35 +22,35 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { generateUuid } from '@theia/core/lib/common/uuid';
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
-import { PluginWorker } from './plugin-worker';
-import { getPluginId, DeployedPlugin, HostedPluginServer } from '../../common/plugin-protocol';
-import { HostedPluginWatcher } from './hosted-plugin-watcher';
-import { ExtensionKind, MAIN_RPC_CONTEXT, PluginManagerExt, UIKind } from '../../common/plugin-api-rpc';
-import { setUpPluginApi } from '../../main/browser/main-context';
-import { RPCProtocol, RPCProtocolImpl } from '../../common/rpc-protocol';
+import { injectable, inject, postConstruct, named } from '@theia/core/shared/inversify';
+import { PluginWorker } from './plugin-worker.js';
+import { getPluginId, DeployedPlugin, HostedPluginServer, PLUGIN_HOST_FRONTEND } from '../../common/plugin-protocol.js';
+import { HostedPluginWatcher } from './hosted-plugin-watcher.js';
+import { ExtensionKind, MAIN_RPC_CONTEXT, PluginManagerExt, UIKind } from '../../common/plugin-api-rpc.js';
+import { setUpPluginApi } from '../../main/browser/main-context.js';
+import { RPCProtocol, RPCProtocolImpl } from '../../common/rpc-protocol.js';
 import {
     Disposable, DisposableCollection, isCancelled,
     CommandRegistry, WillExecuteCommandEvent,
     CancellationTokenSource, ProgressService, nls,
-    RpcProxy
+    RpcProxy, ILogger
 } from '@theia/core';
 import { PreferenceServiceImpl, PreferenceProviderProvider } from '@theia/core/lib/common/preferences';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
-import { PluginContributionHandler } from '../../main/browser/plugin-contribution-handler';
-import { getQueryParameters } from '../../main/browser/env-main';
-import { getPreferences } from '../../main/browser/preference-registry-main';
+import { PluginContributionHandler } from '../../main/browser/plugin-contribution-handler.js';
+import { getQueryParameters } from '../../main/browser/env-main.js';
+import { getPreferences } from '../../main/browser/preference-registry-main.js';
 import { Deferred, waitForEvent } from '@theia/core/lib/common/promise-util';
 import { DebugSessionManager } from '@theia/debug/lib/browser/debug-session-manager';
 import { DebugConfigurationManager } from '@theia/debug/lib/browser/debug-configuration-manager';
 import { Event, WaitUntilEvent } from '@theia/core/lib/common/event';
 import { FileSearchService } from '@theia/file-search/lib/common/file-search-service';
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
-import { PluginViewRegistry } from '../../main/browser/view/plugin-view-registry';
+import { PluginViewRegistry } from '../../main/browser/view/plugin-view-registry.js';
 import { WillResolveTaskProvider, TaskProviderRegistry, TaskResolverRegistry } from '@theia/task/lib/browser/task-contribution';
 import { TaskDefinitionRegistry } from '@theia/task/lib/browser/task-definition-registry';
-import { WebviewEnvironment } from '../../main/browser/webview/webview-environment';
-import { WebviewWidget } from '../../main/browser/webview/webview';
+import { WebviewEnvironment } from '../../main/browser/webview/webview-environment.js';
+import { WebviewWidget } from '../../main/browser/webview/webview.js';
 import { WidgetManager } from '@theia/core/lib/browser/widget-manager';
 import { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
 import URI from '@theia/core/lib/common/uri';
@@ -58,11 +58,11 @@ import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/front
 import { environment } from '@theia/core/shared/@theia/application-package/lib/environment';
 import { JsonSchemaStore } from '@theia/core/lib/browser/json-schema-store';
 import { FileService, FileSystemProviderActivationEvent } from '@theia/filesystem/lib/browser/file-service';
-import { PluginCustomEditorRegistry } from '../../main/browser/custom-editors/plugin-custom-editor-registry';
-import { CustomEditorWidget } from '../../main/browser/custom-editors/custom-editor-widget';
-import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices';
-import { ILanguageService } from '@theia/monaco-editor-core/esm/vs/editor/common/languages/language';
-import { LanguageService } from '@theia/monaco-editor-core/esm/vs/editor/common/services/languageService';
+import { PluginCustomEditorRegistry } from '../../main/browser/custom-editors/plugin-custom-editor-registry.js';
+import { CustomEditorWidget } from '../../main/browser/custom-editors/custom-editor-widget.js';
+import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
+import { ILanguageService } from '@theia/monaco-editor-core/esm/vs/editor/common/languages/language.js';
+import { LanguageService } from '@theia/monaco-editor-core/esm/vs/editor/common/services/languageService.js';
 import { Uint8ArrayReadBuffer, Uint8ArrayWriteBuffer } from '@theia/core/lib/common/message-rpc/uint8-array-message-buffer';
 import { BasicChannel } from '@theia/core/lib/common/message-rpc/channel';
 import { NotebookTypeRegistry, NotebookService, NotebookRendererMessagingService } from '@theia/notebook/lib/browser';
@@ -70,9 +70,10 @@ import { ApplicationServer } from '@theia/core/lib/common/application-protocol';
 import {
     AbstractHostedPluginSupport, PluginContributions, PluginHost,
     ALL_ACTIVATION_EVENT, isConnectionScopedBackendPlugin
-} from '../common/hosted-plugin';
+} from '../common/hosted-plugin.js';
 import { isRemote } from '@theia/core/lib/browser/browser';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
+import { TelemetryConsentProvider } from '@theia/telemetry/lib/common/telemetry-consent-provider';
 
 export type DebugActivationEvent = 'onDebugResolve' | 'onDebugInitialConfigurations' | 'onDebugAdapterProtocolTracker' | 'onDebugDynamicConfigurations';
 
@@ -183,6 +184,12 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
     @inject(WorkspaceTrustService)
     protected readonly workspaceTrustService: WorkspaceTrustService;
 
+    @inject(TelemetryConsentProvider)
+    protected readonly telemetryConsentProvider: TelemetryConsentProvider;
+
+    @inject(ILogger) @named('plugin-ext:HostedPluginSupport')
+    protected override readonly logger: ILogger;
+
     constructor() {
         super(generateUuid());
     }
@@ -242,7 +249,7 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
     }
 
     protected createTheiaReadyPromise(): Promise<unknown> {
-        return Promise.all([this.preferenceServiceImpl.ready, this.workspaceService.roots]);
+        return Promise.all([this.preferenceServiceImpl.ready, this.workspaceService.roots, this.telemetryConsentProvider.ready]);
     }
 
     protected override runOperation(operation: () => Promise<void>): Promise<void> {
@@ -281,16 +288,18 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
         // must not run while the ShellLayoutRestorer still holds restored plugin view widgets, otherwise
         // removeStaleWidgets can dispose a restored view container mid-restore and abort the whole
         // layout restoration (see https://github.com/eclipse-theia/theia/issues/17770).
+        // Wait for `ready` rather than `initialized_layout`: only `ready` follows the onDidInitializeLayout
+        // hooks, and PluginViewRegistry's hook disposes the data widgets that initWidgets would prepare.
         // Deliberately not awaited: startPlugins runs after this hook and may register file system
         // providers the layout restoration depends on (see beforeLoadContributions).
-        this.appState.reachedState('initialized_layout').then(async () => {
+        this.appState.reachedState('ready').then(async () => {
             if (toDisconnect.disposed) {
                 return;
             }
             await this.viewRegistry.initWidgets();
             // remove restored plugin widgets which were not registered by contributions
             this.viewRegistry.removeStaleWidgets();
-        }).catch(console.error);
+        }).catch(e => this.logger.error(e));
         this.workspaceTrustService.refreshRestrictedModeIndicator();
     }
 
@@ -361,7 +370,8 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
                 },
                 jsonValidation,
                 pluginKind: isRemote ? ExtensionKind.Workspace : ExtensionKind.UI,
-                supportedActivationEvents
+                supportedActivationEvents,
+                telemetryLevel: this.telemetryConsentProvider.level
             });
             if (toDisconnect.disposed) {
                 return undefined;
@@ -372,18 +382,27 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
     }
 
     protected initRpc(host: PluginHost, pluginId: string): RPCProtocol {
-        const rpc = host === 'frontend' ? new PluginWorker().rpc : this.createServerRpc(host);
+        const rpc = host === PLUGIN_HOST_FRONTEND ? new PluginWorker().rpc : this.createServerRpc(host);
         setUpPluginApi(rpc, this.container);
         this.mainPluginApiProviders.getContributions().forEach(p => p.initialize(rpc, this.container));
         return rpc;
     }
 
+    /**
+     * Creates the protocol for a backend plugin host. Disposing it also disposes the watcher
+     * subscription, closes the channel and drops later writes: the watcher and the plugin host
+     * outlive the connection, and the next one reuses `pluginHostId`.
+     */
     protected createServerRpc(pluginHostId: string): RPCProtocol {
 
         const channel = new BasicChannel(() => {
             const writer = new Uint8ArrayWriteBuffer();
             writer.onCommit(buffer => {
-                this.server.onMessage(pluginHostId, buffer);
+                // Proxies handed out before disposal keep writing, and their request ids would
+                // collide with the next protocol's.
+                if (!toDispose.disposed) {
+                    this.server.onMessage(pluginHostId, buffer);
+                }
             });
             return writer;
         });
@@ -391,13 +410,21 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
         // Create RPC protocol before adding the listener to the watcher to receive the watcher's cached messages after the rpc protocol was created.
         const rpc = new RPCProtocolImpl(channel);
 
-        this.watcher.onPostMessageEvent(received => {
-            if (pluginHostId === received.pluginHostId) {
-                channel.onMessageEmitter.fire(() => new Uint8ArrayReadBuffer(received.message));
-            }
-        });
+        const toDispose = new DisposableCollection(
+            this.watcher.onPostMessageEvent(received => {
+                if (pluginHostId === received.pluginHostId) {
+                    channel.onMessageEmitter.fire(() => new Uint8ArrayReadBuffer(received.message));
+                }
+            }),
+            Disposable.create(() => channel.close()),
+            rpc
+        );
 
-        return rpc;
+        return {
+            getProxy: proxyId => rpc.getProxy(proxyId),
+            set: (identifier, instance) => rpc.set(identifier, instance),
+            dispose: () => toDispose.dispose()
+        };
     }
 
     protected async updateStoragePath(): Promise<void> {
@@ -583,7 +610,7 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
                     return result.length > 0;
                 } catch (e) {
                     if (!isCancelled(e)) {
-                        console.error(e);
+                        this.logger.error(e);
                     }
                     return false;
                 } finally {
@@ -644,7 +671,7 @@ export class HostedPluginSupport extends AbstractHostedPluginSupport<PluginManag
                 webview.setHTML(this.getDeserializationFailedContents(`
                 An error occurred while restoring '${webview.viewType}' view. Please check logs.
                 `));
-                console.error('Failed to restore the webview', e);
+                this.logger.error('Failed to restore the webview', e);
             }
         }
     }

@@ -800,7 +800,7 @@ export class QaapSideTabBar extends SideTabBar {
                     this.tabsOverflowChanged.emit({ titles: [], startIndex });
                 }
             } else {
-                const newOverflowingTabs = this.titles.slice(startIndex);
+                const newOverflowingTabs = this.titles.slice(startIndex).filter(title => !this.isHiddenTab(title));
 
                 if (!this.tabsOverflowData) {
                     this.tabsOverflowData = { titles: newOverflowingTabs, startIndex };
@@ -836,6 +836,7 @@ export class QaapSideTabBar extends SideTabBar {
             }
             return -1;
         }
+        const lastShownIndex = ArrayExt.findLastIndex(this.titles, title => !this.isHiddenTab(title));
         for (let i = 0; i < n; i++) {
             const tab = this.contentNode.children[i] as HTMLLIElement;
             if (tab.offsetTop + tab.offsetHeight > availableHeight) {
@@ -845,7 +846,7 @@ export class QaapSideTabBar extends SideTabBar {
                     /* If only one element is overflowing and the additional menu widget is visible (i.e. this.tabsOverflowData is set)
                      * there might already be enough space to show the last tab. In this case, we need to include the size of the
                      * additional menu widget and recheck if the last tab is visible */
-                    if (startIndex === n - 1 && this.tabsOverflowData) {
+                    if (startIndex === lastShownIndex && this.tabsOverflowData) {
                         const additionalViewsMenu = this.node.parentElement?.querySelector<HTMLDivElement>('.theia-additional-views-menu');
                         if (additionalViewsMenu && tab.offsetTop + tab.offsetHeight <= availableHeight + additionalViewsMenu.offsetHeight) {
                             tab.classList.remove(invisibleClass);
@@ -874,11 +875,12 @@ export class QaapSideTabBar extends SideTabBar {
             const title = titles[i];
             const current = title === currentTitle;
             const zIndex = current ? n : n - i - 1;
+            const hidden = this.isHiddenTab(title);
             let rd: SideBarRenderData;
             if (renderData && i < renderData.length) {
-                rd = { title, current, zIndex, ...renderData[i] };
+                rd = { title, current, zIndex, hidden, ...renderData[i] };
             } else {
-                rd = { title, current, zIndex };
+                rd = { title, current, zIndex, hidden };
             }
             // Qaap: the horizontal activity strip renders straight into `contentNode` without renderData,
             // so key the `-hidden` tab id off the host (upstream assumed renderData === undefined).

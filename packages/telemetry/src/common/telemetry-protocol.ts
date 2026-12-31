@@ -15,10 +15,10 @@
 // *****************************************************************************
 
 import { isObject } from '@theia/core/lib/common/types';
+import { isValidTelemetryTopic } from './telemetry-topic.js';
 import {
     TelemetryData, TelemetryEventKind, TelemetryReportOptions, TelemetryValue, isTelemetryData, isTelemetryEventKind, snapshotTelemetryData
-} from './telemetry-service';
-import { isValidTelemetryTopic } from './telemetry-topic';
+} from './telemetry-types.js';
 
 /** @experimental */
 export interface TelemetryEvent<T extends object = Record<string, TelemetryValue>> {

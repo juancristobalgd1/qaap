@@ -18,19 +18,22 @@ import { AbstractStreamParsingChatAgent } from '@theia/ai-chat/lib/common/chat-a
 import { ErrorChatResponseContentImpl, MarkdownChatResponseContentImpl, MutableChatRequestModel, QuestionResponseContentImpl } from '@theia/ai-chat/lib/common/chat-model';
 import { LanguageModelRequirement } from '@theia/ai-core/lib/common';
 import { MCPFrontendService, MCPServerDescription } from '@theia/ai-mcp/lib/common/mcp-server-manager';
-import { nls, CommandService } from '@theia/core';
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { CommandService, ILogger, nls } from '@theia/core';
+import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { MCP_SERVERS_PREF } from '@theia/ai-mcp/lib/common/mcp-preferences';
 import { PreferenceScope, PreferenceService } from '@theia/core/lib/common';
 import { PreferencesCommands } from '@theia/preferences/lib/browser/util/preference-types';
 import { EditorManager } from '@theia/editor/lib/browser';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { githubTemplate, REQUIRED_GITHUB_MCP_SERVERS } from './github-prompt-template';
+import { githubTemplate, REQUIRED_GITHUB_MCP_SERVERS } from './github-prompt-template.js';
 
 export const GitHubChatAgentId = 'GitHub';
 
 @injectable()
 export class GitHubChatAgent extends AbstractStreamParsingChatAgent {
+
+    @inject(ILogger) @named('ai-ide:GitHubChatAgent')
+    protected override readonly logger: ILogger;
 
     @inject(MCPFrontendService)
     protected readonly mcpService: MCPFrontendService;
@@ -51,7 +54,7 @@ export class GitHubChatAgent extends AbstractStreamParsingChatAgent {
     name = GitHubChatAgentId;
     languageModelRequirements: LanguageModelRequirement[] = [{
         purpose: 'chat',
-        identifier: 'default/code',
+        identifier: 'default/fast',
     }];
     protected defaultLanguageModelPurpose: string = 'chat';
     override description = nls.localize('theia/ai/ide/github/description', 'This agent helps you interact with GitHub repositories, issues, pull requests, and other GitHub '
@@ -163,7 +166,7 @@ export class GitHubChatAgent extends AbstractStreamParsingChatAgent {
     }
 
     protected async offerConfiguration(): Promise<void> {
-        const currentServers = this.preferenceService.get<Record<string, MCPServerDescription>>(MCP_SERVERS_PREF, {});
+        const currentServers = this.preferenceService.get<Record<string, MCPServerDescription>>(MCP_SERVERS_PREF, {fallback: {}});
         const githubServer = REQUIRED_GITHUB_MCP_SERVERS[0];
 
         const { name, ...serverWithoutName } = githubServer;
@@ -231,7 +234,7 @@ export class GitHubChatAgent extends AbstractStreamParsingChatAgent {
     async ensureServerStarted(server: MCPServerDescription): Promise<void> {
         try {
             if (!(await this.mcpService.hasServer(server.name))) {
-                const currentServers = this.preferenceService.get<Record<string, MCPServerDescription>>(MCP_SERVERS_PREF, {});
+                const currentServers = this.preferenceService.get<Record<string, MCPServerDescription>>(MCP_SERVERS_PREF, {fallback: {}});
                 const { name, ...serverWithoutName } = server;
                 await this.preferenceService.set(MCP_SERVERS_PREF, { ...currentServers, [name]: serverWithoutName }, PreferenceScope.User);
                 await this.mcpService.addOrUpdateServer(server);

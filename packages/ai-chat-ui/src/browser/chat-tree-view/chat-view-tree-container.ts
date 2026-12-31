@@ -16,7 +16,9 @@
 
 import { createTreeContainer, TreeProps } from '@theia/core/lib/browser';
 import { interfaces } from '@theia/core/shared/inversify';
-import { ChatViewTreeWidget } from './chat-view-tree-widget';
+import { ChatFindHighlighter } from '../chat-find/chat-find-highlighter.js';
+import { ChatFindWidget } from '../chat-find/chat-find-widget.js';
+import { ChatViewTreeWidget } from './chat-view-tree-widget.js';
 
 const CHAT_VIEW_TREE_PROPS = {
     multiSelect: false,
@@ -28,5 +30,7 @@ export function createChatViewTreeWidget(parent: interfaces.Container): ChatView
         props: CHAT_VIEW_TREE_PROPS,
         widget: ChatViewTreeWidget,
     });
+    child.bind(ChatFindWidget).toSelf().inSingletonScope();
+    child.bind(ChatFindHighlighter).toSelf().inSingletonScope();
     return child.get(ChatViewTreeWidget);
 }

@@ -15,23 +15,23 @@
 // *****************************************************************************
 
 import debounce from 'p-debounce';
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
-import { Disposable, DisposableCollection, Event, Emitter, deepClone, nls } from '@theia/core/lib/common';
+import { injectable, inject, postConstruct, named } from '@theia/core/shared/inversify';
+import { Disposable, DisposableCollection, Event, Emitter, deepClone, nls, ILogger } from '@theia/core/lib/common';
 import URI from '@theia/core/lib/common/uri';
-import { DebugSession, DebugState } from '../debug-session';
-import { DebugSessionManager } from '../debug-session-manager';
-import { DebugThread } from '../model/debug-thread';
-import { DebugStackFrame } from '../model/debug-stack-frame';
-import { DebugSourceBreakpoint } from '../model/debug-source-breakpoint';
-import { DebugWatchExpression } from './debug-watch-expression';
-import { DebugWatchManager } from '../debug-watch-manager';
-import { DebugFunctionBreakpoint } from '../model/debug-function-breakpoint';
-import { DebugInstructionBreakpoint } from '../model/debug-instruction-breakpoint';
-import { DebugSessionOptionsBase } from '../debug-session-options';
-import { BreakpointManager } from '../breakpoint/breakpoint-manager';
-import { DebugExceptionBreakpoint } from './debug-exception-breakpoint';
-import { DebugDataBreakpoint } from '../model/debug-data-breakpoint';
-import { DebugVariable } from '../console/debug-console-items';
+import { DebugSession, DebugState } from '../debug-session.js';
+import { DebugSessionManager } from '../debug-session-manager.js';
+import { DebugThread } from '../model/debug-thread.js';
+import { DebugStackFrame } from '../model/debug-stack-frame.js';
+import { DebugSourceBreakpoint } from '../model/debug-source-breakpoint.js';
+import { DebugWatchExpression } from './debug-watch-expression.js';
+import { DebugWatchManager } from '../debug-watch-manager.js';
+import { DebugFunctionBreakpoint } from '../model/debug-function-breakpoint.js';
+import { DebugInstructionBreakpoint } from '../model/debug-instruction-breakpoint.js';
+import { DebugSessionOptionsBase } from '../debug-session-options.js';
+import { BreakpointManager } from '../breakpoint/breakpoint-manager.js';
+import { DebugExceptionBreakpoint } from './debug-exception-breakpoint.js';
+import { DebugDataBreakpoint } from '../model/debug-data-breakpoint.js';
+import { DebugVariable } from '../console/debug-console-items.js';
 
 @injectable()
 export class DebugViewModel implements Disposable {
@@ -78,6 +78,9 @@ export class DebugViewModel implements Disposable {
 
     @inject(DebugWatchManager)
     protected readonly watch: DebugWatchManager;
+
+    @inject(ILogger) @named('debug:DebugViewModel')
+    protected readonly logger: ILogger;
 
     get sessions(): IterableIterator<DebugSession> {
         return this.manager.sessions[Symbol.iterator]();
@@ -247,7 +250,7 @@ export class DebugViewModel implements Disposable {
             try {
                 await Promise.all(Array.from(this.watchExpressions).map(expr => expr.evaluate()));
             } catch (e) {
-                console.error('Failed to refresh watch expressions: ', e);
+                this.logger.error('Failed to refresh watch expressions: ', e);
             }
         });
     }, 50);

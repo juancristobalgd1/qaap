@@ -114,9 +114,6 @@
       "path": "../../packages/preferences"
     },
     {
-      "path": "../../packages/preview"
-    },
-    {
       "path": "../../packages/process"
     },
     {
@@ -129,6 +126,9 @@
       "path": "../../packages/qaap-ai-openrouter"
     },
     {
+      "path": "../../packages/qaap-markdown-preview"
+    },
+    {
       "path": "../../packages/qaap-product"
     },
     {
@@ -136,9 +136,6 @@
     },
     {
       "path": "../../packages/scm"
-    },
-    {
-      "path": "../../packages/scm-extra"
     },
     {
       "path": "../../packages/search-in-workspace"

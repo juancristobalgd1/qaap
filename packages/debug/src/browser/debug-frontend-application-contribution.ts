@@ -23,52 +23,53 @@ import * as monaco from '@theia/monaco-editor-core';
 import { MenuModelRegistry, CommandRegistry, Command, URI, Event, MessageService, CancellationError } from '@theia/core/lib/common';
 import { waitForEvent } from '@theia/core/lib/common/promise-util';
 import { EDITOR_CONTEXT_MENU, EDITOR_LINENUMBER_CONTEXT_MENU, EditorManager } from '@theia/editor/lib/browser';
-import { DebugSessionManager } from './debug-session-manager';
-import { DebugWidget } from './view/debug-widget';
-import { SourceBreakpoint } from './breakpoint/breakpoint-marker';
-import { BreakpointManager } from './breakpoint/breakpoint-manager';
-import { DebugConfigurationManager } from './debug-configuration-manager';
-import { DebugState, DebugSession } from './debug-session';
-import { DebugBreakpointsWidget } from './view/debug-breakpoints-widget';
-import { DebugSourceBreakpoint } from './model/debug-source-breakpoint';
-import { DebugThreadsWidget } from './view/debug-threads-widget';
-import { DebugThread } from './model/debug-thread';
-import { DebugStackFramesWidget } from './view/debug-stack-frames-widget';
-import { DebugStackFrame } from './model/debug-stack-frame';
-import { DebugVariablesWidget } from './view/debug-variables-widget';
-import { DebugVariable } from './console/debug-console-items';
-import { DebugSessionWidget } from './view/debug-session-widget';
-import { DebugEditorModel } from './editor/debug-editor-model';
-import { DebugEditorService } from './editor/debug-editor-service';
-import { DebugConsoleContribution } from './console/debug-console-contribution';
-import { DebugService } from '../common/debug-service';
-import { DebugSchemaUpdater } from './debug-schema-updater';
-import { DebugPreferences } from '../common/debug-preferences';
+import { DebugSessionManager } from './debug-session-manager.js';
+import { DebugWidget } from './view/debug-widget.js';
+import { SourceBreakpoint } from './breakpoint/breakpoint-marker.js';
+import { BreakpointManager } from './breakpoint/breakpoint-manager.js';
+import { DebugConfigurationManager } from './debug-configuration-manager.js';
+import { DebugState, DebugSession } from './debug-session.js';
+import { DebugBreakpointsWidget } from './view/debug-breakpoints-widget.js';
+import { DebugSourceBreakpoint } from './model/debug-source-breakpoint.js';
+import { DebugThreadsWidget } from './view/debug-threads-widget.js';
+import { DebugThread } from './model/debug-thread.js';
+import { DebugStackFramesWidget } from './view/debug-stack-frames-widget.js';
+import { DebugStackFrame } from './model/debug-stack-frame.js';
+import { DebugVariablesWidget } from './view/debug-variables-widget.js';
+import { DebugVariable } from './console/debug-console-items.js';
+import { DebugSessionWidget } from './view/debug-session-widget.js';
+import { DebugEditorModel } from './editor/debug-editor-model.js';
+import { DebugEditorService } from './editor/debug-editor-service.js';
+import { DebugConsoleContribution } from './console/debug-console-contribution.js';
+import { DebugService } from '../common/debug-service.js';
+import { DebugSchemaUpdater } from './debug-schema-updater.js';
+import { DebugPreferences } from '../common/debug-preferences.js';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
-import { DebugWatchWidget } from './view/debug-watch-widget';
-import { DebugWatchExpression } from './view/debug-watch-expression';
-import { DebugWatchManager } from './debug-watch-manager';
-import { DebugSessionOptions } from './debug-session-options';
+import { DebugWatchWidget } from './view/debug-watch-widget.js';
+import { DebugWatchExpression } from './view/debug-watch-expression.js';
+import { DebugWatchManager } from './debug-watch-manager.js';
+import { DebugSessionOptions } from './debug-session-options.js';
 import { ColorContribution } from '@theia/core/lib/browser/color-application-contribution';
 import { ColorRegistry } from '@theia/core/lib/browser/color-registry';
-import { DebugFunctionBreakpoint } from './model/debug-function-breakpoint';
-import { DebugBreakpoint } from './model/debug-breakpoint';
+import { DebugFunctionBreakpoint } from './model/debug-function-breakpoint.js';
+import { DebugBreakpoint } from './model/debug-breakpoint.js';
 import { nls } from '@theia/core/lib/common/nls';
-import { DebugInstructionBreakpoint } from './model/debug-instruction-breakpoint';
-import { DebugConfiguration } from '../common/debug-configuration';
-import { DebugExceptionBreakpoint } from './view/debug-exception-breakpoint';
-import { DebugToolBar } from './view/debug-toolbar-widget';
+import { DebugInstructionBreakpoint } from './model/debug-instruction-breakpoint.js';
+import { DebugConfiguration } from '../common/debug-configuration.js';
+import { DebugExceptionBreakpoint } from './view/debug-exception-breakpoint.js';
+import { DebugToolBar } from './view/debug-toolbar-widget.js';
 import { ConsoleWidget } from '@theia/console/lib/browser/console-widget';
 import { ConsoleContentWidget } from '@theia/console/lib/browser/console-content-widget';
 import { ConsoleContextMenu } from '@theia/console/lib/browser/console-contribution';
-import { DebugHoverWidget } from './editor/debug-hover-widget';
-import { DebugExpressionProvider } from './editor/debug-expression-provider';
-import { AddOrEditDataBreakpointAddress } from './breakpoint/debug-data-breakpoint-actions';
+import { DebugHoverWidget } from './editor/debug-hover-widget.js';
+import { DebugExpressionProvider } from './editor/debug-expression-provider.js';
+import { AddOrEditDataBreakpointAddress } from './breakpoint/debug-data-breakpoint-actions.js';
 import {
     DebugMenus, DebugCommands, DebugThreadContextCommands, DebugSessionContextCommands,
     DebugEditorContextCommands, DebugBreakpointWidgetCommands, nlsEnableBreakpoint, nlsDisableBreakpoint
-} from './debug-commands';
+} from './debug-commands.js';
 import { ILogger } from '@theia/core';
+import { ClipboardService } from '@theia/core/lib/browser/clipboard-service';
 
 @injectable()
 export class DebugFrontendApplicationContribution extends AbstractViewContribution<DebugWidget>
@@ -118,6 +119,9 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
 
     @inject(ILogger) @named('debug:DebugFrontendApplicationContribution')
     protected readonly logger: ILogger;
+
+    @inject(ClipboardService)
+    protected readonly clipboardService: ClipboardService;
 
     constructor() {
         super({
@@ -271,10 +275,11 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
             { ...DebugCommands.STOP, ...DebugSessionContextCommands.STOP },
             { ...DebugThreadContextCommands.TERMINATE, label: nls.localizeByDefault('Terminate Thread') }
         );
-        registerMenuActions(DebugThreadsWidget.OPEN_MENU, { ...DebugSessionContextCommands.REVEAL, label: nls.localize('theia/debug/reveal', 'Reveal') });
+        registerMenuActions(DebugThreadsWidget.OPEN_MENU, { ...DebugSessionContextCommands.REVEAL, label: nls.localizeByDefault('Reveal') });
 
         registerMenuActions(DebugStackFramesWidget.CONTEXT_MENU,
-            DebugCommands.RESTART_FRAME,
+            // As in VS Code, only offered in the context menu if the debug adapter supports restarting frames
+            { ...DebugCommands.RESTART_FRAME, when: 'restartFrameSupported' },
             DebugCommands.COPY_CALL_STACK
         );
 
@@ -300,7 +305,11 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
 
         registerMenuActions(DebugWatchWidget.EDIT_MENU,
             DebugCommands.EDIT_WATCH_EXPRESSION,
-            DebugCommands.COPY_WATCH_EXPRESSION_VALUE
+            DebugCommands.SET_WATCH_VALUE,
+            DebugCommands.SET_VARIABLE_VALUE,
+            DebugCommands.COPY_WATCH_EXPRESSION_VALUE,
+            DebugCommands.COPY_VARIABLE_VALUE,
+            DebugCommands.COPY_VARIABLE_AS_EXPRESSION
         );
         registerMenuActions(DebugWatchWidget.REMOVE_MENU,
             DebugCommands.REMOVE_WATCH_EXPRESSION,
@@ -675,8 +684,15 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
         });
 
         registry.registerCommand(DebugCommands.RESTART_FRAME, {
-            execute: () => this.selectedFrame && this.selectedFrame.restart(),
-            isEnabled: () => !!this.selectedFrame
+            execute: async () => {
+                try {
+                    await this.selectedFrame?.restart();
+                } catch (error) {
+                    // a failed request rejects with the response of the debug adapter, not an `Error`
+                    this.messageService.error(error?.message || nls.localize('theia/debug/restartFrameFailed', 'Failed to restart the frame.'));
+                }
+            },
+            isEnabled: () => !!this.selectedFrame && this.selectedFrame.isRestartable
         });
         registry.registerCommand(DebugCommands.COPY_CALL_STACK, {
             execute: () => {
@@ -697,7 +713,7 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
             isVisible: () => !!this.selectedVariable && this.selectedVariable.supportSetVariable
         });
         registry.registerCommand(DebugCommands.COPY_VARIABLE_VALUE, {
-            execute: () => this.selectedVariable && this.selectedVariable.copyValue(),
+            execute: () => this.copyValue(this.selectedVariable),
             isEnabled: () => !!this.selectedVariable && this.selectedVariable.supportCopyValue,
             isVisible: () => !!this.selectedVariable && this.selectedVariable.supportCopyValue
         });
@@ -825,8 +841,13 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
             isEnabled: () => !!this.watchExpression,
             isVisible: () => !!this.watchExpression
         });
+        registry.registerCommand(DebugCommands.SET_WATCH_VALUE, {
+            execute: () => this.watchExpression?.openSetValue(),
+            isEnabled: () => !!this.watchExpression && this.watchExpression.supportSetExpression && this.watchExpression.available && !this.watchExpression.readOnly,
+            isVisible: () => !!this.watchExpression && this.watchExpression.supportSetExpression
+        });
         registry.registerCommand(DebugCommands.COPY_WATCH_EXPRESSION_VALUE, {
-            execute: () => this.watchExpression && this.watchExpression.copyValue(),
+            execute: () => this.copyValue(this.watchExpression),
             isEnabled: () => !!this.watchExpression && this.watchExpression.supportCopyValue,
             isVisible: () => !!this.watchExpression && this.watchExpression.supportCopyValue
         });
@@ -863,6 +884,12 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
             isEnabled: widget => widget instanceof Widget ? widget instanceof DebugWatchWidget : !!this.watch,
             isVisible: widget => widget instanceof Widget ? widget instanceof DebugWatchWidget : !!this.watch
         });
+    }
+
+    protected async copyValue(item: { getValueToCopy(): Promise<string> } | undefined): Promise<void> {
+        if (item) {
+            await this.clipboardService.writeText(await item.getValueToCopy());
+        }
     }
 
     override registerKeybindings(keybindings: KeybindingRegistry): void {
@@ -1205,8 +1232,8 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
         return this.variables ?? this.consoleWidget?.content;
     }
     get selectedVariable(): DebugVariable | undefined {
-        const { variablesSource } = this;
-        return variablesSource && variablesSource.selectedElement instanceof DebugVariable && variablesSource.selectedElement || undefined;
+        const selectedElement = (this.variablesSource ?? this.watch)?.selectedElement;
+        return selectedElement instanceof DebugVariable ? selectedElement : undefined;
     }
 
     get watch(): DebugWatchWidget | undefined {
@@ -1338,14 +1365,7 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
                 },
                 description: nls.localizeByDefault('Icon color for all breakpoint stack frames.')
             },
-            {
-                id: 'debugIcon.startForeground', defaults: {
-                    dark: '#89D185',
-                    light: '#388A34',
-                    hcDark: '#89D185',
-                    hcLight: '#388A34'
-                }, description: nls.localizeByDefault('Debug toolbar icon for start debugging.')
-            },
+            // `debugIcon.startForeground` and `debugIcon.stopForeground` are registered by `DebugIconColorContribution` in core
             {
                 id: 'debugIcon.pauseForeground', defaults: {
                     dark: '#75BEFF',
@@ -1353,14 +1373,6 @@ export class DebugFrontendApplicationContribution extends AbstractViewContributi
                     hcDark: '#75BEFF',
                     hcLight: '#007ACC'
                 }, description: nls.localizeByDefault('Debug toolbar icon for pause.')
-            },
-            {
-                id: 'debugIcon.stopForeground', defaults: {
-                    dark: '#F48771',
-                    light: '#A1260D',
-                    hcDark: '#F48771',
-                    hcLight: '#A1260D'
-                }, description: nls.localizeByDefault('Debug toolbar icon for stop.')
             },
             {
                 id: 'debugIcon.disconnectForeground', defaults: {

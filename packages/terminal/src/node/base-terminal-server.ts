@@ -22,9 +22,9 @@ import {
     IBaseTerminalClient,
     TerminalProcessInfo,
     TerminalExitReason
-} from '../common/base-terminal-protocol';
+} from '../common/base-terminal-protocol.js';
 import { TerminalProcess, ProcessManager, TaskTerminalProcess } from '@theia/process/lib/node';
-import { ShellProcess } from './shell-process';
+import { ShellProcess } from './shell-process.js';
 
 @injectable()
 export abstract class BaseTerminalServer implements IBaseTerminalServer {
@@ -33,7 +33,8 @@ export abstract class BaseTerminalServer implements IBaseTerminalServer {
 
     constructor(
         @inject(ProcessManager) protected readonly processManager: ProcessManager,
-        @inject(ILogger) @named('terminal') protected readonly logger: ILogger
+        @inject(ILogger) @named('terminal:BaseTerminalServer')
+        protected readonly logger: ILogger
     ) {
         processManager.onDelete(id => {
             const toDispose = this.terminalToDispose.get(id);
@@ -87,6 +88,7 @@ export abstract class BaseTerminalServer implements IBaseTerminalServer {
         return {
             executable: terminal.executable,
             arguments: terminal.arguments,
+            dimensions: terminal.dimensions
         };
     }
 
@@ -119,7 +121,7 @@ export abstract class BaseTerminalServer implements IBaseTerminalServer {
         if (term && term instanceof TerminalProcess) {
             term.resize(cols, rows);
         } else {
-            console.warn("Couldn't resize terminal " + id + ", because it doesn't exist.");
+            this.logger.warn("Couldn't resize terminal " + id + ", because it doesn't exist.");
         }
     }
 

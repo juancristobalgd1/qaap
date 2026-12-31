@@ -139,7 +139,7 @@ export class MobileWorkHubUserMcpSection implements Disposable {
         addIcon.className = 'codicon codicon-add';
         addIcon.setAttribute('aria-hidden', 'true');
         this.addButton.append(addIcon, nls.localize('qaap/userMcp/addMcpServer', 'Add MCP server'));
-        this.addButton.addEventListener('click', () => this.toggleForm(this.form.hidden));
+        this.addButton.addEventListener('click', () => this.toggleForm(!!this.form.hidden));
         header.append(title, this.addButton);
 
         const tabs = this.createTabs();

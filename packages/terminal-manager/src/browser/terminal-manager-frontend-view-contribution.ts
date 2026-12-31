@@ -23,14 +23,18 @@ import {
     MAXIMIZED_CLASS,
     Widget,
 } from '@theia/core/lib/browser';
-import { CommandRegistry, Disposable, Event, MenuModelRegistry, nls } from '@theia/core';
+import { CommandMenu, CommandRegistry, Disposable, DisposableCollection, Event, MenuModelRegistry, nls } from '@theia/core';
 import { TabBarToolbarContribution, TabBarToolbarRegistry } from '@theia/core/lib/browser/shell/tab-bar-toolbar';
 import { BOTTOM_AREA_ID } from '@theia/core/lib/browser/shell/theia-dock-panel';
-import { TerminalManagerCommands, TerminalManagerTreeTypes, TERMINAL_MANAGER_TREE_CONTEXT_MENU } from './terminal-manager-types';
-import { TerminalManagerWidget } from './terminal-manager-widget';
-import { TerminalManagerTreeWidget } from './terminal-manager-tree-widget';
+import { TerminalCommands } from '@theia/terminal/lib/browser/terminal-frontend-contribution';
+import { TerminalProfileService } from '@theia/terminal/lib/browser/terminal-profile-service';
+import {
+    TerminalManagerCommands, TerminalManagerNewTerminalMenus, TerminalManagerTreeTypes, TERMINAL_MANAGER_NEW_TERMINAL_MENU, TERMINAL_MANAGER_TREE_CONTEXT_MENU
+} from './terminal-manager-types.js';
+import { TerminalManagerWidget } from './terminal-manager-widget.js';
+import { TerminalManagerTreeWidget } from './terminal-manager-tree-widget.js';
 import { ConfirmDialog, Dialog } from '@theia/core/lib/browser/dialogs';
-import { TerminalManagerPreferences } from './terminal-manager-preferences';
+import { TerminalManagerPreferences } from './terminal-manager-preferences.js';
 
 @injectable()
 export class TerminalManagerFrontendViewContribution extends AbstractViewContribution<TerminalManagerWidget>
@@ -39,7 +43,14 @@ export class TerminalManagerFrontendViewContribution extends AbstractViewContrib
     @inject(TerminalManagerPreferences)
     protected readonly preferences: TerminalManagerPreferences;
 
+    @inject(TerminalProfileService)
+    protected readonly profileService: TerminalProfileService;
+
+    @inject(CommandRegistry)
+    protected readonly commandRegistry: CommandRegistry;
+
     protected quickViewDisposable: Disposable | undefined;
+    protected readonly profileMenuDisposables = new DisposableCollection();
 
     constructor() {
         super({
@@ -155,11 +166,6 @@ export class TerminalManagerFrontendViewContribution extends AbstractViewContrib
                 && widget.parent?.id === BOTTOM_AREA_ID
                 && this.shell.bottomPanel.hasClass(MAXIMIZED_CLASS),
         });
-        commands.registerCommand(TerminalManagerCommands.MANAGER_CLOSE_BOTTOM_PANEL_TOOLBAR, {
-            execute: () => this.closeBottomPanel(),
-            isVisible: widget => widget instanceof Widget
-                && widget.parent?.id === BOTTOM_AREA_ID,
-        });
         commands.registerCommand(TerminalManagerCommands.MANAGER_CLEAR_ALL, {
             isVisible: widget => widget instanceof TerminalManagerWidget,
             execute: async widget => {
@@ -223,10 +229,6 @@ export class TerminalManagerFrontendViewContribution extends AbstractViewContrib
         this.shell.bottomPanel.toggleMaximized();
     }
 
-    protected closeBottomPanel(): void {
-        this.shell.collapsePanel('bottom');
-    }
-
     protected async createNewTerminalPage(): Promise<void> {
         const terminalManagerWidget = await this.widget;
         const terminalWidget = await terminalManagerWidget.createTerminalWidget();
@@ -272,6 +274,7 @@ export class TerminalManagerFrontendViewContribution extends AbstractViewContrib
 
     override registerMenus(menus: MenuModelRegistry): void {
         super.registerMenus(menus);
+        this.registerNewTerminalMenu(menus);
         menus.registerMenuAction(TERMINAL_MANAGER_TREE_CONTEXT_MENU, {
             commandId: TerminalManagerCommands.MANAGER_ADD_TERMINAL_TO_GROUP.id,
             order: 'a',
@@ -317,10 +320,69 @@ export class TerminalManagerFrontendViewContribution extends AbstractViewContrib
         });
     }
 
+    protected registerNewTerminalMenu(menus: MenuModelRegistry): void {
+        menus.registerMenuAction(TerminalManagerNewTerminalMenus.NEW, {
+            commandId: TerminalCommands.NEW.id,
+            label: nls.localizeByDefault('New Terminal'),
+            order: 'a',
+        });
+        menus.registerMenuAction(TerminalManagerNewTerminalMenus.NEW, {
+            commandId: TerminalCommands.SPLIT.id,
+            order: 'b',
+        });
+        menus.registerSubmenu(TerminalManagerNewTerminalMenus.SPLIT_PROFILE, nls.localizeByDefault('Split Terminal with Profile'));
+        menus.registerMenuAction(TerminalManagerNewTerminalMenus.CONFIGURE, {
+            commandId: TerminalCommands.PROFILE_DEFAULT.id,
+            label: nls.localize('theia/terminal/profileDefault', 'Choose Default Profile...'),
+        });
+        this.updateProfileMenus(menus);
+        this.profileService.onAdded(() => this.updateProfileMenus(menus));
+        this.profileService.onRemoved(() => this.updateProfileMenus(menus));
+        this.profileService.onDidChangeDefaultShell(() => this.updateProfileMenus(menus));
+    }
+
+    /**
+     * Registers an entry per terminal profile to create a new terminal and to split the active terminal with that profile.
+     */
+    protected updateProfileMenus(menus: MenuModelRegistry): void {
+        this.profileMenuDisposables.dispose();
+        const { defaultProfile } = this.profileService;
+        this.profileService.all.forEach(([profileId, profile], index) => {
+            const sortString = String(index).padStart(4, '0');
+            const profileLabel = profile.label ?? profileId;
+            const label = profile === defaultProfile ? nls.localizeByDefault('{0} (Default)', profileLabel) : profileLabel;
+            this.profileMenuDisposables.pushAll([
+                menus.registerCommandMenu(TerminalManagerNewTerminalMenus.PROFILES,
+                    this.createProfileMenu(`terminal-manager:new-with-profile:${profileId}`, TerminalCommands.PROFILE_NEW.id, profileId, label, sortString)),
+                menus.registerCommandMenu(TerminalManagerNewTerminalMenus.SPLIT_PROFILE,
+                    this.createProfileMenu(`terminal-manager:split-with-profile:${profileId}`, TerminalCommands.PROFILE_SPLIT.id, profileId, label, sortString)),
+            ]);
+        });
+    }
+
+    /**
+     * Creates a menu entry executing the given command with the profile ID, rather than with the arguments of the menu, e.g. the widget.
+     */
+    protected createProfileMenu(id: string, commandId: string, profileId: string, label: string, sortString: string): CommandMenu {
+        return {
+            id,
+            label,
+            sortString,
+            isVisible: () => this.commandRegistry.isVisible(commandId, profileId),
+            isEnabled: () => this.commandRegistry.isEnabled(commandId, profileId),
+            isToggled: () => false,
+            run: () => this.commandRegistry.executeCommand(commandId, profileId),
+        };
+    }
+
     registerToolbarItems(toolbar: TabBarToolbarRegistry): void {
         toolbar.registerItem({
             id: TerminalManagerCommands.MANAGER_NEW_PAGE_BOTTOM_TOOLBAR.id,
             command: TerminalManagerCommands.MANAGER_NEW_PAGE_BOTTOM_TOOLBAR.id,
+            menuPath: TERMINAL_MANAGER_NEW_TERMINAL_MENU,
+            tooltip: TerminalManagerCommands.MANAGER_NEW_PAGE_BOTTOM_TOOLBAR.label,
+            // the command's visibility and label are not considered for toolbar items with a menu
+            isVisible: widget => widget instanceof TerminalManagerWidget,
         });
         toolbar.registerItem({
             id: TerminalManagerCommands.MANAGER_SHOW_TREE_TOOLBAR.id,
@@ -342,11 +404,6 @@ export class TerminalManagerFrontendViewContribution extends AbstractViewContrib
             command: TerminalManagerCommands.MANAGER_MINIMIZE_BOTTOM_PANEL_TOOLBAR.id,
             icon: codicon('chevron-down'),
             onDidChange: bottomPanelMaximizationChanged,
-        });
-        toolbar.registerItem({
-            id: TerminalManagerCommands.MANAGER_CLOSE_BOTTOM_PANEL_TOOLBAR.id,
-            command: TerminalManagerCommands.MANAGER_CLOSE_BOTTOM_PANEL_TOOLBAR.id,
-            icon: codicon('close'),
         });
     }
 

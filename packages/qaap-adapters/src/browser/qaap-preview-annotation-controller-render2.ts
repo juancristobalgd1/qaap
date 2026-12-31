@@ -240,7 +240,11 @@ export async function askDeleteAllConfirmationExtracted(ctx: QaapPreviewAnnotati
             return !!(await ctx.options.confirmDeleteAllAnnotations());
         }
         // Lazy-load so controller unit tests that never delete do not import Lumino widgets.
-        const { ConfirmDialog } = await import('@theia/core/lib/browser/dialogs');
+        const dialogImport = await import('@theia/core/lib/browser/dialogs');
+        const dialogModule = (dialogImport as unknown as {
+            default?: typeof dialogImport;
+        }).default ?? dialogImport;
+        const { ConfirmDialog } = dialogModule;
         return !!(await new ConfirmDialog({
             title: nls.localize('qaap/preview/annotateDeleteAll', 'Delete all annotations'),
             msg: nls.localize(

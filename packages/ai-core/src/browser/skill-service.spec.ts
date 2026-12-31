@@ -18,15 +18,22 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableJSDOM = enableJSDOM();
 
 import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
-FrontendApplicationConfigProvider.set({});
+// Guarded: another spec in the same mocha process may already have set it, and `set` throws on a
+// second call.
+try {
+    FrontendApplicationConfigProvider.get();
+} catch {
+    FrontendApplicationConfigProvider.set({});
+}
 
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { parseSkillFile, combineSkillDirectories } from '../common/skill';
+import { parseSkillFile, combineSkillDirectories, Skill, SkillDirectoryEntry } from '../common/skill.js';
 import { Path } from '@theia/core/lib/common/path';
 import { Disposable, Emitter, ILogger, Logger, URI } from '@theia/core';
-import { FileChangesEvent } from '@theia/filesystem/lib/common/files';
-import { DefaultSkillService } from './skill-service';
+import { Deferred } from '@theia/core/lib/common/promise-util';
+import { FileChangesEvent, FileChangeType } from '@theia/filesystem/lib/common/files';
+import { DefaultSkillService, SkillDirectoryContribution } from './skill-service.js';
 
 disableJSDOM();
 
@@ -306,12 +313,10 @@ description: Skill with no content
         });
     });
 
-    describe('parent directory watching', () => {
+    describe('directory watching', () => {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let fileServiceMock: any;
         let loggerWarnSpy: sinon.SinonStub;
-        let loggerInfoSpy: sinon.SinonStub;
-        let loggerDebugSpy: sinon.SinonStub;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let envVariablesServerMock: any;
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -322,18 +327,41 @@ description: Skill with no content
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         let preferenceChangedEmitter: Emitter<any>;
 
-        function createService(): DefaultSkillService {
+        function createService(contributions: SkillDirectoryContribution[] = []): DefaultSkillService {
             const service = new DefaultSkillService();
+            (service as unknown as { skillDirectoryContributions: unknown }).skillDirectoryContributions = {
+                getContributions: () => contributions
+            };
             (service as unknown as { preferences: unknown }).preferences = preferencesMock;
             (service as unknown as { fileService: unknown }).fileService = fileServiceMock;
             const loggerMock: ILogger = sinon.createStubInstance(Logger);
             loggerMock.warn = loggerWarnSpy;
-            loggerMock.info = loggerInfoSpy;
-            loggerMock.debug = loggerDebugSpy;
             (service as unknown as { logger: unknown }).logger = loggerMock;
             (service as unknown as { envVariablesServer: unknown }).envVariablesServer = envVariablesServerMock;
             (service as unknown as { workspaceService: unknown }).workspaceService = workspaceServiceMock;
             return service;
+        }
+
+        function atPath(path: string): sinon.SinonMatcher {
+            return sinon.match((uri: URI) => uri.path.toString() === path);
+        }
+
+        /** Stubs an existing skills root with valid skill definitions. */
+        function stubSkillsRoot(directory: string, ...skillNames: string[]): void {
+            fileServiceMock.exists.withArgs(atPath(directory)).resolves(true);
+            fileServiceMock.resolve.withArgs(atPath(directory)).resolves({
+                children: skillNames.map(name => ({
+                    isDirectory: true,
+                    name,
+                    resource: URI.fromFilePath(`${directory}/${name}`)
+                }))
+            });
+            for (const name of skillNames) {
+                const skillFile = `${directory}/${name}/SKILL.md`;
+                fileServiceMock.exists.withArgs(atPath(skillFile)).resolves(true);
+                fileServiceMock.read.withArgs(atPath(skillFile))
+                    .resolves({ value: `---\nname: ${name}\ndescription: from ${directory}\n---\nBody of ${name}` });
+            }
         }
 
         beforeEach(() => {
@@ -341,7 +369,7 @@ description: Skill with no content
             preferenceChangedEmitter = new Emitter();
 
             fileServiceMock = {
-                exists: sinon.stub(),
+                exists: sinon.stub().resolves(false),
                 watch: sinon.stub().returns(Disposable.NULL),
                 resolve: sinon.stub(),
                 read: sinon.stub(),
@@ -349,8 +377,6 @@ description: Skill with no content
             };
 
             loggerWarnSpy = sinon.stub();
-            loggerInfoSpy = sinon.stub();
-            loggerDebugSpy = sinon.stub();
 
             envVariablesServerMock = {
                 getHomeDirUri: sinon.stub().resolves('file:///home/testuser'),
@@ -365,6 +391,7 @@ description: Skill with no content
 
             preferencesMock = {
                 'ai-features.skills.skillDirectories': [],
+                ready: Promise.resolve(),
                 onPreferenceChanged: preferenceChangedEmitter.event
             };
         });
@@ -375,86 +402,19 @@ description: Skill with no content
             preferenceChangedEmitter.dispose();
         });
 
-        it('should watch parent directory when skills directory does not exist', async () => {
-            const service = createService();
-
-            // Default skills directory does not exist, but parent does
-            fileServiceMock.exists
-                .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide/skills'))
-                .resolves(false);
-            fileServiceMock.exists
-                .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide'))
-                .resolves(true);
-
-            // Call init to trigger update
-            (service as unknown as { init: () => void }).init();
-            await workspaceServiceMock.ready;
-            // Allow async operations to complete
-            await new Promise(resolve => setTimeout(resolve, 10));
-
-            // Verify parent directory is watched
-            expect(fileServiceMock.watch.calledWith(
-                sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide'),
-                sinon.match({ recursive: false, excludes: [] })
-            )).to.be.true;
-
-            // Verify debug log about watching parent (demoted from info to keep startup quiet)
-            expect(loggerDebugSpy.calledWith(
-                sinon.match(/Watching parent directory.*for skills folder creation/)
-            )).to.be.true;
-            // And the same line must not be emitted at info level any more.
-            expect(loggerInfoSpy.calledWith(
-                sinon.match(/Watching parent directory/)
-            )).to.be.false;
-        });
-
-        it('should log a debug entry when parent directory does not exist', async () => {
-            const service = createService();
-
-            // Neither skills directory nor parent exists
-            fileServiceMock.exists.resolves(false);
-
-            // Call init to trigger update
-            (service as unknown as { init: () => void }).init();
-            await workspaceServiceMock.ready;
-            await new Promise(resolve => setTimeout(resolve, 10));
-
-            // The absent-default-tree case is expected on fresh machines and is now debug-level only.
-            expect(loggerDebugSpy.calledWith(
-                sinon.match(/Cannot watch skills directory.*parent directory does not exist/)
-            )).to.be.true;
-            // It must no longer surface as a startup warning.
-            expect(loggerWarnSpy.calledWith(
-                sinon.match(/Cannot watch skills directory.*parent directory does not exist/)
-            )).to.be.false;
-        });
-
         it('coalesces concurrent update() calls so a single scan runs at a time', async () => {
             const service = createService();
 
-            // Default skills directory does not exist, but parent does, so each update logs once.
-            fileServiceMock.exists
-                .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide/skills'))
-                .resolves(false);
-            fileServiceMock.exists
-                .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide'))
-                .resolves(true);
+            const clock = sinon.useFakeTimers();
+            const rootExists = fileServiceMock.exists.withArgs(atPath('/home/testuser/.theia-ide/skills'));
 
-            // Drive two updates in the same tick - the second must be coalesced into a follow-up
-            // re-schedule rather than racing the first and producing duplicated log lines.
             const update = (service as unknown as { update: () => Promise<void> }).update.bind(service);
             await Promise.all([update(), update()]);
-            // Give the rescheduled run (debounced via scheduleUpdate) time to fire.
-            await new Promise(resolve => setTimeout(resolve, 80));
+            expect(rootExists.calledOnce).to.be.true;
 
-            // The watcher must be installed (the underlying scan must have run); the same log line
-            // must have been emitted at most once per scan, never twice from interleaved scans.
-            const matchingDebugCalls = loggerDebugSpy.getCalls().filter(call =>
-                /Watching parent directory.*for skills folder creation/.test(String(call.args[0]))
-            );
-            // Two scans (initial + rescheduled) are allowed, but never more, and never zero.
-            expect(matchingDebugCalls.length).to.be.greaterThan(0);
-            expect(matchingDebugCalls.length).to.be.lessThan(3);
+            await clock.runAllAsync();
+            expect(rootExists.calledTwice).to.be.true;
+            service.dispose();
         });
 
         it('should log warning for non-existent configured directories', async () => {
@@ -476,78 +436,109 @@ description: Skill with no content
                 .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/custom/nonexistent/skills'))
                 .resolves(false);
 
-            // Call init to trigger update
             (service as unknown as { init: () => void }).init();
-            await workspaceServiceMock.ready;
-            await new Promise(resolve => setTimeout(resolve, 10));
+            await service.ready;
 
-            // Verify warning is logged for non-existent configured directory
-            expect(loggerWarnSpy.calledWith(
-                sinon.match(/Configured skill directory.*does not exist/)
-            )).to.be.true;
+            expect(loggerWarnSpy.calledWith(sinon.match(/Configured skill directory.*does not exist/))).to.be.true;
+            expect(fileServiceMock.watch.calledWith(atPath('/custom/nonexistent/skills'))).to.be.false;
         });
 
-        it('should load skills when directory is created after initialization', async () => {
-            const service = createService();
+        it('should scan configured directories that only become known once the preferences are ready', async () => {
+            // The preference proxy serves defaults until its `ready` promise resolves, so a scan started before
+            // that point misses the configured directories.
+            const preferencesReady = new Deferred<void>();
+            preferencesMock.ready = preferencesReady.promise;
 
-            // Initially, skills directory does not exist but parent does
-            fileServiceMock.exists
-                .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide/skills'))
-                .resolves(false);
-            fileServiceMock.exists
-                .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide'))
-                .resolves(true);
-
-            // Call init to trigger initial update
-            (service as unknown as { init: () => void }).init();
-            await workspaceServiceMock.ready;
-            await new Promise(resolve => setTimeout(resolve, 10));
-
-            // Verify no skills initially
-            expect(service.getSkills()).to.have.length(0);
-
-            // Now simulate skills directory being created with a skill
+            // Default skills directory exists and is empty, so the configured directory is the only source of warnings.
             fileServiceMock.exists
                 .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide/skills'))
                 .resolves(true);
             fileServiceMock.resolve
                 .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide/skills'))
-                .resolves({
-                    children: [{
-                        isDirectory: true,
-                        name: 'test-skill',
-                        resource: URI.fromFilePath('/home/testuser/.theia-ide/skills/test-skill')
-                    }]
-                });
-            fileServiceMock.exists
-                .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide/skills/test-skill/SKILL.md'))
-                .resolves(true);
-            fileServiceMock.read
-                .withArgs(sinon.match((uri: URI) => uri.path.toString() === '/home/testuser/.theia-ide/skills/test-skill/SKILL.md'))
-                .resolves({
-                    value: `---
-name: test-skill
-description: A test skill
----
-Test skill content`
-                });
+                .resolves({ children: [] });
 
-            // Simulate file change event for skills directory creation
-            fileChangesEmitter.fire({
-                changes: [{
-                    type: 1, // FileChangeType.ADDED
-                    resource: URI.fromFilePath('/home/testuser/.theia-ide/skills')
-                }],
-                rawChanges: []
-            } as unknown as FileChangesEvent);
+            const service = createService();
+            (service as unknown as { init: () => void }).init();
+            await new Promise<void>(resolve => setImmediate(resolve));
 
-            // Wait for async operations to complete
-            await new Promise(resolve => setTimeout(resolve, 100));
+            // Nothing may be scanned yet, the preference value is still the default one.
+            expect(fileServiceMock.exists.called).to.be.false;
 
-            // Verify skill was loaded
-            const skills = service.getSkills();
-            expect(skills).to.have.length(1);
-            expect(skills[0].name).to.equal('test-skill');
+            const configuredDirectory = '/custom/configured/skills';
+            (preferencesMock as Record<string, unknown>)['ai-features.skills.skillDirectories'] = [configuredDirectory];
+            preferencesReady.resolve();
+            await service.ready;
+
+            // The scan picked up the configured directory instead of the default preference value.
+            const nativePath = URI.fromFilePath(configuredDirectory).path.fsPath();
+            expect(loggerWarnSpy.calledWithExactly(`Configured skill directory '${nativePath}' does not exist`)).to.be.true;
+        });
+
+        for (const [root, scope] of [
+            ['/workspace', '.agents'], ['/workspace', '.prompts'], ['/home/testuser', '.agents'], ['/home/testuser', '.theia-ide']
+        ]) {
+            it(`watches and discovers ${root}/${scope}/skills when created after startup`, async () => {
+                const clock = sinon.useFakeTimers();
+                const scopePath = `${root}/${scope}`;
+                const skillsPath = `${scopePath}/skills`;
+                const watcherOptions = { recursive: false, excludes: [] };
+                const changePath = root === '/workspace' ? scopePath : skillsPath;
+                const notify = async (path: string, type = FileChangeType.ADDED): Promise<void> => {
+                    fileChangesEmitter.fire(new FileChangesEvent([{ resource: URI.fromFilePath(path), type }]));
+                    await clock.runAllAsync();
+                };
+                if (root === '/workspace') {
+                    workspaceServiceMock.tryGetRoots.returns([{ resource: URI.fromFilePath(root) }]);
+                }
+
+                const service = createService();
+                (service as unknown as { init: () => void }).init();
+                await service.ready;
+
+                expect(service.getSkills()).to.be.empty;
+                const missingRootWatch = fileServiceMock.watch.withArgs(atPath(skillsPath), watcherOptions);
+                expect(missingRootWatch.calledOnce).to.be.true;
+                expect(fileServiceMock.watch.calledWith(atPath(root))).to.be.false;
+                expect(fileServiceMock.watch.calledWith(atPath(scopePath))).to.be.false;
+                await notify(`${skillsPath}-unrelated`);
+                expect(missingRootWatch.calledOnce).to.be.true;
+
+                stubSkillsRoot(skillsPath, 'test-skill');
+                await notify(changePath);
+                expect(service.getSkill('test-skill')?.description).to.equal(`from ${skillsPath}`);
+                expect(fileServiceMock.watch.calledWith(atPath(skillsPath), { recursive: true, excludes: [] })).to.be.true;
+
+                fileServiceMock.exists.withArgs(atPath(skillsPath)).resolves(false);
+                await notify(changePath, FileChangeType.DELETED);
+                expect(service.getSkills()).to.be.empty;
+                expect(missingRootWatch.calledTwice).to.be.true;
+
+                stubSkillsRoot(skillsPath, 'test-skill');
+                await notify(changePath);
+                expect(service.getSkill('test-skill')).not.to.be.undefined;
+
+                service.dispose();
+            });
+        }
+
+        // Skipped until the watch registration gap is fixed: the backend sees an already present directory and sends no ADDED event.
+        it.skip('discovers a skill root created between the existence check and watch registration', async () => {
+            const clock = sinon.useFakeTimers();
+            const root = '/home/testuser/.agents/skills';
+            fileServiceMock.watch.withArgs(atPath(root), { recursive: false, excludes: [] }).callsFake(() => {
+                stubSkillsRoot(root, 'test-skill');
+                return Disposable.NULL;
+            });
+
+            const service = createService();
+            try {
+                (service as unknown as { init: () => void }).init();
+                await service.ready;
+                await clock.runAllAsync();
+                expect(service.getSkill('test-skill')?.description).to.equal(`from ${root}`);
+            } finally {
+                service.dispose();
+            }
         });
 
         it('prefers a workspace `.prompts/skills` skill over a same-named `.agents/skills` skill in the same root', async () => {
@@ -629,6 +620,152 @@ Test skill content`
             expect(loggerWarnSpy.calledWith(
                 sinon.match(/Duplicate skill found.*dup-skill/)
             )).to.be.true;
+        });
+
+        describe('contributed skill directories', () => {
+
+            const bigQueryQualifier = 'bigquery-data-analytics';
+            const athenaQualifier = 'athena-analytics';
+
+            /** A contribution returning a fixed set of roots. */
+            function contributing(...entries: SkillDirectoryEntry[]): SkillDirectoryContribution {
+                return { getSkillDirectories: () => entries };
+            }
+
+            async function initialize(service: DefaultSkillService): Promise<void> {
+                (service as unknown as { init: () => void }).init();
+                await workspaceServiceMock.ready;
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+
+            it('qualifies the names of skills found under an owned contributed root', async () => {
+                const pluginSkills = '/home/testuser/.agents/plugins/bigquery/skills';
+                stubSkillsRoot(pluginSkills, 'query-builder');
+
+                const service = createService([contributing({ path: pluginSkills, tier: 'plugin', qualifier: bigQueryQualifier })]);
+                await initialize(service);
+
+                const skills = service.getSkills();
+                expect(skills).to.have.length(1);
+                expect(skills[0].name).to.equal('query-builder');
+                expect(skills[0].qualifiedName).to.equal('bigquery-data-analytics:query-builder');
+                expect(Skill.qualifierOf(skills[0])).to.equal('bigquery-data-analytics');
+            });
+
+            it('leaves the qualified name of a skill from a built-in root equal to its plain name', async () => {
+                stubSkillsRoot('/home/testuser/.theia-ide/skills', 'code-review');
+
+                const service = createService();
+                await initialize(service);
+
+                const skills = service.getSkills();
+                expect(skills).to.have.length(1);
+                expect(skills[0].qualifiedName).to.equal('code-review');
+                expect(Skill.qualifierOf(skills[0])).to.be.undefined;
+            });
+
+            it('resolves an owned skill by its qualified name and by its plain name', async () => {
+                const pluginSkills = '/home/testuser/.agents/plugins/bigquery/skills';
+                stubSkillsRoot(pluginSkills, 'query-builder');
+
+                const service = createService([contributing({ path: pluginSkills, tier: 'plugin', qualifier: bigQueryQualifier })]);
+                await initialize(service);
+
+                expect(service.getSkill('bigquery-data-analytics:query-builder')?.name).to.equal('query-builder');
+                // The plain name keeps working, so every reference written before the skill was owned
+                // still resolves.
+                expect(service.getSkill('query-builder')?.qualifiedName).to.equal('bigquery-data-analytics:query-builder');
+            });
+
+            it('loads a skill of the same name from two different plugins and keeps both addressable', async () => {
+                const bigQuerySkills = '/home/testuser/.agents/plugins/bigquery/skills';
+                const athenaSkills = '/home/testuser/.agents/plugins/athena/skills';
+                stubSkillsRoot(bigQuerySkills, 'query-builder');
+                stubSkillsRoot(athenaSkills, 'query-builder');
+
+                const service = createService([contributing(
+                    { path: bigQuerySkills, tier: 'plugin', qualifier: bigQueryQualifier },
+                    { path: athenaSkills, tier: 'plugin', qualifier: athenaQualifier }
+                )]);
+                await initialize(service);
+
+                expect(service.getSkills()).to.have.length(2);
+                expect(service.getSkill('bigquery-data-analytics:query-builder')?.description).to.equal(`from ${bigQuerySkills}`);
+                expect(service.getSkill('athena-analytics:query-builder')?.description).to.equal(`from ${athenaSkills}`);
+                // Neither is dropped as a duplicate, because they no longer share a name.
+                expect(loggerWarnSpy.calledWith(sinon.match(/Duplicate skill found/))).to.be.false;
+            });
+
+            it('resolves an ambiguous plain name to undefined rather than guessing one of the candidates', async () => {
+                const bigQuerySkills = '/home/testuser/.agents/plugins/bigquery/skills';
+                const athenaSkills = '/home/testuser/.agents/plugins/athena/skills';
+                stubSkillsRoot(bigQuerySkills, 'query-builder');
+                stubSkillsRoot(athenaSkills, 'query-builder');
+
+                const service = createService([contributing(
+                    { path: bigQuerySkills, tier: 'plugin', qualifier: bigQueryQualifier },
+                    { path: athenaSkills, tier: 'plugin', qualifier: athenaQualifier }
+                )]);
+                await initialize(service);
+
+                expect(service.getSkill('query-builder')).to.be.undefined;
+            });
+
+            it('keeps loading the remaining roots when one contribution fails', async () => {
+                const pluginSkills = '/home/testuser/.agents/plugins/bigquery/skills';
+                stubSkillsRoot(pluginSkills, 'query-builder');
+                stubSkillsRoot('/home/testuser/.theia-ide/skills', 'code-review');
+
+                const failing: SkillDirectoryContribution = {
+                    getSkillDirectories: () => { throw new Error('cannot enumerate plugins'); }
+                };
+                const service = createService([
+                    failing,
+                    contributing({ path: pluginSkills, tier: 'plugin', qualifier: bigQueryQualifier })
+                ]);
+                await initialize(service);
+
+                expect(service.getSkills().map(skill => skill.qualifiedName).sort())
+                    .to.deep.equal(['bigquery-data-analytics:query-builder', 'code-review']);
+            });
+
+            it('watches a contributed root that does not exist yet instead of warning about it', async () => {
+                const skillsRoot = '/home/testuser/.agents/plugins/bigquery/skills';
+                fileServiceMock.exists.withArgs(atPath(skillsRoot)).resolves(false);
+
+                const service = createService([contributing({ path: skillsRoot, tier: 'plugin', qualifier: bigQueryQualifier })]);
+                await initialize(service);
+
+                expect(fileServiceMock.watch.calledWith(
+                    atPath(skillsRoot),
+                    { recursive: false, excludes: [] }
+                )).to.be.true;
+                // A plugin without skills is not a misconfiguration, so it must not warn like a
+                // non-existent configured directory does.
+                expect(loggerWarnSpy.calledWith(sinon.match(/does not exist/))).to.be.false;
+            });
+
+            it('rescans when a contribution reports that its set of roots changed', async () => {
+                const pluginSkills = '/home/testuser/.agents/plugins/bigquery/skills';
+                const onDidChangeEmitter = new Emitter<void>();
+                let entries: SkillDirectoryEntry[] = [];
+                const contribution: SkillDirectoryContribution = {
+                    getSkillDirectories: () => entries,
+                    onDidChange: onDidChangeEmitter.event
+                };
+
+                const service = createService([contribution]);
+                await initialize(service);
+                expect(service.getSkills()).to.have.length(0);
+
+                stubSkillsRoot(pluginSkills, 'query-builder');
+                entries = [{ path: pluginSkills, tier: 'plugin', qualifier: bigQueryQualifier }];
+                onDidChangeEmitter.fire();
+                await new Promise(resolve => setTimeout(resolve, 100));
+
+                expect(service.getSkills().map(skill => skill.qualifiedName)).to.deep.equal(['bigquery-data-analytics:query-builder']);
+                onDidChangeEmitter.dispose();
+            });
         });
     });
 });

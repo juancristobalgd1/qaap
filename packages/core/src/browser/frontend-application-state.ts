@@ -14,18 +14,18 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable, inject } from 'inversify';
-import { Emitter, Event } from '../common/event';
-import { Deferred } from '../common/promise-util';
-import { ILogger } from '../common/logger';
-import { FrontendApplicationState } from '../common/frontend-application-state';
+import { injectable, inject, named } from 'inversify';
+import { Emitter, Event } from '../common/event.js';
+import { Deferred } from '../common/promise-util.js';
+import { ILogger } from '../common/logger.js';
+import { FrontendApplicationState } from '../common/frontend-application-state.js';
 
 export { FrontendApplicationState };
 
 @injectable()
 export class FrontendApplicationStateService {
 
-    @inject(ILogger)
+    @inject(ILogger) @named('core:FrontendApplicationStateService')
     protected readonly logger: ILogger;
 
     private _state: FrontendApplicationState = 'init';

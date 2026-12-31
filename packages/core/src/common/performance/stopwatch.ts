@@ -16,11 +16,11 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-import { inject, injectable, unmanaged } from 'inversify';
-import { ILogger, LogLevel } from '../logger';
-import { MaybePromise } from '../types';
-import { Measurement, MeasurementOptions, MeasurementResult } from './measurement';
-import { Emitter, Event } from '../event';
+import { inject, injectable, unmanaged, named } from 'inversify';
+import { ILogger, LogLevel } from '../logger.js';
+import { MaybePromise } from '../types.js';
+import { Measurement, MeasurementOptions, MeasurementResult } from './measurement.js';
+import { Emitter, Event } from '../event.js';
 
 /** The default log level for measurements that are not otherwise configured with a default. */
 const DEFAULT_LOG_LEVEL = LogLevel.INFO;
@@ -48,7 +48,7 @@ interface LogOptions extends MeasurementOptions {
 @injectable()
 export abstract class Stopwatch {
 
-    @inject(ILogger)
+    @inject(ILogger) @named('core:Stopwatch')
     protected readonly logger: ILogger;
 
     protected _storedMeasurements: MeasurementResult[] = [];

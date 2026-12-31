@@ -49,9 +49,11 @@ function normalizeForFingerprint(content: string): string {
     return lines.join('\n');
 }
 
-/** Canonical, sortable line for one change: quoted path, then quoted (normalized) content or a
+/**
+ * Canonical, sortable line for one change: quoted path, then quoted (normalized) content or a
  *  DELETED marker a real file could never produce verbatim (so a file literally containing the
- *  word can't collide with an actual deletion). */
+ *  word can't collide with an actual deletion).
+ */
 function canonicalChangeLine(change: RealFileChange): string {
     const content = change.content === undefined ? ' DELETED ' : JSON.stringify(normalizeForFingerprint(change.content));
     return `${JSON.stringify(change.path)}:${content}`;

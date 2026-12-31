@@ -20,12 +20,23 @@
 import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { IRawTheme } from 'vscode-textmate';
 import * as monaco from '@theia/monaco-editor-core';
-import { IStandaloneThemeService } from '@theia/monaco-editor-core/esm/vs/editor/standalone/common/standaloneTheme';
-import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices';
-import { StandaloneThemeService } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneThemeService';
-import { Color } from '@theia/monaco-editor-core/esm/vs/base/common/color';
-import { MixStandaloneTheme, TextmateRegistryFactory, ThemeMix } from './monaco-theme-types';
+import { IStandaloneThemeService } from '@theia/monaco-editor-core/esm/vs/editor/standalone/common/standaloneTheme.js';
+import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
+import { StandaloneThemeService } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneThemeService.js';
+import { Color } from '@theia/monaco-editor-core/esm/vs/base/common/color.js';
+import { MixStandaloneTheme, MonacoThemeColor, TextmateRegistryFactory, ThemeMix } from './monaco-theme-types.js';
 import { ILogger } from '@theia/core';
+import { ThemeType } from '@theia/core/lib/common/theme';
+import darkPlusTheme from '../../../data/monaco-themes/vscode/dark_plus.json' with { type: 'json' };
+import darkTheiaTheme from '../../../data/monaco-themes/vscode/dark_theia.json' with { type: 'json' };
+import darkVsTheme from '../../../data/monaco-themes/vscode/dark_vs.json' with { type: 'json' };
+import hcBlackTheme from '../../../data/monaco-themes/vscode/hc_black.json' with { type: 'json' };
+import hcLightTheme from '../../../data/monaco-themes/vscode/hc_light.json' with { type: 'json' };
+import hcTheiaTheme from '../../../data/monaco-themes/vscode/hc_theia.json' with { type: 'json' };
+import hcTheiaLightTheme from '../../../data/monaco-themes/vscode/hc_theia_light.json' with { type: 'json' };
+import lightPlusTheme from '../../../data/monaco-themes/vscode/light_plus.json' with { type: 'json' };
+import lightTheiaTheme from '../../../data/monaco-themes/vscode/light_theia.json' with { type: 'json' };
+import lightVsTheme from '../../../data/monaco-themes/vscode/light_vs.json' with { type: 'json' };
 
 @injectable()
 export class MonacoThemeRegistry {
@@ -36,19 +47,19 @@ export class MonacoThemeRegistry {
     protected readonly logger: ILogger;
 
     initializeDefaultThemes(): void {
-        this.register(require('../../../data/monaco-themes/vscode/dark_theia.json'), {
-            './dark_vs.json': require('../../../data/monaco-themes/vscode/dark_vs.json'),
-            './dark_plus.json': require('../../../data/monaco-themes/vscode/dark_plus.json')
+        this.register(darkTheiaTheme, {
+            './dark_vs.json': darkVsTheme,
+            './dark_plus.json': darkPlusTheme
         }, 'dark-theia', 'vs-dark');
-        this.register(require('../../../data/monaco-themes/vscode/light_theia.json'), {
-            './light_vs.json': require('../../../data/monaco-themes/vscode/light_vs.json'),
-            './light_plus.json': require('../../../data/monaco-themes/vscode/light_plus.json'),
+        this.register(lightTheiaTheme, {
+            './light_vs.json': lightVsTheme,
+            './light_plus.json': lightPlusTheme,
         }, 'light-theia', 'vs');
-        this.register(require('../../../data/monaco-themes/vscode/hc_theia.json'), {
-            './hc_black.json': require('../../../data/monaco-themes/vscode/hc_black.json')
+        this.register(hcTheiaTheme, {
+            './hc_black.json': hcBlackTheme
         }, 'hc-theia', 'hc-black');
-        this.register(require('../../../data/monaco-themes/vscode/hc_theia_light.json'), {
-            './hc_light.json': require('../../../data/monaco-themes/vscode/hc_light.json')
+        this.register(hcTheiaLightTheme, {
+            './hc_light.json': hcLightTheme
         }, 'hc-theia-light', 'hc-light');
     }
 
@@ -72,6 +83,18 @@ export class MonacoThemeRegistry {
     }
 
     setTheme(name: string, data: ThemeMix): void {
+        // monaco lifts these two into token rules and throws on anything else, keeping the previous editor theme.
+        // all other colors are read via monaco's `Color.fromHex`, which accepts shorthand hex as is.
+        for (const key of ['editor.foreground', 'editor.background']) {
+            if (key in data.colors) {
+                const normalized = this.normalizeColor(data.colors[key]);
+                if (normalized) {
+                    data.colors[key] = normalized;
+                } else {
+                    delete data.colors[key];
+                }
+            }
+        }
         // monaco auto refreshes a theme with new data
         monaco.editor.defineTheme(name, data);
     }
@@ -162,13 +185,14 @@ export class MonacoThemeRegistry {
         if (!color) {
             return undefined;
         }
-        const normalized = String(color).replace(/^\#/, '').slice(0, 6);
-        if (normalized.length < 6 || !(normalized).match(/^[0-9A-Fa-f]{6}$/)) {
+        const expanded = MonacoThemeColor.expandShorthandHex(String(color));
+        if (!MonacoThemeColor.isTokenColor(expanded)) {
             // ignoring not normalized colors to avoid breaking token color indexes between monaco and vscode-textmate
-            this.logger.error(`Color '${normalized}' is NOT normalized, it must have 6 positions.`);
+            this.logger.error(`Color '${expanded}' is NOT normalized, it must be a 6 or 8 digit hex value.`);
             return undefined;
         }
-        return '#' + normalized;
+        // monaco discards alpha for token colors, drop it here so that its color map stays aligned with vscode-textmate's
+        return expanded.slice(0, 7);
     }
 }
 
@@ -177,4 +201,17 @@ export namespace MonacoThemeRegistry {
     export const LIGHT_DEFAULT_THEME = 'light-theia';
     export const HC_DEFAULT_THEME = 'hc-theia';
     export const HC_LIGHT_THEME = 'hc-theia-light';
+
+    /**
+     * The default editor theme for a color theme that does not provide one of its own.
+     * It has to match the type, otherwise e.g. a light theme is rendered on a dark base.
+     */
+    export function getDefaultTheme(type: ThemeType): string {
+        switch (type) {
+            case 'light': return LIGHT_DEFAULT_THEME;
+            case 'hc': return HC_DEFAULT_THEME;
+            case 'hcLight': return HC_LIGHT_THEME;
+            default: return DARK_DEFAULT_THEME;
+        }
+    }
 }

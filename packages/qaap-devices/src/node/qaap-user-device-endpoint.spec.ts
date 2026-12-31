@@ -15,7 +15,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import * as http from 'http';
 import { AddressInfo } from 'net';
 import { QAAP_USER_DEVICE_API_PATH } from '../common/qaap-device-protocol';

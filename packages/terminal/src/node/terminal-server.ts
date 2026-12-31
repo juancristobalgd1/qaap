@@ -19,8 +19,8 @@ import { ILogger } from '@theia/core/lib/common/logger';
 import {
     ITerminalServer,
     ITerminalServerOptions
-} from '../common/terminal-protocol';
-import { BaseTerminalServer } from './base-terminal-server';
+} from '../common/terminal-protocol.js';
+import { BaseTerminalServer } from './base-terminal-server.js';
 import { TerminalProcessFactory, ProcessManager } from '@theia/process/lib/node';
 
 @injectable()
@@ -30,7 +30,8 @@ export class TerminalServer extends BaseTerminalServer implements ITerminalServe
 
     constructor(
         @inject(ProcessManager) processManager: ProcessManager,
-        @inject(ILogger) @named('terminal') logger: ILogger,
+        @inject(ILogger) @named('terminal:TerminalServer')
+        protected override readonly logger: ILogger,
     ) {
         super(processManager, logger);
     }

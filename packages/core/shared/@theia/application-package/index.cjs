@@ -1,0 +1,3 @@
+module.exports = require('@theia/application-package');
+// Lets Node detect the named exports when this module is imported from an ES module.
+0 && (module.exports = { ApplicationPackage, ApplicationPackageOptions, ApplicationProps, BackendApplicationConfig, DEFAULT_SUPPORTED_API_VERSION, DEFAULT_SUPPORTED_MONACO_VERSION, DefaultTheme, ElectronFrontendApplicationConfig, ExtensionPackage, FrontendApplicationConfig, GeneratorConfig, IDE_APPLICATION_ICON_ENV, IDE_APPLICATION_NAME_ENV, NpmRegistry, NpmRegistryOptions, NpmRegistryProps, PublishedNodePackage, RawExtensionPackage, applyLocalEnvFile, deepmerge, environment, sortByKey });

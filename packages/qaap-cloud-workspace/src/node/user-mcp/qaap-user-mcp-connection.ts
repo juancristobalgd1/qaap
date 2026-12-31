@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
 import { StreamableHTTPClientTransportOptions } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { CallToolResult, CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { isRemoteMCPServerDescription, MCPServerDescription, MCPServerStatus } from '@theia/ai-mcp/lib/common/mcp-server-manager';
@@ -13,6 +12,7 @@ import { MCPOAuthClientProviderFactory } from '@theia/ai-mcp/lib/node/mcp-oauth-
 import { MCPOAuthCancelledError } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
 import { QaapUserMcpStatusDetail } from '@theia/qaap-shared-core/lib/common/qaap-user-mcp-protocol';
 import { QaapUserMcpEgressBlockedError, QaapUserMcpFetch, QaapUserMcpUnsafeUrlError } from './qaap-user-mcp-egress-guard';
+import { SSEClientTransport } from './qaap-user-mcp-sdk-transports.mjs';
 
 /**
  * One live MCP session of the gateway: upstream's `MCPServer` with every network call routed through the
@@ -100,7 +100,7 @@ export class QaapUserMcpConnection extends MCPServer {
         return { ...super.createStreamableHttpOptions(headers, authProvider), fetch: this.guardedFetch };
     }
 
-    protected override createSSETransport(headers: Record<string, string> | undefined, authProvider: MCPOAuthClientProvider | undefined): SSEClientTransport {
+    protected override createSSETransport(headers: Record<string, string> | undefined, authProvider: MCPOAuthClientProvider | undefined): ReturnType<MCPServer['createSSETransport']> {
         if (!isRemoteMCPServerDescription(this.description)) {
             throw new Error('MCP SSE transport can only be created for remote servers.');
         }

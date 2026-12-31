@@ -86,8 +86,10 @@ export class QaapDefaultBranchSyncService extends QaapConversationWorktreeServic
         return repo ? fetchGithubPullRequestsForHead(token, repo.owner, repo.name, name, 'all') : [];
     }
 
-    /** Bound reads and remote queries together. Never race a checkout against a timer:
-     * a late switch must not run after the agent has started writing. */
+    /**
+     * Bound reads and remote queries together. Never race a checkout against a timer:
+     * a late switch must not run after the agent has started writing.
+     */
     async prepareChatBranch(cwd: string, login: string | undefined, token: string | undefined, isolated: boolean,
         busy: () => boolean, options: { editing?: boolean; newProject?: () => Promise<boolean> } = {}): Promise<ChatBranch | undefined> {
         const deadline = Date.now() + this.chatReadDeadlineMs;

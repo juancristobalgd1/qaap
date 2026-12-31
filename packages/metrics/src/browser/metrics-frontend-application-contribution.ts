@@ -13,11 +13,11 @@
 //
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
-import { inject, injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, named } from '@theia/core/shared/inversify';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser';
 import { ILogger, LogLevel, MeasurementResult, Stopwatch } from '@theia/core';
 import { TelemetryService } from '@theia/telemetry/lib/common';
-import { reportMeasurement } from '../common';
+import { reportMeasurement } from '../common/index.js';
 
 @injectable()
 export class MetricsFrontendApplicationContribution implements FrontendApplicationContribution {
@@ -27,8 +27,8 @@ export class MetricsFrontendApplicationContribution implements FrontendApplicati
     @inject(TelemetryService)
     protected telemetryService: TelemetryService;
 
-    @inject(ILogger)
-    protected logger: ILogger;
+    @inject(ILogger) @named('metrics:MetricsFrontendApplicationContribution')
+    protected readonly logger: ILogger;
 
     initialize(): void {
         this.doInitialize();

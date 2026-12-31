@@ -16,9 +16,42 @@
 import { injectable, inject, named } from '@theia/core/shared/inversify';
 import { MessageService, nls, ILogger } from '@theia/core';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
-import { isRemoteMCPServerDescription, MCPFrontendService, MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/mcp-server-manager';
-import { ToolInvocationRegistry, ToolRequest, PromptService, ToolCallContent, ToolCallContentResult } from '@theia/ai-core';
+import { isRemoteMCPServerDescription, MCPFrontendService, MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/mcp-server-manager.js';
+import { ToolInvocationRegistry, ToolRequest, PromptService, ToolCallContent, ToolCallContentResult, isToolCallHtmlAppResult } from '@theia/ai-core';
 import { ListToolsResult, TextContent } from '@modelcontextprotocol/sdk/types';
+
+/**
+ * Maps a single MCP call content item to a {@link ToolCallContentResult}.
+ * Exported for testability.
+ */
+export function mapCallContent(callContent: Record<string, unknown>): ToolCallContentResult {
+    const type = callContent.type as string | undefined;
+    switch (type) {
+        case 'image':
+            return { type: 'image', base64data: callContent.data as string, mimeType: callContent.mimeType as string };
+        case 'text': {
+            const text = callContent.text as string;
+            if (text.startsWith('{')) {
+                try {
+                    const parsed = JSON.parse(text);
+                    if (isToolCallHtmlAppResult(parsed)) {
+                        return { type: 'html', html: parsed.html, title: parsed.title };
+                    }
+                } catch { /* not JSON, fall through */ }
+            }
+            return { type: 'text', text };
+        }
+        case 'resource': {
+            return { type: 'text', text: JSON.stringify((callContent as { resource: unknown }).resource) };
+        }
+        default: {
+            if ('html' in callContent && typeof callContent.html === 'string') {
+                return { type: 'html', html: callContent.html, title: callContent.title as string | undefined };
+            }
+            return { type: 'text', text: JSON.stringify(callContent) };
+        }
+    }
+}
 
 @injectable()
 export class MCPFrontendServiceImpl implements MCPFrontendService {
@@ -119,11 +152,11 @@ export class MCPFrontendServiceImpl implements MCPFrontendService {
     }
 
     getPromptTemplateId(serverName: string): string {
-        return `mcp_${serverName}_tools`;
+        return `${this.getToolIdPrefix(serverName)}_tools`;
     }
 
     protected unregisterTools(serverName: string): void {
-        this.toolInvocationRegistry.unregisterAllTools(`mcp_${serverName}`);
+        this.toolInvocationRegistry.unregisterAllTools(this.getToolIdPrefix(serverName));
         this.promptService.removePromptFragment(this.getPromptTemplateId(serverName));
     }
 
@@ -182,12 +215,24 @@ export class MCPFrontendServiceImpl implements MCPFrontendService {
         return this.mcpServerManager.addOrUpdateServer(description);
     }
 
+    protected sanitizeMCPName(name: string): string {
+        return name.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    }
+
+    getToolIdPrefix(serverName: string): string {
+        return `mcp_${this.sanitizeMCPName(serverName)}`;
+    }
+
+    getToolId(serverName: string, toolName: string): string {
+        return `${this.getToolIdPrefix(serverName)}_${toolName}`;
+    }
+
     private convertToToolRequest(tool: Awaited<ReturnType<MCPServerManager['getTools']>>['tools'][number], serverName: string): ToolRequest {
-        const id = `mcp_${serverName}_${tool.name}`;
+        const id = this.getToolId(serverName, tool.name);
         return {
             id: id,
             name: id,
-            providerName: `mcp_${serverName}`,
+            providerName: this.getToolIdPrefix(serverName),
             parameters: ToolRequest.isToolRequestParameters(tool.inputSchema) ? {
                 type: tool.inputSchema.type,
                 properties: tool.inputSchema.properties,
@@ -204,20 +249,7 @@ export class MCPFrontendServiceImpl implements MCPFrontendService {
                         const textContent = result.content.find(callContent => callContent.type === 'text') as TextContent | undefined;
                         return { content: [{ type: 'error', data: textContent?.text ?? 'Unknown Error' }] };
                     }
-                    const content = result.content.map<ToolCallContentResult>(callContent => {
-                        switch (callContent.type) {
-                            case 'image':
-                                return { type: 'image', base64data: callContent.data, mimeType: callContent.mimeType };
-                            case 'text':
-                                return { type: 'text', text: callContent.text };
-                            case 'resource': {
-                                return { type: 'text', text: JSON.stringify(callContent.resource) };
-                            }
-                            default: {
-                                return { type: 'text', text: JSON.stringify(callContent) };
-                            }
-                        }
-                    });
+                    const content = result.content.map<ToolCallContentResult>(callContent => mapCallContent(callContent as Record<string, unknown>));
                     return { content };
                 } catch (error) {
                     this.logger.error(`Error in tool handler for ${tool.name} on MCP server ${serverName}:`, error);
