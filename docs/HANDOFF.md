@@ -1,5 +1,13 @@
 # Handoff
 
+## 2026-12-31 — Revisión: contrato en profundidad uno, sandbox con flag, paridad de sandboxes (rama `perf/10wh-r9-keep-serving`)
+
+**Hecho:** (B) la comprobación de imagen de la sandbox solo corre con keep-serving activo; con el flag apagado el camino es el de master (sin consulta de imagen antes de reutilizar). Con el flag encendido, un backend mudo falla la creación tres veces seguidas («check N of 3») y a la cuarta la sandbox se reemplaza; un turno ocupado falla la creación hasta que termine. (C) la paridad del camino de creación de sandboxes con el flag apagado: seis pasos, cero diferencias (tras enmascarar los tokens aleatorios). Corregido un fallo de orden en el check: las exenciones usadas solo por dependencias se contaban como no usadas.
+
+**Pendiente de decisión (A):** el check de profundidad uno tiene 58 imports directos de los 45 archivos listados. Listar los 14 que definen algo que viaja hace aparecer 17 imports nuevos, es decir 75 en total, por encima del umbral de unos 60 que se pidió. Por eso no se decidió. El parche con la implementación del check, el test del ejemplo de `qaap-preview-identity.ts` y la lista completa de decisiones está en `/tmp/r12-A-depth1.patch` (no commiteado). La cuenta de los últimos 100 commits de master: 4 forzarían recreación con la lista actual y 4 con la propuesta; los 14 nuevos no añaden ninguno. Ningún merge de los últimos 100 la fuerza.
+
+**No verificado:** Docker real en la sandbox; la reanudación de un turno cortado por el tope de la sandbox.
+
 ## 2026-12-31 — Revisión independiente de keep-serving: seis puntos (rama `perf/10wh-r9-keep-serving`)
 
 **Hecho (cada punto con su test, escrito antes del cambio y fallando con el código anterior):**
