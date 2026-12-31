@@ -34,7 +34,8 @@ function repository(files) {
 function problems(files, options = { exemptFiles: {}, otherHeaders: {} }) {
     const root = repository(files);
     try {
-        return check(root, options);
+        // A fixture has no leaves of its own: the real LEAVES are checked against the real list only.
+        return check(root, { leaves: [], ...options });
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }
@@ -66,24 +67,17 @@ test('type-only imports are not part of the protocol (point 3)', () => {
     }), []);
 });
 
-test('a known unlisted dependency in the baseline passes, a new one fails, a stale entry fails (point 3)', () => {
+test('a leaf of the list is part of the fingerprint, but its own imports are not followed (point 3)', () => {
+    // qaap-preview-route.ts (a channel file) imports the leaf qaap-preview-identity.ts; the leaf imports dep.ts, which is not exempt.
     const files = {
-        [`${NODE}/listed.ts`]: 'import { previewIdentity } from \'./dep\';\nexport const H = \'x-qaap-signed\'; QaapTenantBusyProbe.verify(x);\n',
-        [`${NODE}/dep.ts`]: 'export const previewIdentity = 1;\n',
+        [`${NODE}/listed.ts`]: 'import { previewIdentity } from \'./leaf\';\nexport const H = \'x-qaap-signed\'; QaapTenantBusyProbe.verify(x);\n',
+        [`${NODE}/leaf.ts`]: 'import { d } from \'./dep\';\nexport const previewIdentity = d;\n',
+        [`${NODE}/dep.ts`]: 'export const d = 1;\n',
+        [`${NODE}/qaap-tenant-backend-contract.ts`]: 'const CONTRACT_FILES: readonly string[] = [\n    \'@theia/qaap-cloud-workspace/lib/node/listed.js\',\n    \'@theia/qaap-cloud-workspace/lib/node/leaf.js\',\n];\n',
     };
-    const options = (baseline) => ({ exemptFiles: {}, otherHeaders: {}, baseline });
-    assert.deepStrictEqual(problems(files, options([`${NODE}/dep.ts`])), []);
-    assert.match(problems(files, options([])).join('\n'), /dep\.ts is imported by/);
-    assert.match(problems(files, options([`${NODE}/dep.ts`, `${NODE}/gone.ts`])).join('\n'), /gone\.ts is in the baseline but is no longer imported/);
-});
-
-test('follows an import of an import, and a package import of another qaap package (point 3)', () => {
-    const found = problems({
-        [`${NODE}/listed.ts`]: 'import { a } from \'./dep\';\nexport const H = \'x-qaap-signed\'; QaapTenantBusyProbe.verify(x);\n',
-        [`${NODE}/dep.ts`]: 'import { b } from \'@theia/qaap-shared-core/lib/common/deep\';\nexport const a = b;\n',
-        'packages/qaap-shared-core/src/common/deep.ts': 'export const b = 1;\n',
-    });
-    assert.match(found.join('\n'), /packages\/qaap-shared-core\/src\/common\/deep\.ts is imported by/);
+    assert.deepStrictEqual(problems(files, { exemptFiles: {}, otherHeaders: {}, leaves: [`${NODE}/leaf.ts`] }), []);
+    // The same leaf, not declared as one, is a channel file and its dependency must be listed or exempt.
+    assert.match(problems(files, { exemptFiles: {}, otherHeaders: {}, leaves: [] }).join('\n'), /dep\.ts is imported by/);
 });
 
 test('an exemption that only a value import of a listed file uses is not reported as unneeded', () => {

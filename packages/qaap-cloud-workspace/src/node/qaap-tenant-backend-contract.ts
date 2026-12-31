@@ -63,8 +63,24 @@ const CONTRACT_FILES: readonly string[] = [
     '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-backend-proxy.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-busy-probe.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-runtime-endpoint.js',
-    // Point 3 of the keep-serving review: the value imports of the listed preview and handoff files that define the same
-    // wire behaviour (the rest of their imports are in scripts/qaap-tenant-contract-baseline.txt).
+    // Leaves (point 3 of the keep-serving review): direct value imports of the channel files that define something that
+    // travels (routes, names, cookies, container labels, snapshot shapes). Their own imports are not followed.
+    // scripts/qaap-tenant-contract-check.js lists them in LEAVES.
+    '@theia/qaap-adapters/lib/common/qaap-github-api-types.js',
+    '@theia/qaap-adapters/lib/common/qaap-user-isolation.js',
+    '@theia/qaap-adapters/lib/common/qaap-workspace-container-path.js',
+    '@theia/qaap-cloud-workspace/lib/common/qaap-preview-share.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-docker-namespace.js',
+    '@theia/qaap-shared-core/lib/common/qaap-agent-task-client.js',
+    '@theia/qaap-shared-core/lib/common/qaap-client-error-report.js',
+    '@theia/qaap-shared-core/lib/common/qaap-dev-preview.js',
+    '@theia/qaap-shared-core/lib/common/qaap-external-task-opt-in-client.js',
+    '@theia/qaap-shared-core/lib/common/qaap-feedback-protocol.js',
+    '@theia/qaap-shared-core/lib/common/qaap-notification-kinds.js',
+    '@theia/qaap-shared-core/lib/common/qaap-tenant-egress-client.js',
+    '@theia/qaap-shared-core/lib/node/qaap-preview-host.js',
+    '@theia/qaap-shared-core/lib/node/qaap-git-tree-diff.js',
+    // The channel files of the preview and handoff protocol (the four named by the review).
     '@theia/qaap-shared-core/lib/common/qaap-preview-identity.js',
     '@theia/qaap-shared-core/lib/node/qaap-dev-preview-forward-headers.js',
     '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot.js',

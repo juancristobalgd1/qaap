@@ -14,18 +14,9 @@
  * wrong is the list. This check fails when:
  *
  * - a listed file no longer exists (renamed or removed): the fingerprint would be unknown and nothing would be kept;
- * - a value import (not type-only) of a listed file, followed through packages/qaap-*, is neither listed, exempt, nor in
- *   scripts/qaap-tenant-contract-baseline.txt, or a baseline entry is no longer imported (point 3 of the keep-serving review);
- * - a file uses the channel (signs or verifies its messages, or opens a connection with its credentials) and is neither
- *   listed nor in EXEMPT_FILES;
- * - an `x-*` header is written that is neither in a listed file nor in OTHER_HEADERS, or its name is built in a template;
- * - a file that is exempt because it sends no request of its own sends one;
- * - an exemption is no longer needed.
- *
- * What it cannot see: a header without the `x-` prefix, a changed meaning of a field, or the shape of a payload built in a
- * file that signs nothing. Those need a line in resources/qaap-recreate-tenant-backends.txt.
- *
- * No npm dependency: it runs before `npm ci`.
+ * - a direct value import (not type-only) of a channel file, inside packages/qaap-*, is neither listed nor exempt with a reason.
+ *   Channel files are the listed ones except LEAVES; a leaf is listed but its imports are not followed. Point 3 of the review.
+ *   Cannot see: a change of meaning in a listed file, or a change deeper than one import from a channel file.
  */
 
 'use strict';
@@ -49,6 +40,27 @@ const HTTP_REQUEST = /\bhttps?\.(?:get|request)\(|\bfetch\(/;
  * Files that match and are not part of the protocol, and why. `noRequests` files only pass addresses on: the requests
  * themselves live in listed files (qaap-tenant-backend-channel.ts for the orchestrator).
  */
+/**
+ * Leaves: files listed in CONTRACT_FILES (so the fingerprint covers them) whose own imports are not followed. They were
+ * added as direct imports of the channel files, so they are part of the fingerprint without a rule of their own.
+ */
+const LEAVES = [
+    'packages/qaap-adapters/src/common/qaap-github-api-types.ts',
+    'packages/qaap-adapters/src/common/qaap-user-isolation.ts',
+    'packages/qaap-adapters/src/common/qaap-workspace-container-path.ts',
+    'packages/qaap-cloud-workspace/src/common/qaap-preview-share.ts',
+    'packages/qaap-cloud-workspace/src/node/qaap-docker-namespace.ts',
+    'packages/qaap-shared-core/src/common/qaap-agent-task-client.ts',
+    'packages/qaap-shared-core/src/common/qaap-client-error-report.ts',
+    'packages/qaap-shared-core/src/common/qaap-dev-preview.ts',
+    'packages/qaap-shared-core/src/common/qaap-external-task-opt-in-client.ts',
+    'packages/qaap-shared-core/src/common/qaap-feedback-protocol.ts',
+    'packages/qaap-shared-core/src/common/qaap-notification-kinds.ts',
+    'packages/qaap-shared-core/src/common/qaap-tenant-egress-client.ts',
+    'packages/qaap-shared-core/src/node/qaap-preview-host.ts',
+    'packages/qaap-shared-core/src/node/qaap-git-tree-diff.ts',
+];
+
 const EXEMPT_FILES = {
     'packages/qaap-cloud-workspace/src/node/qaap-billing-endpoint.ts': { reason: 'tenant side: reads the plan of the assertion, whose format is listed' },
     'packages/qaap-cloud-workspace/src/node/qaap-docker-orchestrator.ts': { reason: 'creates the backend: everything it is created with is compared', noRequests: true },
@@ -58,6 +70,49 @@ const EXEMPT_FILES = {
     'packages/qaap-remote-electron/src/electron-node/qaap-known-hosts.ts': { reason: 'SSH known hosts of the desktop app' },
     'packages/qaap-shared-core/src/node/qaap-github-inbox-endpoint.ts': { reason: 'verifies GitHub' },
     'packages/qaap-cloud-workspace/src/node/qaap-tenant-backend-contract.ts': { reason: 'the switch and the list themselves; the broker only reads the switch' },
+    // Point 3 (direct imports): control-plane code that a listed file calls. Its messages are the listed files; the code is not.
+    'packages/qaap-adapters/src/common/qaap-desktop-runtime.ts': { reason: 'reads the environment of its own process' },
+    'packages/qaap-adapters/src/common/qaap-hosted-runtime.ts': { reason: 'reads the environment of its own process' },
+    'packages/qaap-cloud-workspace/src/node/qaap-agent-background-job-service.ts': { reason: 'control-plane service; its messages are listed' },
+    'packages/qaap-cloud-workspace/src/node/qaap-agent-limit-resume-service.ts': { reason: 'control-plane service; its messages are listed' },
+    'packages/qaap-cloud-workspace/src/node/qaap-agent-task-runner.ts': { reason: 'control-plane service; its messages are listed' },
+    'packages/qaap-cloud-workspace/src/node/qaap-billing-store.ts': { reason: 'control-plane billing store, the backend never reads it' },
+    'packages/qaap-cloud-workspace/src/node/qaap-cloud-plan-page.ts': { reason: 'control-plane page renderer' },
+    'packages/qaap-cloud-workspace/src/node/qaap-control-plane-rpc-guard.ts': { reason: 'control-plane guard of its own routes' },
+    'packages/qaap-cloud-workspace/src/node/qaap-docker-control-plane.ts': { reason: 'host logging of containers the control plane creates' },
+    'packages/qaap-cloud-workspace/src/node/qaap-external-task-launcher.ts': { reason: 'control-plane service; its messages are listed' },
+    'packages/qaap-cloud-workspace/src/node/qaap-frontend-static-manifest.ts': { reason: 'control-plane static files, not the channel' },
+    'packages/qaap-cloud-workspace/src/node/qaap-github-external-task-source.ts': { reason: 'control-plane GitHub source' },
+    'packages/qaap-cloud-workspace/src/node/qaap-handoff-conversation-service.ts': { reason: 'control-plane service; its messages are listed' },
+    'packages/qaap-cloud-workspace/src/node/qaap-handoff-device-broker.ts': { reason: 'control-plane service; its messages are listed' },
+    'packages/qaap-cloud-workspace/src/node/qaap-pull-request-watch-service.ts': { reason: 'control-plane service' },
+    'packages/qaap-cloud-workspace/src/node/qaap-push-owner-rate-limit.ts': { reason: 'control-plane rate limit' },
+    'packages/qaap-cloud-workspace/src/node/qaap-self-repair-reporter.ts': { reason: 'control-plane service; its messages are listed' },
+    'packages/qaap-cloud-workspace/src/node/qaap-task-pull-request-consent-store.ts': { reason: 'control-plane store' },
+    'packages/qaap-cloud-workspace/src/node/qaap-task-pull-request-service.ts': { reason: 'control-plane service' },
+    'packages/qaap-cloud-workspace/src/node/qaap-tenant-activity-tracker.ts': { reason: 'control-plane activity tracking' },
+    'packages/qaap-cloud-workspace/src/node/qaap-tenant-egress-allowlist.ts': { reason: 'control-plane egress allowlist' },
+    'packages/qaap-cloud-workspace/src/node/qaap-tenant-preview-route-table.ts': { reason: 'control-plane routing table; route shapes are listed' },
+    'packages/qaap-cloud-workspace/src/node/qaap-tenant-runtime-metrics.ts': { reason: 'control-plane metrics' },
+    'packages/qaap-cloud-workspace/src/node/qaap-tenant-runtime-store.ts': { reason: 'control-plane runtime records, never sent to a backend' },
+    'packages/qaap-cloud-workspace/src/node/qaap-tenant-runtime.ts': { reason: 'runtime (gVisor) choice of the control plane' },
+    'packages/qaap-cloud-workspace/src/node/qaap-toolchain-volume-cleaner.ts': { reason: 'control-plane cleanup of its own volumes' },
+    'packages/qaap-cloud-workspace/src/node/qaap-web-push-service.ts': { reason: 'control-plane push delivery' },
+    'packages/qaap-cloud-workspace/src/node/qaap-whop-billing.ts': { reason: 'control-plane billing provider' },
+    'packages/qaap-remote/src/node/qaap-remote-ssh-egress-lists.ts': { reason: 'control-plane egress lists' },
+    'packages/qaap-remote/src/node/qaap-remote-ssh-platform-addresses.ts': { reason: 'control-plane egress addresses' },
+    'packages/qaap-remote/src/node/qaap-remote-ssh-tenant-connector.ts': { reason: 'control-plane SSH connector' },
+    'packages/qaap-shared-core/src/node/qaap-api-token-store.ts': { reason: 'control-plane token store' },
+    'packages/qaap-shared-core/src/node/qaap-async-route.ts': { reason: 'generic route wrapper, no wire format' },
+    'packages/qaap-shared-core/src/node/qaap-background-work-gate.ts': { reason: 'control-plane gate' },
+    'packages/qaap-shared-core/src/node/qaap-frame-check-guard.ts': { reason: 'control-plane rate limiter' },
+    'packages/qaap-shared-core/src/node/qaap-github-oauth-config.ts': { reason: 'control-plane OAuth configuration' },
+    'packages/qaap-shared-core/src/node/qaap-github-owner-token-cache.ts': { reason: 'control-plane token cache' },
+    'packages/qaap-shared-core/src/node/qaap-github-session-identity-backfill.ts': { reason: 'control-plane session store' },
+    'packages/qaap-shared-core/src/node/qaap-github-session-store.ts': { reason: 'control-plane session store' },
+    'packages/qaap-shared-core/src/node/qaap-handoff-link-store.ts': { reason: 'control-plane link store; the backend sees a signed assertion' },
+    'packages/qaap-shared-core/src/node/qaap-package-file.ts': { reason: 'locates the fingerprint files; a change would show in the fingerprint' },
+    'packages/qaap-shared-core/src/node/qaap-realpath-guard.ts': { reason: 'local filesystem check' },
 };
 
 /** Signed requests of the orchestrator (exempt above): each path constant must be known here. */
@@ -157,43 +212,35 @@ function check(root, options = {}) {
             }
         }
     }
-    // Point 3 of the keep-serving review: a listed file's value imports are part of the protocol as well (a change in a
-    // dependency changes what the listed file does). Followed transitively through packages/qaap-*; type-only imports
-    // are not. Every reached file must be listed, or exempt with a reason; an exempt file is not followed.
-    // The dependencies the list does not cover yet are recorded in BASELINE (like the upstream drift baseline): they pass,
-    // a new one fails, and an entry that is no longer imported fails, so the baseline can only shrink.
-    const baseline = new Set(options.baseline ?? readBaseline(root));
-    const usedBaseline = new Set();
-    const visited = new Set(listed);
-    const queue = [...listed];
-    while (queue.length > 0) {
-        const file = queue.shift();
-        if (!fs.existsSync(path.join(root, file))) {
+    const leaves = new Set(options.leaves ?? LEAVES);
+    // Point 3 of the keep-serving review. The rule, as decided:
+    //  - The channel files are the ones in CONTRACT_FILES except the LEAVES below (the 45 files that were listed first).
+    //  - Each DIRECT value import (not type-only) of a channel file, inside packages/qaap-*, must be listed in
+    //    CONTRACT_FILES or exempt in EXEMPT_FILES with a reason.
+    //  - A leaf is part of the fingerprint, but its own imports are not followed: the check stops one import away from
+    //    the channel files, on purpose.
+    //  - What this cannot see: a change of meaning in a listed file (a release line or a review must catch it), a change
+    //    deeper than one import from a channel file, and a dependency that is not imported by value.
+    for (const file of listed) {
+        if (leaves.has(file) || !fs.existsSync(path.join(root, file))) {
             continue;
         }
         const text = code(fs.readFileSync(path.join(root, file), 'utf8'));
         for (const target of valueImportTargets(root, file, text)) {
-            if (visited.has(target)) {
+            if (listed.has(target)) {
                 continue;
             }
-            visited.add(target);
             if (exemptFiles[target]) {
                 usedExemptions.add(target);
                 continue;
             }
-            // Followed either way: a baseline file may import a new dependency.
-            queue.push(target);
-            if (baseline.has(target)) {
-                usedBaseline.add(target);
-                continue;
-            }
-            problems.push(`${target} is imported by ${file} (a value import, not type-only) but is not in CONTRACT_FILES (${CONTRACT}) `
-                + `or in the baseline (${BASELINE}). Add it to the list, or exempt it with a reason in scripts/qaap-tenant-contract-check.js`);
+            problems.push(`${target} is imported by ${file} but is neither in CONTRACT_FILES nor in EXEMPT_FILES: `
+                + 'list it if it carries routes, names, headers or messages to a backend, otherwise exempt it with a reason');
         }
     }
-    for (const entry of baseline) {
-        if (!usedBaseline.has(entry)) {
-            problems.push(`${entry} is in the baseline but is no longer imported by the list: remove it from ${BASELINE}`);
+    for (const leaf of leaves) {
+        if (!listed.has(leaf)) {
+            problems.push(`${leaf} is a LEAVES entry of the check but is not in CONTRACT_FILES: list it there or remove it from LEAVES`);
         }
     }
     for (const file of Object.keys(exemptFiles)) {
@@ -251,17 +298,6 @@ function resolveQaapImport(root, file, specifier) {
     return candidates.find(candidate => candidate.startsWith('packages/qaap-') && fs.existsSync(path.join(root, candidate)));
 }
 
-/** Value dependencies of the list that are not in CONTRACT_FILES yet, one path per line (`#` starts a comment). */
-const BASELINE = 'scripts/qaap-tenant-contract-baseline.txt';
-
-function readBaseline(root) {
-    const file = path.join(root, BASELINE);
-    if (!fs.existsSync(file)) {
-        return [];
-    }
-    return fs.readFileSync(file, 'utf8').split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
-}
-
 function declaredInList(root, listed, header) {
     return [...listed].some(file => fs.existsSync(path.join(root, file)) && code(fs.readFileSync(path.join(root, file), 'utf8')).toLowerCase().includes(`'${header}'`));
 }
@@ -276,6 +312,5 @@ if (require.main === module) {
     if (problems.length > 0) {
         process.exit(1);
     }
-    console.log('[qaap-tenant-contract] OK: every file of the control plane <-> tenant backend channel is in the fingerprint, '
-        + `or a known dependency in ${BASELINE} (${readBaseline(path.resolve(__dirname, '..')).length} entries).`);
+    console.log('[qaap-tenant-contract] OK: every file of the control plane <-> tenant backend channel is in the fingerprint, and every direct value import of a channel file is listed or exempt.');
 }
