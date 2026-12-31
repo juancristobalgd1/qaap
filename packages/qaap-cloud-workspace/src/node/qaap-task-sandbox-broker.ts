@@ -16,6 +16,7 @@ import { resolveQaapDockerLogConfig } from './qaap-docker-control-plane';
 import { isInQaapDockerNamespace, qaapDockerName, qaapDockerNamespaceLabels } from './qaap-docker-namespace';
 import { QAAP_AGENT_TOOLCHAIN_LABEL, QaapToolchainVolumeCleaner } from './qaap-toolchain-volume-cleaner';
 import { QaapDockerOrchestrator, type QaapTaskSandboxPlacement, type QaapTenantBackendTarget } from './qaap-docker-orchestrator';
+import { QaapTenantBackendContract } from './qaap-tenant-backend-contract';
 import { QAAP_RUNSC_SANDBOX_PIDS_FACTOR } from './qaap-tenant-runtime';
 import { QaapTenantRuntimeMetrics, type QaapTaskSandboxStartSource } from './qaap-tenant-runtime-metrics';
 import {
@@ -129,6 +130,9 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
     protected readonly linkHealth = new Map<string, LinkHealth>();
     /** Per-sandbox exec tokens. Never written into the container's Env (see runSandbox). */
     protected readonly tokens = new Map<string, string>();
+    /** Checks in a row of an older sandbox whose tenant backend did not answer, per sandbox name (keep-serving only). */
+    protected readonly unansweredChecks = new Map<string, number>();
+    protected readonly maxUnansweredChecks = 3;
     protected readonly tenantLocks = new Map<string, Promise<unknown>>();
     protected readonly tenantPulls = new Map<string, TenantPulls>();
     protected readonly spares = new Map<string, SpareSandbox>();
@@ -410,33 +414,61 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
         return inspect?.NetworkSettings?.Networks?.[placement.network]?.IPAddress?.trim() || undefined;
     }
 
+    /** Whether a running sandbox was created from another image than a create would use now (keep-serving only). */
+    protected async isOlderSandboxImage(
+        docker: Dockerode, existing: Dockerode.ContainerInspectInfo, requestedImage: string | undefined, placement: QaapTaskSandboxPlacement,
+    ): Promise<boolean> {
+        const wanted = requestedImage && await this.imagePresent(docker, requestedImage) ? requestedImage : placement.image;
+        return !!existing.Config?.Image && existing.Config.Image !== wanted;
+    }
+
+    /**
+     * Replaces an older sandbox only when its tenant backend says no task runs. A busy answer fails the create, and any
+     * answer resets the count. A backend that does not answer fails the create for the first three checks in a row
+     * (the caller retries); the fourth check counts it as not busy and the sandbox is replaced. Nothing else is removed.
+     */
+    protected async waitForOlderSandbox(tenant: string, name: string): Promise<void> {
+        const status = await this.orchestrator?.probeTenantBackendBusy(tenant).catch(() => undefined);
+        if (status?.busy) {
+            this.unansweredChecks.delete(name);
+            throw new Error(`Sandbox ${name} runs an older image while a task of ${tenant} runs; it is replaced once the task has ended. Try again then.`);
+        }
+        if (!status) {
+            const checks = (this.unansweredChecks.get(name) ?? 0) + 1;
+            this.unansweredChecks.set(name, checks);
+            if (checks <= this.maxUnansweredChecks) {
+                throw new Error(`Sandbox ${name} runs an older image and the tenant backend did not answer (check ${checks} of ${this.maxUnansweredChecks}). `
+                    + `Try again; after ${this.maxUnansweredChecks} unanswered checks it is replaced.`);
+            }
+            console.warn(`[qaap-task-sandbox] the tenant backend of ${tenant} did not answer ${this.maxUnansweredChecks} checks: `
+                + `replacing ${name}, which runs an older image`);
+        } else {
+            console.info(`[qaap-task-sandbox] replacing ${name}: it runs an older image and no task of ${tenant} is running`);
+        }
+        this.unansweredChecks.delete(name);
+    }
+
     protected async createLocked(
         tenant: string, started: number, placement: QaapTaskSandboxPlacement, root: string,
         homeLinks: Array<{ name: string; target: string }>, containerEnv: Record<string, string>, requestedImage: string | undefined,
     ): Promise<QaapTaskSandboxBrokerSandbox> {
         const docker = placement.docker;
         const name = this.containerName(tenant, root);
-        const image = requestedImage && await this.imagePresent(docker, requestedImage) ? requestedImage : placement.image;
         const existing = await this.inspect(docker, name);
         if (existing) {
             if (!this.ownedBy(existing, tenant)) {
                 throw new Error(`Sandbox ${name} is not owned by this tenant.`);
             }
             const existingToken = this.tokens.get(name);
-            const reusable = !!existing.State?.Running && !existing.State.Paused && !!existingToken && this.runtimeMatches(existing, placement);
-            // Point 4: a running sandbox of an older image is replaced only once no task of the tenant runs in it.
-            // A backend that does not answer counts as running (unknown), so the caller retries later.
-            const olderImage = reusable && !!existing.Config?.Image && existing.Config.Image !== image;
-            if (reusable && !olderImage) {
-                this.runtimeMetrics?.recordTaskSandboxStart('reused', 0);
-                return this.describe(name, root, existingToken!, existing.Config?.Image ?? placement.image, placement, 0, false, existing, 'reused');
-            }
-            if (olderImage) {
-                const status = await this.orchestrator?.probeTenantBackendBusy(tenant).catch(() => undefined);
-                if (!status || status.busy) {
-                    throw new Error(`Sandbox ${name} still runs an older image while its tenant task runs; it is replaced once the task has ended. Try again then.`);
+            if (existing.State?.Running && !existing.State.Paused && existingToken && this.runtimeMatches(existing, placement)) {
+                // Keep-serving only (point 4 of the review): a running sandbox of an older image is replaced once no task of
+                // its tenant runs in it. Until then this create fails with a retryable error (see waitForOlderSandbox).
+                const older = QaapTenantBackendContract.isKeepServingEnabled() && await this.isOlderSandboxImage(docker, existing, requestedImage, placement);
+                if (!older) {
+                    this.runtimeMetrics?.recordTaskSandboxStart('reused', 0);
+                    return this.describe(name, root, existingToken, existing.Config?.Image ?? placement.image, placement, 0, false, existing, 'reused');
                 }
-                console.info(`[qaap-task-sandbox] replacing ${name}: it runs an older image and no task of ${tenant} is running`);
+                await this.waitForOlderSandbox(tenant, name);
             }
             // Stopped, paused, or created before this control plane started (its token is gone), or replaced above: recreate.
             await docker.getContainer(name).remove({ force: true });
@@ -444,6 +476,7 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
         }
         await this.enforceLimit(docker, tenant);
         const toolchain = await this.ensureToolchain(placement);
+        const image = requestedImage && await this.imagePresent(docker, requestedImage) ? requestedImage : placement.image;
         if (requestedImage && image !== requestedImage) {
             const refused = this.startBackgroundPull(docker, requestedImage, tenant);
             console.warn(`[qaap-task-sandbox] devcontainer image ${requestedImage} not present; `
