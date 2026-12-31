@@ -1,5 +1,23 @@
 # Handoff
 
+## 2026-12-31 — Decisiones finales: contrato en profundidad uno con hojas, sandbox que reutiliza (rama `perf/10wh-r9-keep-serving`)
+
+**Contrato (point A):** el check sigue solo los imports directos de valor de los archivos del canal (los 45 listados primero). Los 14 archivos que entraron como dependencias son hojas (`LEAVES` en `scripts/qaap-tenant-contract-check.js`): forman parte del fingerprint, pero sus propios imports no se siguen. 42 exenciones nuevas con razón corta, más las dos que ya existían (orquestador y contrato). Se eliminó `scripts/qaap-tenant-contract-baseline.txt`. Lo que el check no ve: cambios de significado dentro de un archivo listado, y dependencias a más de un import del canal.
+
+**Sandbox (point B), con el flag encendido:** una sandbox de imagen anterior se reemplaza solo si el backend del tenant responde que no hay turnos. Si está ocupado o no responde, se reutiliza y se escribe una línea de log. No hay contador ni error reintentable: una tarea nunca falla por esto. La razón de que reutilizar sea seguro está en un comentario del código (el protocolo de sandbox está en la lista del contrato). Con el flag apagado no se mira la imagen.
+
+**Paridad con master (flag apagado):** sandboxes, 6 pasos, 0 diferencias (tokens enmascarados). Orquestador, 52 pasos, 2 diferencias, ambas del punto 5 («Actualizar ahora» con backend mudo).
+
+**Dónde corre cada test nuevo en CI:**
+- `qaap-docker-orchestrator.keep-serving.spec.ts`, `qaap-tenant-activity-tracker.spec.ts`, `qaap-tenant-keep-serving-limit.spec.ts`, `qaap-task-sandbox-broker.spec.ts` (cambiado): `npm test` de qaap-cloud-workspace, dentro del job `Test` de `ci-cd.yml`. En PR, como `scripts/` cambia, corre la suite completa.
+- `qaap-build-update-contribution.spec.ts` (work-hub): `npm test` de qaap-work-hub, job `Test` de `ci-cd.yml`.
+- `scripts/qaap-tenant-contract-check.test.js`: `qaap-guards.yml` (`node --test`), en `qaap-guards`, requisito de PR a master.
+- `scripts/qaap-staging-update.test.sh`: `qaap-guards.yml` (`bash`).
+- `examples/playwright/src/tests/qaap-reload-kept-build.ui-spec.ts` (etiqueta `@qaap-mobile`): `qaap-mobile-playwright.yml`, paso «Qaap mobile UI tests».
+- El spec de paridad no se commitea: es herramienta temporal.
+
+**Pendiente:** Docker real y la reanudación de un turno cortado por el tope en una sandbox; el rehearsal de staging; la decisión de si los 17 imports de las hojas merecen su propia revisión; la sesión de CI (no se abrió PR).
+
 ## 2026-12-31 — Revisión: contrato en profundidad uno, sandbox con flag, paridad de sandboxes (rama `perf/10wh-r9-keep-serving`)
 
 **Hecho:** (B) la comprobación de imagen de la sandbox solo corre con keep-serving activo; con el flag apagado el camino es el de master (sin consulta de imagen antes de reutilizar). Con el flag encendido, un backend mudo falla la creación tres veces seguidas («check N of 3») y a la cuarta la sandbox se reemplaza; un turno ocupado falla la creación hasta que termine. (C) la paridad del camino de creación de sandboxes con el flag apagado: seis pasos, cero diferencias (tras enmascarar los tokens aleatorios). Corregido un fallo de orden en el check: las exenciones usadas solo por dependencias se contaban como no usadas.
