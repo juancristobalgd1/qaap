@@ -5,8 +5,18 @@
 
 import { expect } from 'chai';
 import type * as Dockerode from 'dockerode';
+import * as fs from 'node:fs';
 import * as http from 'http';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import type { AddressInfo } from 'net';
+import { QaapSqliteConnectionRegistry, QaapSqliteStore } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
+import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
+import { QaapAgentConversationSseBatcher } from '../common/qaap-agent-conversation-sse-batcher';
+import { QAAP_CONVERSATION_LEGACY_NAMESPACE, QAAP_CONVERSATION_ROWS_NAMESPACE } from './qaap-agent-conversation-store-rows';
+import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
+import type { QaapAgentTask, QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
+import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
 import { QaapTenantBackendProxyContribution } from './qaap-tenant-backend-proxy';
@@ -15,6 +25,7 @@ import { QaapFakeTenantDocker, QaapFakeTenantRuntimeStore, useQaapFakeTenantEnvi
 
 const OWNER = 'alice';
 const HOUR = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
 
 /** Real proxy, activity tracker, refresher and orchestrator, over HTTP; only Docker and the tenant backend are fakes. */
 describe('Limit of a kept tenant backend under an open page', () => {
@@ -32,6 +43,7 @@ describe('Limit of a kept tenant backend under an open page', () => {
     let answerDelayMs: number;
     let runningTasks: number;
     let page: AbortController;
+    let logs: string[];
 
     const inject = (instance: object, members: object): void => {
         for (const [key, value] of Object.entries(members)) {
@@ -58,13 +70,15 @@ describe('Limit of a kept tenant backend under an open page', () => {
     };
 
     /** Opens a stream the way the page does and waits for its first event. */
-    const openStream = async (path: string): Promise<void> => {
-        const response = await fetch(`${origin}${path}`, { signal: page.signal });
+    const openStream = async (requestPath: string): Promise<void> => {
+        const response = await fetch(`${origin}${requestPath}`, { signal: page.signal });
         await response.body!.getReader().read();
     };
 
     beforeEach(async () => {
-        console.info = console.warn = () => undefined;
+        logs = [];
+        console.info = (line: string): void => { logs.push(line); };
+        console.warn = (line: string): void => { logs.push(line); };
         environment = useQaapFakeTenantEnvironment();
         answerDelayMs = 0;
         runningTasks = 0;
@@ -136,6 +150,67 @@ describe('Limit of a kept tenant backend under an open page', () => {
         expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
     });
 
+    it('cuts a backend at the image-age cap and resumes a recent persisted turn after restart', async () => {
+        const now = Date.now();
+        const previousMaxTurnMinutes = process.env.QAAP_MAX_TURN_MINUTES;
+        process.env.QAAP_MAX_TURN_MINUTES = '180';
+        const turnStartedAt = now - 2 * MINUTE;
+        const conversation = streamingConversation('cap-recent-turn', turnStartedAt);
+        const overCapConversation = streamingConversation('cap-overdue-turn', now - 4 * HOUR);
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-keep-serving-turn-'));
+        const databasePath = path.join(directory, 'index.sqlite');
+        const legacyStore = new QaapSqliteStore({ databasePath, namespace: QAAP_CONVERSATION_LEGACY_NAMESPACE });
+        legacyStore.set('conversations', [conversation, overCapConversation]);
+        const rowsStore = new QaapSqliteStore({ databasePath, namespace: QAAP_CONVERSATION_ROWS_NAMESPACE });
+        const runner = new ResumeTaskRunner();
+        class PersistedConversationStore extends QaapAgentConversationStore {
+            override async restoreFromDisk(): Promise<void> {
+                return QaapAgentConversationStore.prototype.restoreFromDisk.call(this);
+            }
+            override getSqliteStore(): ReturnType<QaapAgentConversationStore['getSqliteStore']> { return legacyStore; }
+            override getSqliteStoreV2(): ReturnType<QaapAgentConversationStore['getSqliteStoreV2']> { return rowsStore; }
+            override isTurnGraphEnabled(): boolean { return false; }
+            override startTurnWatchdog(): void { /* this test advances recovery explicitly */ }
+            override buildTaskCreateRequest(conv: QaapAgentConversation): QaapCreateAgentTaskRequest {
+                return { cwd: conv.cwd, prompt: 'resumed', agent: conv.agentId } as unknown as QaapCreateAgentTaskRequest;
+            }
+            configure(): void {
+                (this as unknown as { sseBatcher: QaapAgentConversationSseBatcher }).sseBatcher =
+                    new QaapAgentConversationSseBatcher(() => undefined);
+                (this as unknown as { taskRunner: QaapAgentTaskRunner }).taskRunner = runner;
+            }
+        }
+        const resumedStore = new PersistedConversationStore();
+        resumedStore.configure();
+        try {
+            // staleImageSince is the image-age clock (13 h); the persisted turn has its own
+            // streaming clock (2 min), so the backend is capped while this turn remains resumable.
+            store.setState(OWNER, 'active', { staleImageSince: new Date(now - 13 * HOUR).toISOString() });
+            runningTasks = 1;
+            await sweep();
+            expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
+            expect(docker.removed.some(name => name.includes('qaap-backend-'))).to.be.true;
+            expect(logs.some(line => line.includes('past the absolute cap: cutting 1 agent turn(s)'))).to.be.true;
+
+            await resumedStore.restoreFromDisk();
+            expect(runner.created).to.have.length(1);
+            expect(resumedStore.get('cap-recent-turn')?.status).to.equal('streaming');
+            expect(resumedStore.get('cap-recent-turn')?.messages.find(message => message.role === 'user')?.restartResumeCount).to.equal(1);
+            expect(resumedStore.get('cap-overdue-turn')?.status).to.equal('failed');
+            expect(resumedStore.get('cap-overdue-turn')?.messages.find(message => message.role === 'agent')?.error)
+                .to.match(/^Timed out at the 180-minute task limit\./);
+        } finally {
+            if (previousMaxTurnMinutes === undefined) {
+                delete process.env.QAAP_MAX_TURN_MINUTES;
+            } else {
+                process.env.QAAP_MAX_TURN_MINUTES = previousMaxTurnMinutes;
+            }
+            resumedStore.onStop();
+            QaapSqliteConnectionRegistry.shared.closeUnder(directory);
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
     it('does not lock the user out of a backend that answers too slowly for its health check', async function (): Promise<void> {
         this.timeout(15_000);
         deploy('v2');
@@ -149,3 +224,30 @@ describe('Limit of a kept tenant backend under an open page', () => {
         expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
     });
 });
+
+class ResumeTaskRunner extends QaapAgentTaskRunner {
+    readonly created: QaapCreateAgentTaskRequest[] = [];
+    override create(request: QaapCreateAgentTaskRequest): QaapAgentTask {
+        this.created.push(request);
+        return { id: `resumed-${this.created.length}`, agentId: 'qaiq' } as unknown as QaapAgentTask;
+    }
+    override list(): QaapAgentTask[] { return []; }
+    override async persist(): Promise<void> { /* no task process is launched in this test */ }
+}
+
+function streamingConversation(id: string, startedAt: number): QaapAgentConversation {
+    return {
+        id,
+        cwd: '/tmp/project',
+        agentId: 'qaiq',
+        title: 'Recent turn at backend cap',
+        status: 'streaming',
+        interactionModeId: 'agent',
+        createdAt: startedAt,
+        updatedAt: startedAt,
+        messages: [
+            { id: `${id}-u1`, role: 'user', content: 'continue', createdAt: startedAt, taskId: `${id}-task`, turnAgentId: 'qaiq' },
+            { id: `${id}-a1`, role: 'agent', content: 'working', createdAt: startedAt + 1000, runUserMessageId: `${id}-u1` },
+        ],
+    };
+}

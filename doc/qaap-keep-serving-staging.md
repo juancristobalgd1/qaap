@@ -58,9 +58,11 @@ Each one needs its own check; none is covered by steps 1 to 9.
 | 17 | Two tabs of the same user, one kept | The second tab reaches the kept backend; "Update now" from one tab is seen by the other. |
 | 18 | `docker kill` of a kept backend (restart policy on failure) and a control-plane restart | The backend comes back on A; `staleImageSince` survives the restart; the refresher then replaces it. |
 | 19 | Five tenants kept at once | Memory and disk stay within the limits below; refreshes run one at a time. |
-| 20 | A turn of 13 h on an overdue backend | It is cut at the absolute cap (12 h) and the log says how many turns were cut; the turn resumes (auto-resume, up to two). |
+| 20 | **Separate the two clocks.** Keep image A serving after deploying B. Over the next 12 h, keep the backend busy with ordinary requests and successive agent turns that finish or are replaced; do not make one turn last 12 h. With the default `QAAP_MAX_TURN_MINUTES=180`, start a fresh turn less than 3 h before the 12 h image-age cap (for example at 11 h 55 min), and keep it active when the cap is crossed. Watch `staleImageSince`/the first-kept log for image age and the turn's own start time in the conversation status. | At 12 h of **stale image age**, the refresh takes the capped path even though `/busy` reports the fresh turn, logs `cutting 1 agent turn(s)`, and replaces A with B. After the restarted backend restores persisted conversation state, that turn is auto-resumed (at most twice) and can finish; its `restartResumeCount` increases. The per-turn 180 min guard remains in force: a turn already past 180 min is not auto-resumed and is finalized by the startup sweep. |
 
 ## Numeric criteria (proposal, to be confirmed by the owner)
+
+For step 20, use the same staging procedure as steps 1–3 to establish image A, deploy B, and preserve the A backend. Maintain the busy condition through the kept window with ordinary traffic and turns that stay below their individual `QAAP_MAX_TURN_MINUTES` limit; create the final active turn shortly before the stale-image cap so it is recent at replacement. This is a long-running rehearsal: the default absolute image-age cap is 12 h. Confirm the cap log, replacement with B, persisted conversation recovery, and completed resumed turn. A single 13 h turn is not a valid setup because the default watchdog ends it at 180 min before the image-age cap is reached.
 
 To turn it on (all of these, over two deploys in a row):
 - reconnect to a kept backend: time to first answer p95 under 1 s (cold start is 10 to 19 s);
