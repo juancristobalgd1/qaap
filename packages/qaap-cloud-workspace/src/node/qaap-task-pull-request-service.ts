@@ -502,6 +502,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 branch: this.nextBranch(state.branch, freshBranch),
                 state: 'open',
                 lastUserMessageId: state.lastUserMessageId,
+                // Own commits that went to the finished one are not offered to this one.
+                ...(state.ownCommits ? { ownCommits: state.ownCommits } : {}),
                 ...(state.baseBranch ? { baseBranch: state.baseBranch } : {}),
                 updatedAt: Date.now(),
                 ...(state.repoPrivate !== undefined ? { repoPrivate: state.repoPrivate } : {}),
@@ -1861,12 +1863,13 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
 
     /**
      * Whether everything on the pull request's branch came from this checkout or from a base commit the checkout has too: then the
-     * branch must end up equal to it. Not when someone else pushed to the branch, nor when the worktree was cut from work that
+     * branch must end up equal to it. Not when someone else pushed to the branch, when it follows a merged or closed pull request
+     * (the checkout still has what that one carried, and a closed one was turned down), nor when the worktree was cut from work that
      * is not on the base branch (commits of the main checkout that were never pushed): that is not part of this task.
      */
     protected async hasAllOfBranch(cwd: string, pr: QaapTaskPullRequest, start: string, checkoutHead: string, normalized: (commit: string) => Promise<string>): Promise<boolean> {
         const baseSha = pr.baseMerge?.baseSha ?? pr.baseSha;
-        if (pr.divergence?.resolution === 'built-on-remote' || !pr.baseBranch || !baseSha || !(await this.isAncestor(cwd, baseSha, checkoutHead))) {
+        if (pr.divergence?.resolution === 'built-on-remote' || pr.divergence?.previousState || !pr.baseBranch || !baseSha || !(await this.isAncestor(cwd, baseSha, checkoutHead))) {
             return false;
         }
         const own = await this.git(cwd, ['rev-list', '--first-parent', checkoutHead, `^refs/remotes/origin/${pr.baseBranch}`]);

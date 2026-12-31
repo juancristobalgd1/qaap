@@ -1630,6 +1630,31 @@ describe('QaapTaskPullRequestService', function (): void {
             expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts', 'mine.ts']);
         });
 
+        for (const outcome of ['closed', 'merged'] as const) {
+            it(`never sends what a ${outcome} pull request carried to the one that follows it`, async () => {
+                commit('agent work');
+                write('first-own.ts', 'went to the first one\n');
+                commit('mine');
+                await service.pushOwnCommits('c1');
+                if (outcome === 'merged') {
+                    git(remote, ['update-ref', 'refs/heads/main', 'refs/heads/qaap/task/c1']);
+                }
+                github.observed = { state: 'closed', merged: outcome === 'merged' };
+                turn('u2', 't2', () => write('second.ts', 'second\n'));
+                await service.sync('c1');
+                github.observed = { state: 'open', merged: false };
+                commit('agent work');
+                const files = (): string[] => git(remote, ['diff', '--name-only', 'main...qaap/task/c1-2']).trim().split('\n');
+                expect(fake.conv.taskPullRequest).to.include({ branch: 'qaap/task/c1-2' });
+                expect(files()).to.deep.equal(['second.ts']);
+                expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+                write('mine.ts', 'mine\n');
+                commit('mine');
+                await service.pushOwnCommits('c1');
+                expect(files()).to.deep.equal(['mine.ts', 'second.ts']);
+            });
+        }
+
         it('offers them again when an undo rebuilt the branch without them', async () => {
             turn('u2', 't2', () => write('second.ts', 'second\n'));
             await service.sync('c1');
