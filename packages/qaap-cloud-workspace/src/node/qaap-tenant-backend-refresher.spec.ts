@@ -20,6 +20,9 @@ const ENV_KEYS = [
     'QAAP_TENANT_BACKEND_REFRESH_CONCURRENCY',
     'QAAP_TENANT_BACKEND_REFRESH_QUIET_MS',
     'QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS',
+    'QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY',
+    'QAAP_TENANT_KEEP_SERVING_MAX_MS',
+    'QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS',
 ] as const;
 
 /** Docker, the orchestrator's refresh and the pause, replaced by recording fakes. */
@@ -94,6 +97,12 @@ class FakeStore {
 
 class FakeActivity {
     readonly protectedTenants = new Set<string>();
+    /** Protected only by an open page. */
+    readonly openPages = new Set<string>();
+
+    hasOnlyOpenConnections(login: string): boolean {
+        return this.openPages.has(login.toLowerCase());
+    }
 
     isProtected(login: string): boolean {
         return this.protectedTenants.has(login.toLowerCase());
@@ -185,6 +194,37 @@ describe('QaapTenantBackendImageRefresher', () => {
         await run();
         expect(docker.listCalls).to.equal(0);
         expect(docker.refreshed).to.deep.equal([]);
+    });
+
+    describe('with QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY', () => {
+
+        const since = (ageMs: number): Partial<QaapTenantRuntimeRecord> => ({ staleImageSince: new Date(NOW - ageMs).toISOString() });
+
+        it('refreshes a frozen backend without waiting for the quiet time, but not a running one', async () => {
+            staleTenant('alice', 'paused', 5 * MINUTE);
+            staleTenant('bob', 'running', 5 * MINUTE);
+            await run();
+            expect(docker.refreshed, 'off').to.deep.equal([]);
+            process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY = '1';
+            await run();
+            expect(docker.refreshed).to.deep.equal(['alice']);
+            expect(docker.paused).to.deep.equal(['alice']);
+        });
+
+        it('refreshes under an open page only once the limit is used up, and never under other work', async () => {
+            process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY = '1';
+            process.env.QAAP_TENANT_KEEP_SERVING_MAX_MS = String(12 * HOUR);
+            // Point 1: other work holds an overdue backend up to the absolute cap, so the cap is above the ages used here.
+            process.env.QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS = String(24 * HOUR);
+            for (const [login, age] of [['recent', 11 * HOUR], ['overdue', 13 * HOUR], ['working', 13 * HOUR]] as const) {
+                staleTenant(login, 'running', MINUTE);
+                patch(login, since(age));
+                activity.protectedTenants.add(login);
+            }
+            activity.openPages.add('recent').add('overdue');
+            await run();
+            expect(docker.refreshed).to.deep.equal(['overdue']);
+        });
     });
 
     it('does nothing outside backend-per-tenant mode', async () => {
@@ -341,41 +381,58 @@ describe('QaapTenantBackendImageRefresher', () => {
         expect(logs.some(line => line.includes('backend refresh bob refreshed'))).to.equal(true);
     });
 
-    it('backs a tenant off after two failures on the same image', async () => {
+    it('backs a failed tenant off for a growing wait that ends, instead of giving up (point 2)', async () => {
+        process.env.QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS = String(72 * HOUR);
         staleTenant('alice');
         docker.outcomes.set('alice', 'failed');
-        await run();
-        await run();
+        await run(NOW);                 // failure 1: waits 5 min
+        await run(NOW + MINUTE);        // still waiting
+        expect(docker.refreshed).to.have.length(1);
+        await run(NOW + 6 * MINUTE);    // failure 2: waits 10 min
         expect(docker.refreshed).to.have.length(2);
-        await run();
-        expect(docker.refreshed).to.have.length(2);
+        await run(NOW + 24 * HOUR);     // long after: tried again, not given up
+        expect(docker.refreshed).to.have.length(3);
+        docker.outcomes.delete('alice');
+        await run(NOW + 25 * HOUR);
+        expect(docker.refreshed).to.have.length(4);
         expect(logs.some(line => line.includes('backend refresh alice skipped backoff'))).to.equal(true);
     });
 
-    it('retries a backed-off tenant once the serving image changes', async () => {
+    it('retries a backed-off tenant at once once the serving image changes (point 2)', async () => {
         staleTenant('alice');
         docker.outcomes.set('alice', 'failed');
-        await run();
-        await run();
+        await run(NOW);
+        await run(NOW + MINUTE);
+        expect(docker.refreshed).to.have.length(1);
         docker.outcomes.delete('alice');
         docker.imageId = 'sha256:v2';
-        await run();
-        expect(docker.refreshed).to.have.length(3);
+        await run(NOW + MINUTE);
+        expect(docker.refreshed).to.have.length(2);
     });
 
-    it('opens the circuit after three consecutive failures and refreshes nothing until restart', async () => {
+    it('opens the circuit when three different tenants fail in a row, then one trial after a cooldown (point 2)', async () => {
+        process.env.QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS = String(72 * HOUR);
         staleTenant('a', 'running', HOUR);
         staleTenant('b', 'running', 2 * HOUR);
         staleTenant('c', 'running', 3 * HOUR);
         staleTenant('d', 'running', 4 * HOUR);
-        for (const login of ['a', 'b', 'c', 'd']) {
+        for (const login of ['a', 'b', 'c']) {
             docker.outcomes.set(login, 'failed');
         }
-        await run();
+        await run(NOW);
         expect(docker.refreshed).to.deep.equal(['a', 'b', 'c']);
         expect(logs.some(line => line.includes('backend refresh run aborted: circuit open'))).to.equal(true);
-        await run();
+        await run(NOW + MINUTE);
         expect(docker.refreshed).to.have.length(3);
+        // The failures are over: after the cooldown one trial runs, and its success closes the circuit.
+        for (const login of ['a', 'b', 'c']) {
+            docker.outcomes.delete(login);
+        }
+        await run(NOW + 2 * HOUR);
+        expect(docker.refreshed.length).to.be.greaterThan(3);
+        expect(logs.some(line => line.includes('half-open'))).to.equal(true);
+        await run(NOW + 2 * HOUR + MINUTE);
+        expect(docker.refreshed).to.include('d');
     });
 
     it('resets the consecutive failure count on a success, so the circuit stays closed', async () => {
@@ -389,6 +446,19 @@ describe('QaapTenantBackendImageRefresher', () => {
         await run();
         expect(docker.refreshed).to.have.length(5);
         expect(logs.some(line => line.includes('circuit open'))).to.equal(false);
+    });
+
+    it('an open download protects an overdue backend only until the absolute cap (point 1)', async () => {
+        process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY = '1';
+        staleTenant('alice', 'running', HOUR);
+        const since = (age: number): Partial<QaapTenantRuntimeRecord> => ({ staleImageSince: new Date(NOW - age).toISOString() });
+        tenant('alice', HOUR, since(3 * HOUR));
+        activity.protectedTenants.add('alice');
+        await run();
+        expect(docker.refreshed).to.deep.equal([]);
+        tenant('alice', HOUR, since(13 * HOUR));
+        await run();
+        expect(docker.refreshed).to.deep.equal(['alice']);
     });
 
     it('stays silent when nothing is stale, even for protected tenants on the current image', async () => {

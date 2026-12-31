@@ -16,6 +16,7 @@ import { resolveQaapDockerLogConfig } from './qaap-docker-control-plane';
 import { isInQaapDockerNamespace, qaapDockerName, qaapDockerNamespaceLabels } from './qaap-docker-namespace';
 import { QAAP_AGENT_TOOLCHAIN_LABEL, QaapToolchainVolumeCleaner } from './qaap-toolchain-volume-cleaner';
 import { QaapDockerOrchestrator, type QaapTaskSandboxPlacement, type QaapTenantBackendTarget } from './qaap-docker-orchestrator';
+import { QaapTenantBackendContract } from './qaap-tenant-backend-contract';
 import { QAAP_RUNSC_SANDBOX_PIDS_FACTOR } from './qaap-tenant-runtime';
 import { QaapTenantRuntimeMetrics, type QaapTaskSandboxStartSource } from './qaap-tenant-runtime-metrics';
 import {
@@ -410,6 +411,29 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
         return inspect?.NetworkSettings?.Networks?.[placement.network]?.IPAddress?.trim() || undefined;
     }
 
+    /** Whether a running sandbox was created from another image than a create would use now (keep-serving only). */
+    protected async isOlderSandboxImage(
+        docker: Dockerode, existing: Dockerode.ContainerInspectInfo, requestedImage: string | undefined, placement: QaapTaskSandboxPlacement,
+    ): Promise<boolean> {
+        const wanted = requestedImage && await this.imagePresent(docker, requestedImage) ? requestedImage : placement.image;
+        return !!existing.Config?.Image && existing.Config.Image !== wanted;
+    }
+
+    /**
+     * True only when the tenant backend answers that no turn runs. A busy backend, or one that does not answer, keeps the
+     * sandbox (point 4): one log line says why, and the sandbox is replaced at a later create, once the backend is idle.
+     */
+    protected async tenantHasNoTurns(tenant: string, name: string): Promise<boolean> {
+        const status = await this.orchestrator?.probeTenantBackendBusy(tenant).catch(() => undefined);
+        if (status && !status.busy) {
+            console.info(`[qaap-task-sandbox] replacing ${name}: it runs an older image and no task of ${tenant} runs`);
+            return true;
+        }
+        console.warn(`[qaap-task-sandbox] reusing ${name} for ${tenant} although it runs an older image: `
+            + `its tenant backend ${status ? 'has turns running' : 'does not answer'}; it is replaced once the backend is idle`);
+        return false;
+    }
+
     protected async createLocked(
         tenant: string, started: number, placement: QaapTaskSandboxPlacement, root: string,
         homeLinks: Array<{ name: string; target: string }>, containerEnv: Record<string, string>, requestedImage: string | undefined,
@@ -423,10 +447,18 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
             }
             const existingToken = this.tokens.get(name);
             if (existing.State?.Running && !existing.State.Paused && existingToken && this.runtimeMatches(existing, placement)) {
-                this.runtimeMetrics?.recordTaskSandboxStart('reused', 0);
-                return this.describe(name, root, existingToken, existing.Config?.Image ?? placement.image, placement, 0, false, existing, 'reused');
+                // Keep-serving only (point 4 of the review). A running sandbox of an older image is replaced only when its
+                // tenant backend answers that no turn runs. Otherwise it is reused, and a task never fails for this reason.
+                // Reusing it is safe because the sandbox speaks the broker's exec protocol, and both that protocol and the
+                // broker protocol are in the contract list: a change to either already replaces every tenant backend, and
+                // the sandbox's toolchain image only changes which tools a task finds.
+                const older = QaapTenantBackendContract.isKeepServingEnabled() && await this.isOlderSandboxImage(docker, existing, requestedImage, placement);
+                if (!older || !(await this.tenantHasNoTurns(tenant, name))) {
+                    this.runtimeMetrics?.recordTaskSandboxStart('reused', 0);
+                    return this.describe(name, root, existingToken, existing.Config?.Image ?? placement.image, placement, 0, false, existing, 'reused');
+                }
             }
-            // Stopped, paused, or created before this control plane started (its token is gone): recreate.
+            // Stopped, paused, or created before this control plane started (its token is gone), or replaced above: recreate.
             await docker.getContainer(name).remove({ force: true });
             this.tokens.delete(name);
         }

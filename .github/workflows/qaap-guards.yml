@@ -97,6 +97,9 @@ jobs:
             node --test scripts/qaap-verify-ci-unit-tests.test.mjs
             node --test scripts/qaap-promotion-workflows.test.mjs
             node scripts/qaap-endpoint-ownership-check.js
+            node scripts/qaap-tenant-contract-check.js
+            node --test scripts/qaap-tenant-contract-check.test.js
+            node --test scripts/qaap-keep-serving-compose.test.js
           '
 
           # Group 2: Security & deploy bash regression scripts.

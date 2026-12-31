@@ -10,6 +10,7 @@ import {
     type QaapTenantBackendRefreshResult,
 } from './qaap-docker-orchestrator';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
+import { QaapTenantBackendContract, type QaapStaleImageLevel } from './qaap-tenant-backend-contract';
 import { QaapTenantRuntimeStore, type QaapTenantRuntimeRecord } from './qaap-tenant-runtime-store';
 
 /** A tenant backend must have been quiet at least this long before it is refreshed (30 min). */
@@ -18,10 +19,16 @@ const DEFAULT_QUIET_MS = 30 * 60 * 1000;
 const DEFAULT_ACTIVE_WITHIN_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_CONCURRENCY = 1;
 const MAX_CONCURRENCY = 2;
-/** Failures of one tenant on one serving image before it is left alone until the image changes. */
-const BACKOFF_FAILURES = 2;
-/** Consecutive failed refreshes, across tenants, that open the circuit until the process restarts. */
-const CIRCUIT_FAILURES = 3;
+/**
+ * After a failed refresh a tenant waits this long before the next attempt on the same serving image; the wait doubles
+ * with every further failure, up to the maximum. A tenant is never given up on (point 2 of the keep-serving review).
+ */
+const BACKOFF_BASE_MS = 5 * 60 * 1000;
+const BACKOFF_MAX_MS = 60 * 60 * 1000;
+/** Distinct tenants that fail in a row (no success in between) open the circuit: the failure is then not one tenant's. */
+const CIRCUIT_TENANTS = 3;
+/** How long an open circuit stays open before one trial refresh is tried. */
+const CIRCUIT_COOLDOWN_MS = 30 * 60 * 1000;
 
 interface RefreshCandidate {
     readonly tenantLogin: string;
@@ -47,7 +54,10 @@ interface RefreshRunCounters {
  *
  * It only touches backends that are running or frozen, quiet for a while, used within a day and not busy, and it
  * never interrupts a turn. A backend that was frozen is frozen again afterwards, unless somebody used the tenant
- * meanwhile or the refresh was deferred or failed. The store and the metrics are read, never written.
+ * meanwhile or the refresh was deferred or failed.
+ *
+ * With `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY` a frozen backend is refreshed without the quiet time (nobody is using
+ * it), and one that served an older image for too long is refreshed even under an open page. The store and the metrics are read, never written.
  */
 @injectable()
 export class QaapTenantBackendImageRefresher {
@@ -65,10 +75,19 @@ export class QaapTenantBackendImageRefresher {
     protected running: Promise<void> | undefined;
     /** Tenants whose backend a refresh is currently recreating (the reaper must not stop or freeze them). */
     protected readonly inFlight = new Set<string>();
-    /** Failed refreshes per tenant, for the per-image backoff. */
-    protected readonly failures = new Map<string, { readonly image: string; count: number }>();
-    protected consecutiveFailures = 0;
-    protected circuitOpen = false;
+    /** Failed refreshes per tenant, with the time of the next attempt, for the per-image backoff. */
+    protected readonly failures = new Map<string, { readonly image: string; count: number; retryAt: number }>();
+    /** Tenants that failed in a row, with no success in between. */
+    protected readonly failingTenants = new Set<string>();
+    /** While set, the circuit is open until this time; cleared when a trial starts. */
+    protected openUntil: number | undefined;
+    /** The sweep time of the run in progress, for the backoff clock. */
+    protected sweepNow = Date.now();
+
+    /** True while the circuit is open: no refresh runs, not even one trial, until the cooldown is over. */
+    protected get circuitOpen(): boolean {
+        return this.openUntil !== undefined;
+    }
 
     /** `QAAP_TENANT_BACKEND_REFRESH`: off by default; read on every kick so an operator can toggle it. */
     isEnabled(): boolean {
@@ -119,7 +138,18 @@ export class QaapTenantBackendImageRefresher {
     }
 
     protected async runSweep(now: number): Promise<void> {
-        if (this.circuitOpen || !this.docker.isBackendPerTenantEnabled()) {
+        this.sweepNow = now;
+        let trial = false;
+        if (this.openUntil !== undefined) {
+            if (now < this.openUntil) {
+                return;
+            }
+            // The cooldown is over: one trial refresh. Its success closes the circuit, its failure opens it again.
+            this.openUntil = undefined;
+            trial = true;
+            console.info('[qaap-tenant] backend refresh circuit half-open: one trial refresh');
+        }
+        if (!this.docker.isBackendPerTenantEnabled()) {
             return;
         }
         const started = Date.now();
@@ -147,11 +177,11 @@ export class QaapTenantBackendImageRefresher {
         console.info(`[qaap-tenant] backend refresh run start stale=${stale.length} candidates=${considered.length} `
             + `concurrency=${concurrency} image=${serving.reference} id=${serving.id ?? 'unknown'}`);
         const counters: RefreshRunCounters = { refreshed: 0, current: 0, skipped: skippedBeforeRun, deferred: 0, failed: 0 };
-        const queue = [...stale];
+        const queue = trial ? stale.slice(0, 1) : [...stale];
         await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, () => this.drain(queue, image, counters)));
         if (this.circuitOpen) {
-            console.warn(`[qaap-tenant] backend refresh run aborted: circuit open after ${CIRCUIT_FAILURES} consecutive failures; `
-                + 'no further refreshes until the control plane restarts');
+            console.warn(`[qaap-tenant] backend refresh run aborted: circuit open after ${CIRCUIT_TENANTS} tenants failed in a row; `
+                + `no refresh before ${new Date(this.openUntil ?? now).toISOString()}`);
             return;
         }
         console.info(`[qaap-tenant] backend refresh run done refreshed=${counters.refreshed} current=${counters.current} `
@@ -183,18 +213,36 @@ export class QaapTenantBackendImageRefresher {
                 continue;
             }
             const idleMs = now - lastActivityMs;
-            if (idleMs < quietMs || idleMs > activeWithinMs) {
+            const level = this.staleLevel(record, now);
+            const overdue = level !== 'none';
+            const quietEnough = idleMs >= quietMs || (container.paused === true && QaapTenantBackendContract.isKeepServingEnabled());
+            if (!overdue && (!quietEnough || idleMs > activeWithinMs)) {
                 continue;
             }
             const destroyAt = Date.parse(record.destroyAfter ?? '');
             const failure = this.failures.get(login);
-            const skipReason = this.activity.isProtected(login, now) ? 'protected'
+            const skipReason = this.isHeld(login, level, now) ? 'protected'
                 : Number.isFinite(destroyAt) && destroyAt - now < quietMs ? 'expiring'
-                    : failure && failure.image === image && failure.count >= BACKOFF_FAILURES ? 'backoff'
+                    : failure && failure.image === image && now < failure.retryAt ? 'backoff'
                         : undefined;
             result.push({ tenantLogin: login, record, paused: container.paused === true, lastActivityMs, skipReason });
         }
         return result.sort((a, b) => b.lastActivityMs - a.lastActivityMs);
+    }
+
+    protected staleLevel(record: QaapTenantRuntimeRecord, now = Date.now()): QaapStaleImageLevel {
+        return QaapTenantBackendContract.staleImageLevel(record.staleImageSince, now);
+    }
+
+    /**
+     * Activity holds a backend, except a backend past the keep limit that only has open pages, and any backend past
+     * the absolute cap (point 1): a turn or a download cannot hold it for ever.
+     */
+    protected isHeld(login: string, level: QaapStaleImageLevel, now = Date.now()): boolean {
+        if (level === 'capped') {
+            return false;
+        }
+        return this.activity.isProtected(login, now) && !(level === 'overdue' && this.activity.hasOnlyOpenConnections(login, now));
     }
 
     /** One worker of the pool: takes candidates from the shared queue until it is empty or the circuit opens. */
@@ -206,7 +254,7 @@ export class QaapTenantBackendImageRefresher {
 
     protected async refreshOne(candidate: RefreshCandidate, image: string, counters: RefreshRunCounters): Promise<void> {
         const login = candidate.tenantLogin;
-        if (this.activity.isProtected(login)) {
+        if (this.isHeld(login, this.staleLevel(candidate.record))) {
             counters.skipped += 1;
             this.logSkipped(login, 'protected');
             return;
@@ -242,12 +290,12 @@ export class QaapTenantBackendImageRefresher {
                 case 'deferred':
                     // Turns started meanwhile: the stale backend keeps serving and is never frozen.
                     counters.deferred += 1;
-                    this.consecutiveFailures = 0;
+                    this.failingTenants.clear();
                     console.info(`[qaap-tenant] backend refresh ${login} deferred ${ms}ms ${phases}: agent turns are running; restored=running`);
                     break;
                 case 'failed':
                     counters.failed += 1;
-                    this.recordFailure(login, image);
+                    this.recordFailure(login, image, this.sweepNow);
                     console.warn(`[qaap-tenant] backend refresh ${login} failed ${ms}ms ${phases}: ${result.error ?? 'unknown error'}`);
                     break;
             }
@@ -276,15 +324,22 @@ export class QaapTenantBackendImageRefresher {
 
     protected recordSuccess(login: string): void {
         this.failures.delete(login);
-        this.consecutiveFailures = 0;
+        this.failingTenants.clear();
     }
 
-    protected recordFailure(login: string, image: string): void {
+    /**
+     * Counts the failure of one tenant, which waits before its next attempt on this image (5 min, doubling, at most
+     * 1 h). The circuit opens only when several different tenants fail in a row: one tenant's failures never stop the others.
+     */
+    protected recordFailure(login: string, image: string, now: number): void {
         const previous = this.failures.get(login);
-        this.failures.set(login, { image, count: previous?.image === image ? previous.count + 1 : 1 });
-        this.consecutiveFailures += 1;
-        if (this.consecutiveFailures >= CIRCUIT_FAILURES) {
-            this.circuitOpen = true;
+        const count = previous?.image === image ? previous.count + 1 : 1;
+        const wait = Math.min(BACKOFF_BASE_MS * 2 ** (count - 1), BACKOFF_MAX_MS);
+        this.failures.set(login, { image, count, retryAt: now + wait });
+        this.failingTenants.add(login);
+        if (this.failingTenants.size >= CIRCUIT_TENANTS) {
+            this.openUntil = now + CIRCUIT_COOLDOWN_MS;
+            console.warn(`[qaap-tenant] backend refresh circuit open: ${this.failingTenants.size} tenants failed in a row`);
         }
     }
 

@@ -87,6 +87,9 @@ activity; the next request (normally the `GET /` that loads the page) starts the
 | `QAAP_WORKSPACE_JOBS_MAX_RUNNING` | `8` | Repository imports (open or clone) running at once on one backend, all users together; past it a new import answers 429 `server_busy`. Each user also has at most 4 running, and an import always needs a GitHub session. |
 | `QAAP_TENANT_BACKEND_REFRESH_QUIET_MS` | `1800000` (30 min) | A tenant must have had no activity for this long before its backend is refreshed. |
 | `QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS` | `86400000` (24 h) | A tenant idle for longer than this is not refreshed. A tenant whose record is due to be destroyed within the quiet window is skipped as well. |
+| `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY` | `0` (off) | Set to `1`, together with `QAAP_TENANT_BACKEND_REFRESH=1`, to keep connected users on their running backend after a deploy. See "Tenant backends after a deploy". |
+| `QAAP_TENANT_KEEP_SERVING_MAX_MS` | `7200000` (2 h) | How long a backend may serve an older image, counted from the first deploy it missed. `0` keeps none. Past it, running turns, open downloads and an unanswering `/busy` still hold the backend (see the absolute cap). |
+| `QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS` | `43200000` (12 h) | The absolute cap, counted the same way. Past it the backend is replaced whatever `/busy` says: a turn still running is cut, and the log says how many. Turns cut this way follow the restart auto-resume (two per human turn). An empty value means the default (`docker compose` treats `:-` the same way). A value that is not a number of milliseconds means the default, with one warning in the log. A value below the keep limit is raised to the keep limit, with one warning: a cap below it would replace a backend before it is overdue. |
 | `QAAP_TENANT_BACKEND_READY_TIMEOUT_MS` | `30000` | How long a wake waits for the tenant backend's `/qaap/api/health`. |
 
 The production `docker-compose.yml` passes an explicit environment list to the `theia` service.
@@ -267,6 +270,69 @@ export QAAP_VPS_SSH_KEY_FILE=~/.ssh/qaap-vps-deploy
 ./scripts/qaap-vps-remote-update.sh
 ```
 
+### Tenant backends after a deploy
+
+By default the first request after a deploy recreates a stale tenant backend while the user waits (12-19 s), unless an
+agent turn is running. With `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY=1` and `QAAP_TENANT_BACKEND_REFRESH=1`:
+
+| Backend at the next request | Only the image is older | Configuration or protocol changed too |
+|---|---|---|
+| Running and answering, no turn | **Kept**, update pending | Recreated at once |
+| Running and answering, turn running | **Kept**, update pending | Deferred until the turn ends (as before) |
+| Frozen | **Resumed and kept** (the refresher usually got there first) | Recreated at once |
+| Stopped, missing or not answering | Recreated at once | Recreated at once |
+
+A kept backend is replaced by "Update now"; by the refresher, 30 min after the last activity once no page is open; or
+after `QAAP_TENANT_KEEP_SERVING_MAX_MS`, even under an open page (at the next sweep, every 5 min). That last replacement
+reloads the page and ends its terminals and previews, but waits for running turns, background jobs and requests being
+answered. Open sockets and event streams do not hold it. Frozen backends are refreshed from the first sweep after the
+deploy, without the 30 min.
+
+Why 2 h: with the merges of December 2026 (about 9 deploys a day), somebody connected for 8 h was interrupted 3.3 times
+a day. With a limit of 60 min it would be 2.1 times, 2 h 1.3 and 4 h 0.7; sessions of up to 2 h are not interrupted at
+all with 2 h. A shorter limit mostly moves the interruption instead of removing it.
+
+Never kept: a rollback (the serving image was not created later), a backend that does not answer its health check within
+2 s, and any difference in what the backend is created with. Its label `com.qaap.tenant-backend-spec` is a keyed hash of
+all of it but the image (environment, secrets, limits, mounts, networks, hardening), so a setting that was removed counts
+as much as one that was added or changed. The hash includes the control plane ↔ backend protocol: a fingerprint of the
+compiled files listed in `qaap-tenant-backend-contract.ts`. `scripts/qaap-tenant-contract-check.js` (required,
+`qaap-guards`) fails when a file that uses that channel, or a new `x-*` header, is missing from the list. It also follows
+the value imports (not type-only) of the listed files through `packages/qaap-*`: a dependency that is neither listed nor
+in `scripts/qaap-tenant-contract-baseline.txt` fails the check. **The baseline lists about 500 dependencies that are not
+in the fingerprint yet**: a change in one of them does not recreate a kept backend. Listing them would make every change
+to the backend recreate every backend, which is a product decision still open. The check cannot see a field whose meaning
+changed, nor a payload built in a file that signs nothing.
+
+**Unknown turns (with the switch off too).** When an update is pending and the backend does not answer `/busy`, "Update now"
+asks for confirmation: the number of turns is unknown, not zero. Master counted zero, and did not ask. This is the one
+difference from master that does not depend on `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY`.
+
+**Compatibility while a backend is kept.** For up to the limit, a new control plane works with the previous release in
+three places:
+
+- *Backend:* covered by the fingerprint.
+- *Page:* a page of the previous build calls routes that only the control plane serves (sign-in, billing, runtime status,
+  handoff, push, feedback; `isControlPlanePath`). **Those answers may only gain fields for one release**: removing or
+  renaming a route or a field needs the line described below. Nothing checks this. Before this switch the page
+  was reloaded seconds after a deploy, so the rule is new.
+- *Task sandboxes:* the control plane starts them for a backend that builds the command lines of the agent CLIs. A kept
+  backend gets sandboxes of its **own** image, so a new CLI version never meets the arguments of an older backend.
+
+While a backend is kept, "Reload to get the latest version" runs "Update now": it asks first when agent turns run or the
+backend does not say whether they do, and reloads once the new backend answers. If the update fails the page stays and says so. Unsaved editor text is kept for
+the page that comes back.
+
+**When a release must replace every backend at once**: an incompatible change for an open page, or a change in what a
+backend enforces that an older backend must not keep serving. Add one line at the end of
+`packages/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt`, in the same pull request. The file is part of
+the fingerprint, so it travels with the release and needs nothing in the server's `.env`. Running turns still finish
+first. Only while an older backend may still be running does the line matter: a fix that is already in production on
+every backend (its image is running on all tenants) needs no line. Nothing detects a release that needed it: ask it in
+the review of every fix to backend code.
+
+Rehearsal on staging: [`qaap-keep-serving-staging.md`](qaap-keep-serving-staging.md).
+
 ### Rollback (one command)
 
 Every healthy deploy records its image id in the deploy history
@@ -285,6 +351,13 @@ image (`org.opencontainers.image.revision`) and redeploys that image by digest t
 `--dry-run` prints the plan without changing anything. On the VPS itself:
 `./scripts/qaap-vps-rollback.sh`. A rollback does not stop the next push to master from
 deploying again: revert or fix the bad commit on master.
+
+**A rollback does not reach the backends that kept serving.** `qaap-vps-rollback.sh` redeploys the retained image, but a
+kept backend is recreated only when its image is older than the serving one, and a rollback never keeps the withdrawn
+build (the check is forward only). A revert that is published as a **new** image is newer than the faulty one, so the
+faulty backends would keep serving it. Therefore a revert that undoes a fix to code running inside the tenant backend
+needs a line at the end of `packages/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt` in the same pull
+request, like any release that must replace every backend. A rollback to a retained image needs nothing extra.
 
 ### Lost the laptop SSH key (Hetzner Console)
 
