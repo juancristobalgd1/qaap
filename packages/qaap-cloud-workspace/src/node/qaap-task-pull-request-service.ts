@@ -1811,15 +1811,20 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         const normalized = (commit: string): Promise<string> => this.withoutQaapChanges(conv, tip, commit);
         const commitOf = async (tree: string, onto: string): Promise<string> =>
             await this.sameTree(cwd, onto, tree) ? onto : this.commitTree(cwd, tree, onto, 'Qaap own commits', conv.ownerLogin);
+        const settled = pr.baseMerge?.settled && pr.baseMerge.ownCommits?.sha === own?.sha ? pr.baseMerge.settled : [];
         let published = await normalized(start);
         const base = await this.sharedBase(cwd, pr.baseBranch, own?.sha, tip, checkoutHead);
         if (base) {
             const merged = await this.treeMerger.merge(cwd, await normalized(base.from), published, await normalized(base.to));
-            published = merged.kind === 'merged' ? await commitOf(merged.tree, published) : published;
+            if (merged.kind === 'merged') {
+                // Files with a settled conflict get the base with their settlement: the turns before it do not fit on it.
+                const deferred = [...new Set(settled.flatMap(entry => entry.files))];
+                const tree = deferred.length > 0 ? await this.treeMerger.withFilesOf(cwd, merged.tree, published, deferred) : merged.tree;
+                published = await commitOf(tree, published);
+            }
         }
         const branchBase = pr.baseMerge?.baseSha ?? pr.baseSha;
         // What a settled conflict wrote to the checkout came from the pull request. A later push of own commits has it already.
-        const settled = pr.baseMerge?.settled && pr.baseMerge.ownCommits?.sha === own?.sha ? pr.baseMerge.settled : [];
         const settle = async (after: (lastUserMessageId: string | undefined) => boolean): Promise<void> => {
             for (const { headSha, files } of settled.filter(entry => after(entry.lastUserMessageId))) {
                 published = await commitOf(await this.treeMerger.withFilesOf(cwd, published, await normalized(headSha), files), published);

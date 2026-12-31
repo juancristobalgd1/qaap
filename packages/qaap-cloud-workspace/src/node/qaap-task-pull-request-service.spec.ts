@@ -1755,6 +1755,20 @@ describe('QaapTaskPullRequestService', function (): void {
             expect(branch('README.md') + branch('theirs.ts') + branch('more.ts')).to.equal('green and red\ntheirs\nmore\n');
         });
 
+        it('takes an own commit when the checkout merged that base as well', async () => {
+            fake.conv = { ...fake.conv, worktreeBranch: 'qaap/worktree/x', parallelBaseCwd: path.join(work, 'main-checkout') };
+            await settled();
+            git(repo, ['add', '-A']);
+            git(repo, ['commit', '-qm', 'agent work']);
+            git(repo, ['fetch', '-q', 'origin']);
+            git(repo, ['merge', '-q', '--no-edit', '-X', 'ours', 'origin/main']);
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            fs.writeFileSync(path.join(repo, 'README.md'), 'navy and red\n');
+            git(repo, ['commit', '-qam', 'mine']);
+            await service.pushOwnCommits('c1');
+            expect(branch('README.md') + branch('theirs.ts')).to.equal('navy and red\ntheirs\n');
+        });
+
         it('undoes a later turn on top of the merge, and an older one without it', async () => {
             await settled();
             turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'README.md'), 'navy and red\n'));
