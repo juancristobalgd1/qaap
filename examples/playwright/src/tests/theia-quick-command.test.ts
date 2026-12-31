@@ -88,7 +88,8 @@ test.describe('Theia Quick Command', () => {
     });
 
     test('should trigger command without preceding type', async () => {
-        await quickCommand.trigger('About Theia');
+        // Qaap: no @theia/api-samples text replacement, so the command keeps its plain label.
+        await quickCommand.trigger('About');
         expect(await quickCommand.isOpen()).toBe(false);
         const aboutDialog = new TheiaAboutDialog(app);
         expect(await aboutDialog.isVisible()).toBe(true);

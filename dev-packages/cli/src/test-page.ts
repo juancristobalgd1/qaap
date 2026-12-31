@@ -19,12 +19,12 @@
 import * as fs from 'fs';
 import * as puppeteer from 'puppeteer-core';
 const collectFiles: (options: TestFileOptions) => { files: string[] } = require('mocha/lib/cli/collect-files.cjs');
-let cachedChaiModuleScript: string | undefined;
-function getChaiModuleScript(): string {
-    if (!cachedChaiModuleScript) {
-        cachedChaiModuleScript = `import * as chai from 'data:text/javascript;base64,${fs.readFileSync(require.resolve('chai')).toString('base64')}';\nwindow.chai = { ...chai };`;
+let cachedChaiSource: string | undefined;
+function getChaiSource(): string {
+    if (!cachedChaiSource) {
+        cachedChaiSource = fs.readFileSync(require.resolve('chai'), 'utf8');
     }
-    return cachedChaiModuleScript;
+    return cachedChaiSource;
 }
 
 export interface TestFileOptions {
@@ -78,8 +78,17 @@ export default async function newTestPage(options: TestPageOptions): Promise<pup
         if (await page.evaluate(() => !!(window as any)['chai'])) {
             return;
         }
-        chaiLoad ??= page.addScriptTag({ type: 'module', content: getChaiModuleScript() })
-            .then(() => undefined)
+        // Load ESM chai via a blob: module URL rather than data: so strict shell CSP
+        // (`script-src ... blob:` without `data:`) allows the test harness to evaluate it.
+        chaiLoad ??= page.evaluate(async (source: string) => {
+            const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+            try {
+                const chai = await import(url);
+                (window as any)['chai'] = { ...chai };
+            } finally {
+                URL.revokeObjectURL(url);
+            }
+        }, getChaiSource())
             .catch(error => {
                 chaiLoad = undefined;
                 throw error;
@@ -117,7 +126,7 @@ export default async function newTestPage(options: TestPageOptions): Promise<pup
         });
         await ensureChai();
         await page.addScriptTag({ path: require.resolve('mocha/mocha.js') });
-        await page.waitForFunction(() => !!(window as any)['mocha'] && !!(window as any)['theia']?.container, { timeout: 120 * 1000 });
+        await page.waitForFunction(() => !!(window as any)['chai'] && !!(window as any)['mocha'] && !!(window as any)['theia']?.container, { timeout: 120 * 1000 });
 
         console.log('loading Theia...');
         await page.evaluate(() => {

@@ -21,6 +21,7 @@ export const MODELS_PREF = 'ai-features.nvidia.nvidiaModels';
 export const NVIDIA_DEFAULT_MODELS: string[] = [...NVIDIA_FREE_MODELS];
 
 export const NvidiaPreferencesSchema: PreferenceSchema = {
+    defaultRestricted: true,
     properties: {
         [API_KEY_PREF]: {
             type: 'string',

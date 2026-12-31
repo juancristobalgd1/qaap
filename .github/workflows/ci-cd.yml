@@ -466,8 +466,8 @@ jobs:
               echo "::warning::Could not compute the affected packages; running the whole suite."
             fi
           fi
-          # The packages of `npm run test:theia`.
-          run_package_tests --scope='@theia/!(example-)*'
+          # The packages of `npm run test:theia` (Lerna 10 requires --ignore rather than extglob !(example-)*).
+          run_package_tests --scope='@theia/*' --ignore='@theia/example-*'
 
       - name: Test (browser)
         if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'

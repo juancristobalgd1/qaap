@@ -16,6 +16,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-harness-launch-settings';
 
 export const qaapHarnessPreferenceSchema: PreferenceSchema = {
+    defaultRestricted: true,
     properties: {
         [QAAP_DISABLED_HARNESSES_PREF]: {
             type: 'array',

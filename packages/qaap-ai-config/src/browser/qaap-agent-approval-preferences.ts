@@ -15,6 +15,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-bash-readonly-classifier';
 
 export const qaapAgentApprovalPreferenceSchema: PreferenceSchema = {
+    defaultRestricted: true,
     properties: {
         [QAAP_AUTO_APPROVE_READONLY_SHELL_PREF]: {
             type: 'boolean',
