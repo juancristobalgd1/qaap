@@ -378,6 +378,28 @@ describe('QaapDockerOrchestrator keep-serving with the durable runtime store', (
         expect(store.get('Alice')?.tenantLogin).to.equal('alice');
     });
 
+    it('with the switch off, creates no spec label and reports an unanswering backend as no turns, as on master', async () => {
+        delete process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY;
+        delete process.env.QAAP_TENANT_BACKEND_REFRESH;
+        process.env.QAAP_TENANT_DOCKER_IMAGE = 'qaap:v1';
+        docker.containers.clear();
+        docker.created.length = 0;
+        orchestrator = new TestOrchestrator(docker, store);
+        await orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
+        expect((docker.backend.Config.Labels as Record<string, string> | undefined)?.[QAAP_TENANT_BACKEND_SPEC_LABEL]).to.equal(undefined);
+
+        // A new image whose recreation is deferred for a running turn leaves the update pending; then the backend stops answering.
+        process.env.QAAP_TENANT_DOCKER_IMAGE = 'qaap:v2';
+        orchestrator = new TestOrchestrator(docker, store);
+        orchestrator.busy = { busy: true, runningTasks: 1 };
+        await orchestrator.ensureTenantBackend('Alice', environment.tenantRoot);
+        expect(docker.created).to.deep.equal(['qaap:v1']);
+        orchestrator.busy = undefined;
+        const update = await orchestrator.getTenantBackendUpdateStatus('Alice');
+        expect([update.updatePending, update.runningTasks]).to.deep.equal([true, 0]);
+        expect(update).to.not.have.property('runningTasksUnknown');
+        expect(update).to.not.have.property('reloadKeepsBuild');
+    });
 });
 
 describe('QaapTenantBackendContract', () => {

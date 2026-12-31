@@ -780,7 +780,9 @@ export class QaapDockerOrchestrator {
 
     /** Turns running in the backend. When a running backend does not say, they are unknown, which is not zero. */
     protected async tenantRunningTasks(ownerLogin: string): Promise<Pick<QaapTenantBackendUpdateStatus, 'runningTasks' | 'runningTasksUnknown'>> {
-        try {
+        if (!QaapTenantBackendContract.isKeepServingEnabled()) {
+            // Off: as on master, where a backend that does not answer counts as no turns. The unknown answer is part of keep-serving.
+            try {
                 return { runningTasks: (await this.probeTenantBackendBusy(ownerLogin))?.runningTasks ?? 0 };
             } catch {
                 return { runningTasks: 0 };
@@ -2313,7 +2315,8 @@ export class QaapDockerOrchestrator {
                 ...this.getTenantRuntime(ownerLogin) === 'runsc' ? { GroupAdd: [String(QAAP_TENANT_AGENT_GID)] } : {},
             },
         };
-        const fingerprint = QaapTenantBackendContract.fingerprint();
+        // Only read (and label with) when keep-serving is on: with it off a backend is created exactly as on master.
+        const fingerprint = QaapTenantBackendContract.isKeepServingEnabled() ? QaapTenantBackendContract.fingerprint() : undefined;
         if (fingerprint) {
             const withoutImage = { ...options, Image: undefined };
             options.Labels![QAAP_TENANT_BACKEND_SPEC_LABEL] = crypto.createHmac('sha256', secret)
