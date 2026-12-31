@@ -2741,6 +2741,10 @@ export class QaapDockerOrchestrator {
 
     /** How far the tenant's backend has served an older image (point 1): `none`, `overdue` or `capped`. */
     protected staleImageLevelOf(ownerLogin: string, now = Date.now()): QaapStaleImageLevel {
+        // With the switch off the runtime store is not read at all, as on master.
+        if (!QaapTenantBackendContract.isKeepServingEnabled()) {
+            return 'none';
+        }
         return QaapTenantBackendContract.staleImageLevel(this.runtimeStore?.get(ownerLogin)?.staleImageSince, now);
     }
 
