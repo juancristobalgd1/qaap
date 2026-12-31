@@ -26,6 +26,7 @@ import { Card, CardActionButton, codicon, HoverService, buttonKeyboardProps, isA
 import { MarkdownRenderer, MarkdownRendererFactory } from '@theia/core/lib/browser/markdown-rendering/markdown-renderer';
 import { nls } from '@theia/core/lib/common/nls';
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core/lib/common/logger';
 import * as React from '@theia/core/shared/react';
 
 const TOOLTIP_SNIPPET_MAX_LENGTH = 1000;
@@ -335,6 +336,9 @@ export class ChatSessionsWelcomeMessageProvider implements ChatWelcomeMessagePro
     @inject(PreferenceService)
     protected readonly preferenceService: PreferenceService;
 
+    @inject(ILogger) @named('ai-ide:ChatSessionsWelcomeMessageProvider')
+    protected readonly logger: ILogger;
+
     @inject(ChatAgentService)
     protected readonly chatAgentService: ChatAgentService;
 
@@ -438,7 +442,7 @@ export class ChatSessionsWelcomeMessageProvider implements ChatWelcomeMessagePro
             this._sessions = Object.values(index)
                 .toSorted((a, b) => b.saveDate - a.saveDate);
         } catch (error) {
-            console.error('Failed to load persisted sessions:', error);
+            this.logger.error('Failed to load persisted sessions:', error);
             this._sessions = [];
         } finally {
             this.onStateChangedEmitter.fire();

@@ -148,7 +148,7 @@ export class AiTerminalCommandContribution implements CommandContribution, MenuC
             'theia/ai/terminal/contextHeader',
             '### Terminal context',
         );
-        const questionMarker = nls.localize('theia/ai/terminal/contextQuestion', 'Question:');
+        const questionMarker = nls.localizeByDefault('Question:');
         return [
             contextMarker,
             '',

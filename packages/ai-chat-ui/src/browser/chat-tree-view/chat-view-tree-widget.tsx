@@ -62,6 +62,7 @@ import {
     named,
     postConstruct
 } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core/lib/common/logger';
 import * as React from '@theia/core/shared/react';
 import { ImageContextVariable } from '@theia/ai-chat/lib/common/image-context-variable';
 import { MarkdownStringImpl } from '@theia/core/lib/common/markdown-rendering';
@@ -117,6 +118,9 @@ export class ChatViewTreeWidget extends TreeWidget {
 
     static readonly ID = 'chat-tree-widget';
     static readonly CONTEXT_MENU = ['chat-tree-context-menu'];
+
+    @inject(ILogger) @named('ai-chat-ui:ChatViewTreeWidget')
+    protected readonly logger: ILogger;
 
     @inject(ContributionProvider) @named(ChatResponsePartRenderer)
     protected readonly chatResponsePartRenderers: ContributionProvider<ChatResponsePartRenderer<ChatResponseContent>>;

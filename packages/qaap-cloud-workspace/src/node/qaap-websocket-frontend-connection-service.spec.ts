@@ -4,11 +4,13 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { QaapWebsocketFrontendConnectionService } from './qaap-websocket-frontend-connection-service';
 
 /** Exposes the protected bookkeeping the upstream service keeps per frontend id. */
 class ProbedConnectionService extends QaapWebsocketFrontendConnectionService {
     readonly closed: string[] = [];
+    protected override readonly logger = new MockLogger();
 
     addConnection(id: string): void {
         const channel = {
