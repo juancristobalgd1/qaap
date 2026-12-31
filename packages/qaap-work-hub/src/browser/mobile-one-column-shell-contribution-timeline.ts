@@ -305,6 +305,7 @@ export async function openDesktopIdeExtracted(ctx: MobileOneColumnShellContribut
     // Read before the surface switches: the chat is no longer on screen afterwards.
     const conversation = projectsPanel?.resolveVisibleConversation();
     ctx.ideFallback.openDesktopIde();
+    ctx.sideSheetController.releaseSidePanelsToIde();
     let reloading = false;
     try {
         reloading = await ctx.prepareDesktopIdeWorkspaceFromHub(selected, conversation);

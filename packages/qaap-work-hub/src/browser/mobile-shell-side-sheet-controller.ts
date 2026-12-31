@@ -225,6 +225,19 @@ export class MobileShellSideSheetController {
         document.getElementById(id)?.classList.add('theia-mod-collapsed', 'lm-mod-hidden');
     }
 
+    /**
+     * Gives the side panels back to the IDE. {@link markMobileSidePanelCollapsed} hides them with Lumino's own class but
+     * without telling the widget, which then takes itself for visible and never removes the class.
+     */
+    releaseSidePanelsToIde(): void {
+        for (const handler of [this.shell.leftPanelHandler, this.shell.rightPanelHandler]) {
+            if (!handler.container.isHidden) {
+                handler.container.node.classList.remove('lm-mod-hidden');
+            }
+            handler.refresh();
+        }
+    }
+
     isSidePanelSheetCollapsedInDom(side: 'left' | 'right'): boolean {
         const id = side === 'left' ? 'theia-left-content-panel' : 'theia-right-content-panel';
         const panel = document.getElementById(id);

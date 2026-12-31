@@ -216,4 +216,26 @@ describe('mobile-shell-side-sheet-controller', () => {
         expect(host.calls).to.include('persistAgentsSurfaceForActiveSession');
     });
 
+    it('shows the IDE side panels again that the Work Hub hid behind their widgets', () => {
+        const panel = (id: string, isHidden = false): { container: { isHidden: boolean, node: HTMLElement }, refresh(): void, refreshed: number } => {
+            const node = document.createElement('div');
+            node.id = id;
+            node.classList.toggle('lm-mod-hidden', isHidden);
+            document.body.append(node);
+            return { container: { isHidden, node }, refreshed: 0, refresh(): void { this.refreshed++; } };
+        };
+        const left = panel('theia-left-content-panel', true);
+        const right = panel('theia-right-content-panel');
+        const { controller } = createController({
+            shell: { isExpanded: () => false, leftPanelHandler: left, rightPanelHandler: right } as unknown as Partial<ApplicationShell>
+        });
+
+        controller.markMobileSidePanelCollapsed('right');
+        expect(right.container.node.classList.contains('lm-mod-hidden')).to.equal(true);
+
+        controller.releaseSidePanelsToIde();
+        expect(right.container.node.classList.contains('lm-mod-hidden')).to.equal(false);
+        expect(left.container.node.classList.contains('lm-mod-hidden'), 'a panel the IDE itself hid stays hidden').to.equal(true);
+        expect([left.refreshed, right.refreshed]).to.deep.equal([1, 1]);
+    });
 });

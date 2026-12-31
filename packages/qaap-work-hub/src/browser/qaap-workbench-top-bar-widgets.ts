@@ -16,6 +16,7 @@ import { MenuModelRegistry } from '@theia/core/lib/common/menu/menu-model-regist
 import { collapseLeftPanelIfMobileOneColumn, matchesMobileOneColumnLayout, MOBILE_ONE_COLUMN_LAYOUT_MEDIA_QUERY } from '@theia/core/lib/browser/shell/mobile-layout-state';
 import { Menu as LuminoMenu } from '@lumino/widgets';
 import { isQaapGithubAccountConnected } from '@theia/qaap-adapters/lib/browser/qaap-github-auth-client';
+import { isIdeTerminalVisible, openIdeTerminal } from '@theia/qaap-shared-core/lib/browser/qaap-open-ide-terminal';
 import type { QaapAppearanceModeService } from '@theia/qaap-shared-core/lib/browser/qaap-appearance-mode-service';
 import { QaapMiniBrowserOpenHandler } from '@theia/qaap-adapters/lib/browser/qaap-mini-browser-open-handler';
 import type { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
@@ -475,6 +476,7 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
         this.toDispose.push(this.commands.onCommandsChanged(refresh));
         this.toDispose.push(this.shell.onDidChangeActiveWidget(refresh));
         this.toDispose.push(this.shell.onDidChangeCurrentWidget(refresh));
+        this.toDispose.push(this.shell.onDidChangeCurrentWidget(refresh));
         this.toDispose.push(this.shell.onDidAddWidget(refresh));
         this.toDispose.push(this.shell.onDidRemoveWidget(refresh));
         // The rail can also change by layout restore, which runs no command; the label follows its event.
@@ -566,8 +568,8 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
     }
 
     protected async activateTerminalFromAvatar(): Promise<void> {
-        // Toggle: if the bottom panel is already showing a terminal, collapse it.
-        if (this.shell.isExpanded('bottom') && !this.shell.bottomPanel.isEmpty) {
+        // Toggle: if the bottom panel is already showing a terminal, collapse it. Over another view (Problems), show the terminal.
+        if (isIdeTerminalVisible(this.shell)) {
             this.shell.collapsePanel('bottom');
             return;
         }
@@ -576,11 +578,7 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
         if (!terminalService || matchesMobileOneColumnLayout()) {
             return;
         }
-        const terminal = terminalService.currentTerminal
-            ?? terminalService.lastUsedTerminal
-            ?? terminalService.all.find(candidate => !candidate.hiddenFromUser)
-            ?? await terminalService.newTerminal({});
-        await terminalService.open(terminal, { mode: 'activate' });
+        await openIdeTerminal(terminalService);
         if (!this.shell.isExpanded('bottom')) {
             this.shell.expandPanel('bottom');
         }
@@ -657,7 +655,7 @@ export class QaapWorkbenchRightControlsWidget extends Widget {
     }
 
     protected updateTerminalSwitchVisual(): void {
-        const on = this.shell.isExpanded('bottom') && !this.shell.bottomPanel.isEmpty;
+        const on = isIdeTerminalVisible(this.shell);
         this.terminalBtn.classList.toggle('theia-mod-toggled', on);
         this.terminalBtn.setAttribute('aria-checked', on ? 'true' : 'false');
         this.terminalBtn.title = on

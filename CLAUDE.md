@@ -135,6 +135,14 @@ When a Qaap product behaviour requires changing a Theia file, use one of these p
 
 The extraction campaign's end state was reached in July 2026: everything outside `packages/qaap-*` is byte-identical to upstream, a commented `ALLOWED` seam, or a recorded baseline entry. To adopt a newer Theia: `git fetch upstream`, repoint `refs/heads/upstream/master` to the new tip, then fast-forward every file the fork never diverged from (blob-identity criterion: HEAD blob == old-upstream blob → pure upstream-side drift) in one mechanical commit, and bring product-seam files forward with a 3-way `git merge-file` (fork / old upstream / new upstream). Advance `scripts/qaap-upstream-base.txt` to the new SHA only as part of that deliberate triage, and re-run `node scripts/qaap-drift-check.js`.
 
+**A Theia upgrade must not change the IDE for Qaap users.** Compiling is not enough: a class Qaap extends can keep its signature and stop doing its job. An upgrade PR is ready only when:
+1. `examples/playwright/src/tests/qaap-ide-contract.test.ts` passes **unedited**. It drives the IDE through Qaap's own buttons (terminal, editor, TypeScript errors, Markdown preview, side bars, AI settings, chat, IDE/ADE switch) and fails on dependency-injection errors in the console. It runs in the required Playwright check.
+2. What upstream removed but Qaap uses has moved to a `packages/qaap-*` package, with its behaviour intact.
+3. New upstream packages, contributions, HTTP routes and preference defaults were reviewed and left out unless Qaap wants them (1.75–1.76 hid the AI settings, downloaded a catalog on every load and offered an unauthenticated HTTP API).
+4. The upgrade was used on staging with a real session before production.
+
+When an IDE bug reaches a user, add the missing step to the contract test in the same PR as the fix. Qaap code calls Theia services through small helpers in `packages/qaap-shared-core` (e.g. `openIdeTerminal`) rather than repeating the calls in widgets.
+
 The full campaign log — per-package extraction checklists, waves 1–4, the AI waves and server-tools adoption, formalized product policies (e.g. single-root AI functions, PR-review redesign, agent model-alias pinning), Codex session ids and superseded plans — lives in [`doc/qaap-drift-history.md`](doc/qaap-drift-history.md). Read it before re-adopting any `ai-*` file.
 
 ## Key Patterns

@@ -82,6 +82,7 @@ function harness(options: HarnessOptions = {}): Harness {
         ctx: undefined as unknown as MobileOneColumnShellContributionContext,
     };
     const ctx = {
+        sideSheetController: { releaseSidePanelsToIde: () => undefined },
         ideFallback: {
             // Like MobileShellIdeFallback.openDesktopIde: the IDE surface becomes the preference.
             openDesktopIde: (): void => {
