@@ -34,10 +34,14 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_SPEC_GLOB = './lib/**/*.*spec.js';
 
 /**
- * Node 25+ has its own global `localStorage` and `sessionStorage`. Specs of browser code expect those globals only from
- * jsdom, as on Node 24.
+ * - Node 25+ has its own global `localStorage` and `sessionStorage`. Specs of browser code expect those globals only
+ *   from jsdom, as on Node 24.
+ * - React work that outlives a spec's jsdom must not fail the next test: see `qaap-spec-react-scheduler.cjs`.
  */
-export const SPEC_NODE_FLAGS = ['--no-experimental-webstorage'];
+export const SPEC_NODE_FLAGS = [
+    '--no-experimental-webstorage',
+    '--require', path.join(ROOT, 'scripts', 'qaap-spec-react-scheduler.cjs'),
+];
 
 export function hasCompiledSpecs(pkgDir) {
     const libDir = path.join(pkgDir, 'lib');
