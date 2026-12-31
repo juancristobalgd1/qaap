@@ -299,6 +299,10 @@ compiled files listed in `qaap-tenant-backend-contract.ts`. `scripts/qaap-tenant
 `qaap-guards`) fails when a file that uses that channel, or a new `x-*` header, is missing from the list. It cannot see a
 field whose meaning changed, nor a payload built in a file that signs nothing.
 
+**Unknown turns (with the switch off too).** When an update is pending and the backend does not answer `/busy`, "Update now"
+asks for confirmation: the number of turns is unknown, not zero. Master counted zero, and did not ask. This is the one
+difference from master that does not depend on `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY`.
+
 **Compatibility while a backend is kept.** For up to the limit, a new control plane works with the previous release in
 three places:
 

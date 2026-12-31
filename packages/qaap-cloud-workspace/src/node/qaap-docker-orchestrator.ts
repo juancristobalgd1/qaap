@@ -780,14 +780,7 @@ export class QaapDockerOrchestrator {
 
     /** Turns running in the backend. When a running backend does not say, they are unknown, which is not zero. */
     protected async tenantRunningTasks(ownerLogin: string): Promise<Pick<QaapTenantBackendUpdateStatus, 'runningTasks' | 'runningTasksUnknown'>> {
-        if (!QaapTenantBackendContract.isKeepServingEnabled()) {
-            // Off: as on master, where a backend that does not answer counts as no turns. The unknown answer is part of keep-serving.
-            try {
-                return { runningTasks: (await this.probeTenantBackendBusy(ownerLogin))?.runningTasks ?? 0 };
-            } catch {
-                return { runningTasks: 0 };
-            }
-        }
+        // Not gated by the switch (point 5): a backend that does not answer is unknown, and the user is asked.
         try {
             const status = await this.probeTenantBackendBusy(ownerLogin, UPDATE_STATUS_BUSY_TIMEOUT_MS);
             if (status) {

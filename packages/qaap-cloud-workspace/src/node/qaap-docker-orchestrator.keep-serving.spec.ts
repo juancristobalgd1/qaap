@@ -378,7 +378,7 @@ describe('QaapDockerOrchestrator keep-serving with the durable runtime store', (
         expect(store.get('Alice')?.tenantLogin).to.equal('alice');
     });
 
-    it('with the switch off, creates no spec label and reports an unanswering backend as no turns, as on master', async () => {
+    it('with the switch off, creates no spec label and reports an unanswering backend as unknown turns (point 5, the intended difference from master)', async () => {
         delete process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY;
         delete process.env.QAAP_TENANT_BACKEND_REFRESH;
         process.env.QAAP_TENANT_DOCKER_IMAGE = 'qaap:v1';
@@ -396,8 +396,8 @@ describe('QaapDockerOrchestrator keep-serving with the durable runtime store', (
         expect(docker.created).to.deep.equal(['qaap:v1']);
         orchestrator.busy = undefined;
         const update = await orchestrator.getTenantBackendUpdateStatus('Alice');
-        expect([update.updatePending, update.runningTasks]).to.deep.equal([true, 0]);
-        expect(update).to.not.have.property('runningTasksUnknown');
+        // Master says 0 here; the user must be asked instead, with the switch off too.
+        expect([update.updatePending, update.runningTasks, update.runningTasksUnknown]).to.deep.equal([true, 0, true]);
         expect(update).to.not.have.property('reloadKeepsBuild');
     });
 });
