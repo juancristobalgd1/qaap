@@ -17,7 +17,8 @@
 /* eslint-disable no-null/no-null, @typescript-eslint/no-explicit-any */
 
 import * as React from '@theia/core/shared/react';
-import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
+import { injectable, inject, postConstruct, named } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core/lib/common/logger';
 import URI from '@theia/core/lib/common/uri';
 import { isOSX } from '@theia/core/lib/common/os';
 import { DisposableCollection, Disposable } from '@theia/core/lib/common/disposable';
@@ -50,6 +51,9 @@ export class ScmTreeWidget extends TreeViewWelcomeWidget {
 
     static RESOURCE_CONTEXT_MENU = ['RESOURCE_CONTEXT_MENU'];
     static RESOURCE_INLINE_MENU = ['RESOURCE_CONTEXT_MENU', 'inline'];
+
+    @inject(ILogger) @named('scm:ScmTreeWidget')
+    protected readonly logger: ILogger;
 
     @inject(MenuModelRegistry) protected readonly menus: MenuModelRegistry;
     @inject(ScmContextKeyService) protected readonly contextKeys: ScmContextKeyService;
@@ -430,7 +434,7 @@ export class ScmTreeWidget extends TreeViewWelcomeWidget {
         try {
             await resource.open();
         } catch (e) {
-            console.error('Failed to open a SCM resource', e);
+            this.logger.error('Failed to open a SCM resource', e);
             return undefined;
         }
 

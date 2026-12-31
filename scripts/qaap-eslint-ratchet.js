@@ -37,6 +37,8 @@ const QAAP_WARN_BACKLOG = [
     'no-unused-expressions',
     // New in Theia 1.75, after the qaap packages were written with `console`.
     '@theia/named-logger-check',
+    // Also new: the preload module reaches core modules that localize on load. Harmless while Qaap ships in English only.
+    '@theia/preload-localization-check',
 ];
 
 module.exports = {

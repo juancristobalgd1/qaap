@@ -14,7 +14,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { inject, injectable, interfaces, postConstruct } from '@theia/core/shared/inversify';
+import { inject, injectable, interfaces, postConstruct, named } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core/lib/common/logger';
 import {
     ApplicationShell,
     BaseWidget,
@@ -108,6 +109,9 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
     });
 
     protected interceptCloseRequest = true;
+
+    @inject(ILogger) @named('terminal-manager:TerminalManagerWidget')
+    protected readonly logger: ILogger;
 
     @inject(TerminalFrontendContribution) protected terminalFrontendContribution: TerminalFrontendContribution;
     @inject(TerminalManagerTreeWidget) readonly treeWidget: TerminalManagerTreeWidget;
@@ -636,7 +640,7 @@ export class TerminalManagerWidget extends BaseWidget implements StatefulWidget,
             try {
                 this.restoreLayoutData(items, widget);
             } catch (e) {
-                console.error(e);
+                this.logger.error(e);
                 this.resetLayout();
                 this.populateLayout(true);
             } finally {

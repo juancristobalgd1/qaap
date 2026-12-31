@@ -8,7 +8,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable, inject } from '@theia/core/shared/inversify';
+import { injectable, inject, named } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core/lib/common/logger';
 import { CommandRegistry, PreferenceService, DisposableCollection } from '@theia/core/lib/common';
 import { TerminalWidget } from '@theia/terminal/lib/browser/base/terminal-widget';
 import { TerminalFrontendContribution, TerminalCommands } from '@theia/terminal/lib/browser/terminal-frontend-contribution';
@@ -23,6 +24,9 @@ import { TerminalManagerPreferences } from './terminal-manager-preferences';
  */
 @injectable()
 export class TerminalManagerFrontendContribution implements FrontendApplicationContribution {
+    @inject(ILogger) @named('terminal-manager:TerminalManagerFrontendContribution')
+    protected readonly logger: ILogger;
+
     @inject(TerminalFrontendContribution)
     protected readonly terminalFrontendContribution: TerminalFrontendContribution;
 
@@ -95,10 +99,10 @@ export class TerminalManagerFrontendContribution implements FrontendApplicationC
                 }
             });
             if (this.preferences.get('terminal.grouping.mode') !== 'tree') {
-                console.debug('Terminal tab style is not tree. Use separate terminal views.');
+                this.logger.debug('Terminal tab style is not tree. Use separate terminal views.');
                 return;
             }
-            console.debug('Terminal tab style is tree. Override command handlers accordingly.');
+            this.logger.debug('Terminal tab style is tree. Override command handlers accordingly.');
             this.registerHandlers();
         });
     }

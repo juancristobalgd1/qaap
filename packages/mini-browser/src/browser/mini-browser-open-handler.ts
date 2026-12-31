@@ -15,7 +15,8 @@
 // *****************************************************************************
 
 import { Widget } from '@theia/core/shared/@lumino/widgets';
-import { injectable, inject, optional } from '@theia/core/shared/inversify';
+import { injectable, inject, optional, named } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core/lib/common/logger';
 import URI from '@theia/core/lib/common/uri';
 import { MaybePromise } from '@theia/core/lib/common/types';
 import { codicon, QuickInputService } from '@theia/core/lib/browser';
@@ -66,6 +67,9 @@ export class MiniBrowserOpenHandler extends NavigatableWidgetOpenHandler<MiniBro
     readonly id = MiniBrowser.ID;
     readonly label = nls.localize(MiniBrowserCommands.PREVIEW_CATEGORY_KEY, MiniBrowserCommands.PREVIEW_CATEGORY);
 
+    @inject(ILogger) @named('mini-browser:MiniBrowserOpenHandler')
+    protected readonly logger: ILogger;
+
     @inject(OpenerService)
     protected readonly openerService: OpenerService;
 
@@ -112,7 +116,7 @@ export class MiniBrowserOpenHandler extends NavigatableWidgetOpenHandler<MiniBro
         try {
             this.openHook.afterOpen(widget, options);
         } catch (e) {
-            console.error('MiniBrowserOpenHook.afterOpen failed', e);
+            this.logger.error('MiniBrowserOpenHook.afterOpen failed', e);
         }
         const area = this.shell.getAreaFor(widget);
         if (area === 'right' || area === 'left') {
