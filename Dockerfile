@@ -38,7 +38,8 @@ COPY sample-plugins ./sample-plugins
 # slices are cache hits even though this stage reruns on every commit.
 RUN mkdir -p /manifests /plugin-manifest \
         /upstream-src/packages /upstream-src/scripts /qaap-src/packages \
-    && { printf '%s\n' package.json package-lock.json lerna.json dev-packages/cli/patches; \
+    && { printf '%s\n' package.json package-lock.json lerna.json; \
+         if [ -d dev-packages/cli/patches ]; then printf '%s\n' dev-packages/cli/patches; fi; \
          find dev-packages packages examples -mindepth 2 -maxdepth 2 -name package.json; \
          find sample-plugins -mindepth 3 -maxdepth 3 -name package.json; \
          find dev-packages -mindepth 2 -maxdepth 2 -name bin -type d; } \
