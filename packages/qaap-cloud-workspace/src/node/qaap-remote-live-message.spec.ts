@@ -134,6 +134,37 @@ describe('qaap-remote-live-message', () => {
             expect(events[0].result).to.equal('');
             expect(events[events.length - 1].result).to.include('39:');
         });
+
+        it('drops the oldest trace events before segments and leaves the input unchanged', () => {
+            const source = message({
+                traceEvents: Array.from({ length: 1_200 }, (_, index) => ({ type: 'observation', id: `e${index}`, note: 'x'.repeat(300) })),
+                segments: [{ type: 'text', id: 'last-segment', content: 'keep' }],
+            });
+            const original = JSON.stringify(source);
+            const document = toQaapRemoteLiveMessage(source);
+            const events = document.traceEvents as Array<{ id: string }>;
+            expect(events[0].id).to.not.equal('e0');
+            expect(events[events.length - 1].id).to.equal('e1199');
+            expect((document.segments as Array<{ id: string }>)[0].id).to.equal('last-segment');
+            expect(Buffer.byteLength(JSON.stringify(document), 'utf8')).to.be.at.most(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES);
+            expect(JSON.stringify(source)).to.equal(original);
+        });
+
+        it('preserves the exact byte limit and still returns oversized fixed fields when no events can make it fit', () => {
+            const emptyEvent = message({ traceEvents: [{ type: 'observation', note: '' }] });
+            const emptyBytes = Buffer.byteLength(JSON.stringify(toQaapRemoteLiveMessage(emptyEvent)), 'utf8');
+            const exact = toQaapRemoteLiveMessage(message({ traceEvents: [{ type: 'observation', note: 'x'.repeat(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES - emptyBytes) }] }));
+            expect(Buffer.byteLength(JSON.stringify(exact), 'utf8')).to.equal(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES);
+
+            const noFit = toQaapRemoteLiveMessage(message({
+                turnAgentModel: 'm'.repeat(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES + 1),
+                traceEvents: [{ type: 'observation', id: 'drop-me', note: 'x'.repeat(500) }],
+                segments: [{ type: 'text', id: 'also-drop-me', content: 'y'.repeat(500) }],
+            }));
+            expect(noFit.traceEvents).to.deep.equal([]);
+            expect(noFit.segments).to.deep.equal([]);
+            expect(Buffer.byteLength(JSON.stringify(noFit), 'utf8')).to.be.greaterThan(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES);
+        });
     });
 
     describe('revision', () => {
