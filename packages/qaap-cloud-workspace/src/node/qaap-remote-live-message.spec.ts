@@ -136,25 +136,41 @@ describe('qaap-remote-live-message', () => {
         });
 
         it('drops the oldest trace events before segments and leaves the input unchanged', () => {
+            const traceEvents = Array.from({ length: 1_200 }, (_, index) => ({ type: 'observation', id: `e${index}`, note: 'x'.repeat(300) }));
             const source = message({
-                traceEvents: Array.from({ length: 1_200 }, (_, index) => ({ type: 'observation', id: `e${index}`, note: 'x'.repeat(300) })),
+                traceEvents,
                 segments: [{ type: 'text', id: 'last-segment', content: 'keep' }],
             });
             const original = JSON.stringify(source);
             const document = toQaapRemoteLiveMessage(source);
             const events = document.traceEvents as Array<{ id: string }>;
-            expect(events[0].id).to.not.equal('e0');
+            const firstKeptIndex = Number(events[0].id.slice(1));
+            expect(firstKeptIndex).to.be.greaterThan(0);
             expect(events[events.length - 1].id).to.equal('e1199');
             expect((document.segments as Array<{ id: string }>)[0].id).to.equal('last-segment');
             expect(Buffer.byteLength(JSON.stringify(document), 'utf8')).to.be.at.most(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES);
+            const oneMoreEvent = { ...document, traceEvents: [traceEvents[firstKeptIndex - 1], ...events] };
+            expect(Buffer.byteLength(JSON.stringify(oneMoreEvent), 'utf8')).to.be.greaterThan(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES);
             expect(JSON.stringify(source)).to.equal(original);
         });
 
-        it('preserves the exact byte limit and still returns oversized fixed fields when no events can make it fit', () => {
+        it('preserves the exact byte limit before and after pruning, and returns oversized fixed fields when no events can make it fit', () => {
             const emptyEvent = message({ traceEvents: [{ type: 'observation', note: '' }] });
             const emptyBytes = Buffer.byteLength(JSON.stringify(toQaapRemoteLiveMessage(emptyEvent)), 'utf8');
             const exact = toQaapRemoteLiveMessage(message({ traceEvents: [{ type: 'observation', note: 'x'.repeat(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES - emptyBytes) }] }));
             expect(Buffer.byteLength(JSON.stringify(exact), 'utf8')).to.equal(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES);
+
+            const retainedEvent = { type: 'checkpoint', id: 'kept', label: 'release 🔧 "candidate"\\n' + 'x'.repeat(10), commit: 'abc123', capturedAt: 1 };
+            const retainedBytes = Buffer.byteLength(JSON.stringify(toQaapRemoteLiveMessage(message({ traceEvents: [retainedEvent] }))), 'utf8');
+            retainedEvent.label += 'x'.repeat(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES - retainedBytes);
+            const afterPrune = toQaapRemoteLiveMessage(message({
+                traceEvents: [
+                    { type: 'checkpoint', id: 'old', label: 'old event', commit: 'old123', capturedAt: 0 },
+                    retainedEvent,
+                ],
+            }));
+            expect((afterPrune.traceEvents as Array<{ id: string }>).map(event => event.id)).to.deep.equal(['kept']);
+            expect(Buffer.byteLength(JSON.stringify(afterPrune), 'utf8')).to.equal(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES);
 
             const noFit = toQaapRemoteLiveMessage(message({
                 turnAgentModel: 'm'.repeat(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES + 1),
@@ -164,6 +180,23 @@ describe('qaap-remote-live-message', () => {
             expect(noFit.traceEvents).to.deep.equal([]);
             expect(noFit.segments).to.deep.equal([]);
             expect(Buffer.byteLength(JSON.stringify(noFit), 'utf8')).to.be.greaterThan(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES);
+        });
+
+        it('moves from the last trace event to the exact Unicode and escaped segment suffix, including array commas', () => {
+            const segments = Array.from({ length: 5 }, (_, index) => ({ type: 'text', content: `segment-${index} 🚀 "quoted"\\n\t${'z'.repeat(64 * 1024)}` }));
+            const expected = segments.map(segment => (toQaapRemoteLiveMessage(message({ segments: [segment] })).segments as unknown[])[0]);
+            const document = toQaapRemoteLiveMessage(message({
+                traceEvents: [{ type: 'checkpoint', id: 'last-trace', label: '🧭 "checkpoint"\\n', commit: 'abc123', capturedAt: 1 }],
+                segments,
+            }));
+            const kept = document.segments as unknown[];
+            const dropped = expected.length - kept.length;
+            expect(document.traceEvents).to.deep.equal([]);
+            expect(dropped).to.be.greaterThan(0);
+            expect(kept).to.deep.equal(expected.slice(dropped));
+            expect(Buffer.byteLength(JSON.stringify(document), 'utf8')).to.be.at.most(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES);
+            const oneMoreSegment = { ...document, segments: [expected[dropped - 1], ...kept] };
+            expect(Buffer.byteLength(JSON.stringify(oneMoreSegment), 'utf8')).to.be.greaterThan(QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES);
         });
     });
 
