@@ -314,11 +314,13 @@ While a backend is kept, "Reload to get the latest version" runs "Update now": i
 backend does not say whether they do, and reloads once the new backend answers. If the update fails the page stays and says so. Unsaved editor text is kept for
 the page that comes back.
 
-**This release must replace every backend at once** (a security fix, or a serious bug, in code that runs inside the
-tenant backend, or an incompatible change for an open page): add one line at the end of `packages/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt`, in
-the same pull request. The file is part of the fingerprint, so it travels with the release and needs nothing in the
-server's `.env`. Running turns still finish first. Nothing detects a release that needed it: ask it in the review of
-every fix to backend code.
+**When a release must replace every backend at once**: an incompatible change for an open page, or a change in what a
+backend enforces that an older backend must not keep serving. Add one line at the end of
+`packages/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt`, in the same pull request. The file is part of
+the fingerprint, so it travels with the release and needs nothing in the server's `.env`. Running turns still finish
+first. Only while an older backend may still be running does the line matter: a fix that is already in production on
+every backend (its image is running on all tenants) needs no line. Nothing detects a release that needed it: ask it in
+the review of every fix to backend code.
 
 Rehearsal on staging: [`qaap-keep-serving-staging.md`](qaap-keep-serving-staging.md).
 

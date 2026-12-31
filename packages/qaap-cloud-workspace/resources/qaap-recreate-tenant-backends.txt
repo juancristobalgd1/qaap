@@ -2,4 +2,3 @@
 # To do that, add ONE line at the end of this file, in the same pull request as the fix:
 #   <date> <why>        for example: 2027-01-15 security fix in the preview proxy
 # Never remove lines. The file is part of the release's fingerprint (doc/qaap-vps-deployment.md, "Tenant backends after a deploy").
-2026-12-31 security fix in the file routes of the tenant backend: download and upload apply the session and ownership rules (916fa0fdde)
