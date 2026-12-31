@@ -410,14 +410,33 @@ export class FrontendGenerator extends AbstractGenerator {
      */
     protected resolveServiceWorkerVersion(): string {
         const pkgVersion = (this.pck.pck as { version?: string }).version ?? '0.0.0';
-        const buildId = process.env.BUILD_VERSION?.trim() || process.env.VERCEL_GIT_COMMIT_SHA?.trim();
-        if (buildId) {
-            return `${pkgVersion}+${buildId}`;
+        const buildId = this.resolveServiceWorkerBuildId();
+        return buildId ? `${pkgVersion}+${buildId}` : pkgVersion;
+    }
+
+    /** Development stamp, taken once per generator instance so the page and its worker agree on it. */
+    protected developmentBuildStamp: string | undefined;
+
+    /**
+     * Id of the build this generate run produces, or `undefined` when none is known (a production
+     * generate without `BUILD_VERSION` / `VERCEL_GIT_COMMIT_SHA`). The page and its worker are generated
+     * in the same run and must read the same id, so the development stamp is memoised per instance.
+     */
+    protected resolveServiceWorkerBuildId(): string | undefined {
+        const envBuildId = process.env.BUILD_VERSION?.trim() || process.env.VERCEL_GIT_COMMIT_SHA?.trim();
+        if (envBuildId) {
+            return envBuildId;
         }
         if (this.options.mode === 'development') {
-            return `${pkgVersion}+dev-${Date.now()}`;
+            this.developmentBuildStamp ??= `dev-${Date.now()}`;
+            return this.developmentBuildStamp;
         }
-        return pkgVersion;
+        return undefined;
+    }
+
+    /** JSON literal that is safe to embed in an inline `<script>` (no `<`, so no `</script>` breakout). */
+    protected inlineJsonString(value: string): string {
+        return JSON.stringify(value).replace(/</g, '\\u003c');
     }
 
     /**
@@ -428,6 +447,9 @@ export class FrontendGenerator extends AbstractGenerator {
      * (the navigator will reject it cleanly and our `.catch` swallows the warning).
      */
     protected compileServiceWorkerRegistration(): string {
+        // The build this page belongs to. Empty when no build id is known: the page then reloads on every
+        // controllerchange, as it always did, because it cannot tell whether the new worker is the same build.
+        const pageVersion = this.resolveServiceWorkerBuildId() ? this.resolveServiceWorkerVersion() : '';
         const js = [
             '(function(){',
             'if(!(\'serviceWorker\' in navigator))return;',
@@ -451,17 +473,34 @@ export class FrontendGenerator extends AbstractGenerator {
             // Register ASAP - waiting for `load` delays SW activation, which hurts Chromium's
             // "installability" heuristic (the install banner won't appear until the SW controls the page).
             'if(document.readyState!=="loading"){register();}else{document.addEventListener("DOMContentLoaded",register,{once:true});}',
-            // Reload once when a new SW takes over so the page is consistent with cached assets.
-            // The first install also fires controllerchange (clients.claim() on an uncontrolled
-            // page): nothing was served by an older SW then, and a reload would start the
-            // frontend a second time while it is still booting.
+            // Reload once when a new SW takes over so the page is consistent with cached assets, unless the
+            // new worker runs the build this page was generated with: the page already has that code, and a
+            // reload would boot the frontend a second time. The first install also fires controllerchange
+            // (clients.claim() on an uncontrolled page): nothing was served by an older SW then, and a reload
+            // would start the frontend a second time while it is still booting.
             'var hadController=!!navigator.serviceWorker.controller;',
             'var reloaded=false;',
+            `var pageVersion=${this.inlineJsonString(pageVersion)};`,
+            'var asked=0;',
+            'var reloadPage=function(){reloaded=true;try{location.reload();}catch(_){}};',
             'navigator.serviceWorker.addEventListener("controllerchange",function(){',
             'if(!hadController){hadController=true;return;}',
             'if(reloaded)return;',
             'if(window.location.search.indexOf("qaap_oauth=")>=0)return;',
-            'reloaded=true;try{location.reload();}catch(_){}});',
+            'var sw=navigator.serviceWorker.controller;',
+            'if(!pageVersion||!sw){reloadPage();return;}',
+            // Only the newest question decides: an answer to an older one is ignored once a newer
+            // controllerchange has started its own question.
+            'var id=++asked;',
+            'var settled=false;',
+            'var decide=function(same){if(settled)return;settled=true;if(id===asked&&!same&&!reloaded)reloadPage();};',
+            // An older worker never answers GET_VERSION, so the timeout treats silence as a different build.
+            'try{var channel=new MessageChannel();',
+            'channel.port1.onmessage=function(event){decide(!!event.data&&event.data.version===pageVersion);};',
+            'sw.postMessage({type:"GET_VERSION"},[channel.port2]);',
+            'setTimeout(function(){decide(false);},2000);',
+            '}catch(_){decide(false);}',
+            '});',
             '})();'
         ].join('');
         return `\n  <script type="text/javascript">${js}</script>`;
@@ -592,6 +631,13 @@ self.addEventListener('message', event => {
     if (!data) return;
     if (data === 'SKIP_WAITING' || data.type === 'SKIP_WAITING') {
         self.skipWaiting();
+    }
+    if (data.type === 'GET_VERSION') {
+        // The page compares this with the version it was generated with before it decides to reload.
+        const port = event.ports && event.ports[0];
+        if (port) {
+            port.postMessage({ version: VERSION });
+        }
     }
     if (data.type === 'CACHE_URLS' && Array.isArray(data.urls)) {
         event.waitUntil(warmRuntimeCache(data.urls));
