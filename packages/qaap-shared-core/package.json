@@ -78,5 +78,12 @@
       "@theia/qaap-adapters/lib/common/test/qaap-spec-worktrees-root",
       "./test-support/ensure-jsdom.js"
     ]
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
   }
 }

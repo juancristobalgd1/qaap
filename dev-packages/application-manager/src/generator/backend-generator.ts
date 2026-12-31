@@ -82,9 +82,13 @@ process.env.LC_NUMERIC = 'C';
     ${this.emitStartupLog('container created')}
 
     function load(raw) {
-        return Promise.resolve(raw.default).then(module =>
-            container.load(module)
-        );
+        return Promise.resolve(raw.default).then(module => {
+            // CommonJS extension modules imported from ESM expose '{ default: ContainerModule }' under raw.default.
+            const resolved = module && typeof module.registry === 'function'
+                ? module
+                : (module && module.default ? module.default : module);
+            return Promise.resolve(resolved).then(containerModule => container.load(containerModule));
+        });
     }
 
     async function start() {
@@ -172,9 +176,14 @@ export default async (port, host, argv = process.argv) => {
         }
 
         function load(raw) {
-            return Promise.resolve(raw).then(
-                module => container.load(module.default)
-            );
+            return Promise.resolve(raw).then(module => {
+                // CommonJS extension modules imported from ESM expose '{ default: ContainerModule }' under module.default.
+                const exported = module && module.default;
+                const resolved = exported && typeof exported.registry === 'function'
+                    ? exported
+                    : (exported && exported.default ? exported.default : exported);
+                return Promise.resolve(resolved).then(containerModule => container.load(containerModule));
+            });
         }
 
         async function start() {

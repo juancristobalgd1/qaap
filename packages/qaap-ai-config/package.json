@@ -70,5 +70,12 @@
     "require": [
       "@theia/qaap-adapters/lib/common/test/qaap-spec-worktrees-root"
     ]
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
   }
 }

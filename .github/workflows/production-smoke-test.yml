@@ -132,4 +132,5 @@ jobs:
         env:
           QAAP_SKIP_AUTH: 'true'
           QAAP_CLOUD_MODE: local
+          QAAP_PLAYWRIGHT_SURFACE: ide
         run: npm run test:playwright -- theia-app

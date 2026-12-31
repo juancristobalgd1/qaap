@@ -4,10 +4,11 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable } from '@theia/core/shared/inversify';
+import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { find } from '@lumino/algorithm';
 import { FrontendApplication, ViewContainer } from '@theia/core/lib/browser';
 import { OpenViewArguments } from '@theia/core/lib/browser/shell/view-contribution';
+import { SidePanelItemVisibility } from '@theia/core/lib/browser/shell/side-panel-item-visibility';
 import {
     MOBILE_ONE_COLUMN_LAYOUT_CLASS,
     matchesMobileOneColumnLayout,
@@ -19,24 +20,26 @@ import { shouldDeferWorkHubIdeLayoutInit } from './qaap-defer-terminal-layout-in
 
 /**
  * Ensures the Explorer (file tree) is registered in the left activity strip. On desktop it is
- * opened on startup; on narrow mobile one-column layout the left sheet stays collapsed until the
- * user opens it (swipe / activity tab).
+ * opened on startup unless the user explicitly hid it; on narrow mobile one-column layout the left
+ * sheet stays collapsed until the user opens it (swipe / activity tab).
  */
 @injectable()
 export class QaapFileNavigatorContribution extends FileNavigatorContribution {
+
+    @inject(SidePanelItemVisibility) @optional()
+    protected readonly sidePanelItemVisibility?: SidePanelItemVisibility;
 
     override async initializeLayout(_app: FrontendApplication): Promise<void> {
         if (shouldDeferWorkHubIdeLayoutInit()) {
             return;
         }
-        await this.ensureExplorerInLeftPanel(this.shouldActivateExplorerOnStartup());
+        await this.ensureExplorerInLeftPanel(await this.shouldActivateExplorerOnStartupAsync());
     }
 
     onDidInitializeLayout(_app: FrontendApplication): void {
         if (shouldDeferWorkHubIdeLayoutInit()) {
             return;
         }
-        const activate = this.shouldActivateExplorerOnStartup();
         void (async () => {
             if (!matchesMobileOneColumnLayout()) {
                 await Promise.race([
@@ -44,6 +47,7 @@ export class QaapFileNavigatorContribution extends FileNavigatorContribution {
                     new Promise<void>(resolve => window.setTimeout(resolve, 4000)),
                 ]);
             }
+            const activate = await this.shouldActivateExplorerOnStartupAsync();
             await this.ensureExplorerInLeftPanel(activate);
         })();
     }
@@ -52,6 +56,23 @@ export class QaapFileNavigatorContribution extends FileNavigatorContribution {
     protected shouldActivateExplorerOnStartup(): boolean {
         return !matchesMobileOneColumnLayout()
             && !this.shell.node.classList.contains(MOBILE_ONE_COLUMN_LAYOUT_CLASS);
+    }
+
+    /**
+     * Respect persisted side-panel visibility choices on startup and reload so a hidden Explorer
+     * does not steal focus back from the restored left-panel tab.
+     */
+    protected async shouldActivateExplorerOnStartupAsync(): Promise<boolean> {
+        if (!this.shouldActivateExplorerOnStartup()) {
+            return false;
+        }
+        if (this.sidePanelItemVisibility) {
+            await this.sidePanelItemVisibility.ready;
+            if (this.sidePanelItemVisibility.isHidden(EXPLORER_VIEW_CONTAINER_ID)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     override async openView(args: Partial<OpenViewArguments> = {}): Promise<FileNavigatorWidget> {

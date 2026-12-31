@@ -48,5 +48,12 @@
       "frontend": "lib/browser/qaap-devices-frontend-module",
       "backend": "lib/node/qaap-devices-backend-module"
     }
-  ]
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
+  }
 }

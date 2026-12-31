@@ -51,5 +51,12 @@
       "@theia/test-setup",
       "./test-support/ensure-jsdom.js"
     ]
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
   }
 }
