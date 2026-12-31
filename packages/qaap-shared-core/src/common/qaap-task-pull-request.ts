@@ -37,8 +37,8 @@ export interface QaapTaskPullRequest {
         readonly lastUserMessageId?: string;
         /** {@link ownCommits} when it was made: a branch rebuilt from this merge has them. */
         readonly ownCommits?: QaapTaskPullRequestOwnCommits;
-        /** Files whose settled text was also written to the checkout, by this merge or an earlier one. */
-        readonly settled?: readonly string[];
+        /** Conflicts settled since the last push of own commits, by this merge and earlier ones, oldest first. */
+        readonly settled?: readonly QaapTaskPullRequestSettledFiles[];
     };
     /** The checkout's HEAD whose commits the user pushed to the pull request last, and the last turn it had then. */
     readonly ownCommits?: QaapTaskPullRequestOwnCommits;
@@ -69,6 +69,13 @@ export interface QaapTaskPullRequest {
     /** What happened the last time the remote branch had moved under us. */
     readonly divergence?: QaapTaskPullRequestDivergence;
     readonly updatedAt: number;
+}
+
+/** Files whose settled text a merge of the base also wrote to the checkout: the merge, and the last turn the pull request had. */
+export interface QaapTaskPullRequestSettledFiles {
+    readonly headSha: string;
+    readonly lastUserMessageId?: string;
+    readonly files: readonly string[];
 }
 
 /** A push of the user's own commits: the checkout's HEAD then, and the last turn the pull request had. */

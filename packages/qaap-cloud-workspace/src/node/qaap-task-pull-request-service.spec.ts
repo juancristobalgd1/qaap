@@ -1738,6 +1738,23 @@ describe('QaapTaskPullRequestService', function (): void {
             expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
         });
 
+        it('takes an own commit after a turn on the settled line and another merge of the base', async () => {
+            fake.conv = { ...fake.conv, worktreeBranch: 'qaap/worktree/x', parallelBaseCwd: path.join(work, 'main-checkout') };
+            await settled();
+            turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'README.md'), 'navy and red\n'));
+            await service.sync('c1');
+            fs.rmSync(path.join(work, 'someone'), { recursive: true });
+            changeBase({ 'more.ts': 'more\n' });
+            expect(await service.prepareBaseMerge('c1', 'main')).to.deep.equal({ kind: 'pushed' });
+            git(repo, ['add', '-A']);
+            git(repo, ['commit', '-qm', 'agent work']);
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            fs.writeFileSync(path.join(repo, 'README.md'), 'green and red\n');
+            git(repo, ['commit', '-qam', 'mine']);
+            await service.pushOwnCommits('c1');
+            expect(branch('README.md') + branch('theirs.ts') + branch('more.ts')).to.equal('green and red\ntheirs\nmore\n');
+        });
+
         it('undoes a later turn on top of the merge, and an older one without it', async () => {
             await settled();
             turn('u2', 't2', () => fs.writeFileSync(path.join(repo, 'README.md'), 'navy and red\n'));

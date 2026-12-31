@@ -1632,7 +1632,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     protected recordSettled(conversationId: string, head: string, files: readonly string[]): void {
         const pr = this.store.get(conversationId)?.taskPullRequest;
         if (files.length > 0 && pr?.baseMerge?.headSha === head) {
-            this.record(conversationId, { ...pr, baseMerge: { ...pr.baseMerge, settled: [...new Set([...(pr.baseMerge.settled ?? []), ...files])] } }, {});
+            this.record(conversationId, { ...pr, baseMerge: { ...pr.baseMerge, settled: [...(pr.baseMerge.settled ?? []), { headSha: head, lastUserMessageId: pr.baseMerge.lastUserMessageId, files }] } }, {});
         }
     }
 
@@ -1663,7 +1663,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 headSha: head, baseSha, at,
                 ...(latest.lastUserMessageId ? { lastUserMessageId: latest.lastUserMessageId } : {}),
                 ...(latest.ownCommits ? { ownCommits: latest.ownCommits } : {}),
-                ...(latest.baseMerge?.settled ? { settled: latest.baseMerge.settled } : {}),
+                // A push of own commits since then has what they wrote.
+                ...(latest.baseMerge?.settled && latest.baseMerge.ownCommits?.sha === latest.ownCommits?.sha ? { settled: latest.baseMerge.settled } : {}),
             },
         }, {});
         return head;
@@ -1818,18 +1819,18 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         }
         const branchBase = pr.baseMerge?.baseSha ?? pr.baseSha;
         // What a settled conflict wrote to the checkout came from the pull request. A later push of own commits has it already.
-        const settled = pr.baseMerge?.settled && pr.baseMerge.ownCommits?.sha === own?.sha ? { ...pr.baseMerge, files: pr.baseMerge.settled } : undefined;
-        const withSettled = async (tree: string): Promise<string> =>
-            settled ? commitOf(await this.treeMerger.withFilesOf(cwd, tree, await normalized(settled.headSha), settled.files), tree) : tree;
-        if (settled && !turns.some(turn => turn.userMessage.id === settled.lastUserMessageId)) {
-            published = await withSettled(published);
-        }
+        const settled = pr.baseMerge?.settled && pr.baseMerge.ownCommits?.sha === own?.sha ? pr.baseMerge.settled : [];
+        const settle = async (after: (lastUserMessageId: string | undefined) => boolean): Promise<void> => {
+            for (const { headSha, files } of settled.filter(entry => after(entry.lastUserMessageId))) {
+                published = await commitOf(await this.treeMerger.withFilesOf(cwd, published, await normalized(headSha), files), published);
+            }
+        };
+        await settle(id => !turns.some(turn => turn.userMessage.id === id));
         for (const turn of turns) {
             const before = await normalized(turn.pre.commit);
             const after = await normalized(turn.post.commit);
-            const last = turn.userMessage.id === settled?.lastUserMessageId;
             if (await this.sameTree(cwd, before, after)) {
-                published = last ? await withSettled(published) : published;
+                await settle(id => id === turn.userMessage.id);
                 continue;
             }
             let merged = await this.treeMerger.merge(cwd, before, published, after);
@@ -1843,7 +1844,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 return { tip, conflict: this.conflictSummary(merged.conflicts) };
             }
             published = await commitOf(merged.tree, published);
-            published = last ? await withSettled(published) : published;
+            await settle(id => id === turn.userMessage.id);
         }
         const result = await this.treeMerger.merge(cwd, published, tip, await normalized(checkoutHead));
         return result.kind === 'conflict' ? { tip, conflict: this.conflictSummary(result.conflicts) } : { tip: await commitOf(result.tree, tip) };
