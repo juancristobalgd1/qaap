@@ -14,6 +14,8 @@
  * wrong is the list. This check fails when:
  *
  * - a listed file no longer exists (renamed or removed): the fingerprint would be unknown and nothing would be kept;
+ * - a value import (not type-only) of a listed file, followed through packages/qaap-*, is neither listed, exempt, nor in
+ *   scripts/qaap-tenant-contract-baseline.txt, or a baseline entry is no longer imported (point 3 of the keep-serving review);
  * - a file uses the channel (signs or verifies its messages, or opens a connection with its credentials) and is neither
  *   listed nor in EXEMPT_FILES;
  * - an `x-*` header is written that is neither in a listed file nor in OTHER_HEADERS, or its name is built in a template;
@@ -159,12 +161,104 @@ function check(root, options = {}) {
             problems.push(`${file} no longer needs its exemption in scripts/qaap-tenant-contract-check.js`);
         }
     }
+    // Point 3 of the keep-serving review: a listed file's value imports are part of the protocol as well (a change in a
+    // dependency changes what the listed file does). Followed transitively through packages/qaap-*; type-only imports
+    // are not. Every reached file must be listed, or exempt with a reason; an exempt file is not followed.
+    // The dependencies the list does not cover yet are recorded in BASELINE (like the upstream drift baseline): they pass,
+    // a new one fails, and an entry that is no longer imported fails, so the baseline can only shrink.
+    const baseline = new Set(options.baseline ?? readBaseline(root));
+    const usedBaseline = new Set();
+    const visited = new Set(listed);
+    const queue = [...listed];
+    while (queue.length > 0) {
+        const file = queue.shift();
+        if (!fs.existsSync(path.join(root, file))) {
+            continue;
+        }
+        const text = code(fs.readFileSync(path.join(root, file), 'utf8'));
+        for (const target of valueImportTargets(root, file, text)) {
+            if (visited.has(target)) {
+                continue;
+            }
+            visited.add(target);
+            if (exemptFiles[target]) {
+                usedExemptions.add(target);
+                continue;
+            }
+            // Followed either way: a baseline file may import a new dependency.
+            queue.push(target);
+            if (baseline.has(target)) {
+                usedBaseline.add(target);
+                continue;
+            }
+            problems.push(`${target} is imported by ${file} (a value import, not type-only) but is not in CONTRACT_FILES (${CONTRACT}) `
+                + `or in the baseline (${BASELINE}). Add it to the list, or exempt it with a reason in scripts/qaap-tenant-contract-check.js`);
+        }
+    }
+    for (const entry of baseline) {
+        if (!usedBaseline.has(entry)) {
+            problems.push(`${entry} is in the baseline but is no longer imported by the list: remove it from ${BASELINE}`);
+        }
+    }
     for (const header of Object.keys(otherHeaders)) {
         if (!seenHeaders.has(header)) {
             problems.push(`the header ${header} no longer exists: remove it from OTHER_HEADERS in scripts/qaap-tenant-contract-check.js`);
         }
     }
     return problems;
+}
+
+/** `import` and `export ... from` statements; the clause is what sits between the keyword and `from`. */
+const IMPORT_STATEMENT = /\b(?:import|export)\s+([^;'"`]*?)\s*from\s*['"]([^'"]+)['"]/g;
+
+/**
+ * The files of packages/qaap-* that `text` (of `file`, a path relative to `root`) imports by value. Type-only clauses
+ * (`import type`, or braces made only of `type` names) are skipped; a specifier that is not a qaap file is ignored.
+ */
+function valueImportTargets(root, file, text) {
+    const targets = [];
+    for (const [, clause, specifier] of text.matchAll(IMPORT_STATEMENT)) {
+        const trimmed = clause.trim();
+        if (/^type\s/.test(trimmed)) {
+            continue;
+        }
+        const names = /^\{([\s\S]*)\}$/.exec(trimmed);
+        if (names && names[1].split(',').map(name => name.trim()).filter(Boolean).every(name => /^type\s/.test(name))) {
+            continue;
+        }
+        const target = resolveQaapImport(root, file, specifier);
+        if (target) {
+            targets.push(target);
+        }
+    }
+    return targets;
+}
+
+/** The qaap source file a specifier refers to, relative to `root`, or `undefined` when it is not one. */
+function resolveQaapImport(root, file, specifier) {
+    let candidates;
+    if (specifier.startsWith('.')) {
+        const base = path.posix.join(path.posix.dirname(file), specifier.replace(/\.js$/, ''));
+        candidates = [`${base}.ts`, `${base}/index.ts`];
+    } else {
+        const match = /^@theia\/(qaap-[^/]+)\/lib\/(.+?)(?:\.js)?$/.exec(specifier);
+        if (!match) {
+            return undefined;
+        }
+        candidates = [`packages/${match[1]}/src/${match[2]}.ts`, `packages/${match[1]}/src/${match[2]}/index.ts`];
+    }
+    return candidates.find(candidate => candidate.startsWith('packages/qaap-') && fs.existsSync(path.join(root, candidate)));
+}
+
+/** Value dependencies of the list that are not in CONTRACT_FILES yet, one path per line (`#` starts a comment). */
+const BASELINE = 'scripts/qaap-tenant-contract-baseline.txt';
+
+function readBaseline(root) {
+    const file = path.join(root, BASELINE);
+    if (!fs.existsSync(file)) {
+        return [];
+    }
+    return fs.readFileSync(file, 'utf8').split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
 }
 
 function declaredInList(root, listed, header) {
@@ -181,5 +275,6 @@ if (require.main === module) {
     if (problems.length > 0) {
         process.exit(1);
     }
-    console.log('[qaap-tenant-contract] OK: every file of the control plane <-> tenant backend channel is in the fingerprint.');
+    console.log('[qaap-tenant-contract] OK: every file of the control plane <-> tenant backend channel is in the fingerprint, '
+        + `or a known dependency in ${BASELINE} (${readBaseline(path.resolve(__dirname, '..')).length} entries).`);
 }

@@ -63,6 +63,12 @@ const CONTRACT_FILES: readonly string[] = [
     '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-backend-proxy.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-busy-probe.js',
     '@theia/qaap-cloud-workspace/lib/node/qaap-tenant-runtime-endpoint.js',
+    // Point 3 of the keep-serving review: the value imports of the listed preview and handoff files that define the same
+    // wire behaviour (the rest of their imports are in scripts/qaap-tenant-contract-baseline.txt).
+    '@theia/qaap-shared-core/lib/common/qaap-preview-identity.js',
+    '@theia/qaap-shared-core/lib/node/qaap-dev-preview-forward-headers.js',
+    '@theia/qaap-shared-core/lib/node/qaap-handoff-snapshot.js',
+    '@theia/qaap-cloud-workspace/lib/node/qaap-preview-share-headers.js',
     '@theia/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt',
 ];
 

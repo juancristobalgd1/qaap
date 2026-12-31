@@ -51,6 +51,41 @@ test('accepts a listed file, comments, specs and another use of a listed header'
     }), []);
 });
 
+test('follows the value imports of a listed file: a dependency that is not listed fails (point 3)', () => {
+    const found = problems({
+        [`${NODE}/listed.ts`]: 'import { previewIdentity } from \'./dep\';\nexport const H = \'x-qaap-signed\'; QaapTenantBusyProbe.verify(x);\n',
+        [`${NODE}/dep.ts`]: 'export const previewIdentity = 1;\n',
+    });
+    assert.match(found.join('\n'), /dep\.ts is imported by .*listed\.ts/);
+});
+
+test('type-only imports are not part of the protocol (point 3)', () => {
+    assert.deepStrictEqual(problems({
+        [`${NODE}/listed.ts`]: 'import type { T } from \'./types\';\nimport { type U } from \'./types\';\nexport const H = \'x-qaap-signed\'; QaapTenantBusyProbe.verify(x);\n',
+        [`${NODE}/types.ts`]: 'export type T = 1;\nexport type U = 2;\n',
+    }), []);
+});
+
+test('a known unlisted dependency in the baseline passes, a new one fails, a stale entry fails (point 3)', () => {
+    const files = {
+        [`${NODE}/listed.ts`]: 'import { previewIdentity } from \'./dep\';\nexport const H = \'x-qaap-signed\'; QaapTenantBusyProbe.verify(x);\n',
+        [`${NODE}/dep.ts`]: 'export const previewIdentity = 1;\n',
+    };
+    const options = (baseline) => ({ exemptFiles: {}, otherHeaders: {}, baseline });
+    assert.deepStrictEqual(problems(files, options([`${NODE}/dep.ts`])), []);
+    assert.match(problems(files, options([])).join('\n'), /dep\.ts is imported by/);
+    assert.match(problems(files, options([`${NODE}/dep.ts`, `${NODE}/gone.ts`])).join('\n'), /gone\.ts is in the baseline but is no longer imported/);
+});
+
+test('follows an import of an import, and a package import of another qaap package (point 3)', () => {
+    const found = problems({
+        [`${NODE}/listed.ts`]: 'import { a } from \'./dep\';\nexport const H = \'x-qaap-signed\'; QaapTenantBusyProbe.verify(x);\n',
+        [`${NODE}/dep.ts`]: 'import { b } from \'@theia/qaap-shared-core/lib/common/deep\';\nexport const a = b;\n',
+        'packages/qaap-shared-core/src/common/deep.ts': 'export const b = 1;\n',
+    });
+    assert.match(found.join('\n'), /packages\/qaap-shared-core\/src\/common\/deep\.ts is imported by/);
+});
+
 test('fails when a listed file was renamed', () => {
     const found = problems({ [`${NODE}/listed.ts`]: undefined });
     assert.match(found.join('\n'), /listed\.ts is in CONTRACT_FILES but does not exist/);

@@ -297,8 +297,12 @@ Never kept: a rollback (the serving image was not created later), a backend that
 all of it but the image (environment, secrets, limits, mounts, networks, hardening), so a setting that was removed counts
 as much as one that was added or changed. The hash includes the control plane ↔ backend protocol: a fingerprint of the
 compiled files listed in `qaap-tenant-backend-contract.ts`. `scripts/qaap-tenant-contract-check.js` (required,
-`qaap-guards`) fails when a file that uses that channel, or a new `x-*` header, is missing from the list. It cannot see a
-field whose meaning changed, nor a payload built in a file that signs nothing.
+`qaap-guards`) fails when a file that uses that channel, or a new `x-*` header, is missing from the list. It also follows
+the value imports (not type-only) of the listed files through `packages/qaap-*`: a dependency that is neither listed nor
+in `scripts/qaap-tenant-contract-baseline.txt` fails the check. **The baseline lists about 500 dependencies that are not
+in the fingerprint yet**: a change in one of them does not recreate a kept backend. Listing them would make every change
+to the backend recreate every backend, which is a product decision still open. The check cannot see a field whose meaning
+changed, nor a payload built in a file that signs nothing.
 
 **Unknown turns (with the switch off too).** When an update is pending and the backend does not answer `/busy`, "Update now"
 asks for confirmation: the number of turns is unknown, not zero. Master counted zero, and did not ask. This is the one
