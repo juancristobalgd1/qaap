@@ -7,6 +7,7 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 let disableJSDOM = enableJSDOM();
 import { expect } from 'chai';
 import { Emitter } from '@theia/core/lib/common/event';
+import { environment } from '@theia/core/lib/common';
 import type { QaapTenantBackendUpdate } from '@theia/qaap-shared-core/lib/browser/qaap-tenant-update-client';
 import { QaapBuildUpdateContribution } from './qaap-build-update-contribution';
 import type { QaapTenantUpdateOutcome } from './qaap-tenant-update-service';
@@ -84,6 +85,26 @@ describe('QaapBuildUpdateContribution', () => {
             expect([contribution.reloads, update.asked]).to.deep.equal([1, []]);
         });
     }
+
+    it('the desktop app reloads at once, without asking for a tenant status it does not have (point 2)', async () => {
+        const electron = environment.electron as unknown as { is: () => boolean };
+        const isElectron = electron.is;
+        electron.is = () => true;
+        try {
+            update.status = kept(2);
+            let asked = 0;
+            update.readBackendUpdateSoon = async (): Promise<QaapTenantBackendUpdate | undefined> => {
+                asked += 1;
+                return kept(2);
+            };
+            const started = Date.now();
+            await contribution.click();
+            expect([contribution.reloads, asked, update.asked]).to.deep.equal([1, 0, []]);
+            expect(Date.now() - started).to.be.below(200);
+        } finally {
+            electron.is = isElectron;
+        }
+    });
 
     it('runs "Update now" with the running turns when the backend was kept, and leaves the reload to it', async () => {
         update.status = kept(2);

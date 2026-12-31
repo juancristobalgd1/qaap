@@ -4,6 +4,7 @@
 // *****************************************************************************
 
 import { injectable } from '@theia/core/shared/inversify';
+import { environment } from '@theia/core/lib/common';
 import { nls } from '@theia/core/lib/common/nls';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import { QaapBuildFreshnessContribution } from '@theia/qaap-shared-core/lib/browser/qaap-build-freshness-contribution';
@@ -21,6 +22,12 @@ export class QaapBuildUpdateContribution extends QaapBuildFreshnessContribution 
     protected readonly tenantUpdate = new QaapTenantUpdateService();
 
     protected override async reload(): Promise<void> {
+        // The desktop app has no tenant backend and never keeps one: its Reload is a plain reload, at once. Asking for a
+        // tenant status would wait for the 3 s timeout and request a route that does not exist there (point 2 of the review).
+        if (environment.electron.is()) {
+            this.reloadPage();
+            return;
+        }
         let update: QaapTenantBackendUpdate | undefined;
         try {
             update = await this.tenantUpdate.readBackendUpdateSoon();
