@@ -21,14 +21,15 @@ import {
     LanguageModelResponse,
     LanguageModelStreamResponsePart,
     TextMessage,
+    ThinkingResponsePart,
     ToolCallResult,
     ToolInvocationContext,
     ToolRequest,
     UserRequest
 } from '@theia/ai-core';
-import { CancellationToken, nls, unreachable } from '@theia/core';
+import { CancellationToken, isObject, nls, unreachable, ILogger } from '@theia/core';
 import { Deferred } from '@theia/core/lib/common/promise-util';
-import { injectable } from '@theia/core/shared/inversify';
+import { injectable, inject, named } from '@theia/core/shared/inversify';
 import { OpenAI } from 'openai';
 import type { RunnerOptions } from 'openai/lib/AbstractChatCompletionRunner';
 import type {
@@ -81,6 +82,9 @@ interface ToolCall {
 @injectable()
 export class OpenAiResponseApiUtils {
 
+    @inject(ILogger) @named('ai-openai:OpenAiResponseApiUtils')
+    protected readonly logger: ILogger;
+
     /**
      * Handles Response API requests with proper tool calling cycles.
      * Works for both streaming and non-streaming cases.
@@ -113,20 +117,20 @@ export class OpenAiResponseApiUtils {
         // If no tools are provided, use simple response handling
         if (!tools || tools.length === 0) {
             if (isStreaming) {
-                const stream = openai.responses.stream({
+                const stream = this.streamWithReasoningSummaryFallback(effectiveSettings, modelId, sentSettings => openai.responses.stream({
                     model: model as ResponsesModel,
                     instructions,
                     input,
-                    ...effectiveSettings
-                });
+                    ...sentSettings
+                }));
                 return { stream: this.createSimpleResponseApiStreamIterator(stream, cancellationToken) };
             } else {
-                const response = await openai.responses.create({
+                const response = await this.sendWithReasoningSummaryFallback(effectiveSettings, modelId, sentSettings => openai.responses.create({
                     model: model as ResponsesModel,
                     instructions,
                     input,
-                    ...effectiveSettings
-                });
+                    ...sentSettings
+                }));
 
                 return {
                     text: response.output_text || '',
@@ -149,6 +153,7 @@ export class OpenAiResponseApiUtils {
             runnerOptions,
             modelId,
             this,
+            this.logger,
             isStreaming,
             cancellationToken
         );
@@ -181,14 +186,104 @@ export class OpenAiResponseApiUtils {
         if (converted.length === 0) {
             return undefined;
         }
-        console.debug(`Converted ${(tools ?? []).length} tools for Response API:`, converted.map(t => t.type === 'function' ? t.name : t.type));
+        this.logger.debug(`Converted ${(tools ?? []).length} tools for Response API:`, converted.map(t => t.type === 'function' ? t.name : t.type));
         return converted;
+    }
+
+    /**
+     * Maps a reasoning-summary stream event to a thinking part. With `reasoning.summary` set, the Responses API streams
+     * one or more `summary_text` parts per reasoning item; parts after the first are separated by a blank line.
+     */
+    reasoningSummaryThought(event: ResponseStreamEvent): ThinkingResponsePart | undefined {
+        if (event.type === 'response.reasoning_summary_part.added') {
+            return event.summary_index > 0 ? { thought: '\n\n', signature: '' } : undefined;
+        }
+        if (event.type === 'response.reasoning_summary_text.delta') {
+            return { thought: event.delta, signature: '' };
+        }
+        return undefined;
+    }
+
+    /**
+     * Model ids whose organization rejected `reasoning.summary` (OpenAI requires a verified organization for summaries).
+     * Later requests to these models omit the field.
+     */
+    protected readonly reasoningSummaryRejectedModels = new Set<string>();
+
+    protected withoutRejectedReasoningSummary(settings: Record<string, unknown>, modelId: string): Record<string, unknown> {
+        const reasoning = settings.reasoning;
+        if (!this.reasoningSummaryRejectedModels.has(modelId) || !isObject(reasoning) || !('summary' in reasoning)) {
+            return settings;
+        }
+        const withoutSummary = { ...reasoning };
+        delete withoutSummary.summary;
+        return { ...settings, reasoning: withoutSummary };
+    }
+
+    /**
+     * Returns `true` and remembers the rejection when `error` is the 400 an unverified organization gets for `reasoning.summary`,
+     * so the request can be sent once more without it.
+     */
+    protected handleReasoningSummaryRejection(error: unknown, sentSettings: Record<string, unknown>, modelId: string): boolean {
+        const reasoning = sentSettings.reasoning;
+        if (!(error instanceof OpenAI.BadRequestError) || error.param !== 'reasoning.summary' || !isObject(reasoning) || !('summary' in reasoning)) {
+            return false;
+        }
+        this.logger.warn(`Model ${modelId} rejected reasoning summaries (${error.message}); continuing without them.`);
+        this.reasoningSummaryRejectedModels.add(modelId);
+        return true;
+    }
+
+    /**
+     * Sends a Responses API request, retrying once without `reasoning.summary` if the organization is not allowed to request it.
+     */
+    async sendWithReasoningSummaryFallback<T>(
+        settings: Record<string, unknown>,
+        modelId: string,
+        send: (settings: Record<string, unknown>) => Promise<T>
+    ): Promise<T> {
+        const sentSettings = this.withoutRejectedReasoningSummary(settings, modelId);
+        try {
+            return await send(sentSettings);
+        } catch (error) {
+            if (!this.handleReasoningSummaryRejection(error, sentSettings, modelId)) {
+                throw error;
+            }
+            return send(this.withoutRejectedReasoningSummary(settings, modelId));
+        }
+    }
+
+    /**
+     * Streaming counterpart of {@link sendWithReasoningSummaryFallback}. The rejection arrives before any event, so nothing is emitted twice.
+     */
+    async *streamWithReasoningSummaryFallback(
+        settings: Record<string, unknown>,
+        modelId: string,
+        open: (settings: Record<string, unknown>) => AsyncIterable<ResponseStreamEvent>
+    ): AsyncIterable<ResponseStreamEvent> {
+        const sentSettings = this.withoutRejectedReasoningSummary(settings, modelId);
+        let received = false;
+        try {
+            for await (const event of open(sentSettings)) {
+                received = true;
+                yield event;
+            }
+        } catch (error) {
+            if (received || !this.handleReasoningSummaryRejection(error, sentSettings, modelId)) {
+                throw error;
+            }
+            yield* open(this.withoutRejectedReasoningSummary(settings, modelId));
+        }
     }
 
     protected createSimpleResponseApiStreamIterator(
         stream: AsyncIterable<ResponseStreamEvent>,
         cancellationToken?: CancellationToken
     ): AsyncIterable<LanguageModelStreamResponsePart> {
+
+        const logger = this.logger;
+        const reasoningSummaryThought = (event: ResponseStreamEvent): ThinkingResponsePart | undefined => this.reasoningSummaryThought(event);
+
         return {
             async *[Symbol.asyncIterator](): AsyncIterator<LanguageModelStreamResponsePart> {
                 let lastUsage: { input_tokens: number; output_tokens: number } | undefined;
@@ -203,6 +298,11 @@ export class OpenAiResponseApiUtils {
                             yield {
                                 content: event.delta
                             };
+                        } else if (event.type === 'response.reasoning_summary_part.added' || event.type === 'response.reasoning_summary_text.delta') {
+                            const thought = reasoningSummaryThought(event);
+                            if (thought) {
+                                yield thought;
+                            }
                         } else if (event.type === 'response.output_item.done' && event.item?.type === 'compaction') {
                             yield {
                                 compaction: {
@@ -228,7 +328,7 @@ export class OpenAiResponseApiUtils {
                                 };
                             }
                         } else if (event.type === 'error') {
-                            console.error('Response API error:', event.message);
+                            logger.error('Response API error:', event.message);
                             throw new Error(`Response API error: ${event.message}`);
                         }
                     }
@@ -412,6 +512,7 @@ class ResponseApiToolCallIterator implements AsyncIterableIterator<LanguageModel
         protected readonly runnerOptions: RunnerOptions,
         protected readonly modelId: string,
         protected readonly utils: OpenAiResponseApiUtils,
+        protected readonly logger: ILogger,
         protected readonly isStreaming: boolean,
         protected readonly cancellationToken?: CancellationToken
     ) {
@@ -457,7 +558,7 @@ class ResponseApiToolCallIterator implements AsyncIterableIterator<LanguageModel
     protected async startIteration(): Promise<void> {
         try {
             while (this.iteration < this.maxIterations && !this.cancellationToken?.isCancellationRequested) {
-                console.debug(`Starting Response API iteration ${this.iteration} with ${this.currentInput.length} input messages`);
+                this.logger.debug(`Starting Response API iteration ${this.iteration} with ${this.currentInput.length} input messages`);
 
                 await this.processStream();
 
@@ -492,13 +593,13 @@ class ResponseApiToolCallIterator implements AsyncIterableIterator<LanguageModel
 
         if (this.isStreaming) {
             // Use streaming API
-            const stream = this.openai.responses.stream({
+            const stream = this.utils.streamWithReasoningSummaryFallback(this.settings, this.modelId, settings => this.openai.responses.stream({
                 model: this.model as ResponsesModel,
                 instructions: this.instructions,
                 input: this.currentInput,
                 tools: this.tools,
-                ...this.settings
-            });
+                ...settings
+            }));
 
             for await (const event of stream) {
                 if (this.cancellationToken?.isCancellationRequested) {
@@ -513,13 +614,13 @@ class ResponseApiToolCallIterator implements AsyncIterableIterator<LanguageModel
     }
 
     protected async processNonStreamingResponse(): Promise<void> {
-        const response = await this.openai.responses.create({
+        const response = await this.utils.sendWithReasoningSummaryFallback(this.settings, this.modelId, settings => this.openai.responses.create({
             model: this.model as ResponsesModel,
             instructions: this.instructions,
             input: this.currentInput,
             tools: this.tools,
-            ...this.settings
-        });
+            ...settings
+        }));
 
         // Record token usage
         if (response.usage) {
@@ -611,6 +712,15 @@ class ResponseApiToolCallIterator implements AsyncIterableIterator<LanguageModel
                 }
                 break;
 
+            case 'response.reasoning_summary_part.added':
+            case 'response.reasoning_summary_text.delta': {
+                const thought = this.utils.reasoningSummaryThought(event);
+                if (thought) {
+                    this.handleIncoming(thought);
+                }
+                break;
+            }
+
             case 'response.completed':
                 if (event.response?.usage) {
                     this.handleIncoming({
@@ -621,14 +731,14 @@ class ResponseApiToolCallIterator implements AsyncIterableIterator<LanguageModel
                 break;
 
             case 'error':
-                console.error('Response API error:', event.message);
+                this.logger.error('Response API error:', event.message);
                 throw new Error(`Response API error: ${event.message}`);
         }
     }
 
     protected handleFunctionCallAdded(functionCall: ResponseFunctionToolCall): void {
         if (functionCall.id && functionCall.call_id) {
-            console.debug(`Function call added: ${functionCall.name} with id ${functionCall.id} and call_id ${functionCall.call_id}`);
+            this.logger.debug(`Function call added: ${functionCall.name} with id ${functionCall.id} and call_id ${functionCall.call_id}`);
 
             const toolCall = this.createToolCall(functionCall, functionCall.id);
             toolCall.reasoningItems = this.pendingReasoningItems.splice(0);
@@ -770,7 +880,7 @@ class ResponseApiToolCallIterator implements AsyncIterableIterator<LanguageModel
     }
 
     protected handleFunctionCallDone(functionCall: ResponseFunctionToolCall): void {
-        if (!functionCall.id) { console.warn('Unexpected absence of ID for call ID', functionCall.call_id); return; }
+        if (!functionCall.id) { this.logger.warn('Unexpected absence of ID for call ID', functionCall.call_id); return; }
         const toolCall = this.currentToolCalls.get(functionCall.id);
         if (toolCall && !toolCall.call_id && functionCall.call_id) {
             toolCall.call_id = functionCall.call_id;
@@ -792,7 +902,7 @@ class ResponseApiToolCallIterator implements AsyncIterableIterator<LanguageModel
                     // Yield the tool call completion
                     this.handleFunctionCall(toolCall, true, result);
                 } catch (error) {
-                    console.error(`Error executing tool ${toolCall.name}:`, error);
+                    this.logger.error(`Error executing tool ${toolCall.name}:`, error);
                     toolCall.error = error instanceof Error ? error : new Error(String(error));
 
                     // Yield the tool call error
@@ -800,7 +910,7 @@ class ResponseApiToolCallIterator implements AsyncIterableIterator<LanguageModel
 
                 }
             } else {
-                console.warn(`Tool ${toolCall.name} not found in request tools`);
+                this.logger.warn(`Tool ${toolCall.name} not found in request tools`);
                 toolCall.error = new Error(`Tool ${toolCall.name} not found`);
 
                 // Yield the tool call error

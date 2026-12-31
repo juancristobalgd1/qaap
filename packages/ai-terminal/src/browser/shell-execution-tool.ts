@@ -15,47 +15,21 @@
 // *****************************************************************************
 
 import { injectable, inject } from '@theia/core/shared/inversify';
-import { ToolProvider, ToolRequest, AutoActionResult } from '@theia/ai-core';
+import { ToolRequest, AutoActionResult } from '@theia/ai-core';
 import { ShellCommandPermissionService } from './shell-command-permission-service';
-import { WorkspaceService } from '@theia/workspace/lib/browser';
+import { AbstractShellExecutionTool } from './abstract-shell-execution-tool';
 import {
     SHELL_EXECUTION_FUNCTION_ID,
-    ShellExecutionServer,
     ShellExecutionToolResult,
-    ShellExecutionCanceledResult,
-    combineAndTruncate
+    ShellExecutionCanceledResult
 } from '../common/shell-execution-server';
-import { CancellationToken, generateUuid } from '@theia/core';
+import { Path } from '@theia/core';
 
 @injectable()
-export class ShellExecutionTool implements ToolProvider {
-
-    @inject(ShellExecutionServer)
-    protected readonly shellServer: ShellExecutionServer;
-
-    @inject(WorkspaceService)
-    protected readonly workspaceService: WorkspaceService;
+export class ShellExecutionTool extends AbstractShellExecutionTool {
 
     @inject(ShellCommandPermissionService)
     protected readonly shellCommandPermissionService: ShellCommandPermissionService;
-
-    protected readonly runningExecutions = new Map<string, string>();
-
-    async cancelExecution(toolCallId: string): Promise<boolean> {
-        const executionId = this.runningExecutions.get(toolCallId);
-        if (executionId) {
-            const canceled = await this.shellServer.cancel(executionId);
-            if (canceled) {
-                this.runningExecutions.delete(toolCallId);
-            }
-            return canceled;
-        }
-        return false;
-    }
-
-    isExecutionRunning(toolCallId: string): boolean {
-        return this.runningExecutions.has(toolCallId);
-    }
 
     getTool(): ToolRequest {
         return {
@@ -168,83 +142,58 @@ TIMEOUT: Default 2 minutes, max 10 minutes. Specify higher timeout for longer co
             timeout?: number;
         } = JSON.parse(argString);
 
-        // Get workspace root to pass to backend for path resolution
-        const rootUri = this.workspaceService.getWorkspaceRootUri(undefined);
-        const workspaceRoot = rootUri?.path.fsPath();
-
-        // Generate execution ID and get tool call ID from context
-        const executionId = generateUuid();
-        const toolCallId = this.extractToolCallId(ctx);
-        const cancellationToken = this.extractCancellationToken(ctx);
-
-        // Track this execution
-        if (toolCallId) {
-            this.runningExecutions.set(toolCallId, executionId);
-        }
-
-        const cancellationListener = cancellationToken?.onCancellationRequested(() => {
-            this.shellServer.cancel(executionId);
+        return this.runShellCommand({
+            command: args.command,
+            cwd: this.resolveCwd(args.cwd),
+            timeout: args.timeout,
+            ctx
         });
-
-        try {
-            // Call the backend service (path resolution happens on the backend)
-            const result = await this.shellServer.execute({
-                command: args.command,
-                cwd: args.cwd,
-                workspaceRoot,
-                timeout: args.timeout,
-                executionId,
-            });
-
-            if (result.canceled) {
-                return {
-                    canceled: true,
-                    output: this.combineAndTruncate(result.stdout, result.stderr) || undefined,
-                    duration: result.duration,
-                };
-            }
-
-            // Combine stdout and stderr, apply truncation
-            const combinedOutput = this.combineAndTruncate(result.stdout, result.stderr);
-
-            return {
-                success: result.success,
-                exitCode: result.exitCode,
-                output: combinedOutput,
-                error: result.error,
-                duration: result.duration,
-                cwd: result.resolvedCwd,
-            };
-        } finally {
-            // Clean up
-            cancellationListener?.dispose();
-            if (toolCallId) {
-                this.runningExecutions.delete(toolCallId);
-            }
-        }
     }
 
-    protected extractToolCallId(ctx: unknown): string | undefined {
-        if (ctx && typeof ctx === 'object' && 'toolCallId' in ctx) {
-            return (ctx as { toolCallId?: string }).toolCallId;
-        }
-        return undefined;
-    }
+    /**
+     * Resolves a cwd value to an absolute filesystem path.
+     * Handles: undefined (falls back to workspace root), absolute paths (pass-through),
+     * root-relative paths (<rootName>/...), and bare root names.
+     */
+    private resolveCwd(cwd: string | undefined): string {
+        const roots = this.workspaceService.tryGetRoots();
 
-    protected extractCancellationToken(ctx: unknown): CancellationToken | undefined {
-        if (ctx && typeof ctx === 'object') {
-            // Check for MutableChatRequestModel structure (response.cancellationToken)
-            if ('response' in ctx) {
-                const response = (ctx as { response?: { cancellationToken?: CancellationToken } }).response;
-                if (response?.cancellationToken) {
-                    return response.cancellationToken;
-                }
+        const rootNames = roots.map(r => r.resource.path.base);
+        if (!cwd) {
+            if (roots.length === 1) {
+                return roots[0].resource.path.fsPath();
+            }
+            throw new Error(
+                'A working directory (cwd) is required in a multi-root workspace. ' +
+                `Available workspace roots: ${rootNames.join(', ')}. ` +
+                'Provide one as cwd (e.g., "backend") or use a sub-path (e.g., "backend/src").'
+            );
+        }
+
+        const normalized = Path.normalizePathSeparator(cwd);
+
+        if (new Path(normalized).isAbsolute) {
+            return normalized;
+        }
+
+        const segments = normalized.split('/');
+        for (const root of roots) {
+            if (root.resource.path.base === segments[0]) {
+                const rest = segments.slice(1).join('/');
+                const resolved = rest ? root.resource.resolve(rest) : root.resource;
+                return resolved.path.fsPath();
             }
         }
-        return undefined;
+
+        if (roots.length === 1) {
+            return roots[0].resource.resolve(normalized).path.fsPath();
+        }
+
+        throw new Error(
+            `Could not resolve working directory '${cwd}' to a workspace root. ` +
+            'In a multi-root workspace, prefix paths with the workspace root name ' +
+            `(e.g., '${rootNames[0]}/path'). Available roots: ${rootNames.join(', ')}.`
+        );
     }
 
-    protected combineAndTruncate(stdout: string, stderr: string): string {
-        return combineAndTruncate(stdout, stderr);
-    }
 }

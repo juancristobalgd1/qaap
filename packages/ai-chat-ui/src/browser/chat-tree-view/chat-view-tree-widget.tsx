@@ -40,16 +40,21 @@ import {
     HoverService,
     Key,
     KeyCode,
+    Message,
     NodeProps,
     OpenerService,
     TreeModel,
     TreeNode,
     TreeProps,
     TreeWidget,
+    UnsafeWidgetUtilities,
     Widget,
     type ReactWidget
 } from '@theia/core/lib/browser';
 import { ContextKey, ContextKeyService } from '@theia/core/lib/browser/context-key-service';
+import { ChatFindHighlighter } from '../chat-find/chat-find-highlighter';
+import { ChatFindMatch } from '../chat-find/chat-find-matcher';
+import { ChatFindWidget } from '../chat-find/chat-find-widget';
 import { nls } from '@theia/core/lib/common/nls';
 import {
     inject,
@@ -63,7 +68,7 @@ import { MarkdownStringImpl } from '@theia/core/lib/common/markdown-rendering';
 import { ChatNodeToolbarActionContribution } from '../chat-node-toolbar-action-contribution';
 import { ChatResponsePartRenderer } from '../chat-response-part-renderer';
 import { formatTokenCount } from '../chat-token-usage-indicator-util';
-import { useMarkdownRendering } from '../chat-response-renderer/markdown-part-renderer';
+import { MarkdownRendering, useMarkdownRendering } from '../chat-response-renderer/markdown-part-renderer';
 import { ProgressMessage } from '../chat-progress-message';
 import { AIChatTreeInputFactory, type AIChatTreeInputWidget } from './chat-view-tree-input-widget';
 import { PromptVariantBadge } from './prompt-variant-badge';
@@ -151,6 +156,12 @@ export class ChatViewTreeWidget extends TreeWidget {
 
     protected chatResponseFocusKey: ContextKey<boolean>;
 
+    @inject(ChatFindWidget)
+    protected readonly findWidget: ChatFindWidget;
+
+    @inject(ChatFindHighlighter)
+    protected readonly findHighlighter: ChatFindHighlighter;
+
     protected readonly onDidSubmitEditEmitter = new Emitter<ChatRequest>();
     onDidSubmitEdit = this.onDidSubmitEditEmitter.event;
 
@@ -209,8 +220,14 @@ export class ChatViewTreeWidget extends TreeWidget {
         this.chatResponseFocusKey = this.contextKeyService.createKey<boolean>('chatResponseFocus', false);
         this.node.setAttribute('tabindex', '0');
         this.node.setAttribute('aria-label', nls.localize('theia/ai/chat-ui/chatResponses', 'Chat responses'));
-        this.addEventListener(this.node, 'focusin', () => this.chatResponseFocusKey.set(true));
-        this.addEventListener(this.node, 'focusout', () => this.chatResponseFocusKey.set(false));
+
+        this.findWidget.fallbackFocusTarget = this.node;
+        this.toDispose.pushAll([
+            this.findWidget,
+            this.findHighlighter,
+            this.findWidget.onDidChangeState(state => this.findHighlighter.update(this.node, state.regexp, state.matches, state.current)),
+            this.findWidget.onDidRequestReveal(match => this.revealFindMatch(match))
+        ]);
 
         this.toDispose.pushAll([
             this.toDisposeOnChatModelChange,
@@ -235,11 +252,88 @@ export class ChatViewTreeWidget extends TreeWidget {
             }
         }
 
+        // Re-render node toolbars when a contribution signals its actions changed (e.g. a gating setting toggled).
+        for (const contribution of this.chatNodeToolbarActionContributions.getContributions()) {
+            if (contribution.onDidChange) {
+                this.toDispose.push(contribution.onDidChange(() => this.update()));
+            }
+        }
+
     }
 
     public setEnabled(enabled: boolean): void {
         this.isEnabled = enabled;
+        if (!enabled) {
+            this.findWidget.dismiss();
+        }
         this.update();
+    }
+
+    /** Opens the find bar over the response tree (or refocuses it when already open). */
+    showFind(): void {
+        this.findWidget.open();
+    }
+
+    hideFind(): void {
+        this.findWidget.dismiss();
+    }
+
+    get isFindVisible(): boolean {
+        return this.findWidget.isOpen;
+    }
+
+    /** Whether the tracked session has content to search; false while the welcome/session-list screen shows. */
+    get canFind(): boolean {
+        return this.findWidget.canFind;
+    }
+
+    /**
+     * Reveals a match: mounts the owning row via virtuoso when it is not rendered yet, then re-applies the highlights
+     * and scrolls the matched text itself into view (rows can be taller than the viewport).
+     */
+    protected revealFindMatch(match: ChatFindMatch): void {
+        const row = this.rows.get(match.nodeId);
+        if (row === undefined) {
+            return;
+        }
+        const settle = (): void => {
+            this.findHighlighter.refresh();
+            this.findHighlighter.scrollCurrentIntoView(this.node);
+        };
+        if (this.findHighlighter.findRow(this.node, match.nodeId)) {
+            requestAnimationFrame(settle);
+            return;
+        }
+        this.view?.list?.scrollIntoView({
+            index: row.index,
+            align: 'center',
+            done: settle
+        });
+    }
+
+    protected override onAfterAttach(msg: Message): void {
+        super.onAfterAttach(msg);
+        // Registered per attach, not in `init()`: `addEventListener` disposes on detach, so listeners registered
+        // once would be lost the first time the view is moved (e.g. to the main area), leaving `chatResponseFocus`
+        // stuck and every keybinding scoped to it dead until the page is reloaded.
+        this.addEventListener(this.node, 'focusin', () => this.chatResponseFocusKey.set(true));
+        this.addEventListener(this.node, 'focusout', () => this.chatResponseFocusKey.set(false));
+        // The tree node is a React root, so the find bar is attached as a sibling right before it,
+        // the same way the core TreeWidget hosts its SearchBox.
+        if (this.findWidget.isAttached) {
+            Widget.detach(this.findWidget);
+        }
+        if (this.node.parentElement) {
+            UnsafeWidgetUtilities.attach(this.findWidget, this.node.parentElement, this.node);
+        }
+    }
+
+    protected override onBeforeDetach(msg: Message): void {
+        this.chatResponseFocusKey.set(false);
+        if (this.findWidget.isAttached) {
+            Widget.detach(this.findWidget);
+        }
+        super.onBeforeDetach(msg);
     }
 
     /** Toggles auto-scroll and the scroll-to-bottom button based on whether the viewport includes the bottom of the list. */
@@ -384,6 +478,7 @@ export class ChatViewTreeWidget extends TreeWidget {
     public trackChatModel(chatModel: ChatModel): void {
         this.toDisposeOnChatModelChange.dispose();
         this.recreateModelTree(chatModel);
+        this.findWidget.setChatModel(chatModel);
 
         chatModel.getRequests().forEach(request => {
             if (!request.response.isComplete) {
@@ -433,6 +528,12 @@ export class ChatViewTreeWidget extends TreeWidget {
         }
     }
 
+    protected override doUpdateRows(): void {
+        super.doUpdateRows();
+        // Follow new requests and responses to the end of the chat, unless auto-scroll is locked.
+        this.scheduleUpdateScrollToRow();
+    }
+
     protected override getScrollToRow(): number | undefined {
         // Only scroll to end if auto-scroll is enabled (not locked)
         if (this.shouldScrollToEnd) {
@@ -472,6 +573,7 @@ export class ChatViewTreeWidget extends TreeWidget {
         return <React.Fragment key={node.id}>
             <div
                 className={`theia-ChatNode ${isRequestNode(node) ? 'theia-ChatNode-request' : 'theia-ChatNode-response'}`}
+                data-node-id={node.id}
                 role='article'
                 aria-label={ariaLabel}
                 onContextMenu={e => this.handleContextMenu(node, e)}
@@ -740,7 +842,7 @@ export class ChatViewTreeWidget extends TreeWidget {
             },
             [-1, undefined])[1];
         if (!renderer) {
-            console.error('No renderer found for content', content);
+            this.logger.error('No renderer found for content', content);
             return <div>{nls.localize('theia/ai/chat-ui/chat-view-tree-widget/noRenderer', 'Error: No renderer found')}</div>;
         }
         return renderer.render(content, node);
@@ -1031,9 +1133,7 @@ export const ChatRequestRender = (
 
 const ChatRequestTextPart = ({ text, openerService }: { text: string, openerService: OpenerService }) => {
     const ref = useMarkdownRendering(
-        text
-            .replace(/^[\r\n]+|[\r\n]+$/g, '')
-            .replace(/(^ )/g, '&nbsp;'),
+        MarkdownRendering.prepareRequestText(text),
         openerService,
         true,
         undefined,

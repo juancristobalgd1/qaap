@@ -18,7 +18,6 @@ import { EOL } from 'os';
 import { AbstractGenerator, GeneratorOptions } from './abstract-generator';
 import { existsSync, readFileSync } from 'fs';
 import * as fs from 'fs-extra';
-import { BundlerGenerator } from './bundler-generator';
 
 interface WebAppManifestIcon {
     readonly src: string;
@@ -238,7 +237,6 @@ export class FrontendGenerator extends AbstractGenerator {
     }
 
     protected async compileIndexHead(frontendModules: Map<string, string>): Promise<string> {
-        const preferEsbuild = await new BundlerGenerator(this.pck, this.options).preferESBuild();
         const appName = this.pck.props.frontend.config.applicationName;
         const appIcon = this.pck.props.frontend.config.applicationIcon?.trim();
         const isWebTarget = this.pck.isBrowser() || this.pck.isBrowserOnly();
@@ -265,12 +263,10 @@ export class FrontendGenerator extends AbstractGenerator {
         // background. A <noscript> fallback keeps the stylesheet for non-JS clients.
         const usesLoginGate = this.usesQaapLoginGate();
         const splashCriticalCss = usesLoginGate ? this.compileSplashCriticalCss() : '';
-        const bundleCssTag = preferEsbuild
-            ? (usesLoginGate
-                ? '<link rel="preload" href="./bundle.css" as="style" onload="this.onload=null;this.rel=\'stylesheet\'">'
-                + '<noscript><link rel="stylesheet" href="./bundle.css"></noscript>'
-                : '<link rel="stylesheet" href="./bundle.css">')
-            : '';
+        const bundleCssTag = usesLoginGate
+            ? '<link rel="preload" href="./bundle.css" as="style" onload="this.onload=null;this.rel=\'stylesheet\'">'
+            + '<noscript><link rel="stylesheet" href="./bundle.css"></noscript>'
+            : '<link rel="stylesheet" href="./bundle.css">';
         return `
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">${descriptionTag}${pwaHead}
@@ -921,6 +917,13 @@ applyApplicationIconFromMeta(__theiaFrontendConfig);
 FrontendApplicationConfigProvider.set(__theiaFrontendConfig);`;
     }
 
+    /**
+     * Everything the emitted code requires ahead of the `await preload(container)` that ends the
+     * preload phase runs while the localization data is still missing. A module of '@theia/core'
+     * required there has to be listed in 'dev-packages/private-eslint-plugin/util/preload-phase-modules.json',
+     * which is what the '@theia/preload-localization-check' ESLint rule checks such modules against.
+     * The test of that list runs this generator and fails when the two drift apart.
+     */
     protected compileIndexJs(frontendModules: Map<string, string>, frontendPreloadModules: Map<string, string>): string {
         return `\
 // @ts-check

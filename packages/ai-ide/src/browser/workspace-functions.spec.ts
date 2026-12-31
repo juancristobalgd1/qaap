@@ -31,6 +31,8 @@ import {
 } from './workspace-functions';
 import { AiConfigurationService, ToolInvocationContext } from '@theia/ai-core';
 import { Container } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core/lib/common/logger';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { FileOperationError, FileOperationResult } from '@theia/filesystem/lib/common/files';
@@ -79,6 +81,7 @@ describe('Workspace Functions Cancellation Tests', () => {
 
         // Create a new container for each test
         container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
 
         // Mock dependencies
         const mockWorkspaceService = {
@@ -223,6 +226,7 @@ describe('FileContentFunction.getArgumentsShortLabel', () => {
 
     beforeEach(() => {
         container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
 
         const mockWorkspaceService = {
             roots: [{ resource: new URI('file:///workspace') }]
@@ -328,6 +332,7 @@ describe('FileContentFunction handler', () => {
 
     beforeEach(() => {
         container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
 
         const mockWorkspaceService = {
             roots: [{ resource: new URI('file:///workspace') }]
@@ -706,6 +711,7 @@ describe('FindFilesByPattern.getArgumentsShortLabel', () => {
 
     beforeEach(() => {
         container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
 
         const mockWorkspaceService = {
             roots: [{ resource: new URI('file:///workspace') }]
@@ -771,6 +777,7 @@ describe('FileContentFunction external paths', () => {
 
     beforeEach(() => {
         container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
         allowedPaths = [];
         trustedScopeOnly = false;
 
@@ -850,7 +857,7 @@ describe('FileContentFunction external paths', () => {
         allowedPaths = ['/external/configs'];
         const result = await callTool('/external/configs/../secrets.txt');
         const parsed = JSON.parse(result);
-        expect(parsed.error).to.include('Invalid file path');
+        expect(parsed.error).to.include('Invalid path');
     });
 
     it('expands ~ in allow-list entries', async () => {
@@ -875,7 +882,7 @@ describe('FileContentFunction external paths', () => {
         allowedPaths = ['/home/test/configs'];
         const result = await callTool('~/configs/../secrets.txt');
         const parsed = JSON.parse(result);
-        expect(parsed.error).to.include('Invalid file path');
+        expect(parsed.error).to.include('Invalid path');
     });
 
     it('still allows workspace-relative paths', async () => {
@@ -932,6 +939,7 @@ describe('GetWorkspaceFileList / GetWorkspaceDirectoryStructure with external pa
 
     beforeEach(() => {
         container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
         allowedPaths = [];
 
         const mockWorkspaceService = {
@@ -1039,6 +1047,7 @@ describe('FindFilesByPattern with searchRoot', () => {
 
     beforeEach(() => {
         container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
         allowedPaths = [];
 
         const mockWorkspaceService = {
@@ -1135,6 +1144,7 @@ describe('WorkspaceFunctionScope path-traversal hardening', () => {
 
     beforeEach(() => {
         container = new Container();
+        container.bind(ILogger).to(MockLogger).inSingletonScope();
         allowedPaths = [];
         trustReady = Promise.resolve();
         trustAwareGet = <T>(_name: string, _fallback?: T) => allowedPaths as unknown as T;
@@ -1315,6 +1325,6 @@ describe('WorkspaceFunctionScope path-traversal hardening', () => {
         // would be (incorrectly) admitted.
         const result = await handler(JSON.stringify({ file: '../project-other/file.txt' }), undefined);
         const parsed = JSON.parse(result as string);
-        expect(parsed.error).to.include('outside of the workspace');
+        expect(parsed.error).to.include('Invalid path');
     });
 });

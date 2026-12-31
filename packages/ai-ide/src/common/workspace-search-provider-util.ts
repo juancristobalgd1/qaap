@@ -21,7 +21,7 @@ import { URI } from '@theia/core';
  * Optimizes search results for token efficiency while preserving all information.
  * - Groups matches by file to reduce repetition
  * - Trims leading/trailing whitespace from line text
- * - Uses relative file paths
+ * - Uses relative file paths, falling back to the absolute path for hits outside the workspace root
  * - Preserves all line numbers and content
  */
 export function optimizeSearchResults(results: SearchInWorkspaceResult[], workspaceRoot: URI): Array<{ file: string; matches: Array<{ line: number; text: string }> }> {
@@ -30,7 +30,7 @@ export function optimizeSearchResults(results: SearchInWorkspaceResult[], worksp
         const relativePath = workspaceRoot.relative(fileUri);
 
         return {
-            file: relativePath ? relativePath.toString() : result.fileUri,
+            file: relativePath ? relativePath.toString() : fileUri.path.fsPath(),
             matches: result.matches.map(match => {
                 let lineText: string;
                 if (typeof match.lineText === 'string') {

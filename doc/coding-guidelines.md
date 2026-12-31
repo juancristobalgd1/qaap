@@ -257,6 +257,26 @@ Learn more in the [documentation](https://theia-ide.org/docs/).
 > [!NOTE]
 > When Markdown is not suitable and HTML must be used, ensure content is sanitized with `DOMPurify.sanitize()` before rendering with `dangerouslySetInnerHTML`.
 
+<a name="nls-preload"></a>
+
+* [4.](#nls-preload) Do not read a localized string while a module of the preload phase is being loaded, that is at the top level of the module rather than from a function called later. The localization data is only available once the `Preloader` has run, so a string read before that stays in English for the rest of the session.
+
+> This applies to the modules that a preload entry point imports as well, which is why such an entry point should import the symbols it needs from the modules that declare them rather than through a barrel such as `@theia/core/lib/common`. The `@theia/preload-localization-check` ESLint rule reports both cases.
+
+```ts
+// bad - evaluated when the module is loaded
+export namespace ProgressMessage {
+    export const Cancel = nls.localizeByDefault('Cancel');
+}
+
+// good - evaluated when the string is needed
+export namespace ProgressMessage {
+    export function cancel(): string {
+        return nls.localizeByDefault('Cancel');
+    }
+}
+```
+
 ## Style
 
 * Use arrow functions `=>` over anonymous function expressions.
@@ -568,9 +588,32 @@ See: <https://github.com/eclipse-theia/theia/issues/10877#issuecomment-110700022
 
 ## React
 
+<a name="no-react-import-for-jsx"></a>
+
+* [1.](#no-react-import-for-jsx) Do not import React just to write JSX. All Theia packages are compiled with React's automatic JSX runtime, so the compiler emits the runtime import itself. Only import React where `React.*` types or APIs are used, and always from the shared re-export so that a single React instance is used.
+
+```tsx
+// bad - the import is unused, `noUnusedLocals` will report it
+import * as React from '@theia/core/shared/react';
+
+export const Hint = () => <div className='hint' />;
+
+// good - no import needed for plain JSX
+export const Hint = () => <div className='hint' />;
+
+// good - React is imported because `React.ReactNode` is used
+import * as React from '@theia/core/shared/react';
+
+export class MyWidget extends ReactWidget {
+  render(): React.ReactNode {
+    return <div className='hint' />;
+  }
+}
+```
+
 <a name="no-bind-fn-in-event-handlers"></a>
 
-* [1.](#no-bind-fn-in-event-handlers) Do not bind functions in event handlers.
+* [2.](#no-bind-fn-in-event-handlers) Do not bind functions in event handlers.
   * Extract a React component if you want to pass state to an event handler function.
 
 > Why? Because doing so creates a new instance of the event handler function on each render and breaks React element caching leading to re-rendering and bad performance.

@@ -61,8 +61,7 @@ describe('Workspace Search Provider Cancellation Tests', () => {
 
         const mockWorkspaceScope = {
             getWorkspaceRoot: async () => new URI('file:///workspace'),
-            ensureWithinWorkspace: () => { },
-            resolveRelativePath: async (path: string) => new URI(`file:///workspace/${path}`)
+            resolveAccessiblePath: async (path: string) => new URI(`file:///workspace/${path}`)
         } as unknown as WorkspaceFunctionScope;
 
         const mockPreferenceService = {
