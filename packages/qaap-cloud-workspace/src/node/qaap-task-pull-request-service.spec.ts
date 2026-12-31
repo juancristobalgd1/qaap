@@ -1613,6 +1613,23 @@ describe('QaapTaskPullRequestService', function (): void {
             });
         });
 
+        it('leaves out commits of the main checkout the worktree was cut from', async () => {
+            git(remote, ['update-ref', '-d', 'refs/heads/qaap/task/c1']);
+            fake.conv = { ...fake.conv, messages: [], checkpoints: [], taskPullRequest: undefined };
+            git(repo, ['reset', '-q', '--hard', 'origin/main']);
+            git(repo, ['clean', '-qfd']);
+            write('unpushed.ts', 'local work\n');
+            commit('never pushed');
+            turn('u1', 't1', () => write('feature.ts', 'one\n'));
+            await service.sync('c1');
+            commit('agent work');
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            write('mine.ts', 'mine\n');
+            commit('mine');
+            await service.pushOwnCommits('c1');
+            expect(branchFiles()).to.deep.equal(['README.md', 'feature.ts', 'mine.ts']);
+        });
+
         it('offers them again when an undo rebuilt the branch without them', async () => {
             turn('u2', 't2', () => write('second.ts', 'second\n'));
             await service.sync('c1');
@@ -1767,6 +1784,36 @@ describe('QaapTaskPullRequestService', function (): void {
             git(repo, ['commit', '-qam', 'mine']);
             await service.pushOwnCommits('c1');
             expect(branch('README.md') + branch('theirs.ts')).to.equal('navy and red\ntheirs\n');
+        });
+
+        it('takes an own commit on what a later base changed in a settled file', async () => {
+            const lines = (first: string, last: string): string => [first, 'b', 'c', 'd', 'e', 'f', 'g', last, ''].join('\n');
+            fake.conv = { ...fake.conv, worktreeBranch: 'qaap/worktree/x', parallelBaseCwd: path.join(work, 'main-checkout') };
+            const file = (): string => path.join(repo, 'README.md');
+            const readmeOnMain = (content: string): void => {
+                fs.rmSync(path.join(work, 'someone'), { recursive: true, force: true });
+                changeBase({ 'README.md': content });
+            };
+            readmeOnMain(lines('a', 'h'));
+            git(repo, ['pull', '-q', '--ff-only', 'origin', 'main']);
+            turn('u1', 't1', () => fs.writeFileSync(file(), lines('blue', 'h')));
+            fake.tasks = [task('t1')];
+            await service.sync('c1');
+            readmeOnMain(lines('red', 'h'));
+            const prepared = await service.prepareBaseMerge('c1', 'main') as { baseSha: string; headSha: string };
+            turn('w1', 't1', () => fs.writeFileSync(waiting(), lines('blue and red', 'h')));
+            await service.sync('c1');
+            await service.finishBaseMerge('c1', 'main', prepared);
+            readmeOnMain(lines('red', 'later'));
+            expect(await service.prepareBaseMerge('c1', 'main')).to.deep.equal({ kind: 'pushed' });
+            git(repo, ['commit', '-qam', 'agent work']);
+            git(repo, ['fetch', '-q', 'origin']);
+            git(repo, ['merge', '-q', '--no-edit', '-X', 'ours', 'origin/main']);
+            expect(await service.hasUnpublishedCommits('c1')).to.equal(false);
+            fs.writeFileSync(file(), lines('blue and red', 'mine'));
+            git(repo, ['commit', '-qam', 'mine']);
+            await service.pushOwnCommits('c1');
+            expect(branch('README.md')).to.equal(lines('blue and red', 'mine'));
         });
 
         it('undoes a later turn on top of the merge, and an older one without it', async () => {

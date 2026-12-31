@@ -1792,7 +1792,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
     }
 
     /**
-     * `tip` with the net change of the checkout that the published turns do not explain. What the pull request already has of
+     * `tip` with the net change of the checkout that the published turns do not explain. When the checkout has everything the
+     * branch has (see {@link hasAllOfBranch}), that is simply the checkout. Otherwise what the pull request already has of
      * this checkout is rebuilt first: its state at the last push of own commits, or when the task started, with the base both
      * sides have by now and every turn published since. The difference from there to `checkoutHead` is what goes on top. A turn
      * that undid something the user had committed before it stays undone, and what others pushed to the branch is not touched.
@@ -1811,6 +1812,9 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         const normalized = (commit: string): Promise<string> => this.withoutQaapChanges(conv, tip, commit);
         const commitOf = async (tree: string, onto: string): Promise<string> =>
             await this.sameTree(cwd, onto, tree) ? onto : this.commitTree(cwd, tree, onto, 'Qaap own commits', conv.ownerLogin);
+        if (first && tip === pr.headSha && await this.hasAllOfBranch(cwd, pr, await normalized(first.commit), checkoutHead, normalized)) {
+            return { tip: await commitOf(`${await normalized(checkoutHead)}^{tree}`, tip) };
+        }
         const settled = pr.baseMerge?.settled && pr.baseMerge.ownCommits?.sha === own?.sha ? pr.baseMerge.settled : [];
         let published = await normalized(start);
         const base = await this.sharedBase(cwd, pr.baseBranch, own?.sha, tip, checkoutHead);
@@ -1853,6 +1857,21 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         }
         const result = await this.treeMerger.merge(cwd, published, tip, await normalized(checkoutHead));
         return result.kind === 'conflict' ? { tip, conflict: this.conflictSummary(result.conflicts) } : { tip: await commitOf(result.tree, tip) };
+    }
+
+    /**
+     * Whether everything on the pull request's branch came from this checkout or from a base commit the checkout has too: then the
+     * branch must end up equal to it. Not when someone else pushed to the branch, nor when the worktree was cut from work that
+     * is not on the base branch (commits of the main checkout that were never pushed): that is not part of this task.
+     */
+    protected async hasAllOfBranch(cwd: string, pr: QaapTaskPullRequest, start: string, checkoutHead: string, normalized: (commit: string) => Promise<string>): Promise<boolean> {
+        const baseSha = pr.baseMerge?.baseSha ?? pr.baseSha;
+        if (pr.divergence?.resolution === 'built-on-remote' || !pr.baseBranch || !baseSha || !(await this.isAncestor(cwd, baseSha, checkoutHead))) {
+            return false;
+        }
+        const own = await this.git(cwd, ['rev-list', '--first-parent', checkoutHead, `^refs/remotes/origin/${pr.baseBranch}`]);
+        const firstOwn = own.stdout.trim().split('\n').pop();
+        return own.status === 0 && !!firstOwn && this.sameTree(cwd, start, await normalized(`${firstOwn}^`));
     }
 
     /**
