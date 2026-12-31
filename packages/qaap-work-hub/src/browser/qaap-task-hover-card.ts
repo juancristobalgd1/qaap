@@ -9,6 +9,7 @@
 // never armed on touch or on devices whose primary pointer cannot hover.
 
 import { createAgentBrandIcon } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
+import { QaapLiveTaskBranch } from '@theia/qaap-shared-core/lib/browser/qaap-live-task-branch';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
 import { nls } from '@theia/core/lib/common/nls';
 import { matchesMobileNarrowViewport } from '@theia/core/lib/browser/shell/mobile-layout-state';
@@ -231,6 +232,10 @@ export class QaapTaskHoverCard {
             });
         } else {
             text.textContent = line.text;
+            if (line.worktreeCwd) {
+                // The stored branch shows at once; the real one replaces it when git answers.
+                void QaapLiveTaskBranch.refresh(line.worktreeCwd).then(branch => { text.textContent = branch ?? line.text; });
+            }
         }
         item.append(icon, text);
         return item;

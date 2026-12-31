@@ -89,6 +89,8 @@ export type QaapBootstrapFailureKind =
     | 'build-failed'
     | 'dependencies'
     | 'port-conflict'
+    /** Qaap could not reserve a preview port from the backend: a host problem, never handed to the agent. */
+    | 'preview-reservation'
     | 'next-lock'
     | 'environment'
     | 'runtime-version'

@@ -60,10 +60,28 @@ export class QaapChatMicTranscribeContribution implements FrontendApplicationCon
         };
         sweep(document);
 
+        const ignoredContainerSelector = '.theia-mobile-agent-transcript-content, .monaco-editor, .xterm';
         this.observer = new MutationObserver(mutations => {
+            const ignoredTargets = new Map<Node, boolean>();
             for (const mutation of mutations) {
+                if (mutation.addedNodes.length === 0) {
+                    continue;
+                }
+                const target = mutation.target;
+                let ignored = ignoredTargets.get(target);
+                if (ignored === undefined) {
+                    ignored = target instanceof Element
+                        && target.closest(ignoredContainerSelector) !== null;
+                    ignoredTargets.set(target, ignored);
+                }
+                if (ignored) {
+                    continue;
+                }
                 mutation.addedNodes.forEach(node => {
                     if (!(node instanceof HTMLElement)) {
+                        return;
+                    }
+                    if (node.classList.contains('qaap-code-line')) {
                         return;
                     }
                     if (node.matches?.(QaapChatMicTranscribeContribution.TOOLBAR_SELECTOR)) {

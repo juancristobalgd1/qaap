@@ -76,6 +76,10 @@ suscrito a los eventos del store de conversaciones:
 - **Divergencia.** Antes de cada push se mira la cabeza remota (`ls-remote` sellado). Si otra persona subió
   algo encima de lo nuestro, se trae (bundle sellado) y se construye encima. Si no se puede, se sigue en
   `qaap/task/<conv>-2` con un PR nuevo que dice a cuál sustituye. Se anota en `taskPullRequest.divergence`.
+- **Commits propios.** La PR solo lleva lo que cambia cada turno, así que un commit hecho en el IDE o la terminal entre
+  turnos no llega a ella por sí solo. «Push to #N» (`POST /agent-conversations/:id/task-pull-request/commits`; el `GET` dice si hay
+  algo pendiente) lo sube como un commit encima de la rama, sin force. Solo en tareas con worktree propio, con todo confirmado y sin
+  turnos por publicar. Queda anotado en `taskPullRequest.ownCommits`; si un undo reconstruye la rama, se vuelve a ofrecer.
 - **Rewind / restore.** Si el último turno empujado desaparece o hay un restore posterior, la rama se
   reconstruye desde la base sin los turnos deshechos y se sube con force-push. El cuerpo lo indica.
 - **Fugas.** El asunto del commit es el título solo si el usuario lo puso; si el título sale del primer
@@ -127,3 +131,10 @@ de intentos, detrás de `QAAP_PR_AUTOFIX`. Ver `doc/qaap-pr-autofix.md`.
 - La pregunta de consentimiento tiene una tarjeta con "Create PR & watch CI" / "Not now" encima del composer, que llega
   en vivo (`taskPullRequest` es un campo de resumen que dispara el refresco).
 - Con el flujo de PR de tarea activo, el prompt del agente dice que Qaap hace el commit y el push al acabar el turno.
+
+## Credenciales, borradores y PR duplicada
+
+- Un push rechazado por credencial («Invalid username or token», «Authentication failed», «could not read Username», HTTP 401) cuenta como `needs-sign-in`: olvida el token y, al volver a entrar, publica los mismos turnos. Un 403 de permisos no es un inicio de sesión: queda como error en la tarea.
+- Un PR que el usuario pasó a borrador en GitHub se queda como está en un turno verde. Qaap solo lo pasa a borrador si el turno es rojo y a listo cuando un turno verde sigue a un rojo que Qaap marcó. `linkedPullRequest.draft` guarda el estado real de GitHub.
+- El seguimiento del PR (`qaap-pull-request-watch-service.ts`) corrige `linkedPullRequest.draft` en cada sondeo y no escribe nada si ya coincide.
+- «Push & create PR» del usuario reutiliza el PR abierto de la conversación si su cabeza tiene el mismo árbol que el HEAD del checkout: no sube nada y responde con `existing: true`. Con otro árbol o sin poder leerlo, sigue el camino de siempre.

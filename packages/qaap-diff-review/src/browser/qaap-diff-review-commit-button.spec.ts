@@ -8,6 +8,7 @@ const disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import type { QaapGitChangedFile } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
+import type { QaapPublishCommittedWork } from './qaap-git-push-pull-request';
 import { QaapDiffReviewWidget } from './qaap-diff-review-widget';
 
 disableJSDOM();
@@ -17,6 +18,9 @@ interface CommitButtonProbe {
     bulkActionsEnabled: boolean;
     files: QaapGitChangedFile[];
     uncommittedTaskFileCount: number | undefined;
+    prReadiness?: { canCreatePr: boolean; aheadCount: number };
+    publishProvider?: () => QaapPublishCommittedWork | undefined;
+    resolvePublish(): QaapPublishCommittedWork | undefined;
     commitButtonLabel(): string;
     commitButtonTitle(): string | undefined;
     readUncommittedTaskFileCount(root: string, taskFiles: readonly QaapGitChangedFile[], signal: AbortSignal): Promise<number | undefined>;
@@ -48,6 +52,17 @@ describe('QaapDiffReviewWidget commit button', () => {
         const widget = probe({ uncommittedTaskFileCount: 0 });
         expect(widget.commitButtonLabel()).to.equal('All committed');
         expect(widget.commitButtonTitle()).to.equal('Every change of this task is already committed.');
+    });
+
+    it('offers to publish only committed work, when the Work Hub has something to publish', () => {
+        const create: QaapPublishCommittedWork = { label: 'Create PR', run: async () => undefined };
+        const ready = { uncommittedTaskFileCount: 0, prReadiness: { canCreatePr: true, aheadCount: 1 }, publishProvider: () => create };
+        expect(probe(ready).resolvePublish()).to.equal(create);
+        expect(probe({ ...ready, uncommittedTaskFileCount: 1 }).resolvePublish()).to.equal(undefined);
+        expect(probe({ ...ready, uncommittedTaskFileCount: undefined }).resolvePublish()).to.equal(undefined);
+        expect(probe({ ...ready, prReadiness: undefined }).resolvePublish()).to.equal(undefined);
+        expect(probe({ ...ready, publishProvider: () => undefined }).resolvePublish()).to.equal(undefined);
+        expect(probe({ ...ready, publishProvider: undefined }).resolvePublish()).to.equal(undefined);
     });
 
     it('keeps the commit label while the uncommitted count is unknown', () => {

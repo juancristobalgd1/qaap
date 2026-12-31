@@ -102,6 +102,15 @@
         },
         "models": {
           "description": "Használni kívánt hivatalos Anthropic modellek"
+        },
+        "compaction": {
+          "default": "Kövesse a globális csevegő szerveroldali tömörítési beállítását.",
+          "description": "Az Anthropic-modellek esetében felülírja a szolgáltató saját szerveroldali tömörítését. A „default” beállítás a globális csevegési beállítást követi ({0}). Ha ez ténylegesen engedélyezve van, az Anthropic Beta Messages API-t használja, így a szolgáltató összefoglalhatja a régebbi csevegési köröket, amint a beszélgetés túllépi a küszöbértéket.",
+          "disabled": "Soha ne kérjen szerveroldali tömörítést az Anthropic modellek esetében.",
+          "enabled": "Az Anthropic modellek esetében mindig kérje a szerveroldali tömörítést."
+        },
+        "compactionTokenThreshold": {
+          "description": "Az Anthropic modellek szerveroldali tömörítéséhez használt globális bemeneti tokenküszöb felülírása. Ha nincs beállítva, akkor a globális beállítás vagy a szolgáltató alapértelmezett értéke érvényes. Ha be van állítva, az értéknek legalább 50 000 tokennek kell lennie."
         }
       },
       "chat": {
@@ -273,13 +282,11 @@
           "starting": "A delegálás megkezdése...",
           "status": {
             "canceled": "törölve",
-            "error": "hiba",
             "generating": "generálás...",
             "starting": "indítás..."
           }
         },
         "deleteChangeSet": "Változáskészlet törlése",
-        "deleteChat": "Csevegés törlése",
         "editRequest": "Szerkesztés",
         "edited": "szerkesztve",
         "editedTooltipHint": "Ez a promptváltozat szerkesztésre került. Az AI konfigurációs nézetben visszaállíthatja.",
@@ -375,7 +382,20 @@
         "unselectAllInCategory": "Az összes kijelölés törlése ebben a kategóriában",
         "variablesDescription": "Kontextusinformációt nyújtó dinamikus változók",
         "variantTooltip": "Prompt változat: {0}",
-        "yourMessage": "Az üzeneted"
+        "yourMessage": "Az üzeneted",
+        "agentDefaultModel": "ügynök alapértelmezett",
+        "allowedResourceUrls": "Az AI-csevegés válaszaiban hivatkozott külső források (képek, stíluslapok, média stb.) alapértelmezés szerint blokkolva vannak, és helyettesítő szimbólummal jelennek meg, amíg kifejezetten engedélyezésre nem kerülnek. Azok az erőforrások, amelyek URL-je a beállított előtagok valamelyikével kezdődik, blokkolás nélkül közvetlenül megjelennek. A nem szándékos egyezések elkerülése érdekében adja meg a teljes forráscímet záró perjeljel (pl. „https://example.com/”). Csak olyan forrásokat adjon hozzá, amelyekben teljes mértékben megbízik.",
+        "compaction-part-renderer": {
+          "compactionMarker": "A beszélgetés összefoglalva"
+        },
+        "delegatedSession": "Delegált",
+        "modelBadgeTooltip": "A válaszhoz használt nyelvi modell: {0}",
+        "modelUnavailable": "nem elérhető",
+        "sessionModel": "A csevegéshez használt modell",
+        "sessionModelDefault": "A csevegéshez használt modell ({0})",
+        "sessionModelUnavailable": "Ehhez a csevegéshez nem áll rendelkezésre modell ({0}); a kérések az ügynök alapértelmezett beállításait használják.",
+        "tokenUsageTooltipCompactions": "{0} x",
+        "tokenUsageTooltipCumulative": "Összesítve: {0}"
       },
       "claude-code": {
         "agentDescription": "Anthropic kódoló ügynöke",
@@ -466,7 +486,6 @@
         "openFileTooltip": "Kattintson a fájl szerkesztőben történő megnyitásához",
         "optionsCount": "{0} opciók",
         "partial": "Részleges",
-        "pattern": "Sablon",
         "plan": "Térkép mód",
         "project": "projekt",
         "projectRoot": "projektgyökér",
@@ -867,6 +886,12 @@
           "currentRelativeFilePath": "A jelenleg megnyitott fájl relatív elérési útja.",
           "currentSelectedText": "A megnyitott fájlban jelenleg kijelölt egyszerű szöveg. Ez nem tartalmazza azt az információt, hogy a tartalom honnan származik. Felhívjuk figyelmét, hogy a legtöbb ügynök jobban működik relatív fájlútvonallal (az aktuális munkaterülethez viszonyítva).",
           "dotRelativePath": "Rövid hivatkozás a jelenleg megnyitott fájl relatív elérési útjára („currentRelativeFilePath”)."
+        },
+        "serverSideCompaction": {
+          "description": "Alapértelmezésként engedélyezze a szolgáltató saját szerveroldali tömörítését a csevegési kérések esetében. Ha be van kapcsolva, az ezt támogató modellek automatikusan összefoglalhatják a régebbi beszélgetési köröket, amint a beszélgetés túllépi a saját küszöbértéküket, így a hosszú munkamenetek a kontextuskorláton túl is folytatódhatnak. Minden szolgáltató saját felülírási lehetőséget kínál, és az egyes csevegési munkamenetek a munkamenetbeállításokban felülírhatják ezt. A támogatást nem nyújtó modellek figyelmen kívül hagyják."
+        },
+        "serverSideCompactionTokenThreshold": {
+          "description": "Az alapértelmezett bemeneti token-küszöbérték, amelynél a szolgáltató saját szerveroldali tömörítésének el kell indulnia. A szolgáltatók és az egyes csevegési munkamenetek felülírhatják ezt az értéket. Ha nincs beállítva, a szolgáltató választja ki az alapértelmezett küszöbértéket. Ha be van állítva, az értéknek legalább 50 000 tokennek kell lennie."
         }
       },
       "editor": {
@@ -911,7 +936,6 @@
         "request-card": {
           "promptVariant": "Prompt változat",
           "request": "Kérés",
-          "response": "Válasz",
           "timestamp": "Időbélyeg",
           "title": "Kérés"
         },
@@ -1063,7 +1087,6 @@
             "edit": "Alapértelmezett mód"
           }
         },
-        "deleteChat": "Csevegés törlése",
         "enableAI": {
           "mdDescription": "Ez a beállítás lehetővé teszi a legújabb AI-funkciók elérését.            \n            Fontos tudni, hogy ezek a funkciók folyamatos kéréseket generálhatnak az Ön által hozzáférhetővé tett nyelvi modellekhez (LLM-ek). Ez olyan költségeket eredményezhet, amelyeket szorosan figyelnie kell. Ennek az opciónak az engedélyezésével Ön tudomásul veszi ezeket a kockázatokat.            \n            **Kérjük, vegye figyelembe! Az alábbi beállítások csak akkor lépnek hatályba,\n            ha a fő funkció beállítása engedélyezve van. A funkció engedélyezése után legalább egy LLM-szolgáltatót kell konfigurálnia az alábbiak közül. Lásd még [a dokumentációt](https://theia-ide.org/docs/user_ai/)**."
         },
@@ -1176,7 +1199,6 @@
         "tooltip": {
           "lastActivity": "Utolsó tevékenység",
           "lastMessage": "Utolsó üzenet",
-          "messages": "Üzenetek",
           "multipleExchanges": "{0} tőzsdék",
           "oneExchange": "1 csere",
           "unread": "Olvasatlan"
@@ -1184,6 +1206,24 @@
         "variableConfiguration": {
           "selectVariable": "Kérjük, válasszon egy változót.",
           "usedByAgents": "Ügynökök által használt"
+        },
+        "allowAllMode": {
+          "stripTooltip": "Az AI-eszközök hívásai ebben a munkamenetben megerősítés nélkül futnak. Csak olyan környezetekben engedélyezze őket, amelyekben megbízik.",
+          "stripTooltipFooter": "A --session-preference parancsopcióval állítható be. A mentett beállítások visszaállításához indítsa újra a programot a parancsopció nélkül.",
+          "title": "Theia AI „Allow-All” mód"
+        },
+        "childInteractionNeeded": "Egy delegált munkamenet a figyelmedet igényli",
+        "collapseSession": "{0} összecsukása",
+        "expandSession": "{0} kibontása",
+        "requiresApproval": "Jóváhagyásra szorul",
+        "sessionOverride": {
+          "defaultToolConfirmation": "Alapértelmezett eszközmegerősítés: {0}",
+          "toolConfirmation": "Eszközönkénti megerősítési felülírások: {0}",
+          "toolConfirmationGeneric": "Eszközönkénti megerősítési felülírások beállítása"
+        },
+        "toolConfirmationOverrides": {
+          "stripTooltip": "Egy vagy több AI-eszköz parancssori kapcsolók segítségével automatikusan jóváhagyásra kerül ebben a munkamenetben.",
+          "title": "Az AI-eszköz által végzett megerősítések felülírása"
         }
       },
       "llamaFile": {
@@ -1239,8 +1279,7 @@
             "title": "Környezeti változók"
           },
           "headers": {
-            "mdDescription": "Opcionális kiegészítő fejlécek, amelyek minden szerverhez intézett kéréshez csatolva vannak.",
-            "title": "Fejlécek"
+            "mdDescription": "Opcionális kiegészítő fejlécek, amelyek minden szerverhez intézett kéréshez csatolva vannak."
           },
           "mdDescription": "Az MCP-kiszolgálókat konfigurálhatja helyileg parancsokkal, argumentumokkal és opcionálisan környezeti változókkal, vagy távolról a kiszolgáló URL-jével, hitelesítési tokennel és opcionálisan hitelesítési fejlécnévvel. Ezenkívül lehetőség van az automatikus indítás konfigurálására (alapértelmezés szerint igaz). Minden szervert egy egyedi kulcs azonosít, például „brave-search” vagy „filesystem”. A szerver elindításához használja az „MCP: Start MCP Server” parancsot, amely lehetővé teszi a kívánt szerver kiválasztását. A szerver leállításához használja az „MCP: Stop MCP Server” parancsot. Felhívjuk figyelmét, hogy az automatikus indítás csak újraindítás után lép érvénybe, ezért az első alkalommal manuálisan kell elindítania a szervert.\nPélda konfigurációra:\n```{\n  \"brave-search\": {\n    \"command\": \"npx\",\n    \"args\": [\n      \"-y\",\n      \"@modelcontextprotocol/server-brave-search\"\n    ],\n    \"env\": {\n      \"BRAVE_API_KEY\": \"YOUR_API_KEY\"\n    },\n  },\n  \"filesystem\": {\n    \"command\": \"npx\",\n    \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/Users/YOUR_USERNAME/Desktop\"],\n    \"env\": {\n      \"CUSTOM_ENV_VAR\": \"custom-value\"\n    },\n    \"autostart\": false\n  },\n  \"jira\": {\n    \"serverUrl\": \"YOUR_JIRA_MCP_SERVER_URL\",\n    \"serverAuthToken\": \"YOUR_JIRA_MCP_SERVER_TOKEN\"\n  }\n}\n```",
           "serverAuthToken": {
@@ -1271,7 +1310,6 @@
       "mcpConfiguration": {
         "autostart": "Automatikus indítás",
         "connectServer": "Csatlakozás",
-        "connectingServer": "Csatlakozás...",
         "copiedAllList": "Az összes eszköz másolása a vágólapra (az összes eszköz listája)",
         "copiedAllSingle": "Az összes eszközt a vágólapra másolta (egyetlen parancssori fragmens az összes eszközzel)",
         "copiedForPromptTemplate": "Az összes eszközt a vágólapra másolta a prompt sablonhoz (egyetlen prompt fragmentum az összes eszközzel)",
@@ -1302,11 +1340,9 @@
           "saveChanges": "Módosítások mentése",
           "serverName": "Szerver neve",
           "serverNamePlaceholder": "Például: my-mcp-server",
-          "serverType": "Szerver típus",
           "serverUrlPlaceholder": "Például: https://mcp.example.com",
           "serverUrlRequired": "A távoli szerverekhez szerver URL szükséges."
         },
-        "headers": "Fejlécek",
         "saveServerError": "Az MCP szerver konfigurációjának mentése sikertelen: {0}",
         "serverAuthToken": "Hitelesítési token",
         "serverAuthTokenHeader": "Auth fejléc neve",
@@ -1357,7 +1393,16 @@
           "description": "Használni kívánt hivatalos OpenAI modellek"
         },
         "useResponseApi": {
-          "mdDescription": "A hivatalos OpenAI modellekhez a Chat Completion API helyett az újabb OpenAI Response API-t használja.Ez a beállítás csak a hivatalos OpenAI modellekre vonatkozik – az egyéni szolgáltatóknak ezt egyedileg kell konfigurálniuk. Vegye figyelembe, hogy a válasz API esetében az eszközhívás-definícióknak meg kell felelniük az Open AI [szigorú sémadefiníciójának](https://platform.openai.com/docs/guides/function-calling#strict-mode). A nem megfelelő sémák konvertálására minden tőlünk telhetőt megteszünk, de hibák előfordulhatnak."
+          "mdDescription": "A hivatalos OpenAI-modellek esetében a Chat Completion API helyett az újabb OpenAI Response API-t használja. Ez a beállítás csak a hivatalos OpenAI-modellekre vonatkozik – az egyéni szolgáltatóknak ezt egyedileg kell konfigurálniuk."
+        },
+        "compaction": {
+          "default": "Kövesse a globális csevegő szerveroldali tömörítési beállítását.",
+          "description": "A hivatalos OpenAI-modellek esetében felülírja a szolgáltató saját szerveroldali tömörítését. Ez kizárólag az OpenAI Response API-ra vonatkozik; a Chat Completions API figyelmen kívül hagyja. A „default” beállítás a globális csevegési beállítást követi ({0}). Ha ez ténylegesen engedélyezve van, a Response API-t arra kérik, hogy foglalja össze a régebbi csevegési köröket, amint a beszélgetés túllépi a szolgáltató által meghatározott küszöbértéket.",
+          "disabled": "Soha ne kérjen szerveroldali tömörítést a hivatalos OpenAI-modellek esetében.",
+          "enabled": "A hivatalos OpenAI-modellek esetében mindig kérje a szerveroldali tömörítést."
+        },
+        "compactionTokenThreshold": {
+          "description": "A hivatalos OpenAI-modellek szerveroldali tömörítéséhez használt globális bemeneti tokenküszöb felülírása. Ha nincs beállítva, akkor a globális beállítás vagy a szolgáltató alapértelmezett értéke érvényes. Ha be van állítva, az értéknek legalább 50 000 tokennek kell lennie."
         }
       },
       "promptTemplates": {
@@ -1407,6 +1452,10 @@
       },
       "session-settings-dialog": {
         "advancedSettings": "Speciális beállítások (JSON)",
+        "compactionHeader": "Szerveroldali tömörítés",
+        "compactionLabel": "Tömörítés:",
+        "compactionNote": "Felülírja a munkamenet globális és szolgáltatónkénti tömörítési beállításait. Csak azokra a szolgáltatókra vonatkozik, amelyek támogatják a szerveroldali tömörítést.",
+        "compactionTokenThreshold": "Token küszöbérték:",
         "confirmationTimeout": "Megerősítési időtúllépés",
         "confirmationTimeoutNote": "A megadott idő elteltével automatikusan elutasítja az eszköz megerősítéseit. Felülírja a globális beállítást ebben a munkamenetben.",
         "enableConfirmationTimeout": "A megerősítés időtúllépésének engedélyezése",
@@ -1540,7 +1589,15 @@
       "scroll-unlock": "Feloldás Görgetés",
       "session-settings": "Munkamenet beállításainak megadása",
       "showChats": "Csevegések megjelenítése...",
-      "summarize-current-session": "A jelenlegi munkamenet összefoglalása"
+      "summarize-current-session": "A jelenlegi munkamenet összefoglalása",
+      "blockedResource": {
+        "allow": "Engedélyezze ezt a blokkolt tartalmat",
+        "aria": "Letiltott külső források: {0}",
+        "inlineContent": "(beágyazott külső tartalom)",
+        "label": "Külső forrás blokkolva:",
+        "resourcesToAllow": "{0} az erőforrások engedélyezve lesznek"
+      },
+      "openSession": "Csevegési munkamenet megnyitása"
     },
     "ai-claude-code": {
       "open-config": "Nyissa meg a Claude Code konfigurációt",
@@ -1600,7 +1657,13 @@
       "userInteractionPreparingSteps": "Előkészítés: {0} (a {1} lépései)",
       "userInteractionPreparingTitle": "Előkészítés: {0}",
       "userInteractionStepLabel": "{0}. lépés a {1} oldalon",
-      "userInteractionWorkingCopy": "Munkakópia"
+      "userInteractionWorkingCopy": "Munkakópia",
+      "newChat": "Új csevegés",
+      "noSessions": "Még nincsenek csevegési munkamenetek.",
+      "perspective": {
+        "aiFirst": "AI First"
+      },
+      "sessionsView": "AI-munkamenetek"
     },
     "ai-mcp": {
       "blockedServersLabel": "MCP-kiszolgálók (autostart blokkolva)"
@@ -1723,6 +1786,7 @@
         "visual": "A lap vizuális előnézetének megjelenítése."
       },
       "highlightModifiedTabs": "Szabályozza, hogy a módosított (piszkos) szerkesztőfülek felső szélén megjelenik-e a keret.",
+      "jumpListName": "Legutóbbi munkaterületek",
       "keybinding": {
         "duplicateModifierError": "Nem lehet értelmezni a billentyűkombinációt {0} Duplikált módosítók",
         "metaError": "A billentyűkombinációk elemzése nem lehetséges {0} meta csak OSX-hez használható",
@@ -1743,6 +1807,11 @@
         "clipboardWarnFirefox": "A Clipboard API nem elérhető. A „{1}” (Beállítások > Általános) oldalon a „{0}” (Klipboard API engedélyezése) beállítással engedélyezhető. Ezután töltse be újra a Theia-t. Ne feledje, hogy ez lehetővé teszi a FireFox számára a rendszer klipboardjához való teljes hozzáférést."
       },
       "pasteWarn": "Kérjük, használja a böngésző beillesztési parancsát vagy gyorsbillentyűjét.",
+      "perspective": {
+        "resetPerspective": "Perspektíva visszaállítása (kísérleti)",
+        "selectPerspective": "Válasszon egy perspektívát",
+        "switchPerspective": "Perspektíva váltás (kísérleti)"
+      },
       "quitMessage": "A nem mentett módosítások nem kerülnek mentésre.",
       "resetWorkbenchLayout": "A munkaasztal elrendezésének visszaállítása",
       "searchbox": {
@@ -1961,6 +2030,11 @@
     },
     "markers": {
       "clearAll": "Összes törlése",
+      "copyAsText": "Másolás szövegként",
+      "export": "Export",
+      "exportProblems": "Exportálási problémák",
+      "exportSuccess": "A problémák sikeresen exportálva.",
+      "jsonFiles": "JSON-fájlok",
       "noProblems": "Eddig nem észleltek problémákat a munkaterületen.",
       "tabbarDecorationsEnabled": "Problémajelölők (diagnosztikai jelölők) megjelenítése a lapok sávjában."
     },
@@ -2055,6 +2129,7 @@
       "autoReveal": "Automatikus megjelenítés",
       "clipboardWarn": "A vágólaphoz való hozzáférés megtagadva. Ellenőrizze a böngésző engedélyét.",
       "clipboardWarnFirefox": "A Clipboard API nem elérhető. A „{1}” (Beállítások > Általános) oldalon a „{0}” (Klipboard API engedélyezése) beállítással engedélyezhető. Ezután töltse be újra a Theia-t. Ne feledje, hogy ez lehetővé teszi a FireFox számára a rendszer klipboardjához való teljes hozzáférést.",
+      "nothingToPaste": "A vágólap nem tartalmaz olyan munkaterületi fájlokat, amelyeket ide be lehetne illeszteni.",
       "openWithSystemEditor": "Megnyitás a rendszer szerkesztőjével",
       "refresh": "Frissítés az Explorerben",
       "reveal": "Megjelenítés az Explorerben",
@@ -2116,7 +2191,19 @@
     "preferences": {
       "ai-features": "AI funkciók",
       "hostedPlugin": "Tároló plugin",
-      "toolbar": "Eszköztár"
+      "toolbar": "Eszköztár",
+      "sessionOverride": {
+        "suffix": "A munkamenet felülírja",
+        "suffixTooltip": "Ennek a beállításnak van egy --session-preference paranccsal beállítható munkamenet-értéke. Ha itt szerkeszted, az a munkamenet hátralévő részére törli a munkamenet-felülírás hatályát."
+      },
+      "sessionPreferences": {
+        "statusBar": "Munkamenet-beállítások ({0})",
+        "tooltipBody": "Ezeket a --session-preference paraméterrel adták meg, és csak a memóriában léteznek. Kattintson egy beállítás nevére, hogy a Beállítások nézetben oda ugorjon.",
+        "tooltipChangeNote": "Ezek bármelyikének szerkesztése törli a munkamenet felülírását az aktuális futtatás során. Ahhoz, hogy a mentett értékeket a következő indítástól kezdve használhassa, indítsa újra a programot a --session-preference argumentumok nélkül.",
+        "tooltipHeader": "Ezek a beállítások ebben a munkamenetben felülíródnak",
+        "valueOff": "ki",
+        "valueOn": "on"
+      }
     },
     "preview": {
       "openByDefault": "Alapértelmezés szerint az előnézetet nyissa meg a szerkesztő helyett."
@@ -2421,6 +2508,44 @@
       },
       "workspaceFolderAdded": "Létrehozásra került egy több gyökérrel rendelkező munkaterület. El szeretné menteni a munkaterület konfigurációját fájlként?",
       "workspaceFolderAddedTitle": "Mappa hozzáadva a munkaterülethez"
+    },
+    "ai-tool-sketchpad": {
+      "addItemProperty": "Elem tulajdonság hozzáadása",
+      "addParameter": "Paraméter hozzáadása",
+      "addProperty": "Tulajdonság hozzáadása",
+      "addTool": "Eszköz hozzáadása",
+      "askAtRuntimeHint": "Amikor az LLM meghívja ezt az eszközt, megnyílik egy gyors beviteli ablak, amelyben meg kell adnia a visszatérési értéket.",
+      "askReturnPlaceholder": "Adja meg ennek az eszközhívásnak a visszatérési értékét...",
+      "askReturnPrompt": "A „{0}” eszközt a következő paranccsal hívták meg: {1}",
+      "confirmDelete": "Biztosan törölni szeretné a „{0}” eszközt?",
+      "descriptionPlaceholder": "Írja le, mit csinál az eszköz...",
+      "itemType": "Elemtípus:",
+      "label": "AI Tool Sketchpad",
+      "nParameters": "{0} paraméterek",
+      "nameDuplicate": "Már létezik egy ilyen nevű eszköz.",
+      "nameEmpty": "Az eszköz neve nem lehet üres.",
+      "nameInvalid": "Az eszköz neve kizárólag betűket, számokat, aláhúzásjeleket és kötőjeleket tartalmazhat (1–128 karakter).",
+      "noItemProperties": "Nincs definiált elemjellemző.",
+      "noParameters": "Nincs megadva paraméter.",
+      "noTools": "Még nincsenek eszközök.",
+      "oneParameter": "1 paraméter",
+      "parameters": "Paraméterek",
+      "required": "Szükséges",
+      "returnMode": "Visszatérési mód",
+      "returnModeAskAtRuntime": "Kérdezze meg futásidőben",
+      "returnModeAskShort": "Kérdezze meg futásidőben",
+      "returnModeStatic": "Statikus visszatérési érték",
+      "returnModeStaticShort": "Statikus",
+      "selectTool": "Válasszon ki egy eszközt szerkesztéshez, vagy adjon hozzá egy újat a vázlatkészítés megkezdéséhez.",
+      "staticReturn": "Statikus visszatérési érték",
+      "staticReturnHint": "Ez a statikus érték az eszköz minden egyes meghívásakor visszaadódik, függetlenül a bemeneti argumentumoktól.",
+      "staticReturnPlaceholder": "Az eszköz meghívásakor visszaadott érték (pl. JSON-karakterlánc)",
+      "toolName": "Eszköz neve",
+      "toolNamePlaceholder": "Például: getWeather",
+      "untitledTool": "Névtelen eszköz"
+    },
+    "telemetry": {
+      "filters": "Korlátozza az egyes telemetriai fogadóegységeknek továbbított téma-mintákat. A hiányzó bejegyzések minden fogadóegység érdeklődési körét engedélyezik; az üres tömbök letiltják a fogadóegységet."
     }
   },
   "vsx.disabling": "Letiltás",

@@ -11,6 +11,7 @@ import { nls } from '@theia/core/lib/common/nls';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { resolveAgentBrand } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
+import { QaapLiveTaskBranch } from '@theia/qaap-shared-core/lib/browser/qaap-live-task-branch';
 import { formatFriendlyModelLabel } from '@theia/qaap-shared-core/lib/common/qaap-qaiq-model-catalog';
 import {
     formatQaapWorktreeLabel,
@@ -44,6 +45,8 @@ export interface QaapTaskHoverCardLine {
     readonly removed?: number;
     /** `diff` lines only: the task baseline whose live total keeps the counts current while the card is shown. */
     readonly baselineCommit?: string;
+    /** `branch` lines of a worktree task only: the worktree whose real branch replaces the stored one. */
+    readonly worktreeCwd?: string;
 }
 
 export interface QaapTaskHoverCardModel {
@@ -117,6 +120,7 @@ function resolveWorktreeLabel(summary: QaapAgentConversationSummaryDTO): string 
 function resolveBranch(input: QaapTaskHoverCardInput, inWorktree: boolean): string | undefined {
     const summary = input.summary;
     const candidates = [
+        inWorktree ? QaapLiveTaskBranch.resolve(summary?.cwd) : undefined,
         summary?.worktreeBranch,
         summary?.taskPullRequest?.branch,
         summary?.linkedPullRequest?.branch,
@@ -210,9 +214,10 @@ export function buildQaapTaskHoverCardModel(input: QaapTaskHoverCardInput): Qaap
             text: nls.localize('qaap/taskHoverCard/worktree', 'Worktree {0}', worktreeLabel),
         });
     }
-    const branch = resolveBranch(input, !!worktreeLabel || !!summary?.parallelBaseCwd);
+    const inWorktree = !!worktreeLabel || !!summary?.parallelBaseCwd;
+    const branch = resolveBranch(input, inWorktree);
     if (branch) {
-        lines.push({ kind: 'branch', iconClass: 'codicon-git-branch', text: branch });
+        lines.push({ kind: 'branch', iconClass: 'codicon-git-branch', text: branch, ...(inWorktree && summary?.cwd ? { worktreeCwd: summary.cwd } : {}) });
     }
     const agent = summary ? formatQaapTaskHoverCardAgent(summary) : undefined;
     if (agent) {

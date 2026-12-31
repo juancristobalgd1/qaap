@@ -810,6 +810,7 @@ export function ensureTranscriptFilesTabExtracted(
                     baselineCommit: summary.baselineCommit,
                     conversationId: summary.id,
                 });
+                ctx.host.diffReviewWidget.setPublishProvider(readiness => ctx.host.transcriptStickyComposerUi.resolvePublishCommittedWork(project, summary, readiness));
                 ctx.host.diffReviewWidget.setCommitReadinessProvider(
                     () => ({
                         checksLoading: ctx.host.verifyChecksLoading,

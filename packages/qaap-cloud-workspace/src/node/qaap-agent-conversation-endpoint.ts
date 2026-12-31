@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+import { QAAP_DELETE_PROCESS_EXIT_TIMEOUT_MS } from './qaap-agent-conversation-store-streaming2';
 import { isQaapPlanCommand } from '@theia/qaap-shared-core/lib/common/qaap-plan-command';
 import { QaapAgentLimitResumeService } from './qaap-agent-limit-resume-service';
 import { COMPOSER_GIT_ACTION_ERROR_MAX_CHARS, type ComposerGitActionDisplayMetadata } from '@theia/qaap-shared-core/lib/common/qaap-composer-git-action-display';
@@ -12,7 +13,7 @@ import { QaapAgentBackgroundJobError, QaapAgentBackgroundJobService } from './qa
 import type { QaapStartPullRequestWatchBody } from '@theia/qaap-shared-core/lib/common/qaap-pull-request-watch';
 import { QaapTaskPlanError, QaapTaskPlanFanOutService } from './qaap-task-plan-fanout-service';
 import type { QaapTaskPlanEditRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-plan';
-import type { QaapTaskPullRequestConsentRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
+import type { QaapTaskPullRequestCommitsResponse, QaapTaskPullRequestConsentRequest } from '@theia/qaap-shared-core/lib/common/qaap-task-pull-request';
 import { inject, injectable, optional } from '@theia/core/shared/inversify';
 import { nls } from '@theia/core/lib/common/nls';
 import { resolveAgentBrand } from '@theia/qaap-shared-core/lib/common/qaap-agent-branding';
@@ -23,7 +24,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as http from 'http';
 import * as https from 'https';
-import * as zlib from 'node:zlib';
 import { WebSocketServer, WebSocket as WsClient } from 'ws';
 import {
     QAAP_AGENT_CONVERSATION_API_PATH,
@@ -96,6 +96,7 @@ import {
 } from '@theia/qaap-shared-core/lib/common/qaap-visual-verification';
 import { readQaapPluginIds } from '@theia/qaap-plugins/lib/common/qaap-plugin-manifest';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
+import { sendJsonMaybeCompressed } from '@theia/qaap-shared-core/lib/node/qaap-http-json-response';
 import { QaapAgentEffort } from '@theia/qaap-shared-core/lib/common/qaap-agent-effort';
 import { isQaapConversationWritableHere } from './qaap-handoff-conversation-guard';
 import { QaapUserMcpGateway } from './user-mcp/qaap-user-mcp-gateway';
@@ -118,7 +119,7 @@ const WS_PER_MESSAGE_DEFLATE = {
     threshold: 2048,
 };
 /** Minimum UTF-8 payload bytes before gzip-compressing conversation HTTP JSON responses. */
-const HTTP_JSON_GZIP_THRESHOLD_BYTES = 4096;
+/** Bytes above which a conversation JSON response is gzip-encoded (shared helper in `@theia/qaap-shared-core`). */
 const CONVERSATION_PAGE_DEFAULT_LIMIT = 30;
 const CONVERSATION_PAGE_MAX_LIMIT = 500;
 
@@ -234,7 +235,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 return;
             }
             const conversations = this.store.list(cwd).filter(summary => this.auth.ownsWorkspacePath(ctx, summary.cwd));
-            res.json({ conversations } satisfies QaapAgentConversationListResponse);
+            sendJsonMaybeCompressed(req, res, { conversations } satisfies QaapAgentConversationListResponse);
         });
         // Cross-project dashboard feed — static segments before the `:id` handler.
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/all`, (req, res) => {
@@ -424,7 +425,10 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             sendJsonMaybeCompressed(req, res, {
                 ...pageConversation(conv, limit, trim),
                 // A page cannot answer this about the messages before it (see the dev preview autopilot).
-                ...(limit === undefined ? {} : { devPreviewRequested: conv.messages.some(message => message.role === 'user' && messageRequestsDevPreview(message.content)) }),
+                ...(limit === undefined ? {} : {
+                    devPreviewRequested: conv.messages.some(message => message.role === 'user' && messageRequestsDevPreview(message.content)),
+                    summary: toConversationSummary(conv),
+                }),
                 ...cursor,
             });
         });
@@ -479,7 +483,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                     res.status(409).json({ error: 'No open repair proposal on that message.' });
                     return;
                 }
-                res.json(conv);
+                sendJsonMaybeCompressed(req, res, conv);
             }, (error: unknown) => {
                 res.status(500).json({ error: error instanceof Error ? error.message : String(error) });
             });
@@ -513,6 +517,17 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 return;
             }
             await this.handleTaskPullRequestConsent(req, res);
+        }));
+        app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/task-pull-request/commits`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
+            if (this.getConversationIfOwned(req, res, req.params.id)) {
+                const pending = await this.taskPullRequests?.hasUnpublishedCommits(req.params.id) ?? false;
+                res.json({ pending } satisfies QaapTaskPullRequestCommitsResponse);
+            }
+        }));
+        app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/task-pull-request/commits`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
+            if (this.getConversationIfOwned(req, res, req.params.id)) {
+                await this.handlePushOwnCommits(req, res);
+            }
         }));
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/pull-request-watch`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
             if (!this.getConversationIfOwned(req, res, req.params.id)) {
@@ -567,7 +582,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 res.status(404).json({ error: 'Conversation not found.' });
                 return;
             }
-            res.status(201).json(forked);
+            res.status(201);
+            sendJsonMaybeCompressed(req, res, forked);
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/cancel`, (req, res) => this.handleCancel(req, res));
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/goal-loop`, (req, res) => {
@@ -640,7 +656,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                         ...(agentId ? { agentId } : {}),
                         ...(agentModel ? { agentModel } : {}),
                     });
-                    res.json(conv);
+                    sendJsonMaybeCompressed(req, res, conv);
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
                     const status = message.includes('not found') ? 404 : 400;
@@ -686,7 +702,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                         res.status(404).json({ error: 'Conversation not found.' });
                         return;
                     }
-                    res.json(conv);
+                    sendJsonMaybeCompressed(req, res, conv);
                 } catch (error) {
                     const status = error instanceof QaapRewindConfirmationRequiredError ? 409 : 400;
                     res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
@@ -729,7 +745,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                         res.status(404).json({ error: 'Conversation not found.' });
                         return;
                     }
-                    res.json(conv);
+                    sendJsonMaybeCompressed(req, res, conv);
                 } catch (error) {
                     const message = error instanceof Error ? error.message : String(error);
                     const status = error instanceof QaapRewindConfirmationRequiredError ? 409 : message === 'Message not found.' ? 404 : 400;
@@ -750,12 +766,30 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         if (!conv) {
             return;
         }
+        const tasksExit = this.store.stopForDeletion(req.params.id);
         const ok = this.store.delete(req.params.id);
         if (ok) {
             this.closeConversationDevices(req.params.id);
-            this.cleanupDeletedConversationWorktree(conv, req.query?.keepDirtyWorktree === '1');
+            // Read after the delete: its event stops the jobs that Stop left alone.
+            const jobsExit = this.backgroundJobs?.waitForJobsExit(req.params.id, QAAP_DELETE_PROCESS_EXIT_TIMEOUT_MS);
+            const cleanup = (): void => this.cleanupDeletedConversationWorktree(conv, req.query?.keepDirtyWorktree === '1');
+            if (tasksExit || jobsExit) {
+                void this.afterProcessesExit(conv.id, [tasksExit, jobsExit], cleanup);
+            } else {
+                cleanup();
+            }
         }
         res.status(ok ? 204 : 404).end();
+    }
+
+    /** The answer does not wait for this: a process that is still stopping may write in the worktree until it ends. */
+    protected async afterProcessesExit(conversationId: string, exits: ReadonlyArray<Promise<boolean> | undefined>, cleanup: () => void): Promise<void> {
+        const exited = await Promise.all(exits.map(exit => exit ?? true));
+        if (exited.includes(false)) {
+            console.warn(`[qaap-delete] a process of ${conversationId} did not end: its worktree is kept`);
+            return;
+        }
+        cleanup();
     }
 
     onStart(server: http.Server | https.Server): void {
@@ -946,6 +980,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(400).json({ error: '"cwd" is required.' });
             return;
         }
+        // For the turn timing log: this work comes before the task exists.
+        const prepMarks: Partial<Record<QaapTurnLatencyMark, number>> = { create_request_received: Date.now() };
         // Normalize the client-supplied cwd to the caller's canonical per-user repository path.
         // Legacy/flat, bare-name, and container-root cwds are resolved (or rejected) here so the
         // agent always runs under `/workspace/repos/users/{login}/{owner}/{repo}` in production.
@@ -1095,10 +1131,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             }
             if (isolation === 'worktree' || (isolation === 'auto' && this.repoHasActiveThread(repoKey, ownerLogin))) {
                 try {
+                    prepMarks.create_worktree_start = Date.now();
                     const worktree = await this.worktrees.create(cwd, ownerLogin, isolation === 'worktree' ? {
                         ref: isolatedBase ?? baseRef,
                         token: ctx.kind === 'authenticated' ? ctx.session?.accessToken : undefined,
                     } : undefined);
+                    prepMarks.create_worktree_end = Date.now();
                     baseCwd = cwd;
                     cwd = worktree.worktreePath;
                     worktreeBranch = worktree.branch;
@@ -1154,7 +1192,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 effort: QaapAgentEffort.parse(body.effort),
                 approvalPolicyId,
                 ...(toolApprovalRules ? { toolApprovalRules } : {}),
-                latencyMarks: sanitizeLatencyMarks(body.latencyMarks),
+                latencyMarks: { ...sanitizeLatencyMarks(body.latencyMarks), ...prepMarks },
                 // A side chat is a quick conversation beside another one; other bodies never carry the marker.
                 ...sideChat,
                 // A multi-step task starts with its read-only planning turn (roadmap H3.1).
@@ -1474,7 +1512,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(404).json({ error: 'Conversation not found.' });
             return;
         }
-        res.status(200).json(conv);
+        res.status(200);
+        sendJsonMaybeCompressed(req, res, conv);
     }
 
     protected async handleDispatchQueuedMessage(req: Request, res: Response): Promise<void> {
@@ -1493,7 +1532,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 res.status(404).json({ error: 'Conversation not found.' });
                 return;
             }
-            res.status(202).json(conv);
+            res.status(202);
+            sendJsonMaybeCompressed(req, res, conv);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             res.status(message === 'Conversation not found.' ? 404 : 400).json({ error: message });
@@ -1870,6 +1910,20 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.json(conv);
         } catch (error) {
             res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+        }
+    }
+
+    /** "Push to #12": the user's own commits of the task's worktree, to the pull request the task opened by itself. */
+    protected async handlePushOwnCommits(req: Request, res: Response): Promise<void> {
+        if (!this.taskPullRequests) {
+            res.status(503).json({ error: nls.localize('qaap/taskPullRequest/unavailable', 'Task pull requests are not available on this server.') });
+            return;
+        }
+        try {
+            const { owner, repo, branch, number, url } = await this.taskPullRequests.pushOwnCommits(req.params.id);
+            res.json({ owner, repo, branch, number, url: url ?? `https://github.com/${owner}/${repo}/pull/${number}` });
+        } catch (error) {
+            res.status(409).json({ error: error instanceof Error ? error.message : String(error) });
         }
     }
 
@@ -2404,6 +2458,8 @@ function buildConversationEtag(
         conv.discardCheckpointId ?? '',
         // Arrives after the turn settled with nothing else changing: without it a 304 keeps the document without it.
         conv.promptSuggestion?.taskId ?? '',
+        // As is the link to the branch, read after the message was stored. A branch name may hold any character, a header not.
+        Buffer.from(conv.linkedPullRequest?.branch ?? '').toString('base64url'),
         conv.limitResume ? `${conv.limitResume.at}:${conv.limitResume.firedAt ?? ''}` : '',
         // Transient (memory only, never in updatedAt): a parked secret request must not come back as a 304 without its flag.
         conv.secretRequestPending === true ? 'secret-pending' : '',
@@ -2447,34 +2503,4 @@ function trimMessagesText(
     return trimConversationMessagesText(conv.id, page as unknown as readonly QaapAgentMessageDTO[], {
         streaming: options.includesLast && conv.status === 'streaming',
     }) as unknown as QaapAgentMessage[];
-}
-
-function sendJsonMaybeCompressed(req: Request, res: Response, payload: unknown): void {
-    const acceptEncoding = firstString(req.headers?.['accept-encoding']);
-    const supportsGzip = Boolean(acceptEncoding && /\bgzip\b/i.test(acceptEncoding));
-    if (!supportsGzip || typeof res.setHeader !== 'function' || typeof res.end !== 'function') {
-        res.json(payload);
-        return;
-    }
-    const json = JSON.stringify(payload);
-    if (json.length < HTTP_JSON_GZIP_THRESHOLD_BYTES) {
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.end(json);
-        return;
-    }
-    zlib.gzip(Buffer.from(json, 'utf8'), { level: 1 }, (error, compressed) => {
-        if (res.headersSent) {
-            return;
-        }
-        if (error || !compressed) {
-            res.setHeader('Content-Type', 'application/json; charset=utf-8');
-            res.end(json);
-            return;
-        }
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader('Content-Encoding', 'gzip');
-        res.setHeader('Vary', 'Accept-Encoding');
-        res.setHeader('Content-Length', String(compressed.length));
-        res.end(compressed);
-    });
 }

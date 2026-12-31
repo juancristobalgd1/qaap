@@ -80,7 +80,6 @@ import { ElementInspectorService } from '@theia/qaap-element-inspector/lib/brows
 import { MobileAgentTaskComposer } from '@theia/qaap-composer/lib/browser/mobile-agent-task-composer';
 import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
 import { QaapWorkHubKeybindingsPanel } from './qaap-work-hub-keybindings-panel';
-import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
 import { MCPFrontendService } from '@theia/ai-mcp/lib/common/mcp-server-manager';
 import { QaapCloudLinkService } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-protocol';
 import { QaapDesktopSettingsService } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
@@ -141,7 +140,7 @@ import { isMainPreviewWidgetLive as isMainPreviewWidgetLiveHelper } from './mobi
 import { activateMainPreviewWidgetExtracted, bootstrapMobilePreviewInBackgroundExtracted, ensureMobilePreviewEditorVisibleExtracted, ensureWelcomeInMainAreaExtracted, openMobilePreviewInMainExtracted, relocatePreviewToMainIfNeededExtracted, toggleMobilePreviewExtracted } from './mobile-one-column-shell-contribution-activity';
 import { ensureWorkHubSurfaceMountedAfterReadyExtracted, initBottomBarControllerExtracted, initLandingControllerExtracted, initHubNavigationControllerExtracted, initIdeFallbackControllerExtracted, initOverlayControllerExtracted, initProjectsPanelFactoryExtracted, initPullRequestPanelControllerExtracted, initSideSheetControllerExtracted, initTranscriptChromeControllerExtracted, initWorkHubBootstrapControllerExtracted, onStartExtracted, patchWorkHubBootstrapLandingHostExtracted, setTrackedProjectsPanelExtracted, syncOverlayEdgeSwipeZonesExtracted } from './mobile-one-column-shell-contribution-render';
 import { armAgentsSurfaceWatchdogExtracted, armBootGuardSafetyTimeoutExtracted, armLayoutRecoveryGuardExtracted, ensureDesktopSidePanelSizesExtracted, ensureDesktopWorkHubSessionsSidebarOpenExtracted, ensureMainContentAfterWorkspaceReloadExtracted, ensureOverlayElementsExtracted, enterMobileLayoutExtracted, forceCenterColumnFullWidthExtracted, hasLayoutRecoveryBeenAttemptedExtracted, hideProjectsPanelExtracted, isWorkHubSurfacePresentInDomExtracted, leaveMobileLayoutExtracted, markLayoutRecoveryAttemptedExtracted, onDidInitializeLayoutExtracted, onStopExtracted, recoverEmptyAgentsSurfaceExtracted, refreshProjectsCountExtracted, requestFullShellRelayoutExtracted, restoreDesktopSplitLayoutExtracted, runLayoutRecoveryGuardExtracted, setSidePanelSizeExtracted, shouldActivateMobileLayoutExtracted, teardownMobileUiExtracted } from './mobile-one-column-shell-contribution-streaming';
-import { activateMobileIdeHeaderViewExtracted, closeStaleMainPreviewWidgetExtracted, enforceWorkHubSurfaceIsolationExtracted, executeAndDismissExtracted, findPreviewWidgetExtracted, getActivePreviewWidgetExtracted, isMobileExploreSheetVisibleExtracted, mountSideSheetWidgetExtracted, onCurrentProjectActivatedExtracted, onProjectsPanelOpenExtracted, onProjectsPanelOpenInIdeExtracted, openAgentTaskComposerExtracted, openConversationInWorkHubExtracted, openDesktopIdeExtracted, openWorkHubAiConfigurationSheetExtracted, openWorkHubBillingSheetExtracted, openWorkHubPreferencesSheetExtracted, prepareDesktopIdeWorkspaceFromHubExtracted, prepareSideSheetOpenExtracted, refreshWorkbenchTopBarExtracted, registerCommandsExtracted, relayoutMainPreviewWidgetsExtracted, resolveCurrentProjectForAgentExtracted, resolveMobileIdeHeaderViewIdExtracted, toggleMobileAgentSheetExtracted, toggleMobileExploreSheetExtracted, toggleProjectsPanelExtracted } from './mobile-one-column-shell-contribution-timeline';
+import { activateMobileIdeHeaderViewExtracted, closeStaleMainPreviewWidgetExtracted, enforceWorkHubSurfaceIsolationExtracted, executeAndDismissExtracted, findPreviewWidgetExtracted, getActivePreviewWidgetExtracted, isMobileExploreSheetVisibleExtracted, mountSideSheetWidgetExtracted, onCurrentProjectActivatedExtracted, onProjectsPanelOpenExtracted, onProjectsPanelOpenInIdeExtracted, openAgentTaskComposerExtracted, openConversationInWorkHubExtracted, openDesktopIdeExtracted, openWorkHubAiConfigurationSheetExtracted, openWorkHubBillingSheetExtracted, openWorkHubPreferencesSheetExtracted, prepareDesktopIdeWorkspaceFromHubExtracted, prepareSideSheetOpenExtracted, refreshWorkbenchTopBarExtracted, registerCommandsExtracted, relayoutMainPreviewWidgetsExtracted, resolveCurrentProjectForAgentExtracted, resolveMobileIdeHeaderViewIdExtracted, toggleMobileAgentSheetExtracted, toggleMobileExploreSheetExtracted, toggleProjectsPanelExtracted, type QaapDesktopIdeConversation } from './mobile-one-column-shell-contribution-timeline';
 
 export const GETTING_STARTED_WIDGET_COMMAND = 'getting.started.widget';
 
@@ -455,8 +454,6 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     public agentTaskComposer: MobileAgentTaskComposer | undefined;
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
     public workHubPreferencesSheet: MobileWorkHubPreferencesSheet | undefined;
-    /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
-    public workHubBillingSheet: MobileWorkHubBillingSheet | undefined;
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
     public projectsCount = 0;
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
@@ -926,8 +923,8 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     }
 
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
-    public async prepareDesktopIdeWorkspaceFromHub(selected?: string | MobileProjectEntry): Promise<boolean> {
-        return prepareDesktopIdeWorkspaceFromHubExtracted(this, selected);
+    public async prepareDesktopIdeWorkspaceFromHub(selected?: string | MobileProjectEntry, conversation?: QaapDesktopIdeConversation): Promise<boolean> {
+        return prepareDesktopIdeWorkspaceFromHubExtracted(this, selected, conversation);
     }
 
     /**
@@ -968,7 +965,7 @@ export class MobileOneColumnShellContribution implements FrontendApplicationCont
     }
 
     /** @internal Used by the extracted mobile-one-column-shell-contribution-* modules. */
-    public async openWorkHubBillingSheet(options?: { readonly afterCheckout?: boolean }): Promise<void> {
+    public async openWorkHubBillingSheet(options?: { readonly afterCheckout?: boolean; readonly planId?: string }): Promise<void> {
         return openWorkHubBillingSheetExtracted(this, options);
     }
 

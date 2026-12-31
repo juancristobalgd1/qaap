@@ -78,9 +78,6 @@
       "path": "../../packages/ai-terminal"
     },
     {
-      "path": "../../packages/ai-vercel-ai"
-    },
-    {
       "path": "../../packages/bulk-edit"
     },
     {
@@ -208,6 +205,9 @@
     },
     {
       "path": "../../packages/task"
+    },
+    {
+      "path": "../../packages/telemetry"
     },
     {
       "path": "../../packages/terminal"

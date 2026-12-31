@@ -33,12 +33,13 @@ import { QaapAgentFileSection, QaapDiffLine, type QaapDiffViewMode } from './qaa
 import { QaapDiffReviewScope } from './qaap-diff-review-scope';
 import { diffLineKey } from './qaap-diff-review-segments';
 import { isCurrentAgentDiffRequest } from './qaap-diff-review-request-state';
-import { reconcileExpandedReviewFiles, selectFileAfterRefresh } from './qaap-diff-review-select';
+import { reconcileExpandedReviewFiles, selectFileAfterRefresh, selectFilesWithinExpansionBudget } from './qaap-diff-review-select';
 import { watchReviewRootFileChanges } from './qaap-diff-review-file-watch';
 import { QaapCommitMessageAi } from './qaap-commit-message-ai';
 import { QaapAsyncConcurrencyLimiter } from '@theia/qaap-shared-core/lib/browser/qaap-async-concurrency-limiter';
 import { recordConversationGitAction } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { buildRecordableGitCommitAction, type QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
+import { QaapLiveTaskBranch } from '@theia/qaap-shared-core/lib/browser/qaap-live-task-branch';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
 import {
     evaluateVerifyCommitReadiness,
@@ -50,7 +51,7 @@ import { confirmVerifyCommitReadiness } from './qaap-verify-commit-confirm';
 import { QaapBulkReviewAction, runQaapBulkReviewAction } from './qaap-diff-review-bulk-action';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import { QAAP_DIFF_REVIEW_CHANGES_TIMEOUT_MS, QaapDiffReviewChangesTimeoutError, runQaapDiffReviewChangesRequest } from './qaap-diff-review-changes-request';
-import { pushAndCreateQaapPullRequest } from './qaap-git-push-pull-request';
+import { pushAndCreateQaapPullRequest, type QaapPublishCommittedWork } from './qaap-git-push-pull-request';
 
 /** Git extension commands used by the commit without a message (see also QAAP_BULK_REVIEW_GIT_COMMANDS). */
 const GIT_STAGE_ALL = 'git.stageAll';
@@ -155,6 +156,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
 
     protected commitReadinessProvider: (() => EvaluateVerifyCommitReadinessInput) | undefined;
     protected commitReadinessOnCommitted: (() => void) | undefined;
+    protected publishProvider: ((readiness: QaapGitPrReadiness) => QaapPublishCommittedWork | undefined) | undefined;
 
     protected rootUri: string | undefined;
     protected rootFsPath: string | undefined;
@@ -196,6 +198,8 @@ export class QaapDiffReviewWidget extends ReactWidget {
     protected wrapLines = true;
     /** Set by "Collapse all" so a background refresh does not reopen the first file. */
     protected agentFilesCollapsedByUser = false;
+    /** Set when "Expand all" stopped at the file/line budget instead of expanding every file. */
+    protected agentExpandAllCapped = false;
     protected readonly agentFileDiffs = new Map<string, QaapGitFileDiffResponse>();
     /** Per-file /diff failure: raw detail for the title/log, and whether the file changed since the task. */
     protected readonly agentFileDiffErrors = new Map<string, { readonly detail: string; readonly stale: boolean }>();
@@ -259,6 +263,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.agentDiffGeneration++;
         this.expandedAgentFiles.clear();
         this.expandedContextBlocks.clear();
+        this.agentExpandAllCapped = false;
         this.branchName = undefined;
         this.removeClass('qaap-diff-review--work-hub');
         this.addClass('qaap-diff-review--transcript');
@@ -352,6 +357,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.baselineFallback = false;
         this.requestedScope = undefined;
         this.agentFilesCollapsedByUser = false;
+        this.agentExpandAllCapped = false;
         this.trackRepository();
     }
 
@@ -382,6 +388,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
             return;
         }
         this.requestedScope = scope;
+        this.agentExpandAllCapped = false;
         this.refreshRequestSerial++;
         // The list stays until the new scope's files land (no empty flash); its diffs are dropped.
         this.invalidateAgentDiffs();
@@ -398,6 +405,35 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.commitReadinessOnCommitted = onCommitted;
         this.update();
     }
+
+    /** The Work Hub's "Create PR" / "Push to #12" for the reviewed task, or `undefined` while it has nothing to publish. */
+    setPublishProvider(provider?: (readiness: QaapGitPrReadiness) => QaapPublishCommittedWork | undefined): void {
+        this.publishProvider = provider;
+        this.update();
+    }
+
+    /** Publishing is offered once all the work is committed; uncommitted work keeps the commit menu. */
+    protected resolvePublish(): QaapPublishCommittedWork | undefined {
+        return this.files.length > 0 && this.uncommittedTaskFileCount === 0 && this.prReadiness
+            ? this.publishProvider?.(this.prReadiness)
+            : undefined;
+    }
+
+    protected readonly onPublish = async (): Promise<void> => {
+        const publish = this.resolvePublish();
+        if (!publish || this.runningBulkAction) {
+            return;
+        }
+        this.runningBulkAction = true;
+        this.update();
+        try {
+            await publish.run();
+            await this.refresh();
+        } finally {
+            this.runningBulkAction = false;
+            this.update();
+        }
+    };
 
     protected readCommitReadiness(): VerifyCommitReadiness | undefined {
         if (!this.commitReadinessProvider) {
@@ -605,6 +641,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 QaapLiveTaskDiff.publish(taskBaseCommit, QaapLiveTaskDiff.sum(this.files));
             }
             this.branchName = body.branch;
+            QaapLiveTaskBranch.publish(requestRoot, body.branch);
             this.prReadiness = body.prReadiness;
             this.gitIdentity = body.gitIdentity;
             this.error = undefined;
@@ -768,6 +805,9 @@ export class QaapDiffReviewWidget extends ReactWidget {
 
     protected seedAgentFileAccordionDefaults(): void {
         reconcileExpandedReviewFiles(this.expandedAgentFiles, this.files, !this.agentFilesCollapsedByUser);
+        if (this.files.length === 0 || this.files.every(file => this.expandedAgentFiles.has(file.path))) {
+            this.agentExpandAllCapped = false;
+        }
     }
 
     protected isAgentFileExpanded(path: string): boolean {
@@ -968,6 +1008,16 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 {this.renderAgentToolbar(totals, count)}
                 <div className='qaap-agent-changes-scroll'>
                     {count === 0 && this.renderEmpty()}
+                    {this.agentExpandAllCapped && this.expandedAgentFiles.size < count && (
+                        <div className='qaap-diff-review-note qaap-agent-changes-expand-cap' role='status'>
+                            {nls.localize(
+                                'qaap/diff/expandAllBudgetNote',
+                                'Showing {0} of {1} files to keep the view responsive. Click any collapsed file to load its diff.',
+                                String(this.expandedAgentFiles.size),
+                                String(count),
+                            )}
+                        </div>
+                    )}
                     {this.files.map(file => (
                         <QaapAgentFileSection
                             key={file.path}
@@ -1030,7 +1080,8 @@ export class QaapDiffReviewWidget extends ReactWidget {
             ? nls.localize('qaap/diff/vsTaskStartTitle', 'Compared with the snapshot taken when this task started ({0})', QaapDiffReviewScope.shortCommit(base))
             : nls.localize('qaap/diff/vsHeadTitle', 'Compared with the last commit (HEAD)');
         const allExpanded = this.files.length > 0 && this.files.every(file => this.expandedAgentFiles.has(file.path));
-        const expandLabel = allExpanded
+        const shouldCollapseAll = allExpanded || (this.agentExpandAllCapped && this.expandedAgentFiles.size > 0);
+        const expandLabel = shouldCollapseAll
             ? nls.localize('qaap/diff/collapseAll', 'Collapse all files')
             : nls.localize('qaap/diff/expandAll', 'Expand all files');
         const totalsLabel = nls.localizeByDefault('{0} lines added, {1} lines removed', String(totals.adds), String(totals.dels));
@@ -1063,9 +1114,9 @@ export class QaapDiffReviewWidget extends ReactWidget {
                         className='qaap-diff-review-icon-btn'
                         title={expandLabel}
                         aria-label={expandLabel}
-                        onClick={allExpanded ? this.onCollapseAllFiles : this.onExpandAllFiles}
+                        onClick={shouldCollapseAll ? this.onCollapseAllFiles : this.onExpandAllFiles}
                     >
-                        <i className={codicon(allExpanded ? 'collapse-all' : 'expand-all')} aria-hidden='true' />
+                        <i className={codicon(shouldCollapseAll ? 'collapse-all' : 'expand-all')} aria-hidden='true' />
                     </button>
                     <span
                         className='qaap-agent-changes-segmented qaap-agent-changes-wide-only'
@@ -1295,6 +1346,22 @@ export class QaapDiffReviewWidget extends ReactWidget {
     }
 
     protected renderAgentCommitControls(disabled: boolean): React.ReactNode {
+        const publish = this.resolvePublish();
+        if (publish) {
+            return (
+                <div className='qaap-agent-changes-commit-group'>
+                    <button
+                        type='button'
+                        className='qaap-agent-changes-commit-btn qaap-mod-publish'
+                        disabled={this.runningBulkAction}
+                        title={this.commitButtonTitle()}
+                        onClick={this.onPublish}
+                    >
+                        {publish.label}
+                    </button>
+                </div>
+            );
+        }
         const open = this.openMenu === 'commit';
         return (
             <div className='qaap-agent-changes-commit-group'>
@@ -1389,17 +1456,21 @@ export class QaapDiffReviewWidget extends ReactWidget {
 
     protected readonly onExpandAllFiles = (): void => {
         this.agentFilesCollapsedByUser = false;
-        for (const file of this.files) {
-            this.expandedAgentFiles.add(file.path);
+        const budgeted = selectFilesWithinExpansionBudget(this.files);
+        const budgetedSet = new Set(budgeted);
+        this.agentExpandAllCapped = budgeted.length < this.files.length;
+        for (const path of budgeted) {
+            this.expandedAgentFiles.add(path);
         }
         this.update();
         void this.loadAgentFileDiffs(this.files
             .map(file => file.path)
-            .filter(path => !this.agentFileDiffs.has(path) && !this.loadingAgentDiffPaths.has(path)));
+            .filter(path => budgetedSet.has(path) && !this.agentFileDiffs.has(path) && !this.loadingAgentDiffPaths.has(path)));
     };
 
     protected readonly onCollapseAllFiles = (): void => {
         this.agentFilesCollapsedByUser = true;
+        this.agentExpandAllCapped = false;
         this.expandedAgentFiles.clear();
         this.update();
     };
@@ -1616,7 +1687,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     );
                 }
                 if (action === 'commit-create-pr') {
-                    await this.openCreatePullRequest();
+                    await this.openCreatePullRequest(root, conversationId);
                 }
             }
             this.commitReadinessOnCommitted?.();
@@ -1630,12 +1701,9 @@ export class QaapDiffReviewWidget extends ReactWidget {
         }
     }
 
-    protected async openCreatePullRequest(): Promise<void> {
-        const repoPath = this.rootFsPath;
-        if (!repoPath) {
-            return;
-        }
-        await pushAndCreateQaapPullRequest(repoPath, undefined);
+    /** Recorded on the conversation, so its pull request shows there and is not offered again. */
+    protected async openCreatePullRequest(repoPath: string, conversationId: string | undefined): Promise<void> {
+        await pushAndCreateQaapPullRequest(repoPath, conversationId);
     }
 
     protected renderAgentBulkActions(disabled: boolean): React.ReactNode {
@@ -2055,6 +2123,9 @@ export class QaapDiffReviewWidget extends ReactWidget {
         } else {
             this.expandedAgentFiles.add(path);
             this.agentFilesCollapsedByUser = false;
+            if (this.files.every(file => this.expandedAgentFiles.has(file.path))) {
+                this.agentExpandAllCapped = false;
+            }
             if (!this.agentFileDiffs.has(path) && !this.loadingAgentDiffPaths.has(path)) {
                 void this.loadAgentFileDiff(path);
             }

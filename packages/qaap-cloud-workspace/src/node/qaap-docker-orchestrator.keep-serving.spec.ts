@@ -377,6 +377,7 @@ describe('QaapDockerOrchestrator keep-serving with the durable runtime store', (
         expect(docker.created).to.deep.equal(['qaap:v1']);
         expect(store.get('Alice')?.tenantLogin).to.equal('alice');
     });
+
 });
 
 describe('QaapTenantBackendContract', () => {

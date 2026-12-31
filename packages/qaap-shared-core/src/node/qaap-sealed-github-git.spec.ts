@@ -202,4 +202,88 @@ describe('qaap-sealed-github-git scratch and output limits (R3-5)', function ():
             expect(output.bytes()).to.be.at.most(256 * 1024);
         });
     });
+
+    describe('directory watch guards', () => {
+        it('prevents overlapping directorySize walks and combines watchDirectory inside budgetDirectory', async () => {
+            const root = path.join(base, 'scratch');
+            const watchDir = path.join(root, 'qaap-fetch-one');
+            const otherDir = path.join(root, 'qaap-fetch-two');
+            fs.mkdirSync(watchDir, { recursive: true });
+            fs.mkdirSync(otherDir, { recursive: true });
+            fs.writeFileSync(path.join(watchDir, 'a.bin'), Buffer.alloc(100));
+            fs.writeFileSync(path.join(otherDir, 'b.bin'), Buffer.alloc(200));
+
+            let releaseWalk: (() => void) | undefined;
+            const gate = new Promise<void>(resolve => { releaseWalk = resolve; });
+            let active = 0;
+            let maxActive = 0;
+            let directorySizeCalls = 0;
+            let directorySizesCalls = 0;
+
+            class WatchedSealedGit extends SpecSealedGit {
+                protected override watchIntervalMs(): number { return 15; }
+                protected override scratchBudgetBytes(): number { return 10_000; }
+                protected override async directorySize(directory: string): Promise<number> {
+                    directorySizeCalls++;
+                    return super.directorySize(directory);
+                }
+                protected override async directorySizes(directory: string, subtree: string): Promise<{ total: number; subtree: number }> {
+                    directorySizesCalls++;
+                    active++;
+                    maxActive = Math.max(maxActive, active);
+                    const result = await super.directorySizes(directory, subtree);
+                    await gate;
+                    active--;
+                    return result;
+                }
+            }
+
+            const git = new WatchedSealedGit();
+            const running = git.runGitForTest(
+                ['-c', 'alias.wait=!sleep 0.2', 'wait'],
+                { watchDirectory: watchDir, budgetDirectory: root, maxBytes: 1_000 },
+            );
+            await new Promise(resolve => setTimeout(resolve, 65));
+            releaseWalk?.();
+            await running;
+
+            expect(directorySizeCalls, 'should not perform double walk via directorySize').to.equal(0);
+            expect(directorySizesCalls).to.be.greaterThan(0);
+            expect(maxActive, 'must never overlap directorySizes walks').to.equal(1);
+        });
+
+        it('enforces maxBytes on watchDirectory independently from budgetDirectory total', async () => {
+            const root = path.join(base, 'scratch');
+            const watchDir = path.join(root, 'qaap-fetch-one');
+            const otherDir = path.join(root, 'qaap-fetch-two');
+            fs.mkdirSync(watchDir, { recursive: true });
+            fs.mkdirSync(otherDir, { recursive: true });
+            fs.writeFileSync(path.join(watchDir, 'a.bin'), Buffer.alloc(100));
+            fs.writeFileSync(path.join(otherDir, 'b.bin'), Buffer.alloc(500));
+
+            class FastWatchSealedGit extends SpecSealedGit {
+                protected override watchIntervalMs(): number { return 15; }
+                protected override scratchBudgetBytes(): number { return 1_000; }
+            }
+
+            // Combined size is 600 (> maxBytes 400), but watchDir is only 100 (<= 400) and total <= budget 1000.
+            await new FastWatchSealedGit().runGitForTest(
+                ['-c', 'alias.wait=!sleep 0.08', 'wait'],
+                { watchDirectory: watchDir, budgetDirectory: root, maxBytes: 400 },
+            );
+
+            // Now exceed budget on total scratch root while watchDir stays under maxBytes.
+            fs.writeFileSync(path.join(otherDir, 'c.bin'), Buffer.alloc(600));
+            let error: unknown;
+            try {
+                await new FastWatchSealedGit().runGitForTest(
+                    ['-c', 'alias.wait=!sleep 0.5', 'wait'],
+                    { watchDirectory: watchDir, budgetDirectory: root, maxBytes: 400 },
+                );
+            } catch (caught) {
+                error = caught;
+            }
+            expect(String(error)).to.match(/1000-byte budget/);
+        });
+    });
 });

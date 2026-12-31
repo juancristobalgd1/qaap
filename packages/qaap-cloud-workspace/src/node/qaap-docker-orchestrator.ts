@@ -781,6 +781,12 @@ export class QaapDockerOrchestrator {
     /** Turns running in the backend. When a running backend does not say, they are unknown, which is not zero. */
     protected async tenantRunningTasks(ownerLogin: string): Promise<Pick<QaapTenantBackendUpdateStatus, 'runningTasks' | 'runningTasksUnknown'>> {
         try {
+                return { runningTasks: (await this.probeTenantBackendBusy(ownerLogin))?.runningTasks ?? 0 };
+            } catch {
+                return { runningTasks: 0 };
+            }
+        }
+        try {
             const status = await this.probeTenantBackendBusy(ownerLogin, UPDATE_STATUS_BUSY_TIMEOUT_MS);
             if (status) {
                 return { runningTasks: status.runningTasks };
@@ -1192,9 +1198,9 @@ export class QaapDockerOrchestrator {
         if (networkMode === 'none') {
             throw new Error('Task sandboxes need the isolated tenant bridge to reach their exec server.');
         }
-        const docker = await this.getDocker(ownerLogin);
+        const { docker, prefetchedInfo } = await this.getDockerWithInfo(ownerLogin);
         if (options.forCreate && this.getTenantRuntime(ownerLogin) === 'runsc') {
-            await this.assertRunscAvailable(ownerLogin);
+            await this.assertRunscAvailable(ownerLogin, prefetchedInfo);
             // A sandbox needs Squid's current address, and a restarted control plane may not have started it yet.
             await this.ensureTenantNetwork(docker, networkMode, ownerLogin);
         }
@@ -1244,27 +1250,42 @@ export class QaapDockerOrchestrator {
         return node.docker;
     }
 
+    protected async getDockerWithInfo(ownerLogin?: string): Promise<{ docker: Dockerode; prefetchedInfo?: QaapDockerRuntimeInfo }> {
+        if (this.getDocker !== QaapDockerOrchestrator.prototype.getDocker) {
+            return { docker: await this.getDocker(ownerLogin) };
+        }
+        assertQaapDockerControlPlane(process.env);
+        const node = this.dockerNodeForTenant(ownerLogin);
+        const prefetchedInfo = await this.verifyDockerNode(node);
+        return { docker: node.docker, prefetchedInfo };
+    }
+
     /** A container selected for gVisor is never created on a daemon that cannot provide it, in any deployment. */
-    protected async assertRunscAvailable(ownerLogin?: string): Promise<void> {
+    protected async assertRunscAvailable(ownerLogin?: string, prefetchedInfo?: QaapDockerRuntimeInfo): Promise<void> {
         if (this.getTenantRuntime(ownerLogin) === 'runsc') {
-            await this.verifyRunscDockerNode(this.dockerNodeForTenant(ownerLogin), ownerLogin);
+            await this.verifyRunscDockerNode(this.dockerNodeForTenant(ownerLogin), ownerLogin, prefetchedInfo);
         }
     }
 
-    protected async verifyRunscDockerNode(node: QaapDockerNodeClient, ownerLogin?: string): Promise<void> {
+    protected async verifyRunscDockerNode(
+        node: QaapDockerNodeClient,
+        ownerLogin?: string,
+        prefetchedInfo?: QaapDockerRuntimeInfo,
+    ): Promise<void> {
         if (this.getTenantRuntime(ownerLogin) !== 'runsc' || Date.now() - (this.verifiedRunscNodeAt.get(node.config.id) ?? -Infinity) < RUNSC_DAEMON_RECHECK_MS) {
             return;
         }
-        const problem = qaapRunscDaemonProblem(await node.docker.info() as QaapDockerRuntimeInfo, isQaapHostedRuntime(process.env));
+        const info = prefetchedInfo ?? await node.docker.info() as QaapDockerRuntimeInfo;
+        const problem = qaapRunscDaemonProblem(info, isQaapHostedRuntime(process.env));
         if (problem) {
             throw new Error(`Refusing to start a gVisor tenant on Docker node ${node.config.id}: ${problem}.`);
         }
         this.verifiedRunscNodeAt.set(node.config.id, Date.now());
     }
 
-    protected async verifyDockerNode(node: QaapDockerNodeClient): Promise<void> {
+    protected async verifyDockerNode(node: QaapDockerNodeClient): Promise<QaapDockerRuntimeInfo | undefined> {
         if (isQaapHostedRuntime(process.env) && !this.verifiedDockerNodeIds.has(node.config.id)) {
-            const info = await node.docker.info() as { SecurityOptions?: readonly string[] };
+            const info = await node.docker.info() as QaapDockerRuntimeInfo & { SecurityOptions?: readonly string[] };
             const rootless = (info.SecurityOptions ?? []).some(option => /rootless/i.test(option));
             if (!rootless) {
                 throw new Error(`Refusing hosted Docker control-plane access: Docker node ${node.config.id} did not report rootless mode.`);
@@ -1274,7 +1295,9 @@ export class QaapDockerOrchestrator {
                 throw new Error(`Refusing hosted Docker control-plane access: Docker node ${node.config.id} ${seccompProblem}.`);
             }
             this.verifiedDockerNodeIds.add(node.config.id);
+            return info;
         }
+        return undefined;
     }
 
     /**
@@ -1754,9 +1777,9 @@ export class QaapDockerOrchestrator {
         networkMode: string,
         ownerLogin?: string,
     ): Promise<QaapDockerEnsureResult> {
-        const docker = await this.getDocker(ownerLogin);
+        const { docker, prefetchedInfo } = await this.getDockerWithInfo(ownerLogin);
         await this.tenantResourceSizing?.refresh(ownerLogin);
-        await this.assertRunscAvailable(ownerLogin);
+        await this.assertRunscAvailable(ownerLogin, prefetchedInfo);
         const dockerMounts = this.tenantMountsForDocker(mounts);
         for (const root of Object.values(mounts)) {
             fs.mkdirSync(root, { recursive: true });
@@ -1931,7 +1954,7 @@ export class QaapDockerOrchestrator {
         const wake = new QaapTenantBackendWakeTimeline();
         this.tenantBackendWakeTimelines.set(ownerLogin.trim().toLowerCase(), wake);
         const node = this.dockerNodeForTenant(ownerLogin);
-        const docker = await this.getDocker(ownerLogin);
+        const { docker, prefetchedInfo } = await this.getDockerWithInfo(ownerLogin);
         const name = this.backendContainerNameForTenant(ownerLogin);
         await this.tenantResourceSizing?.refresh(ownerLogin);
         const mounts = this.tenantMountsForRoot(tenantRootHostPath);
@@ -1941,20 +1964,37 @@ export class QaapDockerOrchestrator {
         if (actualSegment !== expectedSegment) {
             throw new Error(`Tenant identity ${ownerLogin} does not match the requested backend root ${tenantRootHostPath}.`);
         }
-        await this.assertRunscAvailable(ownerLogin);
+        await this.assertRunscAvailable(ownerLogin, prefetchedInfo);
         const networkMode = this.getTenantNetworkMode(ownerLogin);
         if (networkMode === 'none') {
             throw new Error('Backend-per-tenant routing requires the isolated tenant bridge so its ingress relay can reach the backend.');
         }
-        await this.ensureTenantNetwork(docker, networkMode, ownerLogin);
         const directEgressNetwork = this.tenantDirectEgressNetworkFor(networkMode, ownerLogin);
         const tenantEgressNetwork = networkMode === 'none' ? undefined : this.tenantDirectEgressNetworkNameFor(ownerLogin);
-        const extraHosts = await this.tenantRunscExtraHosts(docker, networkMode, ownerLogin);
-        if (directEgressNetwork) {
-            await this.ensureTenantDirectEgressNetwork(docker, directEgressNetwork, ownerLogin);
-        }
         const ingressNetwork = this.backendIngressNetworkNameForTenant(ownerLogin);
-        await this.ensureTenantIngressNetwork(docker, ingressNetwork, ownerLogin);
+        // The three tenant networks are independent bridges. Run them in parallel and wait for
+        // all three to settle so a failure never leaves an unhandled rejection or half-finished
+        // createNetwork racing with the next wake retry. `tenantRunscExtraHosts` reads the egress
+        // proxy IP attached by `ensureTenantNetwork`, so it stays chained after it.
+        const [tenantNetworkResult, directEgressResult, ingressResult] = await Promise.allSettled([
+            this.ensureTenantNetwork(docker, networkMode, ownerLogin).then(
+                () => this.tenantRunscExtraHosts(docker, networkMode, ownerLogin),
+            ),
+            directEgressNetwork
+                ? this.ensureTenantDirectEgressNetwork(docker, directEgressNetwork, ownerLogin)
+                : Promise.resolve(),
+            this.ensureTenantIngressNetwork(docker, ingressNetwork, ownerLogin),
+        ]);
+        if (tenantNetworkResult.status === 'rejected') {
+            throw tenantNetworkResult.reason;
+        }
+        if (directEgressResult.status === 'rejected') {
+            throw directEgressResult.reason;
+        }
+        if (ingressResult.status === 'rejected') {
+            throw ingressResult.reason;
+        }
+        const extraHosts = tenantNetworkResult.value;
         const tenantDataRoot = this.normalizeHostPath(resolveQaapTenantUserRoot(ownerLogin));
         const theiaHome = path.join(tenantDataRoot, 'theia-home');
         const publishHostIp = this.dockerPublishHostIp(node.config);
@@ -1968,16 +2008,83 @@ export class QaapDockerOrchestrator {
             ownerLogin, name, secret, segment: expectedSegment, dockerMounts, dockerTenantDataRoot, dockerTheiaHome, networkMode, directEgressNetwork, extraHosts,
         });
         wake.mark('prepare');
-        let container: Dockerode.Container;
-        let inspect: Dockerode.ContainerInspectInfo;
+        const containerPhaseStart = Date.now();
+        const runTimed = async <T>(phase: 'container' | 'relay', fn: () => Promise<T>): Promise<T> => {
+            const startedAt = Date.now();
+            try {
+                return await fn();
+            } finally {
+                wake.record(phase, Date.now() - startedAt);
+            }
+        };
+        const verifyBackendInspect = (candidate: Dockerode.ContainerInspectInfo): Dockerode.ContainerInspectInfo => {
+            if (!candidate.State.Running || !this.tenantBackendContainerMatches(candidate, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode, directEgressNetwork, extraHosts)) {
+                throw new Error(`Tenant backend ${name} did not start with the required isolated configuration.`);
+            }
+            return candidate;
+        };
+        const runBackendAndRelay = async (
+            backendWork: () => Promise<Dockerode.ContainerInspectInfo>,
+        ): Promise<{ inspect: Dockerode.ContainerInspectInfo; relayInspect: Dockerode.ContainerInspectInfo }> => {
+            // The relay only resolves `backendName:4873` lazily per client TCP connection and depends
+            // solely on `tenantNetwork` + `ingressNetwork` (already ready after `prepare`), so it can
+            // start concurrently with the backend container. Wait for both to settle so a failure in
+            // one branch never leaves an unhandled rejection or half-finished create in flight.
+            const [backendResult, relayResult] = await Promise.allSettled([
+                runTimed('container', backendWork),
+                runTimed('relay', () => this.ensureTenantBackendIngressRelay(
+                    docker, ownerLogin, name, networkMode, ingressNetwork, publishHostIp,
+                )),
+            ]);
+            wake.resetMark();
+            if (backendResult.status === 'rejected') {
+                throw backendResult.reason;
+            }
+            if (relayResult.status === 'rejected') {
+                throw relayResult.reason;
+            }
+            return { inspect: backendResult.value, relayInspect: relayResult.value };
+        };
+        const createAndStartBackend = async (): Promise<Dockerode.ContainerInspectInfo> => {
+            wake.action = 'created';
+            const created = await docker.createContainer(containerOptions());
+            if (directEgressNetwork) {
+                // Keep the internal tenant bridge for backend/worker/relay traffic and add the
+                // tenant-only non-internal bridge for the container's default outbound route.
+                await docker.getNetwork(directEgressNetwork).connect({ Container: name });
+            }
+            await created.start();
+            return verifyBackendInspect(await created.inspect());
+        };
+        let existingContainer: Dockerode.Container | undefined;
+        let existingInspect: Dockerode.ContainerInspectInfo | undefined;
         try {
-            container = docker.getContainer(name);
-            inspect = await container.inspect();
-            if (inspect.State.Paused && this.isManagedTenantBackendFor(inspect, ownerLogin)) {
+            existingContainer = docker.getContainer(name);
+            existingInspect = await existingContainer.inspect();
+        } catch (error) {
+            if (!this.isDockerNotFound(error)) {
+                throw error;
+            }
+            existingContainer = undefined;
+            existingInspect = undefined;
+        }
+        let backendWork: () => Promise<Dockerode.ContainerInspectInfo>;
+        if (!existingContainer || !existingInspect) {
+            backendWork = createAndStartBackend;
+        } else {
+            const container = existingContainer;
+            let inspect = existingInspect;
+            let needsUnpause = Boolean(inspect.State.Paused && this.isManagedTenantBackendFor(inspect, ownerLogin));
+            if (needsUnpause) {
                 // The reaper froze this idle backend: thawing keeps its warm process (no backend boot).
                 wake.action = 'resumed';
+            }
+            if (needsUnpause && options.keepServingStaleImage) {
+                // A backend that may be kept is judged while it runs, so it is thawed before the decision below.
+                // With keep-serving off the thaw waits for `backendWork`, as on master.
                 await container.unpause();
                 inspect = await container.inspect();
+                needsUnpause = false;
             }
             inspect = await this.syncTenantResourceLimits(docker, name, inspect, ownerLogin);
             if (tenantEgressNetwork) {
@@ -2008,12 +2115,14 @@ export class QaapDockerOrchestrator {
                 // Unlabelled or differently-owned containers still fail closed below.
                 // Never recreate under a running agent turn: a deploy would otherwise kill it. Keep
                 // serving the old backend and let the reaper retry once the turns have finished.
-                const runningTarget = inspect.State.Running
+                const runningTarget = inspect.State.Running && !inspect.State.Paused
                     ? await this.inspectTenantBackendIngressRelayTarget(
                         docker, inspect.Id, name, node.config, ownerLogin, networkMode, ingressNetwork, publishHostIp,
                     )
                     : undefined;
                 const busy = runningTarget ? await this.fetchTenantBusyStatus(runningTarget) : undefined;
+                // Keep serving decision, before anything is removed, recreated or relayed. A kept backend
+                // answers with its own container and relay; the relay and the create phase never start for it.
                 if (options.keepServingStaleImage && runningTarget && busy
                     && this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode,
                         directEgressNetwork, extraHosts, inspect.Config.Image)
@@ -2021,6 +2130,9 @@ export class QaapDockerOrchestrator {
                     && (inspect.Config.Labels ?? {})[QAAP_TENANT_BACKEND_SPEC_LABEL] === containerOptions().Labels?.[QAAP_TENANT_BACKEND_SPEC_LABEL]
                     && await this.keepsServingStaleImage(docker, inspect, ownerLogin, runningTarget)) {
                     wake.action = 'kept';
+                    // The decision above is the container phase; the backend was already answering, so `ready` is zero.
+                    wake.record('container', Date.now() - containerPhaseStart);
+                    wake.resetMark();
                     wake.mark('ready');
                     return runningTarget;
                 }
@@ -2043,46 +2155,39 @@ export class QaapDockerOrchestrator {
                 if (!options.interruptRunningTurns) {
                     console.warn(`[qaap-docker] Recreating stale tenant backend ${name} for ${ownerLogin}.`);
                 }
+                // Remove relay and stale backend sequentially before launching the parallel
+                // replacement so the new relay never races with `removeTenantBackendIngressRelay`.
                 await this.removeTenantBackendIngressRelay(docker, ownerLogin);
                 await container.remove({ force: true });
-                const recreated = Object.assign(new Error(`Tenant backend ${name} was removed for recreation.`), { statusCode: 404 });
-                throw recreated;
-            }
-            if (!inspect.State.Running) {
+                backendWork = createAndStartBackend;
+            } else if (!inspect.State.Running) {
                 wake.action = 'started';
-                try {
-                    await container.start();
-                } catch (startError) {
-                    // 304: the on-failure restart policy brought it up between inspect and start.
-                    if (!this.isDockerAlreadyStopped(startError)) {
-                        throw startError;
+                backendWork = async () => {
+                    try {
+                        await container.start();
+                    } catch (startError) {
+                        // 304: the on-failure restart policy brought it up between inspect and start.
+                        if (!this.isDockerAlreadyStopped(startError)) {
+                            throw startError;
+                        }
                     }
+                    return verifyBackendInspect(await container.inspect());
+                };
+            } else if (needsUnpause) {
+                backendWork = async () => {
+                    await container.unpause();
+                    return verifyBackendInspect(await container.inspect());
+                };
+            } else {
+                if (wake.action !== 'resumed') {
+                    wake.action = 'running';
                 }
-            } else if (wake.action !== 'resumed') {
-                wake.action = 'running';
+                const validatedInspect = inspect;
+                backendWork = async () => verifyBackendInspect(validatedInspect);
             }
-        } catch (error) {
-            if (!this.isDockerNotFound(error)) {
-                throw error;
-            }
-            wake.action = 'created';
-            container = await docker.createContainer(containerOptions());
-            if (directEgressNetwork) {
-                // Keep the internal tenant bridge for backend/worker/relay traffic and add the
-                // tenant-only non-internal bridge for the container's default outbound route.
-                await docker.getNetwork(directEgressNetwork).connect({ Container: name });
-            }
-            await container.start();
         }
-        inspect = await container.inspect();
-        if (!inspect.State.Running || !this.tenantBackendContainerMatches(inspect, ownerLogin, mounts, tenantDataRoot, theiaHome, networkMode, directEgressNetwork, extraHosts)) {
-            throw new Error(`Tenant backend ${name} did not start with the required isolated configuration.`);
-        }
-        wake.mark('container');
-        const relayInspect = await this.ensureTenantBackendIngressRelay(
-            docker, ownerLogin, name, networkMode, ingressNetwork, publishHostIp,
-        );
-        wake.mark('relay');
+        wake.record('container', Date.now() - containerPhaseStart);
+        const { inspect, relayInspect } = await runBackendAndRelay(backendWork);
         const target = this.tenantBackendTargetFromIngressRelayInspect(relayInspect, inspect.Id, name, node.config, ownerLogin);
         if (!target) {
             throw new Error(`Tenant ingress relay for ${name} has no published port on ${publishHostIp}.`);

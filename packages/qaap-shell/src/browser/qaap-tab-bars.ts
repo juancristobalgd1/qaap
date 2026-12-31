@@ -628,6 +628,7 @@ export class QaapSideTabBar extends SideTabBar {
 
     constructor(options?: TabBar.IOptions<Widget> & PerfectScrollbar.Options) {
         super(options);
+        (this as unknown as { scrollbarOptions?: PerfectScrollbar.Options }).scrollbarOptions = options;
 
         // Create the hidden content node (see `hiddenContentNode` for explanation)
         const hiddenContent = document.createElement('ul');
@@ -713,6 +714,9 @@ export class QaapSideTabBar extends SideTabBar {
     }
 
     protected refreshActivityStripScrollState(): void {
+        if (this.orientation !== 'horizontal') {
+            return;
+        }
         const host = this.contentContainer;
         const overflow = host.scrollWidth > host.clientWidth + 1;
         host.classList.toggle('theia-activity-strip-scrollable', overflow);
@@ -732,9 +736,10 @@ export class QaapSideTabBar extends SideTabBar {
             this.refreshActivityStripScrollState();
             return;
         }
-        if (this.tabsOverflowData || this.node.clientHeight < this.contentNode.clientHeight) {
+        if (this.tabsOverflowData || this.node.clientHeight < this.contentNode.scrollHeight) {
             this.updateTabs();
         }
+        this.scrollBar?.update();
     }
 
     /**
@@ -768,56 +773,21 @@ export class QaapSideTabBar extends SideTabBar {
     }
 
     /**
-     * Render the tab bar in the _hidden content node_ (see `hiddenContentNode` for explanation),
-     * then gather size information for labels and render it again in the proper content node.
+     * Qaap side activity strips (both left horizontal row and right vertical rail) render
+     * compact icon-only pills (`.lm-TabBar-tabLabel` is `display: none`), so render directly
+     * into `contentNode` without the upstream rotated-label two-pass inline height/top math.
      */
     protected override updateTabs(): void {
-        if (this.orientation === 'horizontal') {
-            if (this.isAttached) {
-                VirtualDOM.render([], this.hiddenContentNode);
-                this.renderTabs(this.contentNode);
-                this.scrollBar?.update();
-                this.refreshActivityStripScrollState();
-                window.requestAnimationFrame(() => this.computeOverflowingTabsData());
-            }
+        if (!this.isAttached) {
             return;
         }
-        if (this.isAttached) {
-            // Render into the invisible node
-            this.renderTabs(this.hiddenContentNode);
-            // Await a rendering frame
-            window.requestAnimationFrame(() => {
-                const hiddenContent = this.hiddenContentNode;
-                const n = hiddenContent.children.length;
-                const renderData = new Array<Partial<SideBarRenderData>>(n);
-                for (let i = 0; i < n; i++) {
-                    const hiddenTab = hiddenContent.children[i];
-                    // Extract tab padding, and margin from the computed style
-                    const tabStyle = window.getComputedStyle(hiddenTab);
-                    const rd: Partial<SideBarRenderData> = {
-                        paddingTop: parseFloat(tabStyle.paddingTop!),
-                        paddingBottom: parseFloat(tabStyle.paddingBottom!)
-                    };
-                    // Extract label size from the DOM
-                    const labelElements = hiddenTab.getElementsByClassName('lm-TabBar-tabLabel');
-                    if (labelElements.length === 1) {
-                        const label = labelElements[0];
-                        rd.labelSize = { width: label.clientWidth, height: label.clientHeight };
-                    }
-                    // Extract icon size from the DOM
-                    const iconElements = hiddenTab.getElementsByClassName('lm-TabBar-tabIcon');
-                    if (iconElements.length === 1) {
-                        const icon = iconElements[0];
-                        rd.iconSize = { width: icon.clientWidth, height: icon.clientHeight };
-                    }
-
-                    renderData[i] = rd;
-                }
-                // Render into the visible node
-                this.renderTabs(this.contentNode, renderData);
-                this.computeOverflowingTabsData();
-            });
+        VirtualDOM.render([], this.hiddenContentNode);
+        this.renderTabs(this.contentNode);
+        this.scrollBar?.update();
+        if (this.orientation === 'horizontal') {
+            this.refreshActivityStripScrollState();
         }
+        window.requestAnimationFrame(() => this.computeOverflowingTabsData());
     }
 
     protected override computeOverflowingTabsData(): void {
@@ -859,10 +829,16 @@ export class QaapSideTabBar extends SideTabBar {
             }
             return -1;
         }
-        const availableHeight = this.node.clientHeight;
+        const availableHeight = this.contentContainer.clientHeight || this.node.clientHeight;
+        if (availableHeight <= 0) {
+            for (let i = 0; i < n; i++) {
+                (this.contentNode.children[i] as HTMLLIElement).classList.remove(invisibleClass);
+            }
+            return -1;
+        }
         for (let i = 0; i < n; i++) {
             const tab = this.contentNode.children[i] as HTMLLIElement;
-            if (tab.offsetTop + tab.offsetHeight >= availableHeight) {
+            if (tab.offsetTop + tab.offsetHeight > availableHeight) {
                 tab.classList.add(invisibleClass);
                 if (startIndex === -1) {
                     startIndex = i;
@@ -870,8 +846,8 @@ export class QaapSideTabBar extends SideTabBar {
                      * there might already be enough space to show the last tab. In this case, we need to include the size of the
                      * additional menu widget and recheck if the last tab is visible */
                     if (startIndex === n - 1 && this.tabsOverflowData) {
-                        const additionalViewsMenu = this.node.parentElement?.querySelector('.theia-additional-views-menu') as HTMLDivElement;
-                        if (tab.offsetTop + tab.offsetHeight < availableHeight + additionalViewsMenu.offsetHeight) {
+                        const additionalViewsMenu = this.node.parentElement?.querySelector<HTMLDivElement>('.theia-additional-views-menu');
+                        if (additionalViewsMenu && tab.offsetTop + tab.offsetHeight <= availableHeight + additionalViewsMenu.offsetHeight) {
                             tab.classList.remove(invisibleClass);
                             startIndex = -1;
                         }

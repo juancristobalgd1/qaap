@@ -5,6 +5,7 @@
 import { browserOptions, watch } from './gen-esbuild.browser.mjs';
 import { nodeOptions } from './gen-esbuild.node.mjs';
 import { exposeModulePlugin } from '@theia/bundle-plugin';
+import { createExternalOnigWasmPlugin } from '../../scripts/qaap-onig-wasm-plugin.mjs';
 import esbuild from 'esbuild';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -144,6 +145,8 @@ function pruneStaleFrontendChunks(metafile) {
  * - `@theia/ai-chat-ui` chat-date-utils uses only `formatDistance`, yet pulled all of date-fns
  *   plus all ~100 locales (~1 MB). Its `locales[nls.locale]` lookup can only ever match a
  *   VS Code language pack id, so exposing exactly those locales keeps the behaviour identical.
+ * - `@theia/ai-ide` token-usage-configuration-widget uses only `formatDistanceToNow`, yet pulled
+ *   the entire `date-fns` barrel (364 files / ~733 KB source).
  * - `@theia/preview` (Work Hub README, markdown preview) pulled highlight.js with all 190
  *   languages (~1 MB). Common languages only; any other fence renders as plain escaped code,
  *   the handler's existing fallback for unknown languages.
@@ -157,11 +160,11 @@ const VENDOR_SHIMS = {
     'chat-date-utils|date-fns': "module.exports = { formatDistance: require('date-fns/formatDistance').formatDistance };",
     'chat-date-utils|date-fns/locale': 'module.exports = {\n' + Object.entries(DATE_FNS_LOCALES)
         .map(([name, file]) => `    ${name}: require('date-fns/locale/${file}').${name},`).join('\n') + '\n};',
+    'token-usage-configuration-widget|date-fns': "module.exports = { formatDistanceToNow: require('date-fns/formatDistanceToNow').formatDistanceToNow };",
     'markdown-preview-handler|highlight.js': "const hljs = require('highlight.js/lib/core');\n" + HIGHLIGHT_LANGUAGES
         .map(language => `hljs.registerLanguage('${language}', require('highlight.js/lib/languages/${language}'));`).join('\n')
         + '\nmodule.exports = hljs;',
 };
-const VENDOR_SHIM_RESOLVE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const requireFromBrowserBuild = createRequire(import.meta.url);
 
 /** Matches `@theia/bundle-plugin`'s `exposeModulePlugin` suffix for JS files intercepted earlier in the plugin chain. */
@@ -268,13 +271,20 @@ const vendorShimPlugin = {
         build.onResolve({ filter: /^(date-fns(\/locale)?|highlight\.js)$/ }, args => {
             const importer = path.basename(args.importer, '.js');
             const key = `${importer}|${args.path}`;
-            return VENDOR_SHIMS[key] ? { path: key, namespace: VENDOR_SHIM_NAMESPACE } : undefined;
+            // Resolve the vendor from the importing package: npm may install it there instead of hoisting it.
+            return VENDOR_SHIMS[key] ? { path: key, namespace: VENDOR_SHIM_NAMESPACE, pluginData: args.resolveDir } : undefined;
         });
         build.onLoad({ filter: /.*/, namespace: VENDOR_SHIM_NAMESPACE }, args => ({
-            contents: VENDOR_SHIMS[args.path], loader: 'js', resolveDir: VENDOR_SHIM_RESOLVE_DIR,
+            contents: VENDOR_SHIMS[args.path], loader: 'js', resolveDir: args.pluginData,
         }));
     },
 };
+
+/**
+ * Emits `vscode-oniguruma/release/onig.wasm` as `lib/frontend/onig.wasm` and makes its `require()`
+ * return the URL. The plugin lives in `scripts/qaap-onig-wasm-plugin.mjs` so the test can bundle it.
+ */
+const externalOnigWasmPlugin = createExternalOnigWasmPlugin(FRONTEND_OUT_DIR);
 
 /**
  * Fonts are inlined as data: URLs (dataurl loader), so every format a vendor
@@ -637,7 +647,7 @@ const mainOptions = {
     banner: { ...browserOptions.banner, js: [browserOptions.banner?.js, CHUNK_HASH_EPOCH].filter(Boolean).join('\n') },
     // Interop plugin FIRST: esbuild gives the file to the first onLoad that
     // returns contents, and exposeModulePlugin also intercepts .js files.
-    plugins: [esmDiInteropPlugin, restoreLazyDynamicImportsPlugin, englishOnlyNlsMetadataPlugin, vendorShimPlugin, dedupeCodiconFontPlugin, woff2OnlyFontsPlugin, lazyCssPlugin, ...browserOptions.plugins, modulePreloadPlugin, dropStaleCompressedPlugin, pruneStaleChunksPlugin, writeMetafilePlugin],
+    plugins: [esmDiInteropPlugin, restoreLazyDynamicImportsPlugin, englishOnlyNlsMetadataPlugin, vendorShimPlugin, externalOnigWasmPlugin, dedupeCodiconFontPlugin, woff2OnlyFontsPlugin, lazyCssPlugin, ...browserOptions.plugins, modulePreloadPlugin, dropStaleCompressedPlugin, pruneStaleChunksPlugin, writeMetafilePlugin],
 };
 /**
  * The transcript markdown worker (`new Worker('./qaap-transcript-markdown-worker.js')`)

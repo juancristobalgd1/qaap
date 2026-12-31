@@ -15,11 +15,13 @@
 // *****************************************************************************
 
 import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
-import { CommandRegistry, Emitter, isOSX, MessageService, nls, PreferenceService, QuickInputButton, QuickInputService, QuickPickItem } from '@theia/core';
+import { CommandRegistry, Emitter, isOSX, MessageService, nls, PreferenceService, QuickInputButton, QuickInputService, QuickPickItem, QuickPickSeparator } from '@theia/core';
 import { ILogger } from '@theia/core/lib/common/logger';
 import { ConfirmDialog, FrontendApplicationContribution, Widget } from '@theia/core/lib/browser';
 import {
+    AI_CHAT_HOME,
     AI_CHAT_NEW_CHAT_WINDOW_COMMAND,
+    AI_CHAT_OPEN_SESSION,
     AI_CHAT_SHOW_CHATS_COMMAND,
     ChatCommands
 } from './chat-view-commands';
@@ -73,7 +75,7 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
 
     protected static readonly RENAME_CHAT_BUTTON: QuickInputButton = {
         iconClass: 'codicon-edit',
-        tooltip: nls.localizeByDefault('Rename Chat'),
+        tooltip: nls.localizeByDefault('Rename chat'),
     };
     protected static readonly REMOVE_CHAT_BUTTON: QuickInputButton = {
         iconClass: 'codicon-remove-close',
@@ -217,6 +219,30 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
             },
             isVisible: () => this.activationService.isActive,
             isEnabled: () => this.activationService.canRun
+        });
+        registry.registerCommand(AI_CHAT_HOME, {
+            execute: async () => {
+                await this.openView();
+                const activeSession = this.chatService.getActiveSession();
+                if (activeSession?.model.isEmpty()) {
+                    this.chatService.setActiveSession(activeSession.id, { focus: true });
+                } else {
+                    this.chatService.createSession(ChatAgentLocation.Panel, { focus: true });
+                }
+            },
+            isVisible: () => this.activationService.isActive,
+            isEnabled: () => this.activationService.canRun
+        });
+        registry.registerCommand(AI_CHAT_OPEN_SESSION, {
+            execute: async (sessionId: string) => {
+                const session = await this.chatService.getOrRestoreSession(sessionId);
+                if (!session) {
+                    throw new Error(`Chat session '${sessionId}' not found`);
+                }
+                await this.openView({ activate: true });
+                this.chatService.setActiveSession(sessionId, { focus: false });
+            },
+            isVisible: () => false,
         });
         registry.registerCommand(AI_CHAT_SHOW_CHATS_COMMAND, {
             execute: async () => {
@@ -373,63 +399,101 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
     }
 
     protected async askForChatSession(): Promise<QuickPickItem | undefined> {
-        const getItems = async (): Promise<QuickPickItem[]> => {
-            const activeSessions = this.chatService.getSessions()
-                .filter(session => session.title)
-                .map(session => ({
-                    session,
-                    isActive: true,
-                    lastDate: session.lastInteraction ? session.lastInteraction.getTime() : 0
-                }));
+        const getItems = async (): Promise<(QuickPickItem | QuickPickSeparator)[]> => {
+            const allActiveSessions = this.chatService.getSessions();
 
             // Try to load persisted sessions, but don't fail if it doesn't work
-            let persistedSessions: Array<{ metadata: { sessionId: string; title: string; saveDate: number }; isActive: false; lastDate: number }> = [];
+            interface PersistedSessionPickItem {
+                isActive: false;
+                isChild: boolean;
+                id: string;
+                title: string;
+                lastDate: number;
+                firstRequestText: undefined;
+                agentIconClass: string | undefined;
+                agentName: string | undefined;
+            }
+            let persistedIndex: Record<string, ChatSessionMetadata> = {};
             try {
-                const persistedIndex = await this.chatService.getPersistedSessions();
-                const activeIds = new Set(activeSessions.map(s => s.session.id));
-                persistedSessions = Object.values(persistedIndex)
-                    .filter(metadata => !activeIds.has(metadata.sessionId))
-                    .map(metadata => ({
-                        metadata,
-                        isActive: false,
-                        lastDate: metadata.saveDate
-                    }));
+                persistedIndex = await this.chatService.getPersistedSessions();
             } catch (error) {
                 this.logger.error('Failed to load persisted sessions, showing only active sessions', error);
                 // Continue with just active sessions
             }
 
-            // Combine and sort by last interaction/message date
-            const allSessions = [
-                ...activeSessions.map(s => ({
-                    isActive: true,
-                    id: s.session.id,
-                    title: s.session.title!,
-                    lastDate: s.lastDate,
-                    firstRequestText: s.session.model.getRequests().at(0)?.request.text
-                })),
-                ...persistedSessions.map(s => ({
-                    isActive: false,
-                    id: s.metadata.sessionId,
-                    title: s.metadata.title,
-                    lastDate: s.lastDate,
-                    firstRequestText: undefined
+            // Show every session here, including delegated child sessions, so all are reachable. Child
+            // sessions are flagged so the picker can mark them rather than nesting them like the home view.
+            const activeSessions = allActiveSessions
+                .filter(session => session.title)
+                .map(session => ({
+                    isActive: true as const,
+                    isChild: !!session.rootSessionId,
+                    id: session.id,
+                    title: session.title!,
+                    lastDate: session.lastInteraction ? session.lastInteraction.getTime() : 0,
+                    firstRequestText: session.model.getRequests().at(0)?.request.text,
+                    agentIconClass: session.pinnedAgent?.iconClass,
+                    agentName: session.pinnedAgent?.name
                 }))
-            ].sort((a, b) => b.lastDate - a.lastDate);
+                .sort((a, b) => b.lastDate - a.lastDate);
 
-            return allSessions.map(session => {
-                // Add icon for persisted sessions to visually distinguish them
-                const icon = session.isActive ? '' : '$(archive) ';
+            const activeIds = new Set(activeSessions.map(s => s.id));
+            const persistedSessions: PersistedSessionPickItem[] = Object.values(persistedIndex)
+                .filter(metadata => !activeIds.has(metadata.sessionId))
+                .map(metadata => {
+                    const agent = metadata.pinnedAgentId ? this.chatAgentService.getAgent(metadata.pinnedAgentId) : undefined;
+                    return {
+                        isActive: false as const,
+                        isChild: !!metadata.rootSessionId,
+                        id: metadata.sessionId,
+                        title: metadata.title,
+                        lastDate: metadata.saveDate,
+                        firstRequestText: undefined,
+                        agentIconClass: agent?.iconClass,
+                        agentName: agent?.name
+                    };
+                })
+                .sort((a, b) => b.lastDate - a.lastDate);
+
+            interface SessionPickItem {
+                isActive: boolean;
+                isChild: boolean;
+                id: string;
+                title: string;
+                lastDate: number;
+                firstRequestText: string | undefined;
+                agentIconClass: string | undefined;
+                agentName: string | undefined;
+            }
+            const toItem = (session: SessionPickItem): QuickPickItem => {
+                // Mark restored sessions with an archive icon; active sessions get the pinned agent's icon
+                // to match the home view. QuickPick labels support inline codicons via `$(name)`, so we
+                // extract the codicon name from the agent's iconClass (e.g. "codicon codicon-foo" -> "foo").
+                let icon: string;
+                if (session.isActive) {
+                    const codiconName = session.agentIconClass?.match(/codicon-([\w-]+)/)?.[1] ?? 'comment-discussion';
+                    icon = `$(${codiconName}) `;
+                } else {
+                    icon = '$(archive) ';
+                }
                 const label = `${icon}${session.title}`;
-
-                return <QuickPickItem>({
+                // Mirror the home-view item subtitle: "@Agent · time ago". Child sessions are shown
+                // flat here (the home view nests them), so tag them as delegated to keep them distinct.
+                const timeAgo = formatTimeAgo(session.lastDate);
+                const subtitle = session.agentName ? `@${session.agentName} · ${timeAgo}` : timeAgo;
+                const description = session.isChild
+                    ? `${subtitle} · ${nls.localize('theia/ai/chat-ui/delegatedSession', 'Delegated')}`
+                    : subtitle;
+                return {
                     label,
-                    description: formatTimeAgo(session.lastDate, false),
+                    description,
                     detail: session.firstRequestText || (session.isActive ? undefined : nls.localize('theia/ai/chat-ui/persistedSession', 'Persisted session (click to restore)')),
                     id: session.id,
                     buttons: [AIChatContribution.RENAME_CHAT_BUTTON, AIChatContribution.REMOVE_CHAT_BUTTON]
-                });
-            });
+                };
+            };
+
+            return [...activeSessions, ...persistedSessions].map(toItem);
         };
 
         const defer = new Deferred<QuickPickItem | undefined>();
@@ -503,8 +567,8 @@ export class AIChatContribution extends AbstractViewContribution<ChatViewWidget>
     protected async deleteSession(sessionId: string, confirm = false): Promise<void> {
         if (confirm) {
             const confirmed = await new ConfirmDialog({
-                title: nls.localize('theia/ai/chat-ui/deleteChat', 'Delete Chat'),
-                msg: nls.localize('theia/ai/chat-ui/confirmDeleteChatMsg', 'Are you sure you want to delete this chat?')
+                title: nls.localizeByDefault('Delete Chat'),
+                msg: nls.localizeByDefault('Are you sure you want to delete this chat?')
             }).open();
             if (!confirmed) {
                 return;

@@ -275,6 +275,39 @@ export class QaapSealedGithubGit {
     }
 
     /**
+     * Walks `directory` once, returning both its total size and the total size of `subtree` when
+     * `subtree` lies inside `directory`. Avoids traversing the same scratch subtree twice.
+     */
+    protected async directorySizes(directory: string, subtree: string): Promise<{ total: number; subtree: number }> {
+        let total = 0;
+        let subtreeTotal = 0;
+        const normalizedSubtree = path.resolve(subtree);
+        const walk = async (dir: string, insideSubtree: boolean): Promise<void> => {
+            const inSub = insideSubtree || path.resolve(dir) === normalizedSubtree;
+            const entries = await fs.promises.readdir(dir, { withFileTypes: true }).catch(() => []);
+            for (const entry of entries) {
+                const target = path.join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    await walk(target, inSub);
+                } else if (entry.isFile()) {
+                    const size = (await fs.promises.lstat(target).catch(() => undefined))?.size ?? 0;
+                    total += size;
+                    if (inSub) {
+                        subtreeTotal += size;
+                    }
+                }
+            }
+        };
+        await walk(directory, false);
+        return { total, subtree: subtreeTotal };
+    }
+
+    /** Polling interval for directory size and scratch budget checks during a sealed git run. */
+    protected watchIntervalMs(): number {
+        return WATCH_INTERVAL_MS;
+    }
+
+    /**
      * `QAAP_SEALED_GIT_SCRATCH_BUDGET_BYTES`, default 8 GiB: what every sealed git of this backend may
      * keep in {@link scratchRoot} together (R4-1).
      */
@@ -385,22 +418,57 @@ export class QaapSealedGithubGit {
             const watchDirectory = options.watchDirectory;
             const budgetDirectory = options.budgetDirectory;
             const budget = this.scratchBudgetBytes();
+            const isInside = (child: string, parent: string): boolean => {
+                const rel = path.relative(path.resolve(parent), path.resolve(child));
+                return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+            };
+            const watchInsideBudget = Boolean(
+                watchDirectory && maxBytes !== undefined && budgetDirectory && isInside(watchDirectory, budgetDirectory),
+            );
+            let combinedInFlight = false;
+            let watchInFlight = false;
+            let budgetInFlight = false;
             const watcher = (watchDirectory && maxBytes !== undefined) || budgetDirectory ? setInterval(() => {
-                if (watchDirectory && maxBytes !== undefined) {
+                if (settled) {
+                    return;
+                }
+                if (watchInsideBudget && watchDirectory && maxBytes !== undefined && budgetDirectory) {
+                    if (combinedInFlight) {
+                        return;
+                    }
+                    combinedInFlight = true;
+                    this.directorySizes(budgetDirectory, watchDirectory).then(sizes => {
+                        if (sizes.subtree > maxBytes) {
+                            finish(this.transferLimitError(maxBytes));
+                        } else if (sizes.total > budget) {
+                            finish(this.scratchBudgetError(budget));
+                        }
+                    }, () => undefined).then(() => {
+                        combinedInFlight = false;
+                    });
+                    return;
+                }
+                if (watchDirectory && maxBytes !== undefined && !watchInFlight) {
+                    watchInFlight = true;
                     this.directorySize(watchDirectory).then(size => {
                         if (size > maxBytes) {
                             finish(this.transferLimitError(maxBytes));
                         }
-                    }, () => undefined);
+                    }, () => undefined).then(() => {
+                        watchInFlight = false;
+                    });
                 }
-                if (budgetDirectory) {
+                if (budgetDirectory && !budgetInFlight) {
+                    budgetInFlight = true;
                     this.directorySize(budgetDirectory).then(size => {
                         if (size > budget) {
                             finish(this.scratchBudgetError(budget));
                         }
-                    }, () => undefined);
+                    }, () => undefined).then(() => {
+                        budgetInFlight = false;
+                    });
                 }
-            }, WATCH_INTERVAL_MS) : undefined;
+            }, this.watchIntervalMs()) : undefined;
             options.signal?.addEventListener('abort', onAbort, { once: true });
             if (output) {
                 child.stdout?.on('data', (chunk: Buffer) => {

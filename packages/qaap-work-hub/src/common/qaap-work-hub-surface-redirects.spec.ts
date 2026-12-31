@@ -10,10 +10,26 @@ import {
     resolveWorkHubSettingsSectionId,
     WORK_HUB_CHECK_FOR_UPDATES_COMMAND_ID,
     WORK_HUB_SETTINGS_COMMAND_REDIRECTS,
+    workHubSettingsOpensContentFirst,
     workHubSettingsSectionQuery,
 } from './qaap-work-hub-surface-redirects';
 
 describe('qaap-work-hub-surface-redirects', () => {
+
+    describe('workHubSettingsOpensContentFirst', () => {
+        it('collapses the navigation on a phone when Settings opens on a section deep link (Billing)', () => {
+            expect(workHubSettingsOpensContentFirst(workHubSettingsSectionQuery('plan-usage'), true)).to.equal(true);
+        });
+
+        it('keeps the navigation open on a phone when Settings opens without a query or with a plain search', () => {
+            expect(workHubSettingsOpensContentFirst(undefined, true)).to.equal(false);
+            expect(workHubSettingsOpensContentFirst('editor', true)).to.equal(false);
+        });
+
+        it('keeps the navigation visible on desktop even with a section deep link', () => {
+            expect(workHubSettingsOpensContentFirst(workHubSettingsSectionQuery('plan-usage'), false)).to.equal(false);
+        });
+    });
 
     describe('workHubSettingsSectionQuery / parseWorkHubSettingsSectionQuery', () => {
         it('round-trips a section id', () => {

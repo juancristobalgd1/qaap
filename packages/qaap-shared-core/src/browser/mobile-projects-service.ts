@@ -44,6 +44,8 @@ import { isQaapSshRemoteWindow } from './qaap-ssh-remote-window';
 import { cloneGithubProjectByRepositoryExtracted,cloneGithubProjectExtracted, createGithubProjectExtracted, createLocalProjectExtracted, openLocalProjectExtracted, registerLocalWorkspaceProjectExtracted, finishGithubRepositoryImportExtracted, watchGithubRepositoryImportInBackgroundExtracted, formatRepositoryLabelExtracted, importGithubProjectExtracted, isPinnedExtracted, openGithubProjectExtracted, openInCurrentWindowAsyncExtracted, openProjectWithoutReloadExtracted, openWorkspaceUriExtracted, readCustomProjectsExtracted, readDisplayNamesExtracted, readHiddenProjectIdsExtracted, readPinnedProjectIdsExtracted, registerGithubWorkspaceProjectExtracted, storedToEntryExtracted, togglePinExtracted, uniqueCopyNameExtracted, workspacePathFromUriExtracted, writeCustomProjectsExtracted, writeDisplayNamesExtracted, writeHiddenProjectIdsExtracted, writePinnedProjectIdsExtracted } from './mobile-projects-service-render';
 import { cachedGithubSessionToEntryExtracted, cachedSessionToEntryExtracted, cachedWorkspaceSessionToEntryExtracted, collapseCurrentWorkspaceDuplicatesExtracted, duplicateProjectExtracted, getCurrentWorkspaceBranchExtracted, getCurrentWorkspaceDisplayNameExtracted, getProjectCwdExtracted, isBrowsableHubProjectExtracted, loadProjectsExtracted, overlayActiveTasksExtracted, peekCachedProjectsExtracted, removeProjectExtracted, renameProjectExtracted } from './mobile-projects-service-streaming';
 import { applySessionToEntryExtracted, buildEphemeralCurrentWorkspaceEntryExtracted, currentGithubRepositoryFullNameExtracted, currentRepoKeyExtracted, cwdFromFileUriExtracted, getCurrentWorkspaceMatchKeyExtracted, getProjectWorkspaceMatchKeyExtracted, githubRepositoryToProjectExtracted, isProjectContainerWorkspaceExtracted, latestTimestampExtracted, loadGithubProjectsExtracted, loadSessionMapExtracted, prepareProjectCwdExtracted, projectActivityTimeExtracted, projectMatchesCurrentWorkspaceExtracted, projectSessionKeyExtracted, recordProjectPreviewUrlExtracted, recordProjectSessionExtracted, relativeUpdatedAtExtracted, resolveCurrentWorkspaceProjectExtracted, resolveProjectPreviewUrlExtracted, touchProjectActivityExtracted, touchProjectSessionExtracted } from './mobile-projects-service-timeline';
+import { isQaapTaskWorktreeCwd } from '../common/qaap-worktree-workspace';
+import { QAAP_LAST_WORKSPACE_URI_KEY, parseQaapShortUrlPath, toQaapWorkspaceUrlPath } from '@theia/qaap-adapters/lib/common/qaap-workspace-url-path';
 
 export const HIDDEN_PROJECT_IDS_STORAGE_KEY = MOBILE_PROJECTS_HIDDEN_IDS_BASE;
 export const PINNED_PROJECT_IDS_STORAGE_KEY = MOBILE_PROJECTS_PINNED_IDS_BASE;
@@ -54,7 +56,7 @@ export const CUSTOM_PROJECTS_STORAGE_KEY = MOBILE_PROJECTS_CUSTOM_PROJECTS_BASE;
 export class MobileProjectsService {
 
     /** Workspace URI this device last had open (predicts the backend default before it answers). */
-    protected static readonly LAST_WORKSPACE_KEY = 'qaap.mobileProjects.lastWorkspaceUri';
+    protected static readonly LAST_WORKSPACE_KEY = QAAP_LAST_WORKSPACE_URI_KEY;
 
     @inject(WorkspaceService)
     /** @internal Used by the extracted mobile-projects-service-* modules. */
@@ -449,8 +451,8 @@ export class MobileProjectsService {
     }
 
     /** @internal Used by the extracted mobile-projects-service-* modules. */
-    public collapseCurrentWorkspaceDuplicates(entries: MobileProjectEntry[]): MobileProjectEntry[] {
-        return collapseCurrentWorkspaceDuplicatesExtracted(this, entries);
+    public collapseCurrentWorkspaceDuplicates(entries: MobileProjectEntry[], githubCards?: readonly MobileProjectEntry[]): MobileProjectEntry[] {
+        return collapseCurrentWorkspaceDuplicatesExtracted(this, entries, githubCards);
     }
 
     /** @internal Used by the extracted mobile-projects-service-* modules. */
@@ -524,6 +526,14 @@ export class MobileProjectsService {
         if (typeof window === 'undefined' || (window.location.hash.length > 1)) {
             return undefined;
         }
+        return this.rememberedLastWorkspaceUri();
+    }
+
+    /** The workspace this device last had open, whatever the fragment says. */
+    protected rememberedLastWorkspaceUri(): URI | undefined {
+        if (typeof window === 'undefined') {
+            return undefined;
+        }
         try {
             const value = window.localStorage.getItem(MobileProjectsService.LAST_WORKSPACE_KEY);
             return value && value.startsWith('file:') ? new URI(value) : undefined;
@@ -543,6 +553,14 @@ export class MobileProjectsService {
         }
         try {
             const workspacePath = decodeURI(hash.substring(1));
+            const shortPath = parseQaapShortUrlPath(workspacePath);
+            if (shortPath) {
+                // `/{owner}/{repo}` names the signed-in user's clone, which is what the device last had open when it
+                // is that repository. Otherwise the fragment is not predictable here: the workspace resolves later.
+                const shortForm = `/${shortPath.owner}/${shortPath.repo}`;
+                const remembered = this.rememberedLastWorkspaceUri();
+                return remembered && toQaapWorkspaceUrlPath(remembered.path.toString()) === shortForm ? remembered : undefined;
+            }
             if (workspacePath.startsWith('//')) {
                 const unc = workspacePath.slice(2);
                 const firstSlash = unc.indexOf('/');
@@ -598,6 +616,10 @@ export class MobileProjectsService {
 
     /** @internal Used by the extracted mobile-projects-service-* modules. */
     public touchWorkspaceActivity(uri: URI): void {
+        // A task worktree belongs to its repository's card: it never gets a project session of its own.
+        if (isQaapTaskWorktreeCwd(uri.path.toString())) {
+            return;
+        }
         this.touchProjectSession(`ws:${uri.toString()}`, uri.path.base);
     }
 

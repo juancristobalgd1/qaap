@@ -31,6 +31,7 @@ import {
 } from '@theia/filesystem/lib/common/files';
 import { DiskFileSystemProvider } from '@theia/filesystem/lib/node/disk-file-system-provider';
 import { Disposable } from '@theia/core/lib/common/disposable';
+import { QaapPluginCodeRoots } from './qaap-plugin-code-roots';
 import { QaapWebsocketAuthRegistry } from './qaap-websocket-auth-registry';
 import {
     isQaapTenantConfigPath,
@@ -97,25 +98,8 @@ export class QaapTenantDiskFileSystemProvider extends DiskFileSystemProvider {
         }
     }
 
-    /**
-     * Directories holding deployed VS Code extension code: the Theia config dir's
-     * `deployedPlugins` / `extensions` and the app's `local-dir:` plugin folders. They contain no
-     * per-user data (storage lives in `globalStorage` / `workspace-storage`, not exempted here).
-     */
     protected resolveReadOnlyPluginCodeRoots(): string[] {
-        const configDir = process.env.THEIA_CONFIG_DIR?.trim() || path.join(os.homedir(), '.theia');
-        const roots = [path.join(configDir, 'deployedPlugins'), path.join(configDir, 'extensions')];
-        const pluginsDir = process.env.THEIA_PLUGINS_DIR?.trim();
-        if (pluginsDir) {
-            roots.push(pluginsDir);
-        }
-        for (const entry of (process.env.THEIA_DEFAULT_PLUGINS ?? '').split(',')) {
-            const localDir = entry.trim().match(/^local-dir:(.+)$/)?.[1]?.trim();
-            if (localDir) {
-                roots.push(localDir.startsWith('file://') ? FileUri.fsPath(localDir) : localDir);
-            }
-        }
-        return roots.filter(root => path.isAbsolute(root));
+        return QaapPluginCodeRoots.resolve();
     }
 
     protected isTenantBackendRuntime(): boolean {

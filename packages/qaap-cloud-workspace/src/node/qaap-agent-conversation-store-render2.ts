@@ -11,7 +11,8 @@ import type { QaapAgentConversationStoreContext } from './qaap-agent-conversatio
 
 import { randomUUID } from 'crypto';
 
-import { QAAP_GIT_DEFAULT_TIMEOUT_MS, QaapGitBufferRunResult, QaapGitRunResult, runGitAsync, runGitBufferAsync } from './qaap-agent-conversation-store-git';
+import { QAAP_GIT_DEFAULT_TIMEOUT_MS, QaapGitBufferRunResult, QaapGitRunResult, type QaapTurnStartGit, runGitAsync, runGitBufferAsync } from './qaap-agent-conversation-store-git';
+import { linkConversationToGitBranch } from './qaap-agent-conversation-store-live-status2';
 
 import * as path from 'path';
 import type { QaapLinkedPullRequest } from '@theia/qaap-adapters/lib/common/qaap-github-api-types';
@@ -59,6 +60,7 @@ import {
     QAAP_MAX_BATCH_SIZE,
     QAAP_MAX_PARALLEL_VARIANTS_PER_CONVERSATION,
     type PostUserMessageInternalOptions,
+    type QaapConversationTaskRef,
 } from './qaap-agent-conversation-store-constants';
 import { capturePreTurnCheckpointGate, capturePreTurnCheckpointThenPrepare } from './qaap-agent-conversation-store-pre-turn-checkpoint';
 import { combineTurnSpawnGates } from './qaap-agent-conversation-store-attachment-seed';
@@ -66,6 +68,7 @@ import { childProcessEnv } from './qaap-child-process-env';
 import { qaapMissingCwdError } from './qaap-missing-cwd-error';
 import { recordConversationPromptSuggestion } from './qaap-agent-conversation-store-prompt-suggestion';
 import { QaapNeutralGit } from './qaap-neutral-git';
+import type { QaapSandboxDirectStart } from './qaap-tenant-spawn-service';
 
 /**
  * MUTATING git under the tenant wrapper, run asynchronously so a turn settle / checkpoint never
@@ -75,8 +78,8 @@ import { QaapNeutralGit } from './qaap-neutral-git';
 export function mutatingGitExtracted(ctx: QaapAgentConversationStoreContext, cwd: string, args: string[], env?: NodeJS.ProcessEnv,
     timeoutMs: number = QAAP_GIT_DEFAULT_TIMEOUT_MS, input?: string | Buffer): Promise<QaapGitRunResult> {
     try {
-        const wrapped = wrapMutatingGit(ctx, cwd, args, env);
-        return runGitAsync(wrapped.file, wrapped.args, { cwd, env: wrapped.env, timeoutMs, maxBuffer: 64 * 1024 * 1024, ...(input !== undefined ? { input } : {}) });
+        const wrapped = wrapMutatingGit(ctx, cwd, args, env, input !== undefined);
+        return runGitAsync(wrapped.file, wrapped.args, { cwd, env: wrapped.env, timeoutMs, maxBuffer: 64 * 1024 * 1024, direct: wrapped.direct, ...(input !== undefined ? { input } : {}) });
     } catch (error) {
         return Promise.resolve({ status: null, stdout: '', stderr: error instanceof Error ? error.message : String(error) });
     }
@@ -87,18 +90,21 @@ export function mutatingGitBufferExtracted(ctx: QaapAgentConversationStoreContex
     timeoutMs: number = QAAP_GIT_DEFAULT_TIMEOUT_MS, env?: NodeJS.ProcessEnv, maxBuffer = 64 * 1024 * 1024): Promise<QaapGitBufferRunResult> {
     try {
         const wrapped = wrapMutatingGit(ctx, cwd, args, env);
-        return runGitBufferAsync(wrapped.file, wrapped.args, { cwd, env: wrapped.env, timeoutMs, maxBuffer });
+        return runGitBufferAsync(wrapped.file, wrapped.args, { cwd, env: wrapped.env, timeoutMs, maxBuffer, direct: wrapped.direct });
     } catch (error) {
         return Promise.resolve({ status: null, stdout: Buffer.alloc(0), stderr: error instanceof Error ? error.message : String(error) });
     }
 }
 
-/** The tenant-wrapped invocation and environment shared by the mutating git runners. */
-function wrapMutatingGit(ctx: QaapAgentConversationStoreContext, cwd: string, args: string[], env?: NodeJS.ProcessEnv): {
+interface QaapWrappedMutatingCommand {
     readonly file: string;
     readonly args: string[];
     readonly env: NodeJS.ProcessEnv;
-} {
+    readonly direct?: Promise<QaapSandboxDirectStart>;
+}
+
+/** The tenant-wrapped invocation and environment shared by the mutating git runners. */
+function wrapMutatingGit(ctx: QaapAgentConversationStoreContext, cwd: string, args: string[], env?: NodeJS.ProcessEnv, withInput = false): QaapWrappedMutatingCommand {
     // Forward neutralization flags and throwaway GIT_INDEX_FILE into tenant containers / sandboxes:
     // `docker exec` and the task sandbox only pass explicit env entries, so dropping GIT_INDEX_FILE
     // made checkpoint/snapshot `read-tree`/`add -A` mutate the user's real `.git/index`.
@@ -113,19 +119,25 @@ function wrapMutatingGit(ctx: QaapAgentConversationStoreContext, cwd: string, ar
         ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', ...args],
         Object.keys(forwardedEnv).length > 0 ? forwardedEnv : undefined,
         env,
+        withInput,
     );
 }
 
 /** Any command under the same tenant wrapper as {@link wrapMutatingGit}: the identity git runs as. */
 function wrapMutatingCommand(ctx: QaapAgentConversationStoreContext, cwd: string, file: string, args: readonly string[],
-    forwardedEnv: NodeJS.ProcessEnv | undefined, env?: NodeJS.ProcessEnv): {
-    readonly file: string;
-    readonly args: string[];
-    readonly env: NodeJS.ProcessEnv;
-} {
+    forwardedEnv: NodeJS.ProcessEnv | undefined, env?: NodeJS.ProcessEnv, withInput = false): QaapWrappedMutatingCommand {
+    // In a task sandbox the command runs over the backend's own connection instead of one Node process per command.
+    const runEnv = (): NodeJS.ProcessEnv => childProcessEnv({ ...(env ?? process.env), ...ctx.tenantSpawn.tenantHomeEnvOverlay(cwd) });
+    if (ctx.tenantSpawn.runsShortCommandsDirectly?.(cwd)) {
+        // The environment only serves the exec client process, if it comes to that; read before anything starts.
+        const directEnv = runEnv();
+        const direct = ctx.tenantSpawn.startInSandboxDirectly(cwd, file, args, forwardedEnv, withInput);
+        if (direct) {
+            return { file, args: [...args], env: directEnv, direct };
+        }
+    }
     const wrapped = ctx.tenantSpawn.wrapShellForTenant(cwd, file, args, forwardedEnv);
-    const runEnv = childProcessEnv({ ...(env ?? process.env), ...ctx.tenantSpawn.tenantHomeEnvOverlay(cwd) });
-    return { file: wrapped.file, args: wrapped.args, env: runEnv };
+    return { file: wrapped.file, args: wrapped.args, env: runEnv() };
 }
 
 /**
@@ -136,7 +148,7 @@ export function runMutatingCommandExtracted(ctx: QaapAgentConversationStoreConte
     timeoutMs: number = QAAP_GIT_DEFAULT_TIMEOUT_MS): Promise<QaapGitRunResult> {
     try {
         const wrapped = wrapMutatingCommand(ctx, cwd, file, args, undefined);
-        return runGitAsync(wrapped.file, wrapped.args, { cwd, env: wrapped.env, timeoutMs, maxBuffer: 1024 * 1024 });
+        return runGitAsync(wrapped.file, wrapped.args, { cwd, env: wrapped.env, timeoutMs, maxBuffer: 1024 * 1024, direct: wrapped.direct });
     } catch (error) {
         return Promise.resolve({ status: null, stdout: '', stderr: error instanceof Error ? error.message : String(error) });
     }
@@ -1065,6 +1077,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         return ctx.failTurnBeforeSpawn(id, next, userMessage.id, localizeAgentFailureMessage('tool_unsupported'));
     }
     let task: QaapAgentTask | undefined;
+    let turnStartGit: Promise<QaapTurnStartGit> | undefined;
     try {
         if (next.ownerLogin && ctx.billingStore?.getOrCreateAccount) {
             void ctx.billingStore.getOrCreateAccount(next.ownerLogin).catch(() => undefined);
@@ -1075,7 +1088,9 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
             ? capturePreTurnCheckpointThenPrepare(ctx, id, next.cwd, userMessage, internal.prepareWorkspace)
             : capturePreTurnCheckpointGate(ctx, id, next.cwd, userMessage);
         // A worktree turn also needs the composer attachments its messages name (bounded, see attachment-seed).
-        const spawnGate = combineTurnSpawnGates(checkpointGate, ctx.seedWorktreeTurnAttachments?.(next));
+        // Read while the undo copy is taken, and before the agent can commit. Not with a workspace preparation, which may move HEAD.
+        turnStartGit = internal?.prepareWorkspace ? undefined : ctx.readTurnStartGit?.(next.cwd);
+        const spawnGate = combineTurnSpawnGates(checkpointGate, turnStartGit, ctx.seedWorktreeTurnAttachments?.(next));
         const createRequest = ctx.buildTaskCreateRequest(next, turnAgentId, latencyMarks, userMessage.id);
         task = ctx.taskRunner.create(
             internal?.interactiveQuestions ? { ...createRequest, interactiveQuestions: true } : createRequest,
@@ -1101,7 +1116,7 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
         }
         : m);
     next = { ...next, messages: messagesWithTask };
-    const autoLinked = ctx.tryAutoLinkConversationToGitBranch(next);
+    const autoLinked = turnStartGit ? undefined : ctx.tryAutoLinkConversationToGitBranch(next);
     if (autoLinked) {
         next = autoLinked;
     }
@@ -1113,15 +1128,30 @@ export function postUserMessageExtracted(ctx: QaapAgentConversationStoreContext,
     if (sealedUserMessage && sealedUserMessage.turnAgentId !== userMessage.turnAgentId) {
         ctx.fire({ type: 'message', conversationId: id, cwd: next.cwd, message: sealedUserMessage });
     }
-    const startSha = ctx.captureGitSha(conv.cwd);
-    ctx.taskToConversation.set(task.id, {
+    const taskRef: QaapConversationTaskRef = {
         conversationId: id,
         userMessageId: userMessage.id,
         turnAgentId: task.agentId ?? turnAgentId,
-        startSha,
-    });
+        startSha: turnStartGit ? undefined : ctx.captureGitSha(conv.cwd),
+    };
+    ctx.taskToConversation.set(task.id, taskRef);
+    void turnStartGit?.then(read => applyTurnStartGit(ctx, taskRef, read));
     void ctx.persist();
     return next;
+}
+
+/** Records what {@link postUserMessageExtracted} would have read synchronously, on the conversation as it is by now. */
+function applyTurnStartGit(ctx: QaapAgentConversationStoreContext, taskRef: QaapConversationTaskRef, read: QaapTurnStartGit): void {
+    taskRef.startSha = read.startSha;
+    const current = ctx.conversations.get(taskRef.conversationId);
+    const linked = current && linkConversationToGitBranch(current, read.repo, read.branch);
+    if (linked) {
+        // The message already moved `updatedAt`. By now the turn may have been stopped: a late link is not activity.
+        const next: QaapAgentConversation = { ...linked, updatedAt: current.updatedAt };
+        ctx.conversations.set(next.id, next);
+        ctx.fire({ type: 'updated', conversation: toConversationSummary(next) });
+        void ctx.persist();
+    }
 }
 
 export function linkConversationsToPullRequestExtracted(ctx: QaapAgentConversationStoreContext, input: QaapLinkConversationsByBranchRequest): number {

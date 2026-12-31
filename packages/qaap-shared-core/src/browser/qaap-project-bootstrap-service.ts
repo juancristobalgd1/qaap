@@ -313,6 +313,12 @@ export class QaapProjectBootstrapService {
     /** @internal Used by the extracted qaap-project-bootstrap-service-* modules. */
     public _portConflictPort: number | undefined;
     /**
+     * Host kind of the reservation failure that produced `_error`. Only read while `_error` is still that
+     * failure, so a later real failure (other text) never inherits it.
+     * @internal Used by the extracted qaap-project-bootstrap-service-* modules.
+     */
+    public _reservationFailure: { readonly error: string; readonly kind: QaapBootstrapFailureKind } | undefined;
+    /**
      * Invalidates stale terminal exit/close callbacks when a new dev run starts.
      * @internal Used by the extracted qaap-project-bootstrap-service-* modules.
      */

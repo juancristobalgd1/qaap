@@ -9,6 +9,7 @@ import { AIVariableService, FrontendLanguageModelRegistry, PromptService } from 
 import { SkillService } from '@theia/ai-core/lib/browser/skill-service';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
 import { AI_SHOW_SETTINGS_COMMAND } from '@theia/ai-core/lib/browser';
+import { ChatBannerWidget } from '@theia/ai-chat-ui/lib/browser/chat-banner-widget';
 import { ChatViewTreeWidget } from '@theia/ai-chat-ui/lib/browser/chat-tree-view/chat-view-tree-widget';
 import { AIChatInputWidget } from '@theia/ai-chat-ui/lib/browser/chat-input-widget';
 import { ChatViewWidget } from '@theia/ai-chat-ui/lib/browser/chat-view-widget';
@@ -59,7 +60,7 @@ import { matchesMobileOneColumnLayout } from '@theia/core/lib/browser/shell/mobi
 import type { MobileProjectsHubView } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import { MobileWorkHubInboxStream } from './mobile-work-hub-inbox-stream';
 import { MobileProjectChatViewWidgetFactory } from '@theia/qaap-composer/lib/browser/mobile-project-ai-chat-input-widget';
-import { MobileWorkHubBillingSheet } from './mobile-work-hub-billing-sheet';
+import { workHubSettingsSectionQuery } from '../common/qaap-work-hub-surface-redirects';
 import { MobileWorkHubPreferencesSheet } from './mobile-work-hub-preferences-sheet';
 import { MobileWorkHubPanelProjectsSource } from './mobile-work-hub-projects-source';
 import type { MobileWorkHubProjectsSource } from './mobile-work-hub-projects-section';
@@ -73,6 +74,7 @@ import { QaapComposerPromptImprover } from '@theia/qaap-composer/lib/browser/qaa
 import { QaapProjectBootstrapService } from '@theia/qaap-shared-core/lib/browser/qaap-project-bootstrap-service';
 import { QaapWorkHubComposerPromptService } from './qaap-work-hub-composer-prompt-service';
 import { QaapWorkHubProjectSkillRoots } from './qaap-work-hub-project-skill-roots';
+import { resolveWorkHubChatFocusTarget } from './qaap-work-hub-chat-focus-target';
 import { QaapAppearanceModeService } from '@theia/qaap-shared-core/lib/browser/qaap-appearance-mode-service';
 
 /**
@@ -200,7 +202,6 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
     protected workHubPanelFactory: MobileProjectsPanelFactory | undefined;
     protected workHubHost: LuminoWidget | undefined;
     protected preferencesSheet: MobileWorkHubPreferencesSheet | undefined;
-    protected billingSheet: MobileWorkHubBillingSheet | undefined;
     protected toolbarMenuButton: HTMLButtonElement | undefined;
     protected toolbarMenu: HTMLElement | undefined;
     protected toolbarMenuDismiss: Disposable = Disposable.NULL;
@@ -210,15 +211,17 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
         treeWidget: ChatViewTreeWidget,
         @inject(AIChatInputWidget)
         inputWidget: AIChatInputWidget,
+        @inject(ChatBannerWidget)
+        bannerWidget: ChatBannerWidget,
     ) {
-        super(treeWidget, inputWidget);
+        super(treeWidget, inputWidget, bannerWidget);
         this.node.classList.add('qaap-work-hub-chat-view-widget');
         this.node.tabIndex = -1;
     }
 
     @postConstruct()
     protected override init(): void {
-        this.toDispose.pushAll([this.treeWidget, this.inputWidget]);
+        this.toDispose.pushAll([this.treeWidget, this.inputWidget, this.bannerWidget]);
         this.chatSession = this.chatService.createSession();
         // Handlers before model assignment: async Monaco / React updates must not
         // hit undefined onQuery/onUnpin while the shell input is still wiring up.
@@ -385,10 +388,7 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
         if (host) {
             this.resetWorkHubHostScroll(host);
         }
-        const target = this.workHubPanel?.node.querySelector<HTMLElement>(
-            'textarea, input, [contenteditable="true"], button:not(:disabled), [tabindex]:not([tabindex="-1"])',
-        ) ?? this.node;
-        target.focus({ preventScroll: true });
+        resolveWorkHubChatFocusTarget(this.workHubPanel?.node, this.node).focus({ preventScroll: true });
         window.requestAnimationFrame(() => {
             if (!this.node.contains(document.activeElement)) {
                 this.node.focus({ preventScroll: true });
@@ -415,7 +415,6 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
                 this.preferences,
                 this.appearanceModeService,
                 this.themeService,
-                () => this.openWorkHubBillingSheet(),
                 // In the classic IDE this chat view is the right side panel: Settings opens
                 // inside it (settings nav in the panel's own sessions sidebar) instead of as a
                 // full-window overlay over the editors. Elsewhere it keeps the overlay.
@@ -451,17 +450,9 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
         return panel?.node.isConnected && document.body.classList.contains('theia-mobile-mod-desktop-ide') ? panel : undefined;
     }
 
+    /** Billing is a Settings section: the chat view opens the same Settings sheet at Billing. */
     protected async openWorkHubBillingSheet(): Promise<void> {
-        if (!this.billingSheet) {
-            this.billingSheet = new MobileWorkHubBillingSheet();
-            document.body.appendChild(this.billingSheet.node);
-            this.toDispose.push(Disposable.create(() => {
-                this.billingSheet?.dispose();
-                this.billingSheet?.node.parentElement?.removeChild(this.billingSheet.node);
-                this.billingSheet = undefined;
-            }));
-        }
-        await this.billingSheet.show();
+        await this.openWorkHubPreferencesSheet(workHubSettingsSectionQuery('plan-usage'));
     }
 
     protected async openWorkHubAiConfigurationSheet(_tabId?: string): Promise<void> {

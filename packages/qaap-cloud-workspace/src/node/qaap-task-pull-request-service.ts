@@ -502,6 +502,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 branch: this.nextBranch(state.branch, freshBranch),
                 state: 'open',
                 lastUserMessageId: state.lastUserMessageId,
+                // Own commits that went to the finished one are not offered to this one.
+                ...(state.ownCommits ? { ownCommits: state.ownCommits } : {}),
                 ...(state.baseBranch ? { baseBranch: state.baseBranch } : {}),
                 updatedAt: Date.now(),
                 ...(state.repoPrivate !== undefined ? { repoPrivate: state.repoPrivate } : {}),
@@ -572,7 +574,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     supersedes = current.number;
                     current = {
                         ...current, branch: this.nextBranch(current.branch, freshBranch), number: undefined, url: undefined, nodeId: undefined, authorLogin: undefined,
-                        headSha: undefined, lastUserMessageId: undefined, baseMerge: undefined,
+                        headSha: undefined, lastUserMessageId: undefined, baseMerge: undefined, ownCommits: undefined,
                     };
                     replay = this.collectNewTurns(conv, undefined);
                     startTip = current.baseSha;
@@ -584,7 +586,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             }
             if (rebuild) {
                 replay = keptMerge ? this.collectNewTurns(conv, keptMerge.lastUserMessageId) : turns;
-                current = { ...current, lastUserMessageId: keptMerge?.lastUserMessageId, baseMerge: keptMerge, rebuiltAt: Date.now() };
+                current = { ...current, lastUserMessageId: keptMerge?.lastUserMessageId, baseMerge: keptMerge, ownCommits: keptMerge?.ownCommits, rebuiltAt: Date.now() };
             }
             let built = await this.buildBranchHead(conv, current, replay, startTip);
             let staleBaseNote: string | undefined;
@@ -651,7 +653,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             };
             const red = isTaskPullRequestRed(bodyInput);
             const draft = isQaapGitDraftPullRequest(red, this.gitPreferences?.get(conv.ownerLogin).pullRequestMode);
-            current = await this.upsertPullRequest(conv, current, token, bodyInput, red, observed !== 'unknown', draft);
+            const upserted = await this.upsertPullRequest(conv, current, token, bodyInput, red, observed !== 'unknown', draft);
+            current = upserted.pr;
             current = { ...current, state: red ? 'draft-needs-attention' : 'open', lastError: conflictReason, restoreSeenAt: restoreAt, updatedAt: Date.now() };
             this.record(conversationId, current, {
                 ...(current.number ? {
@@ -662,7 +665,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                         branch: current.branch,
                         title: buildTaskPullRequestTitle(this.pullRequestTitle(conv), red),
                         state: 'open' as const,
-                        draft,
+                        // What GitHub has now, not what this sync asked for: a user's draft or ready choice may differ.
+                        draft: upserted.draft,
                     },
                 } : {}),
                 ...(conflictReason ? { traceNote: nls.localize('qaap/taskPullRequest/traceFailed', 'Task pull request was not updated: {0}', conflictReason) } : {}),
@@ -673,15 +677,6 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 // The push failed: the turns of this run are still to propose. Keep the last pushed turn so the next
                 // sync replays them, instead of finding "no new turns" and reporting the change as no change.
                 current = { ...current, lastUserMessageId: state?.lastUserMessageId };
-            }
-            if (error instanceof GithubApiError && error.status === 401) {
-                this.forgetOwnerToken(conv.ownerLogin, token);
-                this.recordBlocked(conversationId, state, { ...current, state: 'needs-sign-in', lastError: this.signInMessage() }, this.signInMessage());
-                return;
-            }
-            const reason = this.describeError(error);
-            if (state?.lastError === reason) {
-                return;
             }
             // A PR created in this run is already persisted (upsertPullRequest): keep its number when the failure came after it.
             // Only a live PR stored for this very branch is adopted: a finished predecessor's number belongs to another branch.
@@ -695,6 +690,16 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     ...(created.authorLogin ? { authorLogin: created.authorLogin } : {}),
                 }
                 : {};
+            // A rejected credential (REST 401 or a git push refused for its login) asks for a sign-in; a 403 keeps its own message.
+            if (this.isRejectedCredential(error)) {
+                this.forgetOwnerToken(conv.ownerLogin, token);
+                this.recordBlocked(conversationId, state, { ...current, ...keepCreated, state: 'needs-sign-in', lastError: this.signInMessage() }, this.signInMessage());
+                return;
+            }
+            const reason = this.describeError(error);
+            if (state?.lastError === reason) {
+                return;
+            }
             this.record(conversationId, { ...current, ...keepCreated, lastError: reason, updatedAt: Date.now() }, {
                 traceNote: nls.localize('qaap/taskPullRequest/traceFailed', 'Task pull request was not updated: {0}', reason),
             });
@@ -708,6 +713,19 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
 
     protected signInMessage(): string {
         return nls.localize('qaap/taskPullRequest/noToken', 'no GitHub token: sign in again');
+    }
+
+    /**
+     * A credential GitHub rejected: a REST 401, or a git push that answered "Invalid username or token", "Authentication failed",
+     * "could not read Username" or HTTP 401 (the hosted push throws git's stderr). A 403 is not one: the user is signed in but
+     * may not write, and signing in again would not help.
+     */
+    protected isRejectedCredential(error: unknown): boolean {
+        if (error instanceof GithubApiError) {
+            return error.status === 401;
+        }
+        const message = error instanceof Error ? error.message : String(error);
+        return /Invalid username or token|Authentication failed|could not read Username|returned error: 401|HTTP 401/i.test(message);
     }
 
     /** Records a state that blocks the push (consent, sign-in) once; the same state again writes nothing. */
@@ -1235,19 +1253,22 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         labelsAndDraftAllowed: boolean,
         /** Whether the pull request is a draft: `red`, or always under the user's `draft` pull request mode. */
         draft: boolean,
-    ): Promise<QaapTaskPullRequest> {
+    ): Promise<{ readonly pr: QaapTaskPullRequest; readonly draft: boolean | undefined }> {
         const section = buildTaskPullRequestEvidenceSection(bodyInput);
         let title = buildTaskPullRequestTitle(this.pullRequestTitle(conv), red);
         let publishedTitle = title;
         if (!state.headSha || !state.baseBranch) {
-            return state;
+            return { pr: state, draft: undefined };
         }
+        /** The draft state GitHub has after this call (undefined when nothing was read or written). */
+        let resultingDraft: boolean | undefined;
         const baseBranch = state.baseBranch;
         let record: QaapGithubPullRequestRecord;
         if (!state.number) {
             record = await this.withRetry(() => this.github.createPull(token, {
                 owner: state.owner, repo: state.repo, title, head: state.branch, base: baseBranch, body: section, draft,
             }));
+            resultingDraft = record.draft;
             // Persist the number before labelling: when the label fails, the retry must update this PR, not open another.
             this.record(conv.id, {
                 ...state,
@@ -1272,6 +1293,8 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
             record = await this.withRetry(() => this.github.updatePull(token, {
                 owner: state.owner, repo: state.repo, number: pullNumber, title, body: mergeTaskPullRequestBody(existing.body, section),
             }));
+            // The draft state GitHub has before any change below; the user may have set it on GitHub.
+            resultingDraft = existing.draft;
             if (labelsAndDraftAllowed) {
                 if (red) {
                     await this.withRetry(() => this.github.addLabel(token, state.owner, state.repo, pullNumber, QAAP_TASK_PR_ATTENTION_LABEL));
@@ -1279,19 +1302,25 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     await this.withRetry(() => this.github.removeLabel(token, state.owner, state.repo, pullNumber, QAAP_TASK_PR_ATTENTION_LABEL));
                 }
                 const nodeId = existing.nodeId ?? state.nodeId;
-                // Draft mode without a red verdict leaves the state alone: the user may have marked the pull request ready.
-                if (nodeId && existing.state === 'open' && existing.draft !== draft && (red || !draft)) {
-                    await this.withRetry(() => this.github.setDraft(token, nodeId, draft));
+                // Red makes it a draft. Ready again only when Qaap itself made it a draft for red and this turn is green (and the
+                // user does not want drafts); otherwise the draft state the user chose on GitHub stays as it is.
+                const wantedDraft = red || (state.state === 'draft-needs-attention' && !draft ? false : existing.draft);
+                if (nodeId && existing.state === 'open' && existing.draft !== wantedDraft) {
+                    await this.withRetry(() => this.github.setDraft(token, nodeId, wantedDraft));
+                    resultingDraft = wantedDraft;
                 }
             }
         }
         return {
-            ...state,
-            number: record.number,
-            url: record.url,
-            publishedTitle,
-            ...(record.nodeId ? { nodeId: record.nodeId } : {}),
-            ...(record.authorLogin ? { authorLogin: record.authorLogin } : {}),
+            pr: {
+                ...state,
+                number: record.number,
+                url: record.url,
+                publishedTitle,
+                ...(record.nodeId ? { nodeId: record.nodeId } : {}),
+                ...(record.authorLogin ? { authorLogin: record.authorLogin } : {}),
+            },
+            draft: resultingDraft,
         };
     }
 
@@ -1592,6 +1621,7 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                     const now = this.store.get(conversationId);
                     const kept = now && this.isQuiescent(now)
                         ? await this.baseMerger.bringIn(conv.cwd, pr.headSha, head, resolution.settled).catch(() => resolution.settled) : resolution.settled;
+                    this.recordSettled(conversationId, head, resolution.settled.filter(file => !kept.includes(file)));
                     return { kind: 'pushed', kept };
                 };
                 const result = await outcome();
@@ -1599,6 +1629,13 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
                 return result;
             });
         });
+    }
+
+    protected recordSettled(conversationId: string, head: string, files: readonly string[]): void {
+        const pr = this.store.get(conversationId)?.taskPullRequest;
+        if (files.length > 0 && pr?.baseMerge?.headSha === head) {
+            this.record(conversationId, { ...pr, baseMerge: { ...pr.baseMerge, settled: [...(pr.baseMerge.settled ?? []), { headSha: head, lastUserMessageId: pr.baseMerge.lastUserMessageId, files }] } }, {});
+        }
     }
 
     protected async baseMergeContext(conversationId: string): Promise<QaapBaseMergeContext> {
@@ -1624,9 +1661,255 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         const at = Date.now();
         this.record(conv.id, {
             ...latest, headSha: head, baseBranch, updatedAt: at,
-            baseMerge: { headSha: head, baseSha, at, ...(latest.lastUserMessageId ? { lastUserMessageId: latest.lastUserMessageId } : {}) },
+            baseMerge: {
+                headSha: head, baseSha, at,
+                ...(latest.lastUserMessageId ? { lastUserMessageId: latest.lastUserMessageId } : {}),
+                ...(latest.ownCommits ? { ownCommits: latest.ownCommits } : {}),
+                // A push of own commits since then has what they wrote.
+                ...(latest.baseMerge?.settled && latest.baseMerge.ownCommits?.sha === latest.ownCommits?.sha ? { settled: latest.baseMerge.settled } : {}),
+            },
         }, {});
         return head;
+    }
+
+    /** Last answer of {@link hasUnpublishedCommits} per conversation, for the commits and pull request state it was read from. */
+    protected readonly unpublishedCommits = new Map<string, { readonly key: string; readonly pending: boolean }>();
+
+    /**
+     * Whether the user committed work in the task's own worktree that its open pull request does not have. The pull request is
+     * built from what each turn changed, so commits made between turns (in the IDE, a terminal) never reach it by themselves.
+     */
+    async hasUnpublishedCommits(conversationId: string): Promise<boolean> {
+        const conv = this.store.get(conversationId);
+        const pr = conv && this.ownCommitsTarget(conv);
+        if (!conv || !pr) {
+            this.unpublishedCommits.delete(conversationId);
+            return false;
+        }
+        return this.store.runSerializedGit(conv.cwd, async () => {
+            const checkoutHead = await this.cleanCheckoutHead(conv.cwd);
+            if (!checkoutHead) {
+                return false;
+            }
+            const key = [checkoutHead, pr.headSha, pr.lastUserMessageId, pr.ownCommits?.sha].join(' ');
+            const known = this.unpublishedCommits.get(conversationId);
+            if (known?.key === key) {
+                return known.pending;
+            }
+            const built = await this.withOwnCommits(conv, pr, pr.headSha, checkoutHead);
+            // A conflict is offered too: pushing is what tells the user about it.
+            const pending = !!built.conflict || !(await this.sameTree(conv.cwd, pr.headSha, built.tip));
+            this.unpublishedCommits.set(conversationId, { key, pending });
+            return pending;
+        });
+    }
+
+    /**
+     * Pushes to the task's open pull request what the user committed between turns, as one commit on top of its branch.
+     * Never forced: a push of someone else is built upon. Throws with a message for the user when nothing was pushed.
+     */
+    pushOwnCommits(conversationId: string): Promise<QaapTaskPullRequest> {
+        return this.enqueue(conversationId, async () => {
+            const conv = this.store.get(conversationId);
+            const target = conv && this.ownCommitsTarget(conv);
+            const nothingNew = nls.localize('qaap/taskPullRequest/noNewCommits', 'There are no new commits to push to this pull request.');
+            if (!conv || !target) {
+                throw new Error(nothingNew);
+            }
+            const observed = await this.observeTaskPullRequest(conv);
+            if (observed === 'merged' || observed === 'closed') {
+                this.recordFinishedPullRequest(conversationId, { owner: target.owner, repo: target.repo, number: target.number }, observed);
+                throw new Error(nls.localize('qaap/taskPullRequest/alreadyFinished', 'Pull request #{0} is already merged or closed, so nothing was pushed.', String(target.number)));
+            }
+            await this.prepareOwnerToken(conv.ownerLogin);
+            if (!this.resolveToken(conv)) {
+                throw new Error(this.signInMessage());
+            }
+            const { pr, destination, token } = await this.baseMergeContext(conversationId);
+            try {
+                const divergence = await this.reconcileRemoteHead(conv, pr, destination, token);
+                if (divergence?.resolution === 'new-branch') {
+                    throw new Error(nls.localize('qaap/taskPullRequest/branchRewritten', 'The branch {0} was rewritten on GitHub, so nothing was pushed.', pr.branch));
+                }
+                const tip = divergence?.remoteSha ?? pr.headSha;
+                return await this.store.runSerializedGit(conv.cwd, async () => {
+                    const checkoutHead = await this.cleanCheckoutHead(conv.cwd);
+                    if (!checkoutHead) {
+                        throw new Error(nls.localize('qaap/taskPullRequest/uncommitted', 'Commit or discard your changes first, then push.'));
+                    }
+                    const built = await this.withOwnCommits(conv, pr, tip, checkoutHead);
+                    if (built.conflict) {
+                        throw new Error(nls.localize('qaap/taskPullRequest/ownCommitsConflict',
+                            'Your commits conflict with pull request #{0} ({1}), so nothing was pushed.', String(pr.number), built.conflict));
+                    }
+                    if (await this.sameTree(conv.cwd, tip, built.tip)) {
+                        throw new Error(nothingNew);
+                    }
+                    const message = (await this.git(conv.cwd, ['log', '-1', '--format=%B', checkoutHead])).stdout.trim() || 'Update';
+                    const mergedBase = await this.mergedBase(conv.cwd, pr.baseBranch, tip, checkoutHead);
+                    const head = await this.commitTree(conv.cwd, `${built.tip}^{tree}`, mergedBase ? [tip, mergedBase] : tip, message, conv.ownerLogin);
+                    await this.withRetry(() => this.pushCommit(destination, token, head, `refs/heads/${pr.branch}`, conv.cwd));
+                    await this.git(conv.cwd, ['update-ref', `refs/qaap/task-pr/${conv.id}`, head]);
+                    const pushed: QaapTaskPullRequest = {
+                        ...(this.store.get(conversationId)?.taskPullRequest ?? pr), headSha: head, updatedAt: Date.now(),
+                        ownCommits: { sha: checkoutHead, ...(pr.lastUserMessageId ? { lastUserMessageId: pr.lastUserMessageId } : {}) },
+                        ...(divergence ? { divergence } : {}),
+                    };
+                    this.record(conversationId, pushed, {});
+                    return pushed;
+                });
+            } catch (error) {
+                if (this.isRejectedCredential(error)) {
+                    this.forgetOwnerToken(conv.ownerLogin, token);
+                    throw new Error(this.signInMessage());
+                }
+                throw error;
+            }
+        });
+    }
+
+    /**
+     * The open pull request the user's commits can go to. Only of a task with its own worktree: a shared checkout also has
+     * the commits of other tasks. Not while a turn runs, or while a turn or an undo is still to reach the branch.
+     */
+    protected ownCommitsTarget(conv: QaapAgentConversation): QaapBaseMergeContext['pr'] | undefined {
+        const pr = conv.taskPullRequest;
+        if (!pr?.number || !pr.headSha || isTaskPullRequestFinished(pr) || conv.archived
+            || !conv.worktreeBranch || !conv.parallelBaseCwd || conv.cwd === conv.parallelBaseCwd
+            || !this.isQuiescent(conv) || !isQaapConversationHandoffWritableHere(conv.handoff, resolveQaapHandoffSide())
+            || this.latestRestoreAt(conv) > (pr.restoreSeenAt ?? 0) || this.collectNewTurns(conv, pr.lastUserMessageId).length > 0) {
+            return undefined;
+        }
+        return { ...pr, number: pr.number, headSha: pr.headSha };
+    }
+
+    /** HEAD of a checkout without uncommitted work (Qaap's own files aside); `undefined` otherwise. */
+    protected async cleanCheckoutHead(cwd: string): Promise<string | undefined> {
+        const status = await this.git(cwd, ['status', '--porcelain', '--no-renames', '-z']);
+        if (status.status !== 0 || status.stdout.split('\0').some(entry => !!entry && !isQaapOwnProjectFile(entry.slice(3)))) {
+            return undefined;
+        }
+        const head = await this.git(cwd, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+        return head.status === 0 ? head.stdout.trim() || undefined : undefined;
+    }
+
+    /**
+     * `tip` with the net change of the checkout that the published turns do not explain. When the checkout has everything the
+     * branch has (see {@link hasAllOfBranch}), that is simply the checkout. Otherwise what the pull request already has of
+     * this checkout is rebuilt first: its state at the last push of own commits, or when the task started, with the base both
+     * sides have by now and every turn published since. The difference from there to `checkoutHead` is what goes on top. A turn
+     * that undid something the user had committed before it stays undone, and what others pushed to the branch is not touched.
+     */
+    protected async withOwnCommits(conv: QaapAgentConversation, pr: QaapTaskPullRequest, tip: string, checkoutHead: string): Promise<{ tip: string; conflict?: string }> {
+        const cwd = conv.cwd;
+        const own = pr.ownCommits && (await this.git(cwd, ['cat-file', '-e', `${pr.ownCommits.sha}^{commit}`])).status === 0 ? pr.ownCommits : undefined;
+        const turns = this.collectNewTurns(conv, own?.lastUserMessageId);
+        // The first turn of the task, published or not: commits made after a question to the agent count as well.
+        const first = (conv.checkpoints ?? []).filter(checkpoint => checkpoint.kind === 'pre-turn' && !!checkpoint.commit)
+            .reduce<QaapConversationCheckpoint | undefined>((earliest, checkpoint) => earliest && earliest.capturedAt <= checkpoint.capturedAt ? earliest : checkpoint, undefined);
+        const start = own?.sha ?? first?.commit ?? turns[0]?.pre.commit;
+        if (!start) {
+            return { tip };
+        }
+        const normalized = (commit: string): Promise<string> => this.withoutQaapChanges(conv, tip, commit);
+        const commitOf = async (tree: string, onto: string): Promise<string> =>
+            await this.sameTree(cwd, onto, tree) ? onto : this.commitTree(cwd, tree, onto, 'Qaap own commits', conv.ownerLogin);
+        if (first && tip === pr.headSha && await this.hasAllOfBranch(cwd, pr, await normalized(first.commit), checkoutHead, normalized)) {
+            return { tip: await commitOf(`${await normalized(checkoutHead)}^{tree}`, tip) };
+        }
+        const settled = pr.baseMerge?.settled && pr.baseMerge.ownCommits?.sha === own?.sha ? pr.baseMerge.settled : [];
+        let published = await normalized(start);
+        const base = await this.sharedBase(cwd, pr.baseBranch, own?.sha, tip, checkoutHead);
+        if (base) {
+            const merged = await this.treeMerger.merge(cwd, await normalized(base.from), published, await normalized(base.to));
+            if (merged.kind === 'merged') {
+                // Files with a settled conflict get the base with their settlement: the turns before it do not fit on it.
+                const deferred = [...new Set(settled.flatMap(entry => entry.files))];
+                const tree = deferred.length > 0 ? await this.treeMerger.withFilesOf(cwd, merged.tree, published, deferred) : merged.tree;
+                published = await commitOf(tree, published);
+            }
+        }
+        const branchBase = pr.baseMerge?.baseSha ?? pr.baseSha;
+        // What a settled conflict wrote to the checkout came from the pull request. A later push of own commits has it already.
+        const settle = async (after: (lastUserMessageId: string | undefined) => boolean): Promise<void> => {
+            for (const { headSha, files } of settled.filter(entry => after(entry.lastUserMessageId))) {
+                published = await commitOf(await this.treeMerger.withFilesOf(cwd, published, await normalized(headSha), files), published);
+            }
+        };
+        await settle(id => !turns.some(turn => turn.userMessage.id === id));
+        for (const turn of turns) {
+            const before = await normalized(turn.pre.commit);
+            const after = await normalized(turn.post.commit);
+            if (await this.sameTree(cwd, before, after)) {
+                await settle(id => id === turn.userMessage.id);
+                continue;
+            }
+            let merged = await this.treeMerger.merge(cwd, before, published, after);
+            if (merged.kind === 'conflict' && branchBase) {
+                // The turn did apply on the pull request, which had these files from a merge of the base: replay it on those.
+                const onto = await this.treeMerger.withFilesOf(cwd, published, await normalized(branchBase), merged.conflicts);
+                merged = await this.treeMerger.merge(cwd, before, await commitOf(onto, published), after);
+            }
+            if (merged.kind === 'conflict') {
+                // Never guess here: work left out without a word is worse than a push that names the files.
+                return { tip, conflict: this.conflictSummary(merged.conflicts) };
+            }
+            published = await commitOf(merged.tree, published);
+            await settle(id => id === turn.userMessage.id);
+        }
+        const result = await this.treeMerger.merge(cwd, published, tip, await normalized(checkoutHead));
+        return result.kind === 'conflict' ? { tip, conflict: this.conflictSummary(result.conflicts) } : { tip: await commitOf(result.tree, tip) };
+    }
+
+    /**
+     * Whether everything on the pull request's branch came from this checkout or from a base commit the checkout has too: then the
+     * branch must end up equal to it. Not when someone else pushed to the branch, when it follows a merged or closed pull request
+     * (the checkout still has what that one carried, and a closed one was turned down), nor when the worktree was cut from work that
+     * is not on the base branch (commits of the main checkout that were never pushed): that is not part of this task.
+     */
+    protected async hasAllOfBranch(cwd: string, pr: QaapTaskPullRequest, start: string, checkoutHead: string, normalized: (commit: string) => Promise<string>): Promise<boolean> {
+        const baseSha = pr.baseMerge?.baseSha ?? pr.baseSha;
+        if (pr.divergence?.resolution === 'built-on-remote' || pr.divergence?.previousState || !pr.baseBranch || !baseSha || !(await this.isAncestor(cwd, baseSha, checkoutHead))) {
+            return false;
+        }
+        const own = await this.git(cwd, ['rev-list', '--first-parent', checkoutHead, `^refs/remotes/origin/${pr.baseBranch}`]);
+        const firstOwn = own.stdout.trim().split('\n').pop();
+        return own.status === 0 && !!firstOwn && this.sameTree(cwd, start, await normalized(`${firstOwn}^`));
+    }
+
+    /**
+     * How far the base branch advanced on both sides since the checkout's `start` (a commit, or the point its branch was cut
+     * from): `undefined` when it did not, or when that cannot be told.
+     */
+    protected async sharedBase(cwd: string, baseBranch: string | undefined, start: string | undefined, tip: string, checkoutHead: string):
+        Promise<{ readonly from: string; readonly to: string } | undefined> {
+        if (!baseBranch) {
+            return undefined;
+        }
+        const read = async (args: string[]): Promise<string | undefined> => {
+            const result = await this.git(cwd, args);
+            return result.status === 0 ? result.stdout.trim().split('\n').pop() || undefined : undefined;
+        };
+        const base = `refs/remotes/origin/${baseBranch}`;
+        const [inCheckout, onBranch] = [await read(['merge-base', checkoutHead, base]), await read(['merge-base', tip, base])];
+        const to = inCheckout && onBranch && await read(['merge-base', inCheckout, onBranch]);
+        // Own commits follow the first parent; a merge of the base comes in as the second one.
+        const firstOwn = start ? undefined : await read(['rev-list', '--first-parent', checkoutHead, `^${base}`]);
+        const from = start ? await read(['merge-base', start, base]) : firstOwn && await read(['rev-parse', '--verify', '--quiet', `${firstOwn}^`]);
+        return from && to && from !== to && await this.isAncestor(cwd, from, to) ? { from, to } : undefined;
+    }
+
+    /**
+     * The commit of the base branch the user merged into the checkout, when the pull request's branch does not have it yet. It
+     * becomes a parent of what is pushed: otherwise GitHub would show everything merged from the base as part of the change.
+     */
+    protected async mergedBase(cwd: string, baseBranch: string | undefined, tip: string, checkoutHead: string): Promise<string | undefined> {
+        if (!baseBranch) {
+            return undefined;
+        }
+        const found = await this.git(cwd, ['merge-base', checkoutHead, `refs/remotes/origin/${baseBranch}`]);
+        const sha = found.status === 0 ? found.stdout.trim() : '';
+        return sha && !(await this.isAncestor(cwd, sha, tip)) ? sha : undefined;
     }
 
     /** Runs `job` after what the conversation's queue holds; its failure is the caller's, not the queue's. */

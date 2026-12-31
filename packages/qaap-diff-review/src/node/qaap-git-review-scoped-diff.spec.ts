@@ -687,7 +687,10 @@ for (const mode of MODES) {
                 spawned = [];
                 await expectNoFallback(root, base);
                 // The scoped read's own git calls are the ones whose index is named qaap-diff-*; the snapshot's are qaap-ckpt-*.
-                const scopedCalls = spawned.filter(call => call.env.GIT_INDEX_FILE?.includes('qaap-diff-'));
+                const scopedCalls = spawned.filter(call => {
+                    const indexFile = call.env.GIT_INDEX_FILE;
+                    return indexFile !== undefined && path.basename(indexFile).startsWith('qaap-diff-');
+                });
                 expect(scopedCalls.some(call => call.args.includes('update-index')), 'the scoped index is seeded through the tenant executor').to.equal(true);
                 for (const call of scopedCalls) {
                     expect(call.env.GIT_INDEX_FILE, `${call.args.join(' ')}`).to.match(/[/\\]\.git[/\\]qaap-diff-[^/\\]+\.index$/);

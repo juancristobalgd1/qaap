@@ -25,7 +25,9 @@ class TestStore extends QaapWorkflowRunStore {
     }
 }
 
-describe('QaapWorkflowRunStore.listUnfinished', () => {
+describe('QaapWorkflowRunStore.listUnfinished', function (): void {
+    // Real SQLite and temp files on a slow disk (Windows runners); checks contents, not speed.
+    this.timeout(30_000);
     let directory: string;
     let store: TestStore;
     let template: QaapPersistedWorkflowRun;

@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 
 import { expect } from 'chai';
+import * as fs from 'fs';
 import * as fsp from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
 import * as sinon from 'sinon';
+import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import { QaapAgentStorageUnavailableError } from './qaap-agent-storage-unavailable-error';
-import * as atomic from './qaap-write-json-atomic';
+import * as taskStore from './qaap-agent-task-store';
 
 class RecoveryRunner extends QaapAgentTaskRunner {
     recover(): Promise<void> { return this.restoreFromDisk(); }
@@ -16,7 +20,25 @@ class RecoveryRunner extends QaapAgentTaskRunner {
 }
 
 describe('Qaap task storage recovery gate', () => {
-    afterEach(() => sinon.restore());
+    let dir: string;
+    let previousSqlitePath: string | undefined;
+
+    beforeEach(() => {
+        dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-task-recovery-spec-'));
+        previousSqlitePath = process.env.QAAP_SQLITE_STORE_PATH;
+        process.env.QAAP_SQLITE_STORE_PATH = path.join(dir, 'index.sqlite');
+    });
+
+    afterEach(() => {
+        sinon.restore();
+        QaapSqliteConnectionRegistry.shared.closeUnder(dir);
+        if (previousSqlitePath === undefined) {
+            delete process.env.QAAP_SQLITE_STORE_PATH;
+        } else {
+            process.env.QAAP_SQLITE_STORE_PATH = previousSqlitePath;
+        }
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
 
     it('finishes orphan running tasks on restart without reporting success', async () => {
         const runner = Object.create(RecoveryRunner.prototype) as RecoveryRunner;
@@ -31,11 +53,9 @@ describe('Qaap task storage recovery gate', () => {
     it('reports a runtime write failure, pauses admission and recovers after a successful save', async () => {
         const runner = Object.create(RecoveryRunner.prototype) as RecoveryRunner;
         Object.assign(runner, { tasks: new Map(), queuedCreateRequests: new Map(), recoveryState: 'ready' });
-        sinon.stub(fsp, 'mkdir').resolves();
-        sinon.stub(fsp, 'chmod').resolves();
-        const write = sinon.stub(atomic, 'writeJsonAtomic');
-        write.onFirstCall().rejects(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
-        write.onSecondCall().resolves();
+        const flush = sinon.stub(taskStore, 'flushTaskStoreDelta');
+        flush.onFirstCall().throws(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
+        flush.onSecondCall().returns({ upsertedTasks: 0, deletedTasks: 0, metaWritten: false, bytesWritten: 0 });
         sinon.stub(console, 'warn');
         const count = sinon.stub(runner as unknown as { countRunningTasks(): number }, 'countRunningTasks').returns(0);
         Object.assign(runner, { maxConcurrentAgents: () => 1 });
@@ -52,11 +72,9 @@ describe('Qaap task storage recovery gate', () => {
         const clock = sinon.useFakeTimers({ toFake: ['setTimeout'] });
         const runner = Object.create(RecoveryRunner.prototype) as RecoveryRunner;
         Object.assign(runner, { tasks: new Map(), queuedCreateRequests: new Map(), recoveryState: 'ready' });
-        sinon.stub(fsp, 'mkdir').resolves();
-        sinon.stub(fsp, 'chmod').resolves();
-        const write = sinon.stub(atomic, 'writeJsonAtomic');
-        write.onFirstCall().rejects(Object.assign(new Error('temp exists'), { code: 'EEXIST' }));
-        write.onSecondCall().resolves();
+        const flush = sinon.stub(taskStore, 'flushTaskStoreDelta');
+        flush.onFirstCall().throws(Object.assign(new Error('temp exists'), { code: 'EEXIST' }));
+        flush.onSecondCall().returns({ upsertedTasks: 0, deletedTasks: 0, metaWritten: false, bytesWritten: 0 });
         const warn = sinon.stub(console, 'warn');
         sinon.stub(runner as unknown as { countRunningTasks(): number }, 'countRunningTasks').returns(0);
         Object.assign(runner, { maxConcurrentAgents: () => 1 });
@@ -65,7 +83,7 @@ describe('Qaap task storage recovery gate', () => {
         expect(String(warn.firstCall.args[0])).to.contain('temp exists');
         await clock.tickAsync(5_000);
         await runner.persistChain;
-        expect(write.callCount).to.equal(2);
+        expect(flush.callCount).to.equal(2);
         expect(runner.storageHealth()).to.deep.equal({ ready: true, recovery: 'ready', writeFailed: false });
     });
 
@@ -75,13 +93,13 @@ describe('Qaap task storage recovery gate', () => {
             Object.assign(runner, { tasks: new Map(), queuedCreateRequests: new Map() });
             const read = sinon.stub(fsp, 'readFile');
             if (typeof failure === 'string') { read.resolves(failure); } else { read.rejects(failure); }
-            const write = sinon.spy(fsp, 'open');
+            const flush = sinon.spy(taskStore, 'flushTaskStoreDelta');
             sinon.stub(console, 'warn');
             await runner.recover();
             expect(runner.state()).to.equal('failed');
             expect(() => runner.create({ cwd: '/repo', command: 'work' })).to.throw(QaapAgentStorageUnavailableError);
             await runner.save();
-            expect(write.called).to.equal(false);
+            expect(flush.called).to.equal(false);
             sinon.restore();
         }
     });

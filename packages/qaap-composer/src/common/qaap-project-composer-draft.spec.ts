@@ -5,6 +5,7 @@
 
 import { expect } from 'chai';
 import {
+    holdUnsentProjectComposerDraft,
     projectComposerDraftStorageKey,
     readProjectComposerDraft,
     writeProjectComposerDraft,
@@ -43,6 +44,45 @@ describe('qaap-project-composer-draft', () => {
         writeProjectComposerDraft('proj-a', 'draft a');
         writeProjectComposerDraft('proj-a', '');
         expect(storage.has(projectComposerDraftStorageKey('proj-a'))).to.equal(false);
+    });
+
+    describe('unsent draft of a task waiting for the user', () => {
+        const unsentKey = (projectId: string): string => `qaap.composerUnsentDraft.${projectId}`;
+
+        it('is stored, but not shown by a render of the page that is still sending it', () => {
+            const release = holdUnsentProjectComposerDraft('held', 'fix it');
+            expect(storage.get(unsentKey('held'))).to.equal('fix it');
+            expect(readProjectComposerDraft('held', '')).to.equal('');
+            release();
+            expect(storage.size).to.equal(0);
+            expect(readProjectComposerDraft('held', '')).to.equal('');
+        });
+
+        it('comes back as the draft after a reload, once', () => {
+            // A key this page does not hold is one that an earlier page load left behind.
+            storage.set(unsentKey('left'), 'fix it');
+            expect(readProjectComposerDraft('other', '')).to.equal('');
+            expect(readProjectComposerDraft('left', '')).to.equal('fix it');
+            expect(storage.has(unsentKey('left'))).to.equal(false);
+            writeProjectComposerDraft('left', '');
+            expect(readProjectComposerDraft('left', '')).to.equal('');
+        });
+
+        it('keeps a newer draft next to the recovered text', () => {
+            storage.set(unsentKey('both'), 'first');
+            writeProjectComposerDraft('both', 'second');
+            expect(readProjectComposerDraft('both', '')).to.equal('first\n\nsecond');
+        });
+
+        it('does not fail the send when sessionStorage throws', () => {
+            (global as unknown as { window: Window }).window = {
+                sessionStorage: {
+                    setItem: () => { throw new Error('unavailable'); },
+                    removeItem: () => { throw new Error('unavailable'); },
+                },
+            } as unknown as Window;
+            expect(() => holdUnsentProjectComposerDraft('blocked', 'fix it')()).to.not.throw();
+        });
     });
 
     it('falls back to the in-memory value when nothing is stored', () => {

@@ -30,7 +30,18 @@ export interface QaapTaskPullRequest {
     /** Last commit pushed to {@link branch}. */
     readonly headSha?: string;
     /** The last merge of the base branch Qaap pushed: its commit, the base's, and what of the task it already had. */
-    readonly baseMerge?: { readonly headSha: string; readonly baseSha: string; readonly at: number; readonly lastUserMessageId?: string };
+    readonly baseMerge?: {
+        readonly headSha: string;
+        readonly baseSha: string;
+        readonly at: number;
+        readonly lastUserMessageId?: string;
+        /** {@link ownCommits} when it was made: a branch rebuilt from this merge has them. */
+        readonly ownCommits?: QaapTaskPullRequestOwnCommits;
+        /** Conflicts settled since the last push of own commits, by this merge and earlier ones, oldest first. */
+        readonly settled?: readonly QaapTaskPullRequestSettledFiles[];
+    };
+    /** The checkout's HEAD whose commits the user pushed to the pull request last, and the last turn it had then. */
+    readonly ownCommits?: QaapTaskPullRequestOwnCommits;
     /**
      * - `open`: the PR is green and up to date.
      * - `draft-needs-attention`: red verification/review, blocked turn or conflict; lands in "Needs you".
@@ -60,6 +71,19 @@ export interface QaapTaskPullRequest {
     readonly updatedAt: number;
 }
 
+/** Files whose settled text a merge of the base also wrote to the checkout: the merge, and the last turn the pull request had. */
+export interface QaapTaskPullRequestSettledFiles {
+    readonly headSha: string;
+    readonly lastUserMessageId?: string;
+    readonly files: readonly string[];
+}
+
+/** A push of the user's own commits: the checkout's HEAD then, and the last turn the pull request had. */
+export interface QaapTaskPullRequestOwnCommits {
+    readonly sha: string;
+    readonly lastUserMessageId?: string;
+}
+
 export type QaapTaskPullRequestState = 'open' | 'draft-needs-attention' | 'awaiting-consent' | 'needs-sign-in' | 'merged' | 'closed';
 
 /** True when the pull request was merged or closed on GitHub: the task's branch is finished. */
@@ -81,6 +105,11 @@ export interface QaapTaskPullRequestDivergence {
      * closed. Absent for a divergence (someone else pushed to the branch).
      */
     readonly previousState?: 'merged' | 'closed';
+}
+
+/** GET `/agent-conversations/:id/task-pull-request/commits`: whether the user committed work the pull request lacks. */
+export interface QaapTaskPullRequestCommitsResponse {
+    readonly pending: boolean;
 }
 
 /** POST body of `/agent-conversations/:id/task-pull-request/consent`. */

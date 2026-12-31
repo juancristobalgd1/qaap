@@ -4,7 +4,8 @@
 
     var MOBILE_USER_AGENT = /Android|iPhone|iPad|iPod|Mobile|CrOS/i;
     var ELECTRON_USER_AGENT = /\bElectron\//;
-    var LABELS = { mac: 'macOS', windows: 'Windows', linux: 'Linux' };
+    var LABELS = { mac: 'macOS', macIntel: 'macOS (Intel)', windows: 'Windows', linux: 'Linux' };
+    var ORDER = ['mac', 'macIntel', 'windows', 'linux'];
 
     function platformFromClientHint(platform) {
         switch (typeof platform === 'string' ? platform.trim() : '') {
@@ -46,7 +47,28 @@
         return undefined;
     }
 
-    var api = { detectDesktopDownloadPlatform: detectDesktopDownloadPlatform, LABELS: LABELS };
+    /**
+     * Installers to offer, the visitor's own first, as `{ url, label }`. Empty without one for their platform.
+     * `architecture` is the client hint of Chromium browsers ('arm' | 'x86'). Safari and Firefox do not tell an Intel
+     * Mac from an Apple silicon one, so there the main link names its chip and the Intel installer follows it.
+     */
+    function listDesktopDownloads(platform, links, architecture) {
+        var has = function (key) { return !!links && typeof links[key] === 'string'; };
+        if (!platform || !has(platform)) {
+            return [];
+        }
+        var primary = platform === 'mac' && architecture === 'x86' && has('macIntel') ? 'macIntel' : platform;
+        var label = function (key) {
+            if (key === 'mac' && has('macIntel') && (primary === 'macIntel' || (primary === 'mac' && architecture !== 'arm'))) {
+                return 'macOS (Apple silicon)';
+            }
+            return LABELS[key];
+        };
+        return [primary].concat(ORDER.filter(function (key) { return key !== primary && has(key); }))
+            .map(function (key) { return { url: links[key], label: label(key) }; });
+    }
+
+    var api = { detectDesktopDownloadPlatform: detectDesktopDownloadPlatform, listDesktopDownloads: listDesktopDownloads };
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = api;
     }

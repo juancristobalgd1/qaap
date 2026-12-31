@@ -108,6 +108,81 @@ describe('patchTranscriptStreamingTailHtml', () => {
         }
     });
 
+    describe('long lists and tables', () => {
+
+        const item = (index: number): string => `- **Item ${index}** keeps \`code_${index}\``;
+        const looseItem = (index: number): string => `${index}. Step ${index}\n\n    > quote ${index}\n`;
+        const row = (index: number): string => `| file-${index} | **updated** | \`c${index}\` |`;
+        const lines = (count: number, line: (index: number) => string): string => Array.from({ length: count }, (_, index) => line(index + 1)).join('\n');
+        const shapes: ReadonlyArray<readonly [string, (count: number) => string, string]> = [
+            ['a list', count => lines(count, item), 'li'],
+            ['a loose ordered list', count => lines(count, looseItem), 'ol > li'],
+            ['a table', count => `| File | Change | Note |\n| --- | --- | --- |\n${lines(count, row)}`, 'tbody tr'],
+        ];
+
+        for (const [name, build, rowSelector] of shapes) {
+            it(`keeps the finished rows of ${name} mounted while it grows`, () => {
+                const tail = createTail();
+                tick(tail, build(30));
+                tick(tail, build(31));
+                const before = Array.from(tail.querySelectorAll(rowSelector));
+                const observer = new window.MutationObserver(() => { });
+                observer.observe(tail, { childList: true, subtree: true });
+                const result = tick(tail, build(32));
+                const added = observer.takeRecords().reduce((sum, record) => sum + record.addedNodes.length, 0);
+                observer.disconnect();
+                expect(result).to.deep.equal({ reused: 0, codePatched: 0, rowsPatched: 1, replaced: 0, fullReset: false });
+                expect(tail.querySelectorAll(rowSelector)).to.have.length(32);
+                expect(Array.from(tail.querySelectorAll(rowSelector)).slice(0, 30)).to.deep.equal(before.slice(0, 30));
+                expect(added).to.be.lessThan(12);
+                expect(blockMarkup(tail)).to.deep.equal(freshMarkup(build(32)));
+            });
+        }
+
+        it('matches a fresh render, whitespace included, after every tick of a long answer', () => {
+            for (const [name, build] of shapes) {
+                const tail = createTail();
+                const answer = `${build(24)}\n\nDone.`;
+                for (let end = Math.floor(answer.length / 2); end <= answer.length + 4; end += 5) {
+                    tick(tail, answer.slice(0, end));
+                    expect(blockMarkup(tail), `${name}, tick ending at ${end}`).to.deep.equal(freshMarkup(answer.slice(0, end)));
+                }
+            }
+        });
+
+        it('replaces the rows an edit changed in the middle, and the whole block when its head changed', () => {
+            const tail = createTail();
+            const table = (head: string, changed: number): string => `| ${head} | B | C |\n| --- | --- | --- |\n${lines(20, index => index === changed ? '| x | y | z |' : row(index))}`;
+            tick(tail, table('A', 0));
+            tick(tail, table('A', 20));
+            expect(tick(tail, table('A', 7)).rowsPatched).to.equal(1);
+            expect(blockMarkup(tail)).to.deep.equal(freshMarkup(table('A', 7)));
+            expect(tick(tail, table('Z', 7)).replaced).to.equal(1);
+            expect(blockMarkup(tail)).to.deep.equal(freshMarkup(table('Z', 7)));
+        });
+
+        it('replaces the block when something else changed its rows', () => {
+            const tail = createTail();
+            tick(tail, lines(20, item));
+            tick(tail, lines(21, item));
+            tail.querySelector('ul')!.append(document.createElement('li'));
+            expect(tick(tail, lines(22, item)).replaced).to.equal(1);
+            expect(blockMarkup(tail)).to.deep.equal(freshMarkup(lines(22, item)));
+        });
+
+        /** The exact markup of a fresh render: settling compares the mounted nodes with it one by one. */
+        function freshMarkup(markdown: string): string[] {
+            const reference = document.createElement('div');
+            reference.innerHTML = md.render(markdown);
+            enhanceTranscriptMarkdownRichContent(reference);
+            return blockMarkup(reference);
+        }
+
+        function blockMarkup(host: HTMLElement): string[] {
+            return Array.from(host.children, block => block.outerHTML);
+        }
+    });
+
     it('falls back to a full reset when a foreign element sits in the tail', () => {
         const tail = createTail();
         tick(tail, 'First paragraph.\nstill open');
@@ -146,6 +221,45 @@ describe('patchTranscriptStreamingTailHtml', () => {
         tick(tail, '```qaap-ui\n{"type":"Badge","props":{"text":"ok"}}\n```');
         expect(tail.querySelector('.theia-mobile-agent-json-ui .theia-mobile-agent-json-ui-badge')?.textContent).to.equal('ok');
         expect(tail.querySelector(`.${TRANSCRIPT_CODE_BLOCK_CARD_CLASS}`)).to.equal(null);
+        tail.remove();
+    });
+
+    it('falls back safely for blockquotes containing <pre> or <ul> so <p matching never corrupts markup', () => {
+        const tail = createTail();
+        const pad = Array.from({ length: 8 }, (_, i) => `> Paragraph ${i + 1} with enough content to exceed the fast path threshold.`).join('\n>\n');
+        const first = `${pad}\n>\n> \`\`\`ts\n> const a = 1;\n> \`\`\`\n>\n> - item one`;
+        const second = `${pad}\n>\n> \`\`\`ts\n> const a = 1;\n> const b = 2;\n> \`\`\`\n>\n> - item one\n> - item two`;
+        patchTranscriptStreamingTailHtml(tail, md.render(first));
+        patchTranscriptStreamingTailHtml(tail, md.render(second));
+        expect(normalize(tail.innerHTML)).to.equal(normalize(md.render(second)));
+        tail.remove();
+    });
+
+    it('falls back safely for a <ul> containing a nested <ol> above 512 chars when the nested item updates', () => {
+        const tail = createTail();
+        const pad = Array.from({ length: 10 }, (_, i) => `- Outer item ${i + 1} with extra streaming text to cross the threshold.`).join('\n');
+        const first = `${pad}\n  1. Nested first\n  2. Nested second`;
+        const second = `${pad}\n  1. Nested first\n  2. Nested second updated`;
+        const firstHtml = md.render(first);
+        const secondHtml = md.render(second);
+        expect(firstHtml.length).to.be.greaterThan(512);
+        patchTranscriptStreamingTailHtml(tail, firstHtml);
+        patchTranscriptStreamingTailHtml(tail, secondHtml);
+        expect(normalize(tail.innerHTML)).to.equal(normalize(secondHtml));
+        tail.remove();
+    });
+
+    it('handles sibling blockquotes where the diff falls inside a closing </blockquote> tag', () => {
+        const tail = createTail();
+        const base = Array.from({ length: 8 }, (_, i) => `> Quoted paragraph ${i + 1} with extra streaming text to stay above threshold.`).join('\n\n');
+        const html1 = `${md.render(base)}<blockquote>\n<p>tail one</p>\n</blockquote>\n`;
+        // Simulate a diff occurring inside the final </blockquote> tag (e.g. closing tag edited/replaced).
+        const html2 = `${md.render(base)}<blockquote>\n<p>tail one</p>\n</blockquote-x>\n`;
+        patchTranscriptStreamingTailHtml(tail, html1);
+        patchTranscriptStreamingTailHtml(tail, html2);
+        const expected = document.createElement('div');
+        expected.innerHTML = html2;
+        expect(normalize(tail.innerHTML)).to.equal(normalize(expected.innerHTML));
         tail.remove();
     });
 });

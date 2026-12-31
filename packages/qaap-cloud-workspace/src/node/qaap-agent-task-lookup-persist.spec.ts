@@ -4,7 +4,6 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { collectSubtasksForLeader, isSubtaskOfLeader, type TeamTaskParentRef } from '../common/qaap-team-mailbox';
@@ -12,6 +11,7 @@ import type { QaapAgentTask } from '../common/qaap-agent-task';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
+import { QaapAgentTaskSqliteStore } from './qaap-agent-task-store';
 import { persistExtracted } from './qaap-agent-task-runner-tool-pills2';
 
 function makeTask(id: string, createdAt: number, overrides?: Partial<QaapAgentTask>): QaapAgentTask {
@@ -62,7 +62,7 @@ describe('QaapAgentTaskRunner lookup, subtask collection, and coalesced persist'
         expect(isSubtaskOfLeader(tasks[5], 'leader', tasks)).to.equal(false);
     });
 
-    it('persistExtracted coalesces bursts into compact JSON containing the latest state', async () => {
+    it('persistExtracted coalesces bursts into SQLite containing the latest state', async () => {
         const task = makeTask('t-live', 1000, { title: 'step-0', state: 'running' });
         const tasks = new Map<string, QaapAgentTask>([['t-live', task]]);
         const ctx = {
@@ -86,10 +86,9 @@ describe('QaapAgentTaskRunner lookup, subtask collection, and coalesced persist'
         // A subsequent write after the first flush starts another flush and captures the new state.
         tasks.set('t-live', makeTask('t-live', 1000, { title: 'step-final', state: 'completed' }));
         await persistExtracted(ctx);
-        const indexPath = path.join(os.homedir(), '.qaap', 'agent-tasks', 'index.json');
-        const raw = fs.readFileSync(indexPath, 'utf8');
-        expect(raw).to.not.include('\n  ');
-        const parsed = JSON.parse(raw) as { tasks: QaapAgentTask[] };
-        expect(parsed.tasks.find(t => t.id === 't-live')?.title).to.equal('step-final');
+        const store = new QaapAgentTaskSqliteStore({
+            legacyIndexPath: path.join(os.homedir(), '.qaap', 'agent-tasks', 'index.json'),
+        });
+        expect(store.getTask('t-live')?.title).to.equal('step-final');
     });
 });

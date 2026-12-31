@@ -16,13 +16,14 @@ import {
     mobileProjectColorForName,
 } from './mobile-projects-types';
 import { isUserRepositoryFilesystemPath, isValidHubUserRepositoryProjectCandidate } from '../common/qaap-hub-project-eligibility';
+import { isQaapTaskWorktreeCwd } from '../common/qaap-worktree-workspace';
 import {
     readLocalProjectSessions,
     readLocalRemovedProjects,
     removeLocalProjectSession,
     setLocalProjectRemoved,
 } from './mobile-projects-session-cache';
-import { deduplicateMobileProjectEntries, withoutRemovedMobileProjects } from './mobile-projects-dedup';
+import { deduplicateMobileProjectEntries, inheritGithubIdentity, withoutRemovedMobileProjects } from './mobile-projects-dedup';
 import { parseQaapWorkspaceRepoRoot } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { parseUserRepositoryCloneFromWorkspacePath } from '../common/qaap-user-repository-clone-path';
 import { qaapProjectRemovalIdentity } from '../common/qaap-project-removal-identity';
@@ -422,6 +423,10 @@ export async function loadProjectsExtracted(ctx: MobileProjectsServiceContext): 
                     continue;
                 }
                 const recentCwd = ctx.cwdFromFileUri(uri);
+                // Also when it is the folder the backend was started on: a task worktree is never a card.
+                if (isQaapTaskWorktreeCwd(recentCwd)) {
+                    continue;
+                }
                 if (recentCwd && isUserRepositoryFilesystemPath(recentCwd)
                     && ctx.fileService && !(await ctx.fileService.exists(uri))) {
                     await ctx.workspaceService.removeRecentWorkspace(key);
@@ -489,6 +494,8 @@ export async function loadProjectsExtracted(ctx: MobileProjectsServiceContext): 
         // Skip-auth and public clones never appear in `/github/repositories`. Surface every
         // github: session that already has an on-disk workspace so the hub lists cloned repos.
         const currentUri = current?.resource;
+        // Also those skipped below because another card already lists their folder: that card takes their identity.
+        const githubCards: MobileProjectEntry[] = [];
         for (const session of sessionMap.values()) {
             if (!session.repoKey.startsWith('github:')) {
                 continue;
@@ -497,6 +504,7 @@ export async function loadProjectsExtracted(ctx: MobileProjectsServiceContext): 
             if (!entry || hiddenIds.has(entry.id) || entries.some(e => e.id === entry.id)) {
                 continue;
             }
+            githubCards.push(entry);
             const uriKey = entry.uri?.toString();
             if (uriKey && seen.has(uriKey)) {
                 continue;
@@ -518,6 +526,7 @@ export async function loadProjectsExtracted(ctx: MobileProjectsServiceContext): 
             if (hiddenIds.has(project.id) || entries.some(entry => entry.id === project.id)) {
                 continue;
             }
+            githubCards.push(project);
             const uriKey = project.uri?.toString();
             if (uriKey && seen.has(uriKey)) {
                 continue;
@@ -531,16 +540,19 @@ export async function loadProjectsExtracted(ctx: MobileProjectsServiceContext): 
         return ctx.overlayActiveTasks(ctx.sortProjectsByRecent(
             ctx.collapseCurrentWorkspaceDuplicates(
                 withoutRemovedHubProjects(ctx, entries.filter(project => ctx.isBrowsableHubProject(project) || project.id === skippedDefaultId)),
+                githubCards,
             ).filter(p => !hiddenIds.has(p.id)),
         ));
 }
 
-export function collapseCurrentWorkspaceDuplicatesExtracted(ctx: MobileProjectsServiceContext, entries: MobileProjectEntry[]): MobileProjectEntry[] {
-        return deduplicateMobileProjectEntries(entries, {
+export function collapseCurrentWorkspaceDuplicatesExtracted(ctx: MobileProjectsServiceContext, entries: MobileProjectEntry[],
+        githubCards: readonly MobileProjectEntry[] = entries,): MobileProjectEntry[] {
+        const kept = deduplicateMobileProjectEntries(entries, {
             normalizeName: name => ctx.normalizeProjectName(name),
             cwdFromUri: uri => ctx.cwdFromFileUri(uri),
             projectActivityTime: project => ctx.projectActivityTime(project),
         });
+        return inheritGithubIdentity(kept, githubCards, uri => ctx.cwdFromFileUri(uri));
 }
 
 export function overlayActiveTasksExtracted(ctx: MobileProjectsServiceContext, projects: MobileProjectEntry[]): MobileProjectEntry[] {

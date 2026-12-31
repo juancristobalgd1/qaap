@@ -122,7 +122,7 @@ describe('qaap-sticky-composer-push-create-pr', () => {
         it('renders Push & create PR alone for a clean branch ahead of the default branch, with no Run app or commit group', () => {
             let pushed = 0;
             const host = activity.renderStickyComposerChangesPill({
-                pushCreatePr: () => { pushed += 1; },
+                pushCreatePr: { label: 'Create PR', run: async () => { pushed += 1; } },
                 onRunApp: () => undefined,
                 onCommitAction: () => undefined,
                 hasCommittableChanges: false,
@@ -156,7 +156,7 @@ describe('qaap-sticky-composer-push-create-pr', () => {
 
             ctx.composerPushCreatePrStateByConversationId.set('conv-1', clean);
             const handler = streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, false);
-            expect(handler).to.be.a('function');
+            expect(handler?.label).to.equal('Create PR');
 
             // A running turn may still commit: the action waits.
             expect(streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, true)).to.equal(undefined);
@@ -167,11 +167,87 @@ describe('qaap-sticky-composer-push-create-pr', () => {
             expect(streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, false)).to.equal(undefined);
         });
 
+        it('reads the current project card, not the one the composer was mounted with', () => {
+            const ctx = createCtx();
+            const uri = { toString: () => 'file:///repos/o/r' };
+            const mounted = { id: 'ws:file:///repos/o/r', name: 'r', uri } as unknown as MobileProjectEntry;
+            const listed = { ...github, id: 'recent:file:///repos/o/r', uri } as unknown as MobileProjectEntry;
+            expect(streaming.resolveLatestComposerProject(ctx, mounted)).to.equal(mounted);
+            (ctx.host as unknown as { projects: MobileProjectEntry[] }).projects = [localProject, listed];
+            expect(streaming.resolveLatestComposerProject(ctx, mounted)).to.equal(listed);
+        });
+
+        const ahead = { canCreatePr: true };
+        const publish = (project: MobileProjectEntry, extra: object = {}, readiness: Parameters<typeof streaming.resolvePublishCommittedWorkExtracted>[4] = ahead, working = false) =>
+            streaming.resolvePublishCommittedWorkExtracted(createCtx(), project, { ...summary, ...extra } as QaapAgentConversationSummaryDTO, working, readiness)?.label;
+
+        it('has nothing to publish while a turn runs, for a local project, or while the task pull request has its own flow', () => {
+            expect(publish(github)).to.equal('Create PR');
+            // A task that only knows its branch has no pull request yet.
+            expect(publish(github, { linkedPullRequest: { owner: 'o', repo: 'r', branch: 'task' } })).to.equal('Create PR');
+            expect(publish(github, {}, ahead, true)).to.equal(undefined);
+            expect(publish(github, {}, { canCreatePr: false })).to.equal(undefined);
+            expect(publish(localProject)).to.equal(undefined);
+            expect(publish(github, { taskPullRequest: { state: 'awaiting-consent' } })).to.equal(undefined);
+            expect(publish(github, { taskPullRequest: { number: 3, state: 'open' } })).to.equal(undefined);
+        });
+
+        it('offers to push to the open pull request only the commits of its own branch that GitHub does not have', () => {
+            const linkedPullRequest = { number: 20, state: 'open', branch: 'task' };
+            const pushed = (unpushedCount: number, branch = 'task') => ({ ...ahead, pushed: { branch, unpushedCount } });
+            expect(publish(github, { linkedPullRequest }, pushed(1))).to.equal('Push to #20');
+            expect(publish(github, { linkedPullRequest }, pushed(0))).to.equal(undefined);
+            expect(publish(github, { linkedPullRequest }, pushed(1, 'other'))).to.equal(undefined);
+            expect(publish(github, { linkedPullRequest })).to.equal(undefined);
+            // Merged or closed: further work needs a new pull request.
+            expect(publish(github, { linkedPullRequest: { ...linkedPullRequest, state: 'merged' } }, pushed(1))).to.equal('Create PR');
+        });
+
+        it('offers the user\'s own commits to the pull request the task opened by itself', async () => {
+            const withTaskPr = { ...summary, taskPullRequest: { number: 21, state: 'open', owner: 'o', repo: 'r', branch: 'qaap/task/conv-1' } } as unknown as QaapAgentConversationSummaryDTO;
+            const originalAnswer = globalThis.fetch;
+            globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+                if (!String(input).endsWith('/task-pull-request/commits')) {
+                    return originalAnswer(input, init);
+                }
+                requests.push({ url: String(input), init });
+                return new Response(JSON.stringify(init?.method === 'POST' ? { url: 'https://github.com/o/r/pull/21', number: 21, owner: 'o', repo: 'r', branch: 'b' } : { pending: true }));
+            }) as typeof fetch;
+            const ctx = createCtx();
+            await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, withTaskPr);
+            const action = streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, withTaskPr, false);
+            expect(action?.label).to.equal('Push to #21');
+            expect(streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, withTaskPr, true)).to.equal(undefined);
+            await action!.run();
+            expect(requests.filter(request => request.init?.method === 'POST').map(request => request.url)).to.deep.equal(['/qaap/api/agent-conversations/conv-1/task-pull-request/commits']);
+            expect(ctx.composerPushCreatePrStateByConversationId.has('conv-1')).to.equal(false);
+        });
+
+        it('reads the branch state again after publishing', async () => {
+            const ctx = createCtx();
+            ctx.composerPushCreatePrStateByConversationId.set('conv-1', clean);
+            await streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, false)!.run();
+            expect(ctx.composerPushCreatePrStateByConversationId.has('conv-1')).to.equal(false);
+            expect(refreshes).to.equal(1);
+        });
+
+        it('keeps Create PR out of the Changes panel until the turn has finalized', () => {
+            const { MobileProjectsTranscriptStickyComposerUi } = require('./mobile-projects-transcript-sticky-composer-ui') as typeof import('./mobile-projects-transcript-sticky-composer-ui');
+            const label = (status: string, working = false): string | undefined => {
+                const ui = Object.assign(Object.create(MobileProjectsTranscriptStickyComposerUi.prototype), createCtx(), { isTranscriptStickyComposerAgentWorking: () => working });
+                return ui.resolvePublishCommittedWork(github, { ...summary, status }, ahead)?.label;
+            };
+            expect(label('idle')).to.equal('Create PR');
+            expect(label('streaming')).to.equal(undefined);
+            expect(label('settled')).to.equal(undefined);
+            expect(label('idle', true)).to.equal(undefined);
+        });
+
         it('calls pushAndCreateQaapPullRequest with the task root and conversation id', async () => {
             const ctx = createCtx();
             ctx.composerPushCreatePrStateByConversationId.set('conv-1', clean);
             const handler = streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, summary, false);
-            handler!();
+            void handler!.run();
             // pushAndCreateQaapPullRequest POSTs synchronously before its first await.
             const push = requests.find(request => request.url.startsWith(QAAP_GIT_PUSH_PULL_REQUEST_API_PATH));
             expect(push).to.exist;

@@ -94,6 +94,8 @@ export const ENV_AGENT_ID = 'env';
 
 export const STORE_DIR = path.join(os.homedir(), '.qaap', 'agent-tasks');
 export const INDEX_PATH = path.join(STORE_DIR, 'index.json');
+export const TASK_SQLITE_NAMESPACE = 'agent-tasks.v2';
+export const TASK_SQLITE_PATH = path.join(STORE_DIR, 'index.sqlite');
 export const STORE_DIR_MODE = 0o700;
 export const STORE_FILE_MODE = 0o600;
 

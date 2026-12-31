@@ -34,4 +34,18 @@ describe('Caddy request limits', () => {
         expect(compose).to.contain('QAAP_API_RATE_LIMIT_PER_SECOND: ${QAAP_API_RATE_LIMIT_PER_SECOND:-10}');
         expect(compose).to.contain('QAAP_PREVIEW_MAX_PER_OWNER: ${QAAP_PREVIEW_MAX_PER_OWNER:-6}');
     });
+
+    it('logs access to the main site without queries, preview tokens or headers', () => {
+        const config = read('deploy/caddy/Caddyfile');
+        expect(config).to.match(/\(qaap_app\) \{\s*import qaap_access_log/);
+        expect(config).to.contain('request>uri regexp "(/qaap-dev/public/)[^/?]+|[?].*$" "$1"');
+        expect(config).to.contain('request>headers delete');
+        expect(config).to.contain('resp_headers delete');
+        expect(config).to.contain('roll_keep_for 720h');
+    });
+
+    it('keeps the staging site independent of snippets in the main Caddyfile', () => {
+        // Staging is published before production: the running Caddyfile may not define a new snippet yet.
+        expect(read('deploy/caddy/staging.caddy')).not.to.match(/^\s*import /m);
+    });
 });

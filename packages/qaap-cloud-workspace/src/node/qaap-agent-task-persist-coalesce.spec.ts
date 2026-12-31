@@ -4,12 +4,11 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import * as fsp from 'fs/promises';
 import * as sinon from 'sinon';
 import type { QaapAgentTask } from '../common/qaap-agent-task';
 import type { QaapAgentTaskRunnerContext } from './qaap-agent-task-runner-context';
 import { persistExtracted } from './qaap-agent-task-runner-tool-pills2';
-import * as atomic from './qaap-write-json-atomic';
+import * as taskStore from './qaap-agent-task-store';
 
 interface WrittenIndex {
     readonly tasks: ReadonlyArray<{ readonly id: string; readonly title?: string }>;
@@ -62,18 +61,21 @@ function titleOnDisk(written: readonly WrittenIndex[]): string | undefined {
 
 describe('persistExtracted write ordering, coalescing and failure handling', () => {
     let written: WrittenIndex[];
-    let write: sinon.SinonStub;
-    let mkdir: sinon.SinonStub;
+    let flushStub: sinon.SinonStub;
 
     beforeEach(() => {
         written = [];
-        mkdir = sinon.stub(fsp, 'mkdir').resolves();
-        sinon.stub(fsp, 'chmod').resolves();
-        // Like the real writer, serialise the index when the write is requested, not when it lands.
-        const record = async (_filePath: string, value: unknown): Promise<void> => {
-            written.push(JSON.parse(JSON.stringify(value)) as WrittenIndex);
-        };
-        write = sinon.stub(atomic, 'writeJsonAtomic').callsFake(record);
+        flushStub = sinon.stub(taskStore, 'flushTaskStoreDelta').callsFake(ctx => {
+            written.push({
+                tasks: [...ctx.tasks.values()].map(task => ({ id: task.id, title: task.title })),
+            });
+            return {
+                upsertedTasks: ctx.tasks.size,
+                deletedTasks: 0,
+                metaWritten: false,
+                bytesWritten: 0,
+            };
+        });
     });
 
     afterEach(() => {
@@ -82,50 +84,39 @@ describe('persistExtracted write ordering, coalescing and failure handling', () 
 
     it('resolves persist() only after a write that includes the state at the moment of the call', async () => {
         const { ctx, setTitle } = makeContext();
-        const firstStarted = deferred();
-        const releaseFirst = deferred();
-        write.onFirstCall().callsFake(async (_filePath: string, value: unknown) => {
-            const snapshot = JSON.parse(JSON.stringify(value)) as WrittenIndex;
-            firstStarted.resolve();
-            await releaseFirst.promise;
-            written.push(snapshot);
-        });
+        const releasePrevious = deferred();
+        ctx.persistChain = releasePrevious.promise;
 
         const first = persistExtracted(ctx);
-        await firstStarted.promise;
         setTitle('v2');
         const second = persistExtracted(ctx);
-        releaseFirst.resolve();
+        expect(second).to.equal(first);
+        releasePrevious.resolve();
 
         await first;
+        expect(titleOnDisk(written)).to.equal('v2');
+
         setTitle('v3');
         await persistExtracted(ctx);
         expect(titleOnDisk(written)).to.equal('v3');
         await second;
     });
 
-    it('coalesces a burst of calls into at most two writes that end with the latest state', async () => {
+    it('coalesces a burst of calls behind an active chain into one flush with the latest state', async () => {
         const { ctx, setTitle } = makeContext();
-        const firstStarted = deferred();
-        const releaseFirst = deferred();
-        write.onFirstCall().callsFake(async (_filePath: string, value: unknown) => {
-            const snapshot = JSON.parse(JSON.stringify(value)) as WrittenIndex;
-            firstStarted.resolve();
-            await releaseFirst.promise;
-            written.push(snapshot);
-        });
+        const releasePrevious = deferred();
+        ctx.persistChain = releasePrevious.promise;
 
-        const calls: Promise<void>[] = [persistExtracted(ctx)];
-        await firstStarted.promise;
+        const calls: Promise<void>[] = [];
         for (let step = 2; step <= 10; step++) {
             setTitle(`v${step}`);
             calls.push(persistExtracted(ctx));
         }
-        releaseFirst.resolve();
+        releasePrevious.resolve();
         await Promise.all(calls);
 
-        expect(write.callCount).to.be.at.most(2);
-        expect(new Set(calls.slice(1)).size).to.equal(1);
+        expect(flushStub.callCount).to.equal(1);
+        expect(new Set(calls).size).to.equal(1);
         expect(titleOnDisk(written)).to.equal('v10');
     });
 
@@ -137,7 +128,7 @@ describe('persistExtracted write ordering, coalescing and failure handling', () 
             calls.push(persistExtracted(ctx));
         }
         await Promise.all(calls);
-        expect(write.callCount).to.equal(1);
+        expect(flushStub.callCount).to.equal(1);
         expect(titleOnDisk(written)).to.equal('v6');
     });
 
@@ -146,7 +137,7 @@ describe('persistExtracted write ordering, coalescing and failure handling', () 
         try {
             sinon.stub(console, 'warn');
             const { ctx } = makeContext();
-            write.onFirstCall().rejects(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
+            flushStub.onFirstCall().throws(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
 
             await persistExtracted(ctx);
             expect(ctx.storageWriteFailed).to.equal(true);
@@ -154,7 +145,7 @@ describe('persistExtracted write ordering, coalescing and failure handling', () 
 
             await clock.tickAsync(5_000);
             await ctx.persistChain;
-            expect(write.callCount).to.equal(2);
+            expect(flushStub.callCount).to.equal(2);
             expect(ctx.storageWriteFailed).to.equal(false);
             expect((ctx.drainQueuedTasks as sinon.SinonStub).callCount).to.equal(1);
             expect(titleOnDisk(written)).to.equal('v1');
@@ -168,7 +159,6 @@ describe('persistExtracted write ordering, coalescing and failure handling', () 
             const { ctx } = makeContext(recoveryState);
             await persistExtracted(ctx);
         }
-        expect(write.called).to.equal(false);
-        expect(mkdir.called).to.equal(false);
+        expect(flushStub.called).to.equal(false);
     });
 });

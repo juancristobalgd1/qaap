@@ -57,6 +57,7 @@ import {
     type QaapTreeGitResult,
 } from '@theia/qaap-shared-core/lib/node/qaap-git-tree-diff';
 import { QaapAsyncRoute } from '@theia/qaap-shared-core/lib/node/qaap-async-route';
+import { sendJsonMaybeCompressed } from '@theia/qaap-shared-core/lib/node/qaap-http-json-response';
 
 interface QaapHostedPushTarget {
     readonly branch: string;
@@ -340,7 +341,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         const startedAt = Date.now();
         const scope = baseCommit ? 'task' : 'repository';
         try {
-            res.json(await this.readChangesOnce(root, baseCommit));
+            sendJsonMaybeCompressed(req, res, await this.readChangesOnce(root, baseCommit));
         } catch (error) {
             const message = this.errorMessage(error);
             console.warn(`[qaap-git-review] ${scope} changes read failed after ${Date.now() - startedAt} ms, root=${root}: ${message}`);
@@ -403,11 +404,14 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         try {
             const currentBranch = knownBranch ?? await this.readCurrentBranch(root);
             const defaultBranch = await this.readDefaultBranch(root);
-            let aheadCount = 0;
-            if (currentBranch && defaultBranch && currentBranch !== defaultBranch) {
-                aheadCount = await this.countCommitsAhead(root, defaultBranch);
+            if (!currentBranch || !defaultBranch || currentBranch === defaultBranch) {
+                return computePrReadiness(currentBranch, defaultBranch, 0);
             }
-            return computePrReadiness(currentBranch, defaultBranch, aheadCount);
+            const [aheadCount, unpushedCount] = await Promise.all([this.countCommitsAhead(root, defaultBranch), this.countUnpushedCommits(root, currentBranch)]);
+            return {
+                ...computePrReadiness(currentBranch, defaultBranch, aheadCount),
+                ...(unpushedCount !== undefined ? { pushed: { branch: currentBranch, unpushedCount } } : {}),
+            };
         } catch {
             return undefined;
         }
@@ -453,6 +457,16 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             name = `${wanted}-${suffix}`;
         }
         return name;
+    }
+
+    /** Commits not on `origin/<branch>`, which every push from Qaap updates; `undefined` for a branch that was never pushed. */
+    protected async countUnpushedCommits(root: string, branch: string): Promise<number | undefined> {
+        try {
+            const count = Number.parseInt((await this.git(root, ['rev-list', '--count', `refs/remotes/origin/${branch}..HEAD`])).trim(), 10);
+            return Number.isFinite(count) ? count : undefined;
+        } catch {
+            return undefined;
+        }
     }
 
     /** Count of commits on HEAD not reachable from the default branch (local ref, else origin/<ref>). */
@@ -970,7 +984,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 res.status(409).json({ error: 'Git reports this file as changed, but returned no diff data. Refresh and retry.' });
                 return;
             }
-            res.json({
+            sendJsonMaybeCompressed(req, res, {
                 path: file,
                 binary,
                 kind: binary ? 'binary' : hunks.length > 0 ? 'text' : 'metadata',
@@ -994,7 +1008,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 this.readCurrentBranch(root),
                 this.collectHistory(root),
             ]);
-            res.json({ root, branch, commits } satisfies QaapGitHistoryResponse);
+            sendJsonMaybeCompressed(req, res, { root, branch, commits } satisfies QaapGitHistoryResponse);
         } catch (error) {
             res.status(500).json({ error: this.errorMessage(error) });
         }
@@ -1010,7 +1024,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 this.readCurrentBranch(root),
                 this.listLocalBranches(root),
             ]);
-            res.json({ root, current, branches } satisfies QaapGitBranchesResponse);
+            sendJsonMaybeCompressed(req, res, { root, current, branches } satisfies QaapGitBranchesResponse);
         } catch (error) {
             res.status(500).json({ error: this.errorMessage(error) });
         }

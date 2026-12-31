@@ -476,7 +476,7 @@ export class MobileProjectsConversationActionsUi {
             const stopId = summary.id;
             const stopRequest = new AbortController();
             void qaapStopAck.track(stopId, cancelConversation(stopId, stopRequest.signal), {
-                isStillStreaming: () => getConversation(stopId).then(conv => conv.status === 'streaming'),
+                isStillStreaming: () => getConversation(stopId, { limit: 1, compact: true, trimText: true }).then(conv => conv.status === 'streaming'),
                 onSettled: (outcome, detail) => this.onStopAckSettled(summary, outcome, detail),
                 onLateAnswer: () => this.host.transcriptComposerSendRefresh?.(),
                 abort: () => stopRequest.abort(),
@@ -600,8 +600,8 @@ export class MobileProjectsConversationActionsUi {
         this.refreshConversationLists();
         try {
             const agentModel = resolveStoredAgentModelForSubmit(summary.agentId, summary.cwd);
-            const continued = await postConversationMessage(summary.id, prompt, { agentModel });
-            this.host.conversations?.recordSnapshot(conversationToSummary(continued));
+            const continued = await postConversationMessage(summary.id, prompt, { agentModel, replyTail: true });
+            this.host.conversations?.recordSnapshot(continued.summary ?? conversationToSummary(continued));
             if (this.host.isWatchingOpenTranscript(summary.id)) {
                 const chatHost = this.host.resolveActiveTranscriptChatHost();
                 if (chatHost) {

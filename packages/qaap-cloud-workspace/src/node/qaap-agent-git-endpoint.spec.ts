@@ -8,6 +8,7 @@ import * as path from 'path';
 import * as sinon from 'sinon';
 import { nls } from '@theia/core/lib/common/nls';
 import type { Request, Response } from '@theia/core/shared/express';
+import type { QaapGithubPullRequestRecord } from '@theia/qaap-shared-core/lib/node/qaap-github-api';
 import type { QaapHostedGitPushRequest } from '@theia/qaap-shared-core/lib/node/qaap-hosted-git-push';
 import type { QaapHostedProject } from '@theia/qaap-shared-core/lib/node/qaap-hosted-project-resolver';
 import { QAAP_AGENT_GIT_TOKEN_HEADER } from '../common/qaap-agent-git-protocol';
@@ -56,10 +57,28 @@ class TestableAgentGitEndpoint extends QaapAgentGitEndpoint {
     }
 
     failRevParse = false;
+    /** Tree id per commit id; a commit missing here has no object in this checkout (`<sha>^{tree}` fails). */
+    trees = new Map<string, string>();
+    /** What GitHub reports for the conversation's task pull request. */
+    taskPull: QaapGithubPullRequestRecord = {
+        number: 7, url: 'https://github.com/octo/demo/pull/7', body: '', draft: false, state: 'open', merged: false,
+        title: 'Task title', headRef: 'qaap/task/conv-1', headSha: 'b'.repeat(40), baseRef: 'main',
+    };
+
+    protected override async fetchPullRequestRecord(): Promise<QaapGithubPullRequestRecord> {
+        return this.taskPull;
+    }
 
     protected override async runReadOnlyGit(_cwd: string, args: string[]): Promise<string> {
         if (this.failRevParse && args[0] === 'rev-parse') {
             throw new Error('fatal: not a git repository');
+        }
+        if (args[0] === 'rev-parse' && args.some(arg => arg.endsWith('^{tree}'))) {
+            const tree = this.trees.get(args[args.length - 1].replace(/\^\{tree\}$/, ''));
+            if (!tree) {
+                throw new Error('fatal: Needed a single revision');
+            }
+            return `${tree}\n`;
         }
         if (args[0] === 'rev-parse' && args[1] === '--abbrev-ref') {
             return `${this.branch}\n`;
@@ -458,6 +477,82 @@ describe('QaapAgentGitEndpoint', () => {
             expect(response.body).to.include({ number: 7, url: 'https://github.com/octo/demo/pull/7', existing: true });
             expect(endpoint.pushed).to.have.length(1);
             expect(linkedPrs).to.have.length(1);
+        });
+
+        it('keeps the title and draft state of the pull request it pushes to', async () => {
+            const { endpoint, linkedPrs } = userHarness();
+            endpoint.createError = Object.assign(new Error('A pull request already exists for octo:feat/demo.'), { status: 422 });
+            endpoint.headPulls = [{ number: 7, state: 'open' }];
+            endpoint.taskPull = { ...endpoint.taskPull, title: 'First title', draft: true };
+            const response = makeRes();
+            await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
+            expect(response.body).to.include({ number: 7, title: 'First title' });
+            expect(JSON.stringify(linkedPrs[0])).to.contain('"title":"First title"').and.to.contain('"draft":true');
+        });
+
+        describe('with the open task pull request of the conversation', () => {
+            const taskHead = 'b'.repeat(40);
+
+            function setTaskPullRequest(endpoint: TestableAgentGitEndpoint): void {
+                const store = (endpoint as unknown as { store: Record<string, unknown> }).store;
+                store.get = (id: string) => id === 'conv-1' ? {
+                    id,
+                    ownerLogin: 'alice',
+                    taskPullRequest: {
+                        owner: 'octo', repo: 'demo', number: 7, branch: 'qaap/task/conv-1', baseBranch: 'main', headSha: taskHead,
+                        state: 'open', updatedAt: 1,
+                    },
+                } : undefined;
+            }
+
+            it('returns that pull request, pushing nothing, when its head has the same tree as the checkout', async () => {
+                const { endpoint } = userHarness();
+                endpoint.trees.set(endpoint.sha, 'tree-same');
+                endpoint.trees.set(taskHead, 'tree-same');
+                setTaskPullRequest(endpoint);
+                const response = makeRes();
+                await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
+                expect(response.statusCode).to.equal(200);
+                expect(response.body).to.deep.equal({
+                    ok: true,
+                    owner: 'octo',
+                    repo: 'demo',
+                    branch: 'qaap/task/conv-1',
+                    base: 'main',
+                    number: 7,
+                    url: 'https://github.com/octo/demo/pull/7',
+                    title: 'Task title',
+                    existing: true,
+                });
+                expect(endpoint.pushed).to.have.length(0);
+                expect(endpoint.prs).to.have.length(0);
+            });
+
+            it('publishes as before when GitHub has a newer head than the recorded one', async () => {
+                const { endpoint } = userHarness();
+                endpoint.trees.set(endpoint.sha, 'tree-same');
+                endpoint.trees.set(taskHead, 'tree-same');
+                endpoint.taskPull = { ...endpoint.taskPull, headSha: 'c'.repeat(40) };
+                setTaskPullRequest(endpoint);
+                const response = makeRes();
+                await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
+                expect(endpoint.pushed).to.have.length(1);
+                expect(response.body).to.not.have.property('existing');
+            });
+
+            it('pushes and opens a pull request as before when the task pull request has another tree', async () => {
+                const { endpoint } = userHarness();
+                endpoint.trees.set(endpoint.sha, 'tree-mine');
+                endpoint.trees.set(taskHead, 'tree-task');
+                setTaskPullRequest(endpoint);
+                const response = makeRes();
+                await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1' }), response.res);
+                expect(response.statusCode).to.equal(200);
+                expect(endpoint.pushed).to.have.length(1);
+                expect(endpoint.prs).to.have.length(1);
+                expect(response.body).to.include({ branch: 'feat/demo', number: 42 });
+                expect(response.body).to.not.have.property('existing');
+            });
         });
 
         it('rejects a missing root with 400 and a root that no longer exists with 410', async () => {

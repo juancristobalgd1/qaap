@@ -23,6 +23,7 @@ import {
     QAAP_TASK_SANDBOX_LINK_PATH,
     QAAP_TASK_SANDBOX_REPLY_PATH,
     QaapTaskSandboxBrokerAuth,
+    qaapTaskSandboxBrokerContainerName,
     type QaapTaskSandboxBrokerCreateArgs,
     type QaapTaskSandboxBrokerDestroyArgs,
     type QaapTaskSandboxBrokerListed,
@@ -769,6 +770,9 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
             Cmd: [],
             Env: [
                 ...Object.entries(containerEnv).map(([key, value]) => `${key}=${value}`),
+                // The image sets NODE_ENV=production, which makes a plain `npm ci` skip devDependencies. Empty (not
+                // `development`, which would break `next build`) returns the sandbox to a normal computer's default.
+                ...(containerEnv.NODE_ENV === undefined ? ['NODE_ENV='] : []),
                 ...Object.entries(placement.egressEnv).map(([key, value]) => `${key}=${value}`),
                 `HOME=${SANDBOX_HOME}`,
                 `PATH=${TOOLCHAIN_MOUNT}/${TOOLCHAIN_VERSION}/bin:${DEFAULT_PATH}`,
@@ -1071,8 +1075,7 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
     }
 
     containerName(tenant: string, root: string): string {
-        const hash = crypto.createHash('sha256').update(`task-sandbox\u0000${tenant}\u0000${root}`).digest('hex').slice(0, 12);
-        return qaapDockerName(`qaap-task-${hash}`);
+        return qaapTaskSandboxBrokerContainerName(tenant, root);
     }
 
     protected positiveInt(name: string, fallback: number): number {

@@ -46,6 +46,16 @@ export class QaapTenantBackendWakeTimeline {
         this.last = current;
     }
 
+    /** Records an explicit duration for `phase` (e.g. when phases run concurrently). */
+    record(phase: QaapTenantBackendWakePhase, durationMs: number): void {
+        this.phases[phase] = (this.phases[phase] ?? 0) + Math.max(0, durationMs);
+    }
+
+    /** Moves the baseline timestamp for the next sequential `mark` to now. */
+    resetMark(): void {
+        this.last = this.now();
+    }
+
     sample(totalMs: number, ok: boolean): QaapTenantBackendWakeSample {
         return {
             at: new Date(this.now()).toISOString(),

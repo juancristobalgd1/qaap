@@ -525,6 +525,49 @@ describe('MobileProjectsHubHeaderUi', () => {
         expect(host.headerOverflowMenuBtn.getAttribute('aria-hidden')).to.equal('false');
     });
 
+    it('omits the redundant project name prefix for an open conversation in the Desktop IDE chat panel only', () => {
+        const current = project('dominiq', 'DOMINIQ');
+        const openSummary = {
+            id: 'conv-ide-1',
+            title: 'Refactor sidebar layout',
+            status: 'idle',
+            messageCount: 3,
+        } as MobileProjectsHubHeaderHost['transcriptOpenSummary'];
+        const host = createHost({
+            agentsHubInlineActive: true,
+            transcriptOpenProject: current,
+            activeTab: 'messages',
+        });
+        host.transcriptOpenSummary = openSummary;
+        host.hubQueryUi = {
+            isSidebarSecondaryHubView: () => false,
+        } as unknown as MobileProjectsHubHeaderHost['hubQueryUi'];
+        host.transcriptHeaderUi = {
+            resolveTranscriptHeaderTitle: () => 'DOMINIQ · Refactor sidebar layout',
+        } as unknown as MobileProjectsHubHeaderHost['transcriptHeaderUi'];
+
+        // Outside Desktop IDE chat panel (full-screen Work Hub / mobile): keeps "DOMINIQ · Refactor sidebar layout".
+        const ui = new MobileProjectsHubHeaderUi(host);
+        ui.renderHeader();
+        expect(host.headerProjectLabelEl.textContent).to.equal('DOMINIQ · Refactor sidebar layout');
+
+        // Inside Desktop IDE right chat panel: shows only the conversation title, keeping task options visible.
+        const widgetEl = document.createElement('div');
+        widgetEl.className = 'qaap-work-hub-chat-view-widget';
+        widgetEl.appendChild(host.headerProjectCluster);
+        document.body.appendChild(widgetEl);
+        document.body.classList.add('theia-mobile-mod-desktop-ide');
+        try {
+            ui.renderHeader();
+            expect(host.headerProjectLabelEl.textContent).to.equal('Refactor sidebar layout');
+            expect(host.headerProjectCluster.classList.contains('theia-mod-compact-project')).to.equal(false);
+            expect(host.headerConversationsBtn.hidden).to.equal(false);
+        } finally {
+            document.body.classList.remove('theia-mobile-mod-desktop-ide');
+            widgetEl.remove();
+        }
+    });
+
     describe('header conversation task menu', () => {
         const summary = {
             id: 'conv-1',

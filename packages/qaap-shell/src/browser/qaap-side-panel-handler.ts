@@ -16,14 +16,20 @@ import {
 import { SHELL_TABBAR_CONTEXT_MENU, SideTabBar } from '@theia/core/lib/browser/shell/tab-bars';
 import { SplitPositionOptions } from '@theia/core/lib/browser/shell/split-panels';
 import { MOBILE_ONE_COLUMN_LAYOUT_CLASS } from '@theia/core/lib/browser/shell/mobile-layout-state';
+import { Emitter, Event } from '@theia/core/lib/common/event';
 import { QaapSideTabBar } from './qaap-tab-bars';
 import { QaapActivityBarCloseButton } from './qaap-activity-bar-close-button';
 import { QaapRightPanelWidth } from './qaap-right-panel-width';
 
 const COLLAPSED_CLASS = 'theia-mod-collapsed';
+/** Width of the right icon rail (`.theia-app-activity-bar-right`), kept when the content is collapsed. */
+export const QAAP_RIGHT_ACTIVITY_RAIL_WIDTH = 32;
+
+/** Persisted side panel layout; `activityRailVisible` is only written for the right side, missing means visible. */
+export type QaapSidePanelLayoutData = SidePanel.LayoutData & { activityRailVisible?: boolean };
 
 /**
- * Qaap side panel: horizontal activity strip, left-panel collapse behavior, resize relayout.
+ * Qaap side panel: left horizontal activity strip, right vertical activity rail, resize relayout.
  */
 @injectable()
 export class QaapSidePanelHandler extends SidePanelHandler {
@@ -34,12 +40,83 @@ export class QaapSidePanelHandler extends SidePanelHandler {
     protected lastObservedHeight = -1;
 
     protected activityScrollHost!: Panel;
+    protected activityBar: BoxPanel | undefined;
     /**
      * Left panel only: the right panel (Work Hub chat in the classic IDE) is opened and
      * closed by the right-panel toggle in the workbench header, so a second close
      * button there is redundant.
      */
     protected activityCloseButton: QaapActivityBarCloseButton | undefined;
+    /** Right side only: whether the icon rail is shown, also while the content is collapsed. Defaults to visible. */
+    protected activityRailVisible = true;
+    /** Right side only: the content column next to the rail, hidden while only the rail is shown. */
+    protected rightContentPanel: BoxPanel | undefined;
+    protected readonly onDidChangeActivityRailVisibleEmitter = new Emitter<boolean>();
+    /** Fires after the rail visibility changes by command or when a saved layout is applied. */
+    readonly onDidChangeActivityRailVisible: Event<boolean> = this.onDidChangeActivityRailVisibleEmitter.event;
+
+    isActivityRailVisible(): boolean {
+        return this.activityRailVisible;
+    }
+
+    /**
+     * Show or hide the right icon rail only. The open view, its title and the stored width stay as they are:
+     * with content open the container is resized by the rail width so the content keeps its width.
+     */
+    setActivityRailVisible(visible: boolean): void {
+        const changed = this.activityRailVisible !== visible;
+        if (changed && this.isRightDesktopRailLayout() && this.tabBar.currentTitle && this.state.expansion === SidePanel.ExpansionState.expanded) {
+            const total = this.getPanelSize();
+            this.activityRailVisible = visible;
+            if (total !== undefined) {
+                void this.setPanelSize(total + (visible ? QAAP_RIGHT_ACTIVITY_RAIL_WIDTH : -QAAP_RIGHT_ACTIVITY_RAIL_WIDTH));
+            }
+        } else {
+            this.activityRailVisible = visible;
+        }
+        this.refresh();
+        this.scheduleContentRelayout();
+        if (changed) {
+            this.onDidChangeActivityRailVisibleEmitter.fire(visible);
+        }
+    }
+
+    override getLayoutData(): QaapSidePanelLayoutData {
+        const data: QaapSidePanelLayoutData = super.getLayoutData();
+        if (!this.isRightDesktopRailLayout()) {
+            return data;
+        }
+        // The core size includes the rail while the content is open; store the content width only.
+        if (this.tabBar.currentTitle && data.size !== undefined) {
+            data.size = Math.max(0, data.size - this.railOffset());
+        }
+        return { ...data, activityRailVisible: this.activityRailVisible };
+    }
+
+    override setLayoutData(layoutData: QaapSidePanelLayoutData): void {
+        const rail = this.isRightDesktopRailLayout();
+        if (this.side === 'right') {
+            this.activityRailVisible = layoutData.activityRailVisible ?? true;
+        }
+        super.setLayoutData(layoutData);
+        if (this.side === 'right' && rail) {
+            this.onDidChangeActivityRailVisibleEmitter.fire(this.activityRailVisible);
+        }
+    }
+
+    /** Right side on the desktop shell: the rail layout applies. Mobile one-column keeps the legacy collapse. */
+    protected isRightDesktopRailLayout(): boolean {
+        return this.side === 'right' && !this.isMobileOneColumnShell();
+    }
+
+    protected railOffset(): number {
+        return this.isRightDesktopRailLayout() && this.activityRailVisible ? QAAP_RIGHT_ACTIVITY_RAIL_WIDTH : 0;
+    }
+
+    /** Content collapsed, tabs present and the rail still shown: the rail is the only visible part. */
+    protected isRailOnly(): boolean {
+        return this.isRightDesktopRailLayout() && this.activityRailVisible && this.tabBar.titles.length > 0 && this.tabBar.currentTitle === null;
+    }
 
     override create(side: 'left' | 'right', options: SidePanel.Options): void {
         this.side = side;
@@ -57,19 +134,28 @@ export class QaapSidePanelHandler extends SidePanelHandler {
 
     protected override createSideBar(): SideTabBar {
         const side = this.side;
+        const isRight = side === 'right';
         const tabBarRenderer = this.tabBarRendererFactory();
         const sideBar = new QaapSideTabBar({
-            orientation: 'horizontal',
+            orientation: isRight ? 'vertical' : 'horizontal',
             insertBehavior: 'none',
             removeBehavior: 'select-previous-tab',
             allowDeselect: false,
             tabsMovable: true,
             renderer: tabBarRenderer,
             handlers: ['drag-thumb', 'keyboard', 'wheel'],
-            useBothWheelAxes: true,
-            scrollXMarginOffset: 8,
-            suppressScrollX: false,
-            suppressScrollY: true,
+            useBothWheelAxes: !isRight,
+            ...(isRight
+                ? {
+                    scrollYMarginOffset: 8,
+                    suppressScrollX: true,
+                    suppressScrollY: false
+                }
+                : {
+                    scrollXMarginOffset: 8,
+                    suppressScrollX: false,
+                    suppressScrollY: true
+                }),
             wheelSpeed: 1.45,
             wheelPropagation: false
         });
@@ -101,12 +187,46 @@ export class QaapSidePanelHandler extends SidePanelHandler {
         BoxPanel.setStretch(this.dockPanel, 1);
         contentBox.addWidget(this.dockPanel);
         const contentPanel = new BoxPanel({ layout: contentBox });
+        this.rightContentPanel = this.side === 'right' ? contentPanel : undefined;
 
-        this.activityCloseButton = this.side === 'left'
-            ? new QaapActivityBarCloseButton(() => {
-                void this.collapse();
-            })
-            : undefined;
+        if (this.side === 'right') {
+            this.activityCloseButton = undefined;
+
+            const rightScrollLayout = new BoxLayout({ direction: 'top-to-bottom', spacing: 0 });
+            BoxPanel.setStretch(this.tabBar, 1);
+            BoxPanel.setStretch(this.additionalViewsMenu, 0);
+            rightScrollLayout.addWidget(this.tabBar);
+            rightScrollLayout.addWidget(this.additionalViewsMenu);
+            this.activityScrollHost = new BoxPanel({ layout: rightScrollLayout });
+            this.activityScrollHost.addClass('theia-app-activity-bar-scroll-host');
+
+            const activityColLayout = new BoxLayout({ direction: 'top-to-bottom', spacing: 0 });
+            BoxPanel.setStretch(this.topMenu, 0);
+            BoxPanel.setStretch(this.activityScrollHost, 1);
+            BoxPanel.setStretch(this.bottomMenu, 0);
+            activityColLayout.addWidget(this.topMenu);
+            activityColLayout.addWidget(this.activityScrollHost);
+            activityColLayout.addWidget(this.bottomMenu);
+
+            const activityBarCol = new BoxPanel({ layout: activityColLayout });
+            activityBarCol.addClass('theia-app-activity-bar-col');
+            activityBarCol.addClass('theia-app-activity-bar-right');
+            activityBarCol.node.style.minWidth = 'var(--theia-right-activity-bar-width, 32px)';
+            this.activityBar = activityBarCol;
+
+            const rightOuterLayout = new BoxLayout({ direction: 'left-to-right', spacing: 0 });
+            BoxPanel.setStretch(contentPanel, 1);
+            BoxPanel.setStretch(activityBarCol, 0);
+            rightOuterLayout.addWidget(contentPanel);
+            rightOuterLayout.addWidget(activityBarCol);
+            const rightBoxPanel = new BoxPanel({ layout: rightOuterLayout });
+            rightBoxPanel.id = 'theia-' + this.side + '-content-panel';
+            return rightBoxPanel;
+        }
+
+        this.activityCloseButton = new QaapActivityBarCloseButton(() => {
+            void this.collapse();
+        });
 
         const scrollLayout = new BoxLayout({ direction: 'left-to-right', spacing: 0 });
         BoxPanel.setStretch(this.tabBar, 1);
@@ -130,8 +250,9 @@ export class QaapSidePanelHandler extends SidePanelHandler {
 
         const activityBarRow = new BoxPanel({ layout: activityRowLayout });
         activityBarRow.addClass('theia-app-activity-bar-row');
-        activityBarRow.addClass(this.side === 'right' ? 'theia-app-activity-bar-right' : 'theia-app-activity-bar-left');
+        activityBarRow.addClass('theia-app-activity-bar-left');
         activityBarRow.node.style.minHeight = 'var(--theia-horizontal-toolbar-height, 28px)';
+        this.activityBar = activityBarRow;
 
         const outerLayout = new BoxLayout({ direction: 'top-to-bottom', spacing: 0 });
         BoxPanel.setStretch(activityBarRow, 0);
@@ -226,10 +347,17 @@ export class QaapSidePanelHandler extends SidePanelHandler {
     }
 
     protected relayoutContent(): void {
-        if (this.container.isHidden || this.dockPanel.isHidden) {
+        // Rail-only: the dock is hidden but the rail still needs its layout.
+        if (this.container.isHidden || (this.dockPanel.isHidden && !this.isRailOnly())) {
             return;
         }
         this.relayoutWidget(this.container);
+        if (this.activityBar) {
+            this.relayoutWidget(this.activityBar);
+        }
+        if (this.activityScrollHost) {
+            this.relayoutWidget(this.activityScrollHost);
+        }
         this.relayoutWidget(this.tabBar);
         this.relayoutWidget(this.additionalViewsMenu);
         this.relayoutWidget(this.toolBar);
@@ -255,6 +383,9 @@ export class QaapSidePanelHandler extends SidePanelHandler {
         const currentTitle = tabBar.currentTitle;
         // eslint-disable-next-line no-null/no-null
         const hideDockPanel = currentTitle === null;
+        // Desktop right side: the rail (not the content) decides what stays visible when the content is collapsed.
+        const railLayout = this.isRightDesktopRailLayout();
+        const railOnly = this.isRailOnly();
         this.updateSashState(this.container, hideDockPanel);
         let relativeSizes: number[] | undefined;
 
@@ -263,15 +394,17 @@ export class QaapSidePanelHandler extends SidePanelHandler {
             if (this.state.expansion === SidePanel.ExpansionState.expanded && !this.state.empty) {
                 const size = this.getPanelSize();
                 if (size) {
-                    this.state.lastPanelSize = size;
+                    // Store the content width only, never the rail strip.
+                    this.state.lastPanelSize = Math.max(0, size - this.railOffset());
                 }
             }
             this.state.expansion = SidePanel.ExpansionState.collapsed;
-            void this.setPanelSize(0);
+            void this.setPanelSize(railOnly ? QAAP_RIGHT_ACTIVITY_RAIL_WIDTH : 0);
         } else {
             container.removeClass(COLLAPSED_CLASS);
             container.setHidden(false);
             tabBar.setHidden(false);
+            this.activityBar?.setHidden(false);
             this.activityScrollHost?.setHidden(false);
             this.bottomMenu?.setHidden(false);
             this.activityCloseButton?.setHidden(false);
@@ -282,6 +415,8 @@ export class QaapSidePanelHandler extends SidePanelHandler {
                 } else {
                     size = this.getDefaultPanelSize() ?? this.options.emptySize;
                 }
+                // The stored width is the content width; the rail sits beside it.
+                size += this.railOffset();
             }
             if (size) {
                 this.state.expansion = SidePanel.ExpansionState.expanding;
@@ -297,15 +432,26 @@ export class QaapSidePanelHandler extends SidePanelHandler {
                 this.state.expansion = SidePanel.ExpansionState.expanded;
             }
         }
-        if (this.side === 'left' || hideDockPanel) {
+        // Only the desktop right side hides its content column separately; mobile and left keep the legacy flags.
+        this.rightContentPanel?.setHidden(railLayout && hideDockPanel);
+        if (railLayout) {
+            const railShown = !isEmpty && this.activityRailVisible;
+            container.setHidden(isEmpty || (hideDockPanel && !railShown));
+            tabBar.setHidden(isEmpty);
+            this.activityBar?.setHidden(!railShown);
+            this.activityScrollHost?.setHidden(isEmpty);
+            this.bottomMenu?.setHidden(isEmpty);
+        } else if (this.side === 'left' || hideDockPanel) {
             container.setHidden(hideDockPanel);
             tabBar.setHidden(hideDockPanel);
+            this.activityBar?.setHidden(hideDockPanel);
             this.activityScrollHost?.setHidden(hideDockPanel);
             this.bottomMenu?.setHidden(hideDockPanel);
             this.activityCloseButton?.setHidden(hideDockPanel);
         } else {
             container.setHidden(isEmpty && hideDockPanel);
             tabBar.setHidden(isEmpty);
+            this.activityBar?.setHidden(isEmpty);
             this.activityScrollHost?.setHidden(isEmpty);
             this.bottomMenu?.setHidden(isEmpty);
             this.activityCloseButton?.setHidden(isEmpty);

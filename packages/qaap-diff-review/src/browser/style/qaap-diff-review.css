@@ -1746,6 +1746,41 @@
     }
 }
 
+/* Progressive pagination footer for large agent diffs. */
+.qaap-diff-review-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-top: 1px solid color-mix(in srgb, var(--theia-foreground) 6%, transparent);
+    background: color-mix(in srgb, var(--theia-foreground) 3%, transparent);
+}
+
+.qaap-diff-review-pagination .qaap-diff-review-inline-btn {
+    padding: 4px 12px;
+    font-family: var(--theia-ui-font-family, sans-serif);
+    font-size: 11px;
+    border: 1px solid var(--theia-button-border, transparent);
+    border-radius: 4px;
+    background: var(--theia-button-secondaryBackground);
+    color: var(--theia-button-secondaryForeground);
+    cursor: pointer;
+}
+
+.qaap-diff-review-pagination .qaap-diff-review-inline-btn:hover {
+    background: var(--theia-button-secondaryHoverBackground);
+}
+
+@media (max-width: 767px) {
+    .qaap-diff-review-pagination .qaap-diff-review-inline-btn {
+        min-height: 44px;
+        padding: 0 16px;
+        font-size: 13px;
+    }
+}
+
 /* Added lines that silence a lint / type / test check (eslint-disable, @ts-ignore, it.skip, rule
    turned off in a config…). Flagged so the user reviews them instead of accepting a fake green. */
 .qaap-agent-changes-suppression-badge {

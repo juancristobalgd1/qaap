@@ -23,7 +23,7 @@ The `@theia/qaap-devices` extension adds support for iOS Simulators and Android 
     - It never shuts down a device that was already running.
     - A ledger (`~/.qaap/devices/qaaq-devices-ledger.json`) records the owner pid and start time. On startup it reaps only Qaaq-owned devices whose owner process has died.
 - **Panel endpoint** `/qaap/api/user-device/*` (`src/node/qaap-user-device-endpoint.ts`).
-  - It accepts signed-in, same-origin requests only: it checks `Sec-Fetch-Site`, `Origin` and a loopback `Host`, and requires JSON bodies.
+  - It accepts signed-in, same-origin requests only: it checks `Sec-Fetch-Site`, `Origin` and a loopback `Host`, and requires JSON bodies. Where devices are off (the web app), `/config` alone answers on any `Host`.
   - The live screen is streamed as `multipart/x-mixed-replace`.
   - Panel input supports tap and Home.
   - It serves the screenshots agents took.

@@ -16,6 +16,7 @@ import {
 } from './qaap-preview-failure-handoff';
 
 const REPO = '/workspace/repos/users/me/me/vyyq';
+const WORKTREE = '/tmp/qaap-worktrees/me/abc';
 const FAILED: QaapPreviewFailureState = {
     phase: 'run-failed',
     failureKind: 'process-exit',
@@ -34,7 +35,7 @@ describe('decideQaapPreviewFailureHandoff', () => {
 
     it('never hands off host problems, missing dependencies or a preview that has not failed', () => {
         const history = createQaapPreviewHandoffHistory();
-        for (const failureKind of ['port-conflict', 'out-of-memory', 'permission', 'environment', 'runtime-version', 'next-lock', 'dependencies', 'build-required']) {
+        for (const failureKind of ['port-conflict', 'preview-reservation', 'out-of-memory', 'permission', 'environment', 'runtime-version', 'next-lock', 'dependencies', 'build-required']) {
             expect(decideQaapPreviewFailureHandoff({ ...FAILED, failureKind }, CONVERSATION, history, 0), failureKind).to.equal(undefined);
         }
         expect(decideQaapPreviewFailureHandoff({ ...FAILED, phase: 'running' }, CONVERSATION, history, 0)).to.equal(undefined);
@@ -48,8 +49,19 @@ describe('decideQaapPreviewFailureHandoff', () => {
         expect(decideQaapPreviewFailureHandoff(FAILED, { ...CONVERSATION, source: 'theia-chat' }, history, 0)).to.equal(undefined);
         expect(decideQaapPreviewFailureHandoff(FAILED, { ...CONVERSATION, cwd: '/workspace/repos/users/me/me/other' }, history, 0)).to.equal(undefined);
         expect(decideQaapPreviewFailureHandoff(FAILED, { ...CONVERSATION, cwd: `${REPO}/` }, history, 0), 'trailing slash').to.be.a('string');
-        expect(decideQaapPreviewFailureHandoff(FAILED, { ...CONVERSATION, cwd: '/tmp/qaap-worktrees/me/abc', parallelBaseCwd: REPO }, history, 0), 'worktree')
+        expect(decideQaapPreviewFailureHandoff(FAILED, { ...CONVERSATION, cwd: '/tmp/qaap-worktrees/me/abc', parallelBaseCwd: REPO }, history, 0), 'no worktree branch: not a worktree chat')
             .to.be.a('string');
+    });
+
+    it('a worktree chat ignores a failure of the main checkout of its source repository', () => {
+        const worktree = { ...CONVERSATION, cwd: WORKTREE, parallelBaseCwd: REPO, worktreeBranch: 'task-branch' };
+        expect(decideQaapPreviewFailureHandoff(FAILED, worktree, createQaapPreviewHandoffHistory(), 0)).to.equal(undefined);
+    });
+
+    it('a worktree chat receives a failure of its own worktree', () => {
+        const worktree = { ...CONVERSATION, cwd: WORKTREE, parallelBaseCwd: REPO, worktreeBranch: 'task-branch' };
+        const ownFailure = { ...FAILED, projectPath: WORKTREE };
+        expect(decideQaapPreviewFailureHandoff(ownFailure, worktree, createQaapPreviewHandoffHistory(), 0)).to.be.a('string');
     });
 
     it('hands off each failed run once, and at most a few times per conversation in the window', () => {
