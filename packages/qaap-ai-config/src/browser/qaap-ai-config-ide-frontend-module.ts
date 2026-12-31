@@ -5,6 +5,7 @@
 
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { WidgetFactory } from '@theia/core/lib/browser';
+import { FilterContribution } from '@theia/core/lib/common/contribution-filter';
 import { LaunchListProvider } from '@theia/ai-ide/lib/browser/workspace-launch-provider';
 import { AIConfigurationViewContribution } from '@theia/ai-ide/lib/browser/ai-configuration/ai-configuration-view-contribution';
 import { ShellCommandPermissionService } from '@theia/ai-terminal/lib/browser/shell-command-permission-service';
@@ -26,6 +27,7 @@ import { QaapLaunchListProvider } from './qaap-launch-list-provider';
 import { QaapAiConfigurationViewContribution } from './qaap-ai-configuration-view-contribution';
 import { QaapAiSkillsConfigurationWidget } from './qaap-ai-skills-configuration-widget';
 import { QaapShellCommandPermissionService } from './qaap-shell-command-permission-service';
+import { QaapHiddenAiIdeViewsFilter } from './qaap-hidden-ai-ide-views-filter';
 
 /**
  * IDE-only half of the AI configuration bindings: desktop loads it right after
@@ -39,6 +41,8 @@ export default new ContainerModule((bind, _unbind, _isBound, rebind) => {
 
     bind(QaapAiConfigurationViewContribution).toSelf().inSingletonScope();
     rebind(AIConfigurationViewContribution).toService(QaapAiConfigurationViewContribution);
+
+    bind(FilterContribution).to(QaapHiddenAiIdeViewsFilter).inSingletonScope();
 
     // Settings embeds the Skills and MCP pages by widget id. Theia 1.75 removed both widgets, so Qaap keeps them.
     bind(QaapAiSkillsConfigurationWidget).toSelf();

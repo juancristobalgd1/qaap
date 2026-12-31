@@ -78,6 +78,7 @@ function createGenerator(extensionPackages: unknown[] = [], overrides: Record<st
         props: { frontend: { config: { applicationName: 'Qaap' } } },
         isBrowser: () => true,
         isBrowserOnly: () => false,
+        ifElectron: (_value: string, defaultValue: string) => defaultValue,
         ifBrowserOnly: (_value: string, defaultValue: string) => defaultValue,
         targetFrontendModules: toMap('frontend', DESKTOP_FRONTEND),
         targetFrontendPreloadModules: toMap('frontendPreload', DESKTOP_PRELOAD),
@@ -153,10 +154,16 @@ describe('FrontendGenerator mobile entry', () => {
             expect(source).to.not.contain('@theia/debug');
         });
 
-        it('sets window.__qaapEntry before anything else runs', () => {
-            const lines = source.split('\n');
-            expect(lines[1]).to.equal('window.__qaapEntry = \'mobile\';');
-            expect(source.indexOf('__qaapEntry')).to.be.lessThan(source.indexOf('require(\'reflect-metadata\')'));
+        it('sets window.__qaapEntry before any other statement and any extension module', () => {
+            const statements = source.split('\n').filter(line => line.trim() && !line.startsWith('//'));
+            const entry = statements.indexOf('window.__qaapEntry = \'mobile\';');
+            // ES imports always run first: only these three, which do not depend on the entry, may be static.
+            expect(statements.slice(0, entry).map(line => /'([^']+)';$/.exec(line)?.[1])).to.deep.equal([
+                'reflect-metadata',
+                '@theia/core/shared/inversify',
+                '@theia/core/lib/browser/frontend-application-config-provider'
+            ]);
+            expect(statements.slice(entry + 1).filter(line => /^import\b/.test(line))).to.deep.equal([]);
         });
 
         it('loads the allowlisted modules in desktop order', () => {

@@ -14,6 +14,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+/* eslint-disable @stylistic/indent */
+
 import { EOL } from 'os';
 import { AbstractGenerator, GeneratorOptions } from './abstract-generator';
 import { existsSync, readFileSync } from 'fs';
@@ -927,11 +929,11 @@ FrontendApplicationConfigProvider.set(__theiaFrontendConfig);`;
     protected compileIndexJs(frontendModules: Map<string, string>, frontendPreloadModules: Map<string, string>): string {
         return `\
 // @ts-check
-require('reflect-metadata');
+import 'reflect-metadata';
+import { Container } from '@theia/core/shared/inversify';
+import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
 ${this.emitStartupLogger('Frontend', 'frontend page start')}
 ${this.emitStartupLog('loading modules...')}
-const { Container } = require('@theia/core/shared/inversify');
-const { FrontendApplicationConfigProvider } = require('@theia/core/lib/browser/frontend-application-config-provider');
 
 ${this.compileFrontendConfigPrelude()}
 
@@ -947,56 +949,87 @@ function load(container, jsModule) {
         .then(containerModule => container.load(containerModule.default));
 }
 
-async function preload(container) {
-    try {
-${Array.from(frontendPreloadModules.values(), jsModulePath => `\
-        await load(container, ${this.importOrRequire()}('${jsModulePath}'));`).join(EOL)}
-        const { Preloader } = require('@theia/core/lib/browser/preload/preloader');
-        const preloader = container.get(Preloader);
-        await preloader.initialize();
-    } catch (reason) {
-        console.error('Failed to run preload scripts.');
-        if (reason) {
-            console.error(reason);
-        }
+function reportError(message, reason) {
+    console.error(message);
+    if (reason) {
+        console.error(reason);
     }
 }
 
-module.exports = (async () => {
-    const { messagingFrontendModule } = require('@theia/core/lib/${this.pck.isBrowser() || this.pck.isBrowserOnly()
+/**
+ * Loads the \`frontendPreload\` modules and runs the \`Preloader\`.
+ * Resolves to \`false\` if the frontend cannot start.
+ */
+async function preload(container) {
+    let preloadModulesLoaded = false;
+    try {
+${Array.from(frontendPreloadModules.values(), jsModulePath => `\
+        await load(container, import('${jsModulePath}'));`).join(EOL)}
+        preloadModulesLoaded = true;
+    } catch (reason) {
+        reportError('Failed to run preload scripts.', reason);
+    }
+${this.ifElectron(`
+    // The window loads while the backend is still starting, and the Preloader makes the first connection to it.
+    // The port is resolved once the preload modules are loaded, so that they can rebind the resolver.
+    try {
+        const { ElectronBackendPortResolver } = await import('@theia/core/lib/electron-browser/messaging/electron-backend-port-resolver');
+        await container.get(ElectronBackendPortResolver).resolve();
+        ${this.emitStartupLog('backend port resolved')}
+    } catch (reason) {
+        reportError('Failed to resolve the backend port.', reason);
+        return false;
+    }
+`)}
+    if (preloadModulesLoaded) {
+        try {
+            const { Preloader } = await import('@theia/core/lib/browser/preload/preloader');
+            const preloader = container.get(Preloader);
+            await preloader.initialize();
+        } catch (reason) {
+            reportError('Failed to run preload scripts.', reason);
+        }
+    }
+    return true;
+}
+
+export default (async () => {
+    const { messagingFrontendModule } = await import('@theia/core/lib/${this.pck.isBrowser() || this.pck.isBrowserOnly()
                 ? 'browser/messaging/messaging-frontend-module'
                 : 'electron-browser/messaging/electron-messaging-frontend-module'}');
     const container = new Container();
     container.load(messagingFrontendModule);
-    ${this.ifBrowserOnly(`const { messagingFrontendOnlyModule } = require('@theia/core/lib/browser-only/messaging/messaging-frontend-only-module');
+    ${this.ifBrowserOnly(`const { messagingFrontendOnlyModule } = await import('@theia/core/lib/browser-only/messaging/messaging-frontend-only-module');
     container.load(messagingFrontendOnlyModule);`)}
 
     ${this.emitStartupLog('container created')}
 
-    await preload(container);
+    if (!await preload(container)) {
+        return;
+    }
     ${this.emitStartupLog('preloaded')}
 
     ${this.ifMonaco(() => `
-    const { MonacoInit } = require('@theia/monaco/lib/browser/monaco-init');
+    const { MonacoInit } = await import('@theia/monaco/lib/browser/monaco-init');
     `)};
 
-    const { FrontendApplication } = require('@theia/core/lib/browser');
-    const { frontendApplicationModule } = require('@theia/core/lib/browser/frontend-application-module');
-    const { loggerFrontendModule } = require('@theia/core/lib/browser/logger-frontend-module');
+    const { FrontendApplication } = await import('@theia/core/lib/browser');
+    const { frontendApplicationModule } = await import('@theia/core/lib/browser/frontend-application-module');
+    const { loggerFrontendModule } = await import('@theia/core/lib/browser/logger-frontend-module');
 
     container.load(frontendApplicationModule);
-    ${this.pck.ifBrowserOnly(`const { frontendOnlyApplicationModule } = require('@theia/core/lib/browser-only/frontend-only-application-module');
+    ${this.pck.ifBrowserOnly(`const { frontendOnlyApplicationModule } = await import('@theia/core/lib/browser-only/frontend-only-application-module');
     container.load(frontendOnlyApplicationModule);`)}
 
     container.load(loggerFrontendModule);
-    ${this.ifBrowserOnly(`const { loggerFrontendOnlyModule } = require('@theia/core/lib/browser-only/logger-frontend-only-module');
+    ${this.ifBrowserOnly(`const { loggerFrontendOnlyModule } = await import('@theia/core/lib/browser-only/logger-frontend-only-module');
     container.load(loggerFrontendOnlyModule);`)}
 
     ${this.emitStartupLog('core modules loaded')}
 
     try {
 ${Array.from(frontendModules.values(), jsModulePath => `\
-        await load(container, ${this.importOrRequire()}('${jsModulePath}'));`).join(EOL)}
+        await load(container, import('${jsModulePath}'));`).join(EOL)}
         ${this.ifMonaco(() => `
         MonacoInit.init(container);
         `)};
@@ -1023,7 +1056,8 @@ ${Array.from(frontendModules.values(), jsModulePath => `\
     /**
      * The mobile-only entry. It deliberately has no Monaco (`MonacoEnvironment`, `MonacoInit`), no
      * plugin host preload and loads only the allowlisted frontend modules, in desktop order.
-     * `window.__qaapEntry` is the first statement so every module can tell which entry booted.
+     * `window.__qaapEntry` is set before any extension module loads, so every module can tell which entry
+     * booted; the static imports above it are only reflect-metadata, inversify and the config provider.
      */
     protected compileMobileIndexJs(frontendModules: Map<string, string>, frontendPreloadModules: Map<string, string>): string {
         // Monaco is bootstrapped only while a `@theia/monaco` module is still allowlisted (ratchet in
@@ -1031,12 +1065,12 @@ ${Array.from(frontendModules.values(), jsModulePath => `\
         const withMonaco = [...frontendModules.values()].some(modulePath => modulePath.startsWith('@theia/monaco/'));
         return `\
 // @ts-check
+import 'reflect-metadata';
+import { Container } from '@theia/core/shared/inversify';
+import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
 window.__qaapEntry = 'mobile';
-require('reflect-metadata');
 ${this.emitStartupLogger('Frontend (mobile)', 'frontend page start')}
 ${this.emitStartupLog('loading modules...')}
-const { Container } = require('@theia/core/shared/inversify');
-const { FrontendApplicationConfigProvider } = require('@theia/core/lib/browser/frontend-application-config-provider');
 
 ${this.compileFrontendConfigPrelude()}
 ${withMonaco ? `
@@ -1054,8 +1088,8 @@ function load(container, jsModule) {
 async function preload(container) {
     try {
 ${Array.from(frontendPreloadModules.values(), jsModulePath => `\
-        await load(container, ${this.importOrRequire()}('${jsModulePath}'));`).join(EOL)}
-        const { Preloader } = require('@theia/core/lib/browser/preload/preloader');
+        await load(container, import('${jsModulePath}'));`).join(EOL)}
+        const { Preloader } = await import('@theia/core/lib/browser/preload/preloader');
         const preloader = container.get(Preloader);
         await preloader.initialize();
     } catch (reason) {
@@ -1066,8 +1100,8 @@ ${Array.from(frontendPreloadModules.values(), jsModulePath => `\
     }
 }
 
-module.exports = (async () => {
-    const { messagingFrontendModule } = require('@theia/core/lib/browser/messaging/messaging-frontend-module');
+export default (async () => {
+    const { messagingFrontendModule } = await import('@theia/core/lib/browser/messaging/messaging-frontend-module');
     const container = new Container();
     container.load(messagingFrontendModule);
 
@@ -1076,11 +1110,11 @@ module.exports = (async () => {
     await preload(container);
     ${this.emitStartupLog('preloaded')}
 ${withMonaco ? `
-    const { MonacoInit } = require('@theia/monaco/lib/browser/monaco-init');
+    const { MonacoInit } = await import('@theia/monaco/lib/browser/monaco-init');
 ` : ''}
-    const { FrontendApplication } = require('@theia/core/lib/browser');
-    const { frontendApplicationModule } = require('@theia/core/lib/browser/frontend-application-module');
-    const { loggerFrontendModule } = require('@theia/core/lib/browser/logger-frontend-module');
+    const { FrontendApplication } = await import('@theia/core/lib/browser');
+    const { frontendApplicationModule } = await import('@theia/core/lib/browser/frontend-application-module');
+    const { loggerFrontendModule } = await import('@theia/core/lib/browser/logger-frontend-module');
 
     container.load(frontendApplicationModule);
     container.load(loggerFrontendModule);
@@ -1089,7 +1123,7 @@ ${withMonaco ? `
 
     try {
 ${Array.from(frontendModules.values(), jsModulePath => `\
-        await load(container, ${this.importOrRequire()}('${jsModulePath}'));`).join(EOL)}
+        await load(container, import('${jsModulePath}'));`).join(EOL)}
 ${withMonaco ? `        MonacoInit.init(container);
 ` : ''}        ${this.emitStartupLog('modules loaded')}
         await start();
@@ -1109,10 +1143,6 @@ ${withMonaco ? `        MonacoInit.init(container);
     }
 })();
 `;
-    }
-
-    protected importOrRequire(): string {
-        return this.options.mode !== 'production' ? 'import' : 'require';
     }
 
     /** HTML for secondary windows that contain an extracted widget. */
@@ -1138,21 +1168,42 @@ ${withMonaco ? `        MonacoInit.init(container);
 
     body {
         margin: 0;
+        display: flex;
+        flex-direction: column;
     }
 
     html,
     head,
-    body,
-    .secondary-widget-root,
+    body {
+        width: 100% !important;
+        height: 100% !important;
+    }
+
+    #theia-top-panel {
+        flex: 0 0 auto;
+    }
+
+    #theia-top-panel:empty {
+        display: none;
+    }
+
     #widget-host {
+        width: 100% !important;
+        flex: 1 1 auto;
+        overflow: hidden;
+    }
+
+    .secondary-widget-root {
         width: 100% !important;
         height: 100% !important;
     }
     </style>
+    <link rel="stylesheet" href="./bundle.css">
     <link rel="stylesheet" href="./secondary-window.css">
 </head>
 
 <body>
+    <div id="theia-top-panel"></div>
     <div id="widget-host"></div>
 </body>
 
@@ -1162,23 +1213,26 @@ ${withMonaco ? `        MonacoInit.init(container);
     protected compileSecondaryIndexJs(secondaryWindowModules: Map<string, string>): string {
         return `\
 // @ts-check
-require('reflect-metadata');
-const { Container } = require('@theia/core/shared/inversify');
+import 'reflect-metadata';
+import { Container } from '@theia/core/shared/inversify';
 
-module.exports = Promise.resolve().then(() => {
-    const { frontendApplicationModule } = require('@theia/core/lib/browser/frontend-application-module');
+export default (async () => {
+    const { frontendApplicationModule } = await import('@theia/core/lib/browser/frontend-application-module');
     const container = new Container();
     container.load(frontendApplicationModule);
 ${Array.from(secondaryWindowModules.values(), jsModulePath => `\
-    container.load(require('${jsModulePath}').default);`).join(EOL)}
-});
+    container.load((await import('${jsModulePath}')).default);`).join(EOL)}
+})();
 `;
     }
 
     compilePreloadJs(): string {
+        const preloadModules = Array.from(this.pck.preloadModules.values());
         return `\
 // @ts-check
-${Array.from(this.pck.preloadModules.values(), path => `require('${path}').preload();`).join(EOL)}
+${preloadModules.map((path, index) => `import { preload as preload${index} } from '${path}';`).join(EOL)}
+
+${preloadModules.map((_, index) => `preload${index}();`).join(EOL)}
 `;
     }
 }

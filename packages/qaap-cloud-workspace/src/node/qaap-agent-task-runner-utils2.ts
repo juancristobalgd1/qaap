@@ -399,10 +399,12 @@ export function appendBoundedCommandOutput(current: string, chunk: string, maxCh
 
 // ─── User settings ───────────────────────────────────────────────────────────
 
-/** Fallback when the backend PreferenceService has no User provider (common in VPS containers).
+/**
+ * Fallback when the backend PreferenceService has no User provider (common in VPS containers).
  *  Authenticated `ownerLogin` reads ONLY `~/.qaap/users/{login}/settings.json` — never the shared
  *  `~/.theia/settings.json`, which would leak User A's BYOK keys into User B's spawn.
- *  Skip-auth / anonymous still fall back to the shared file for local single-user VPS. */
+ *  Skip-auth / anonymous still fall back to the shared file for local single-user VPS.
+ */
 export function readUserSettingsFromDisk(ownerLogin?: string, homeDir: string = os.homedir(), env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
     if (ownerLogin?.trim() && isTenantBackendOwnedBy(ownerLogin, env)) {
         try {

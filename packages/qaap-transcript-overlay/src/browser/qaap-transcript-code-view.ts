@@ -149,9 +149,11 @@ export function normalizeTranscriptCodeText(text: string, language: TranscriptCo
     }
 }
 
-/** Raw (normalized) lines last rendered into a code view, keyed by the wrap
+/**
+ * Raw (normalized) lines last rendered into a code view, keyed by the wrap
  *  element, so {@link patchTranscriptCodeView} can re-tokenize only changed
- *  lines instead of rebuilding the whole view on every streaming tick. */
+ *  lines instead of rebuilding the whole view on every streaming tick.
+ */
 const codeViewLinesCache = new WeakMap<HTMLElement, string[]>();
 
 export function createTranscriptCodeView(text: string, language: TranscriptCodeLanguage): HTMLElement {

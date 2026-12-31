@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "显示 AI 设置",
   "ai.executePlanWithCoder": "使用Coder执行当前计划",
   "aiConfiguration:open": "打开 AI 配置视图",
+  "aiConfiguration:openToSide": "在侧边栏中打开“AI 配置”视图",
   "aiHistory:clear": "AI历史记录:清除历史记录",
   "aiHistory:open": "打开 AI 历史记录视图",
   "aiHistory:sortChronologically": "AI历史:按时间顺序排序",
@@ -27,8 +28,7 @@
           "title": "功能覆盖"
         },
         "completionNotification": {
-          "mdDescription": "此代理完成任务时的通知行为。若未设置,将采用全局默认通知设置。\n                - `os-notification`:显示操作系统/系统通知\n                - `message`:在状态栏/消息区域显示通知\n                - `blink`:闪烁或突出显示界面\n                - `off`:禁用此代理的通知",
-          "title": "完成通知"
+          "mdDescription": "此代理完成任务时的通知行为。若未设置,将采用全局默认通知设置。\n                - `os-notification`:显示操作系统/系统通知\n                - `message`:在状态栏/消息区域显示通知\n                - `blink`:闪烁或突出显示界面\n                - `off`:禁用此代理的通知"
         },
         "enable": {
           "mdDescription": "指定代理程序应启用(true)还是禁用(false)。",
@@ -102,17 +102,17 @@
           "modelId": {
             "title": "模型ID"
           },
-          "reasoningApi": {
-            "title": "应使用哪种 Anthropic 推理 API 模式:`effort` 用于自适应推理(Claude 4.6+),`budget` 用于传统扩展推理(Claude 4.0–4.5),或 `null` 用于禁用。默认根据模型名称推断。"
-          },
-          "supportsXHighEffort": {
-            "title": "指示模型是否接受 Anthropic 的 `xhigh` 工作量值。默认情况下由模型名称推断得出。"
-          },
           "url": {
             "title": "托管该模型的Anthropic API兼容端点"
           },
           "useCaching": {
             "title": "指示模型是否支持提示缓存。默认值为`true`"
+          },
+          "reasoningApi": {
+            "title": "应使用哪种 Anthropic 推理 API 模式:`effort` 用于自适应推理(Claude 4.6+),`budget` 用于传统扩展推理(Claude 4.0–4.5),或 `null` 用于禁用。默认根据模型名称推断。"
+          },
+          "supportsXHighEffort": {
+            "title": "指示模型是否接受 Anthropic 的 `xhigh` 工作量值。默认情况下由模型名称推断得出。"
           }
         },
         "customProvider": {
@@ -194,6 +194,16 @@
           "label": "图像文件"
         },
         "imagePickerPlaceholder": "选择图像文件或按名称搜索",
+        "networkError": {
+          "dns": "无法解析 AI 提供商的主机。请检查模型/端点 URL 以及您的 DNS 或互联网连接。",
+          "generic": "无法连接到 AI 提供商。请检查您的互联网连接、配置的端点 URL 以及任何代理或防火墙设置。",
+          "refused": "AI 提供商端点拒绝连接。请核实主机和端口,并确认任何本地模型服务器(例如 Ollama)是否正在运行。",
+          "reset": "在收到响应之前,与 AI 提供商的连接已被重置。这通常是暂时的——请重试。",
+          "responseTimeout": "AI 提供商未及时响应。对于本地模型服务器(例如 Ollama),请在其提供商设置中增加请求超时时间。",
+          "timeout": "与 AI 提供商的连接已超时。请检查您的网络、VPN 或代理设置。",
+          "tls": "无法验证 AI 提供商端点的 TLS 证书。如果使用自定义或自签名端点,请检查其证书或代理配置。",
+          "unreachable": "无法连接到 AI 提供商的主机。请检查您的网络连接、VPN 或代理设置。"
+        },
         "orchestrator": {
           "description": "该智能体通过人工智能技术,将用户请求与所有可用聊天智能体的描述进行比对分析,并选择最匹配的智能体进行响应。用户请求将直接转交至选定的智能体处理,无需额外确认。",
           "vars": {
@@ -213,6 +223,7 @@
           "description": "启用代理固定功能,可在不同提示中自动保持指定聊天代理处于活动状态,减少重复提及的需要。您可随时手动取消固定或切换代理。"
         },
         "revertSuggestion": "撤销建议",
+        "saveLeftUnsavedChanges": "无法保存 {0}:编辑器中仍有未保存的更改。",
         "sessionStorageScope": {
           "description": "选择是否将聊天会话分别存储在独立的工作区存储库中,或统一存储于全局存储库。若未打开任何工作区,会话将回退至全局存储。",
           "global": "将聊天会话存储在单一存储库中,供所有工作区共享。",
@@ -240,6 +251,20 @@
           "denialReason": "确认超时,超时时间为{0}秒",
           "description": "工具确认对话框的超时时间(单位:秒)。当设置为正数时,工具确认将在指定时间后自动被拒绝。设置为 0 则禁用此功能(默认)。"
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "检测聊天机器人是否反复调用同一工具并使用相同的参数,且返回相同的错误。启用此功能后,Theia 会首先强制刷新被跟踪文件的状态以中断循环,然后询问您是否继续,如果相同的错误仍然存在,则最终将该请求标记为失败。"
+          },
+          "failThreshold": {
+            "description": "指连续发生相同工具调用错误的次数,超过该次数后,Theia 将拒绝该请求(假设无法通过刷新来打破该循环)。该数值必须大于刷新阈值。仅在启用工具调用循环保护时适用。"
+          },
+          "promptThreshold": {
+            "description": "连续发生相同工具调用错误的次数,达到该次数后,Theia 会询问您代理是否应继续重试。 您可以选择继续或停止,并将其决定保留至当前会话结束或永久生效。设置为 0 则永不提示。该值必须大于刷新阈值且小于失败阈值。仅在启用工具调用循环保护时生效。"
+          },
+          "refreshThreshold": {
+            "description": "连续发生相同工具调用错误的次数,达到该次数后,Theia 将强制刷新所跟踪文件的状态以中断循环。仅在启用工具调用循环保护时生效。"
+          }
+        },
         "universal": {
           "description": "该智能助手旨在通过提供简明准确的解答,协助软件开发者处理通用编程及软件开发问题。同时它也是用户提出任何通用性问题的备用解答方案。当前通用型助手默认不具备任何上下文信息,即无法访问当前用户上下文或工作区环境。"
         },
@@ -265,9 +290,7 @@
           "ai": "AI",
           "generating": "生成",
           "noRenderer": "错误:未找到渲染器",
-          "scrollToBottom": "跳转至最新消息",
-          "waitingForInput": "等待输入",
-          "you": "您"
+          "scrollToBottom": "跳转至最新消息"
         },
         "chatInput": {
           "clearHistory": "清除输入提示历史记录",
@@ -281,22 +304,23 @@
         "chatResponses": "聊天回复",
         "clearAllSelections": "清除搜索字符串和功能选项",
         "code-part-renderer": {
-          "copied": "已复制",
-          "generatedCode": "生成的代码"
+          "generatedCode": "生成的代码",
+          "copied": "已复制"
         },
         "collapseAll": "折叠全部",
         "collapseChangeSet": "折叠 更改集",
+        "collapseMessage": "折叠消息",
         "command-part-renderer": {
           "commandNotExecutable": "该命令的ID为\"{0}\",但无法通过聊天窗口执行。"
         },
         "compaction-part-renderer": {
           "compactionMarker": "对话内容已压缩"
         },
-        "confirmDeleteChatMsg": "您确定要删除此聊天记录吗?",
         "copyCodeBlock": "复制代码块",
         "couldNotSendRequestToSession": "无法向会话{1}发送请求\"{0}\"",
         "delegatedSession": "委托",
         "delegation-response-renderer": {
+          "cancel": "取消委托",
           "interactionNeeded": "需要用户交互",
           "prompt": {
             "label": "委托提示:"
@@ -320,6 +344,7 @@
         "enterChatName": "输入聊天名称",
         "errorChatInvocation": "在调用聊天服务时发生错误。",
         "expandChangeSet": "展开变更集",
+        "expandMessage": "展开消息",
         "failedToDeleteSession": "删除聊天会话失败",
         "failedToLoadChats": "加载聊天会话失败",
         "failedToRestoreSession": "无法恢复聊天会话",
@@ -334,7 +359,6 @@
         "manageModels": "管理模型…",
         "mcpFunctionsDescription": "来自连接服务器的模型上下文协议(MCP)功能",
         "modelBadgeTooltip": "本回复所使用的语言模型:{0}",
-        "modelUnavailable": "不可用",
         "noChatAgentsAvailable": "没有可用的聊天机器人。",
         "noMatchingCapabilities": "无匹配功能",
         "openImage": "打开图像",
@@ -342,12 +366,6 @@
         "performThisTask": "执行此任务。",
         "persistedSession": "持久化会话(点击恢复)",
         "promptFragmentsDescription": "用于对话的自定义提示片段",
-        "reasoning": {
-          "high": "高",
-          "low": "低",
-          "medium": "中等",
-          "minimal": "简约"
-        },
         "removeChat": "移除聊天功能",
         "requestNotFoundForRetry": "请求未找到,请重试",
         "responseFrom": "来自 {0} 的响应",
@@ -407,7 +425,16 @@
           "deny-session": "拒绝本次聊天",
           "deny-with-reason": "拒绝并说明原因...",
           "executionDenied": "工具执行被拒绝",
-          "header": "确认工具执行"
+          "header": "确认工具执行",
+          "loopguard": {
+            "continue-forever": "继续,不再提示",
+            "continue-session": "继续,本次聊天不再提示",
+            "header": "检测到可能的循环",
+            "message": "该代理似乎卡住了,一直在重复执行同一个失败的工具调用。是否继续重试?",
+            "messageDetailed": "代理已使用相同的参数调用“{0}”,并连续{1}次收到相同的错误。是否继续重试?",
+            "stop-forever": "停止,不再提示",
+            "stop-session": "停,别再问了,这次聊天"
+          }
         },
         "unableToSummarizeCurrentSession": "当前会话无法生成摘要。请确认摘要生成器未被禁用。",
         "unknown-part-renderer": {
@@ -417,7 +444,62 @@
         "unselectAllInCategory": "取消选择此类别中的所有选项",
         "variablesDescription": "提供上下文信息的动态变量",
         "variantTooltip": "提示变体:{0}",
-        "yourMessage": "您的消息"
+        "yourMessage": "您的消息",
+        "confirmDeleteChatMsg": "您确定要删除此聊天记录吗?",
+        "reasoning": {
+          "high": "高",
+          "low": "低",
+          "medium": "中等",
+          "minimal": "简约"
+        }
+      },
+      "chatgpt": {
+        "authenticationMode": {
+          "description": "请选择传统的 Codex 身份验证或官方的 OpenAI OSS 令牌共享。每次仅能登录一个账户。切换模式将导致注销、取消待处理的登录请求并使请求失效;后端的所有前端均采用所选模式。"
+        },
+        "callbackPrompt": "请粘贴浏览器中的完整重定向 URL,包括客户端 ID",
+        "category": "ChatGPT",
+        "codexCallbackPrompt": "将浏览器中的授权码或重定向 URL 粘贴进来",
+        "commands": {
+          "signIn": "登录",
+          "signOut": "注销"
+        },
+        "compaction": {
+          "default": "遵循全局聊天服务端的压缩设置。",
+          "description": "覆盖 ChatGPT 模型的提供商原生服务器端压缩功能。“default”遵循全局聊天设置({0})。当该功能被有效启用时,一旦对话长度超过提供商设定的阈值,系统将请求响应 API 对较早的对话轮次进行摘要。",
+          "disabled": "切勿对 ChatGPT 模型请求服务器端压缩操作。",
+          "enabled": "对于 ChatGPT 模型,请始终请求服务器端压缩。"
+        },
+        "compactionTokenThreshold": {
+          "description": "覆盖 ChatGPT 模型服务器端压缩的全局输入令牌阈值。若未设置,则应用全局设置或提供商的默认值。若已设置,该值必须至少为 50,000 个令牌。"
+        },
+        "connected": "已连接至 ChatGPT。请求将使用您的 ChatGPT 订阅。",
+        "connectedAs": "已作为 {0} 连接到 ChatGPT。请求将使用您的 ChatGPT 订阅。",
+        "discovery": {
+          "enableSharing": "已连接到 ChatGPT,但未启用令牌共享。请重新连接以启用该账户的令牌共享功能。",
+          "overridden": "模型列表需手动配置。清空该列表可显示您的 ChatGPT 套餐所支持的模型。",
+          "sharingDisabled": "令牌共享已禁用",
+          "signedOut": "尚未登录 ChatGPT。请登录以使用您 ChatGPT 套餐中的模型。"
+        },
+        "enabled": {
+          "mdDescription": "启用 ChatGPT 提供程序。启用后,状态栏中将出现一个用于身份验证的条目,并会从您的 ChatGPT 订阅中检索可用模型。"
+        },
+        "enterCallback": "粘贴回调 URL",
+        "models": {
+          "mdDescription": "通过您的 ChatGPT 订阅提供的模型。这些模型仅在您登录期间可用。若留空,则提供您的 ChatGPT 套餐实际授权的模型,这些模型将在您登录后进行查询。",
+          "signIn": "使用 ChatGPT 登录"
+        },
+        "sharingRequired": "已连接到 ChatGPT,但未启用令牌共享。请重新登录以启用该功能。",
+        "signInFailed": "ChatGPT 登录失败:{0}",
+        "signOutConfirm": "您确定要退出 ChatGPT 吗?",
+        "signOutTitle": "退出 ChatGPT",
+        "statusBar": {
+          "connected": "已作为 {0} 连接到 ChatGPT。请求将使用您的 ChatGPT 订阅。点击此处注销。",
+          "enableSharing": "已作为 {0} 连接,但令牌共享未启用。点击以重新连接。",
+          "sharingDisabled": "令牌共享已禁用",
+          "signedOut": "未连接到 ChatGPT。点击登录。"
+        },
+        "waiting": "请在浏览器中完成 ChatGPT 的登录。"
       },
       "claude-code": {
         "agentDescription": "Anthropic的编码代理",
@@ -439,10 +521,7 @@
         },
         "currentDirectory": "当前目录",
         "differentAgentRequestWarning": "之前的聊天请求由其他客服处理。Claude Code 无法看到那些其他消息。",
-        "directory": "目录",
-        "domain": "领域",
         "editAutomatically": "自动编辑",
-        "editing": "编辑",
         "editsCount": "{0} 编辑",
         "emptyTodoList": "暂无可用翻译",
         "entireFile": "整个文件",
@@ -469,6 +548,7 @@
         "findMatchingFiles": "在当前目录中查找匹配通配符模式 \"{0}\" 的文件",
         "findMatchingFilesWithPath": "在{1}目录下查找匹配通配符模式\"{0}\"的文件。",
         "finding": "查找",
+        "from": "来源",
         "globPattern": "全局模式",
         "grepOptions": {
           "caseInsensitive": "不区分大小写",
@@ -511,7 +591,6 @@
         "project": "项目",
         "projectRoot": "项目根目录",
         "readMode": "阅读模式",
-        "reading": "阅读",
         "replaceAllCount": "{0} 全局替换",
         "replaceAllOccurrences": "替换所有出现的位置",
         "resumeCommand": {
@@ -521,10 +600,10 @@
           "description": "请求代码审查"
         },
         "searchPath": "搜索路径",
-        "searching": "搜索",
         "startingLine": "起始行",
         "timeout": "超时",
         "timeoutInMs": "超时:{0}毫秒",
+        "to": "至",
         "todoList": "Todo List",
         "todoPriority": {
           "high": "高",
@@ -539,7 +618,9 @@
           }
         },
         "webFetch": "Web Fetch",
-        "writing": "编写"
+        "writing": "编写",
+        "directory": "目录",
+        "domain": "领域"
       },
       "code-completion": {
         "progressText": "正在计算AI代码补全..."
@@ -556,8 +637,6 @@
         "itemCount": "{0} 项目",
         "noItems": "无项目",
         "oneItem": "1 项",
-        "searched": "已检索",
-        "searching": "搜索",
         "todoList": "Todo List"
       },
       "completion": {
@@ -666,7 +745,6 @@
       },
       "core": {
         "agentConfiguration": {
-          "actions": "操作",
           "addCustomAgent": "添加自定义代理",
           "availableCapabilities": "可用功能",
           "completionNotificationIntro": "当该代理需要您关注时(完成任务或请求输入),您希望以何种方式收到通知。“默认”使用全局 ",
@@ -681,7 +759,30 @@
           "undeclaredTooltip": "该变量用于提示符,但代理未声明其描述。",
           "usedAgentSpecificVariables": "使用的代理特定变量",
           "usedGlobalVariables": "使用的全局变量",
-          "usedTools": "使用的工具"
+          "usedTools": "使用的工具",
+          "actions": "操作"
+        },
+        "agentsMd": {
+          "inactiveOverride": "非活动状态",
+          "legacyOverrides": "这些 project-info 提示的覆盖设置不会自动迁移,且不再作用于使用 AGENTS.md 的内置代理。请将您希望保留的指令移至相关项目的 AGENTS.md 文件中。这些指令仍适用于引用 project-info: {0} 的提示。",
+          "migrationResult": {
+            "backedUp": "之前的项目信息被保留为 `{0}`。",
+            "backupFailed": "无法将 {0} 重命名为 `{1}`,因此它仍然存在,且优先于 {2}。请重命名或删除它,以便开始使用 {2}。",
+            "empty": "AGENTS.md 迁移:无需迁移。",
+            "promptSyntax": "已迁移的{0}个文件中仍包含提示模板语法,而{1}已不再解析该语法。请检查并将其删除。",
+            "untrusted": "AGENTS.md 迁移:由于该工作区未被信任,因此未迁移任何项目信息。"
+          },
+          "openOverrideSources": "开源文件",
+          "rerunMigration": "重新运行 AGENTS.md 迁移"
+        },
+        "agentsMdAutoLoadedVariable": {
+          "description": "当工作区仅有一个根目录时,返回工作区根目录下 AGENTS.md 文件的内容,以确保其始终符合上下文"
+        },
+        "agentsMdContentVariable": {
+          "description": "返回工作区中 AGENTS.md 文件的完整内容"
+        },
+        "agentsMdVariable": {
+          "description": "列出了代理需要按需读取的 AGENTS.md 文件,即尚未加载的文件"
         },
         "agentsVariable": {
           "description": "返回系统中可用的代理列表"
@@ -706,7 +807,11 @@
           },
           "scopeBanner": "编辑{0}作用域。",
           "searchPlaceholder": "搜索 AI 设置",
-          "selectCategory": "选择一个类别进行配置。"
+          "selectCategory": "选择一个类别进行配置。",
+          "sessionOverride": {
+            "tooltip": "通过 --session-preference 为本次会话设置。在此处更改或重置该值将清除会话值,直至窗口重新加载。",
+            "tooltipWithValue": "通过 --session-preference: {0} 为本次会话设置。在此处更改或重置该值将清除会话值,直至窗口重新加载。"
+          }
         },
         "blinkTitle": {
           "agentCompleted": "Theia - 代理完成",
@@ -722,6 +827,7 @@
           },
           "description": "根据默认启用/禁用设置条件性解析提示符片段"
         },
+        "category": "AI",
         "changeSetSummaryVariable": {
           "description": "提供变更集中文件及其内容的摘要。"
         },
@@ -810,10 +916,10 @@
           "windowBlink": "窗口闪烁"
         },
         "openEditorsShortVariable": {
-          "description": "当前所有打开文件的简短引用(相对路径,以逗号分隔)"
+          "description": "当前所有打开的编辑器的简要参考(包含状态的相对路径,以逗号分隔)"
         },
         "openEditorsVariable": {
-          "description": "当前所有打开文件的逗号分隔列表,相对于工作区根目录。"
+          "description": "以逗号分隔的当前所有打开的编辑器列表,以工作区相对路径表示,每个路径后跟其状态(如有)(例如,“my-project/src/index.ts”(活动状态,有未保存的更改))。"
         },
         "preference": {
           "languageModelAliases": {
@@ -853,7 +959,9 @@
           "category": "AI 提示词模板"
         },
         "reasoning": {
-          "mdDescription": "聊天输入中推理选择器的默认值,适用于支持推理功能的模型。\n\n这是一项 UI 级设置:所选级别将在请求时转换为提供商的原生 API 参数(例如 Anthropic 的 `thinking` / `output_config.effort`、OpenAI 的 `reasoning.effort`、Gemini 的 `thinkingConfig`),并优先于通过 `#ai-features.modelSettings.requestSettings#` 为相同字段提供的任何原始值。\n\n每个条目包含:\n- `scope`:定义设置的适用范围(`modelId`、`providerId`、`agentId`)。\n- `reasoning.level`:取值为 `off`、`minimal`、`low`、`medium`、`high` 或 `auto`。\n\n运行时的优先级(从高到低):通过选择器覆盖的会话设置 → 本项首选项 → 模型声明的默认值。选择器显示的值即为最终发送的值。若需通过 `#ai-features.modelSettings.requestSettings#` 手动覆盖提供商的推理字段,请在此处将 `reasoning.level` 设为 `off`,以禁用基于级别的转换。\n\n条目匹配基于作用域的优先级(agent: 100, model: 10, provider: 1)。\n\n示例:\n```json\n[\n  { \"scope\": { \"providerId\": \"anthropic\" }, \"reasoning\": { \"level\": \"medium\" } },\n  { \"scope\": { \"modelId\": \"openai/gpt-5\" }, \"reasoning\": { \"level\": \"high\" } },\n  { \"scope\": { \"agentId\": \"Coder\" }, \"reasoning\": { \"level\": \"off\" } }\n]\n```",
+          "mdDescription": "聊天输入中推理选择器的默认值,适用于支持推理功能的模型。\n\n这是一项 UI 级设置:所选级别将在请求时转换为提供商的原生 API 参数(例如 Anthropic 的 `thinking` / `output_config.effort`、OpenAI 的 `reasoning.effort`、Gemini 的 `thinkingConfig`),且优先于通过 `#ai-features.modelSettings.requestSettings#` 为相同字段提供的任何原始值。\n\n每个条目包含:\n- `scope`:定义该设置的适用范围(`modelId`、`providerId`、`agentId`)。\n- `reasoning.level`:取值为 `off`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max` 或 `auto` 之一。\n支持的级别取决于模型。`none` 明确要求不进行推理;`off` 禁用 Ollama 上的推理。对于其他提供商,`off` 省略显式的推理操作,允许应用提供商的默认设置或原始请求设置。`auto` 使用提供商的默认设置。\n\n运行时的优先级(从高到低):通过选择器进行的会话覆盖 → 本首选项 → 模型声明的默认值。选择器显示的值即为最终发送的值。 若要通过 `#ai-features.modelSettings.requestSettings#` 手动覆盖提供商的推理字段,请在此处将 `reasoning.level` 设置为 `off`,以禁用基于级别的转换(Ollama 除外)。\n\n条目根据作用域的特异性进行匹配(agent: 100,model: 10,provider: 1 分)。\n\n示例:\n```json\n[\n  { \"scope\": { \"providerId\": \"anthropic\" }, \"reasoning\": { \"level\": \"medium\" } },\n  { \"scope\": { \"modelId\": \"openai/gpt-5\" }, \"reasoning\": { \"level\": \"high\" } },\n  { \"scope\": { \"agentId\": \"Coder\" }, \"reasoning\": { \"level\": \"off\" } }\n]\n```",
+          "noneDescription": "明确要求不进行推论。",
+          "offDescription": "省略显式的推理过程,允许采用提供商的默认设置或原始请求设置;在 Ollama 上,这会禁用推理功能。",
           "title": "推理默认值"
         },
         "requestSettings": {
@@ -910,10 +1018,10 @@
           "builtInVariable": "Theia 内置变量",
           "currentAbsoluteFilePath": "当前打开文件的绝对路径。请注意,大多数代理程序期望使用相对文件路径(相对于当前工作区)。",
           "currentFileContent": "当前打开文件的纯文本内容。此处不包括内容来源的相关信息。",
-          "currentRelativeDirPath": "包含当前打开文件的目录相对于工作区的路径(例如:my-project/src)。",
-          "currentRelativeFilePath": "当前打开的文件相对于工作区的路径(例如:my-project/src/index.ts)。",
+          "currentRelativeDirPath": "当前打开的文件所在目录相对于其工作区根目录的路径,不包含根目录名称(例如 src)。",
+          "currentRelativeFilePath": "当前打开的文件相对于其工作区根目录的路径,不包含根目录名称(例如:src/index.ts)。",
           "currentSelectedText": "当前在已打开的文件中选中的纯文本内容。此处不包括内容来源的相关信息。",
-          "dotRelativePath": "当前打开的文件相对于工作区的路径(“currentRelativeFilePath”)的简要说明。"
+          "dotRelativePath": "当前打开的文件相对于其工作区根目录的路径简写,不包含根目录名称(“currentRelativeFilePath”)。"
         },
         "variantSet": {
           "unavailableVariant": "{0} (不可用)",
@@ -973,8 +1081,8 @@
         "open-history-tooltip": "打开AI历史记录...",
         "request-card": {
           "promptVariant": "提示变体",
-          "request": "请求",
           "timestamp": "时间戳",
+          "request": "请求",
           "title": "请求"
         },
         "sortChronologically": {
@@ -1015,16 +1123,19 @@
         "agentConfiguration": {
           "agentMode": "Coder 的代理模式",
           "behavior": "行为",
+          "closeGenericCapabilitiesEditor": "关闭通用功能编辑器",
           "customAgentLocationQuickPick": {
-            "createNewFile": "创建新文件",
-            "openExistingFile": "打开现有文件",
             "placeholder": "选择创建或打开自定义代理文件的位置",
-            "title": "选择自定义代理程序文件的位置"
+            "title": "选择自定义代理程序文件的位置",
+            "createNewFile": "创建新文件",
+            "openExistingFile": "打开现有文件"
           },
+          "defaultAgentTag": "当聊天中未提及任何代理时显示的回复。可通过{0}设置进行修改。",
           "defaultChatAgent": "默认聊天机器人",
           "defaultChatAgentNone": "内置默认值",
           "defaultChatAgentNoneDescription": "无明确默认设置;Theia 会自动选用默认的聊天机器人。",
           "defaults": "默认设置",
+          "editGenericCapabilities": "编辑通用功能",
           "genericCapabilitiesSettings": "通用功能",
           "genericCapabilityType": {
             "agentDelegation": "代理委托",
@@ -1090,9 +1201,9 @@
         },
         "architectAgent": {
           "mode": {
-            "plan": "平面模式",
             "planNext": "规划模式(下一步)",
-            "simple": "简易模式"
+            "simple": "简易模式",
+            "plan": "平面模式"
           },
           "suggestion": {
             "executePlanWithCoder": "使用 Coder 执行 \"{0}\""
@@ -1153,7 +1264,7 @@
           "mdDescription": "此设置允许您访问最新的人工智能功能。            \n            需特别注意:这些功能可能持续向您授权访问的语言模型(LLMs)发起请求,由此产生的费用需密切监控。 启用此选项即表示您已知晓上述风险。            \n            **请注意！本节下方设置仅在主功能启用后生效。启用功能后,您需在下方至少配置一个LLM提供商。详情参见[文档](https://theia-ide.org/docs/user_ai/)**。"
         },
         "exploreAgent": {
-          "description": "一款代码库探索助手,能够从代码库中提取并提炼信息。它会报告现有内容的相关事实,提供代码片段,并描述观察到的模式。"
+          "description": "一个代码库探索助手,用于从代码库中提取并提炼信息。         它会报告现有内容的相关事实,提供代码片段,并描述观察到的模式。         当设计清晰但需要跨文件收集事实时(如调用位置、数据流、模式、涟漪检查),可将其作为辅助工具。         它不负责规划。 对于1-2个已知文件或单次定向搜索,请直接使用相关工具。"
         },
         "generalConfiguration": {
           "aboutCosts": "关于费用和数据使用情况",
@@ -1222,7 +1333,6 @@
           "noModels": "尚未发现相关模型。",
           "noProviders": "未安装任何语言模型提供程序。",
           "providers": "提供商",
-          "ready": "准备就绪",
           "refresh": "刷新模型列表",
           "refreshUnavailable": "在提供方获得凭据之前,无内容可刷新",
           "released": "已发布 {0}",
@@ -1265,8 +1375,7 @@
               "description": "在本地检出拉取请求,并保护现有工作树中的更改。"
             },
             "localValidation": {
-              "description": "为拉取请求执行本地安装、构建、代码检查、测试或类似的验证任务。",
-              "name": "构建"
+              "description": "为拉取请求执行本地安装、构建、代码检查、测试或类似的验证任务。"
             },
             "pendingGitHubReview": {
               "description": "委托 GitHub 代理在用户明确确认后,使用预先准备的内联评论创建或更新待处理的拉取请求审查。",
@@ -1309,7 +1418,6 @@
           "label": "技能与斜杠命令",
           "pageSubtitle": "模型可使用的技能以及通过 / 调用斜杠命令。打开一项技能以编辑其 SKILL.md 文件,或编辑斜杠命令的模板。"
         },
-        "recentChats": "最近聊天记录",
         "requiresApproval": "需要您的批准",
         "restrictedModeDetails": "AI 聊天、内联建议、代码操作和提示模板已禁用",
         "restrictedModeLabel": "AI 功能(在受限模式下已禁用)",
@@ -1342,6 +1450,9 @@
           "slashCommandsGroupDescription": "在聊天中输入 /name 即可调用的提示片段,可供一个或多个客服使用。",
           "slashCommandsSectionHeader": "斜杠命令"
         },
+        "theiaAgent": {
+          "description": "一款通用编辑工具,它遵循项目指令,加载相关技能,并在必要时将任务委托给专家。"
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "通过命令行参数,本次会话中已自动批准一项或多项 AI 工具。",
           "title": "AI 工具确认覆盖设置"
@@ -1366,6 +1477,10 @@
             "title": "重置所有工具确认模式"
           },
           "resetAllTooltip": "将所有工具重置为默认设置",
+          "sessionOverride": {
+            "tooltip": "通过 --session-preference 为本次会话设置。在此处更改任何工具的模式,或重置所有工具,都会清除所有工具的会话值,直到窗口重新加载为止。",
+            "tooltipWithValue": "通过 --session-preference: {0} 为本次会话设置。在此处更改任何工具的模式,或重置所有工具,都会清除每个工具的会话值,直到窗口重新加载为止。"
+          },
           "shellExecution": "Shell 命令执行",
           "toolOptions": {
             "confirm": {
@@ -1383,7 +1498,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} 参数",
           "argCountSingular": "1 个参数",
-          "argEnum": "以下之一:{0}",
           "contextGroup": "上下文变量",
           "contextGroupDescription": "可在提示中通过{0}名称进行引用,也可作为上下文附加到请求中,供代理及其工具进行检查。",
           "copyVariableName": "复制变量名",
@@ -1424,12 +1538,17 @@
             "description": "聊天功能只是开始。AI 还能在您输入时自动补全代码,并可通过 *Ctrl+I* 键在终端中提供协助。\n\n- [提示与技能]({0}\n):阅读并调整代理所遵循的操作指南。\n- [MCP 服务器]({1}\n):添加 {3}\n自带工具之外的其他工具。\n- [令牌使用情况]({2}\n):查看您的请求消耗了多少令牌。\n- [切换视图]({5}\n)(实验性功能):*AI First* 布局将聊天窗口移至主区域,资源管理器和源代码控制位于右侧。\n\n在支持的情况下,AI 历史记录视图会显示实际发送给模型的内容。\n\n更多详情请参阅 [文档]({4}\n)——我们随时欢迎您的反馈。\n",
             "title": "深入了解"
           },
+          "modelAliases": {
+            "description": "代理会按角色请求模型,例如 *default/code*。\n\n[打开“模型别名”页面]({0}\n),为每个角色选择要使用的模型。\n",
+            "title": "设置模型别名"
+          },
           "title": "开始使用 AI",
           "toolConfirmation": {
             "description": "代理会通过工具对您的工作区进行操作:读取文件、执行终端命令或编辑代码。\n\n每次调用工具时,系统都会先征得您的确认。在 [工具]({0}\n) 页面中,您可以更改此默认设置,或预先批准您信任的工具。\n\n当工作区未被信任时,AI 功能将完全禁用。请通过 [管理工作区信任]({1}\n) 针对每个项目进行设置。\n",
             "title": "掌控代理程序的行为"
           }
-        }
+        },
+        "recentChats": "最近聊天记录"
       },
       "llamaFile": {
         "prefs": {
@@ -1521,8 +1640,7 @@
             "title": "身份验证标头名称"
           },
           "serverUrl": {
-            "mdDescription": "远程MCP服务器的URL。若提供该地址,服务器将连接此URL而非启动本地进程。",
-            "title": "服务器URL"
+            "mdDescription": "远程MCP服务器的URL。若提供该地址,服务器将连接此URL而非启动本地进程。"
           },
           "title": "MCP服务器配置"
         },
@@ -1542,7 +1660,6 @@
         "addKeyValue": "添加 KEY=value…",
         "addScope": "添加作用域…",
         "autostart": "自动启动",
-        "connectServer": "连接",
         "copiedAllList": "已将所有工具复制到剪贴板(工具完整列表)",
         "copiedAllSingle": "已将所有工具复制到剪贴板(包含所有工具的单个提示片段)",
         "copiedForPrompt": "已将 {0} 复制到剪贴板(用于聊天或提示模板)",
@@ -1555,7 +1672,6 @@
         "deleteServerDialogMsg": "您确定要删除服务器\"{0}\"吗?",
         "deleteServerDialogTitle": "删除 MCP 服务器",
         "deleteServerError": "删除MCP服务器失败:{0}",
-        "environmentVariables": "环境变量",
         "form": {
           "argsPlaceholder": "空格分隔,例如:-y @modelcontextprotocol/server-brave-search",
           "authHeaderPlaceholder": "默认值:基于Bearer的授权",
@@ -1581,11 +1697,15 @@
         "saveServerError": "保存 MCP 服务器配置失败:{0}",
         "serverAuthToken": "授权令牌",
         "serverAuthTokenHeader": "身份验证标头名称",
-        "serverTypeLabel": "MCP 服务器",
-        "serverUrl": "服务器URL",
         "serversListTitle": "服务器",
         "showToolSettings": "显示工具",
-        "typeRemoteOAuth": "远程(OAuth)"
+        "typeRemoteOAuth": "远程(OAuth)",
+        "connectServer": "连接"
+      },
+      "ollama": {
+        "requestTimeout": {
+          "description": "等待从 Ollama 服务器接收数据的最大时间(单位:毫秒)。设置为 0 表示禁用。"
+        }
       },
       "openai": {
         "allowEnvApiKey": {
@@ -1625,7 +1745,7 @@
           "id": {
             "title": "用于在用户界面中标识自定义模型的唯一标识符"
           },
-          "mdDescription": "集成与 OpenAI API 兼容的自定义模型,例如通过 `vllm` 实现。必填属性为 `model` 和 `url`。            \n            可选地,您可以            \n            - 指定一个唯一的 `id`,用于在用户界面中标识该自定义模型。 如果未提供,则 `model` 将用作 `id`。            \n            - 提供一个 `apiKey` 以访问指定 URL 提供的 API。使用 `true` 表示使用全局 OpenAI API 密钥。            \n            - 提供 `apiVersion` 以访问 Azure 中指定 URL 提供的 API。使用 `true` 表示使用全局 OpenAI API 版本。            \n            - 为您的 Azure 部署提供一个 `deployment` 名称。            \n            - 将 `developerMessageSettings` 设置为 `user`、`system`、`developer`、`mergeWithFollowingUserMessage` 或 `skip` 之一,以控制开发者消息的            包含方式 (其中 `user`、`system` 和 `developer` 将作为角色使用;`mergeWithFollowingUserMessage` 会将系统消息作为前缀附加到后续用户消息前,或当后续消息非用户消息时将系统消息转换为用户消息;`skip` 则仅移除系统消息)。            默认值为 `developer`。            \n            - 指定 `supportsStructuredOutput: false` 以指示不使用结构化输出。            \n            - 指定 `enableStreaming: false` 以指示不使用流式传输。            \n            - 指定 `useResponseApi: true` 以使用较新的 OpenAI Response API 代替 Chat Completion API(需要兼容的端点)。            \n            - 指定 `reasoningSupport` 以启用聊天推理选择器。 提供一个包含            `supportedLevels`(例如 `[\"off\", \"low\", \"medium\", \"high\", \"auto\"]`)和可选的 `defaultLevel` 的对象。            \n            - 指定 `headers` 以在向端点发送的每次请求中附加额外的 HTTP 头部,例如 API 前置网关所需的头部。            \n            更多信息请参阅 [我们的文档](https://theia-ide.org/docs/user_ai/#openai-compatible-models-eg-via-vllm)。",
+          "mdDescription": "集成与 OpenAI API 兼容的自定义模型,例如通过 `vllm`。必需的属性为 `model` 和 `url`。            \n            可选地,您可以            \n            - 指定一个唯一的 `id`,用于在用户界面中识别该自定义模型。 如果未提供,则 `model` 将被用作 `id`。            \n            - 提供一个 `apiKey` 以访问指定 URL 提供的 API。使用 `true` 表示使用全局 OpenAI API 密钥。            \n            - 提供 `apiVersion` 以访问 Azure 中指定 URL 提供的 API。使用 `true` 表示使用全局 OpenAI API 版本。            \n            - 提供 Azure 部署的 `deployment` 名称。            \n            - 将 `developerMessageSettings` 设置为 `user`、`system`、`developer`、`mergeWithFollowingUserMessage` 或 `skip` 之一,以控制开发者消息的            包含方式 (其中 `user`、`system` 和 `developer` 将作为角色使用;`mergeWithFollowingUserMessage` 会将系统消息作为前缀附加到后续用户消息前,            或在后续消息非用户消息时将系统消息转换为用户消息;`skip` 则仅会移除系统消息)。            默认值为 `developer`。            \n            - 指定 `supportsStructuredOutput: false` 以指示不使用结构化输出。            \n            - 指定 `enableStreaming: false` 以指示不使用流式传输。            \n            - 指定 `useResponseApi: true` 以使用较新的 OpenAI Response API 代替 Chat Completion API(需要兼容的端点)。            \n            - 指定 `reasoningSupport` 以启用聊天推理选择器。 提供一个包含            `supportedLevels`(选项:`off`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`auto`)和可选的 `defaultLevel` 的对象。            `none` 会发送明确的“无推理”请求; `off` 省略生成的推理设置;`auto` 使用提供商的默认处理级别。            仅声明您的端点支持的级别。            \n            - 指定 `headers` 以在每次向端点发送请求时附加额外的 HTTP 头,例如 API 前端网关所需的头部。            \n            更多信息请参阅 [我们的文档](https://theia-ide.org/docs/user_ai/#openai-compatible-models-eg-via-vllm)。",
           "modelId": {
             "title": "模型ID"
           },
@@ -1673,6 +1793,9 @@
           "description": "当前工作区中特定文件的相对路径列表,用于作为提示模板。当多个位置存在相同ID(文件名)的模板时,冲突按优先级解决:特定模板文件(最高)> 工作区目录 > 全局目录(最低)。",
           "title": "工作区专属提示模板文件"
         }
+      },
+      "registry": {
+        "from": "来源:"
       },
       "scanoss": {
         "changeSet": {
@@ -1736,8 +1859,9 @@
             }
           }
         },
-        "askAi": "询问AI",
+        "askAiTerminal": "向 AI 咨询此命令",
         "askTerminalCommand": "询问有关终端命令的问题...",
+        "generateCommand": "通过 AI 生成命令",
         "hitEnterConfirm": "按下回车键确认",
         "howCanIHelp": "我能为您做些什么?",
         "tryAgain": "请重试...",
@@ -1749,52 +1873,17 @@
         "failedToGetTokenUsageData": "获取令牌使用数据失败:{0}",
         "inputTokens": "输入令牌",
         "label": "令牌使用",
-        "lastUsed": "上次使用",
+        "lastUsed": "最近使用",
         "noData": "目前尚无令牌使用数据。",
         "note": "令牌使用情况自应用程序启动时起进行追踪,且不进行持久化存储。",
         "outputTokens": "输出令牌",
         "readCachedInputTokens": "从缓存中读取输入令牌",
         "total": "总计"
       },
-      "vercelai": {
-        "anthropicApiKey": {
-          "mdDescription": "输入Vercel AI SDK使用的Anthropic模型API密钥。                 **请注意:**启用此选项后,API密钥将以明文形式存储在运行Theia的机器上。请使用环境变量`ANTHROPIC_API_KEY`安全设置密钥。"
-        },
-        "customEndpoints": {
-          "apiKey": {
-            "title": "要么提供访问指定网址所托管API的密钥,要么使用全局API密钥(`true`)。"
-          },
-          "enableStreaming": {
-            "title": "指示是否使用流式API。默认值为`true`。"
-          },
-          "id": {
-            "title": "用于在用户界面中标识自定义模型的唯一标识符"
-          },
-          "mdDescription": "集成与Vercel AI SDK兼容的自定义模型。必填属性为`model`和`url`。            \n            可选配置:            \n            - 指定唯一`id`以在UI中标识自定义模型。若未提供,则使用`model`作为`id`。            \n            - 提供`apiKey`以访问指定网址的API服务。 使用 `true` 表示使用全局 API 密钥。            \n            - 设置 `supportsStructuredOutput: false` 表示不使用结构化输出。            \n            - 设置 `enableStreaming: false` 表示不使用流式处理。            \n            - 设置 `provider` 标识模型来源(openai, anthropic)。",
-          "modelId": {
-            "title": "模型ID"
-          },
-          "supportsStructuredOutput": {
-            "title": "指示模型是否支持结构化输出。默认值为`true`。"
-          },
-          "url": {
-            "title": "模型托管的API端点"
-          }
-        },
-        "models": {
-          "description": "与Vercel AI SDK配合使用的官方模型",
-          "id": {
-            "title": "模型ID"
-          },
-          "model": {
-            "title": "模型名称"
-          }
-        },
-        "openaiApiKey": {
-          "mdDescription": "输入用于 Vercel AI SDK 的 OpenAI 模型 API 密钥。                 **请注意:** 使用此选项时,API 密钥将以明文形式存储在运行 Theia 的机器上。请使用环境变量 `OPENAI_API_KEY` 安全设置密钥。"
-        }
-      },
       "workspace": {
+        "agentsMdAgent": {
+          "description": "一个用于管理项目上下文的人工智能助手,其他AI代理会使用该上下文。该代理遵循开放的AGENTS.md标准(其他代理工具也能读取该标准),协助创建、更新和审查工作区根目录下的AGENTS.md文件。 它能够分析您的工作区以提供项目信息建议,整合现有的指令文件(如 CLAUDE.md 或 copilot-instructions.md),或根据您的需求更新该文件。"
+        },
         "allowedExternalPaths": {
           "description": "AI 工具可能访问的工作区外部的绝对路径或文件 URI(目录或文件)列表。支持使用 `~` 表示用户主目录。默认值为空;仅限主动启用。 所有接受路径参数的工具(包括写入文件的工具)均会遵循此设置。当工作区不受信任时,工作区范围内的值将被忽略。白名单目录中的符号链接将被追踪,且可能指向白名单外的文件;请仅添加您信任其内容的目录。",
           "title": "允许的外部路径"
@@ -1817,15 +1906,16 @@
           "description": "getFileContent 工具返回的内容最大大小(以千字节为单位)。当读取整个文件(不指定偏移量/限制)时,超过此限制的文件将返回错误。当使用偏移量和限制时,仅对请求的范围进行检查以验证是否超过此限制。",
           "title": "文件内容最大大小(KB)"
         },
-        "projectInfoAgent": {
-          "description": "一款用于管理项目信息模板的人工智能助手。该智能体可协助创建、更新和审查.prompts/project-info.prompttemplate文件,该文件为其他AI智能体提供项目背景信息。它能分析您的工作区,根据需求建议项目信息或更新现有模板。"
-        },
         "searchMaxResults": {
           "description": "工作区搜索功能返回的最大搜索结果数量。",
           "title": "最大搜索结果"
         },
         "workspaceAgent": {
-          "description": "Theia IDE内置的AI助手,专为协助软件开发者设计。该智能体可访问用户工作区,获取所有可用文件和文件夹列表并检索其内容,但无法修改文件。因此它能回答关于当前项目、项目文件及工作区源代码的问题,例如如何构建项目、源代码存放位置、特定代码或配置的查找路径等。"
+          "description": "{0}中集成的AI助手,旨在协助软件开发人员。该助手可访问用户的工作区,获取所有可用文件和文件夹的列表,并检索其内容。 它无法修改文件。因此,它能够回答有关当前项目、项目文件以及工作区中源代码的问题,例如如何构建项目、源代码应放置在何处、如何查找特定代码或配置等。它会进行探索并制定实施计划(任务上下文)。 当“应进行哪些更改?”这一问题本身尚不明确时,可将其任务委托给该助手:例如设计决策、涉及 3 个以上文件或 2 个以上包的更改,或跨越架构层级的更改。"
+        },
+        "writeContentMaxSizeKB": {
+          "description": "全文件写入工具(writeFileContent 和 suggestFileContent)所接受的内容最大大小(以千字节为单位)。超过此大小的写入请求将被拒绝,并提示用户改用基于替换的工具。",
+          "title": "内容最大长度(KB)"
         }
       }
     },
@@ -1843,8 +1933,6 @@
       "confirm": "确认",
       "deleteChat": "删除聊天记录",
       "initiate-session-task-context": "任务背景:启动会话",
-      "navigate-back": "返回导航",
-      "navigate-forward": "向前导航",
       "noOutput": "无输出",
       "open-current-session-summary": "打开当前会话摘要",
       "open-settings-tooltip": "打开 AI 设置...",
@@ -1853,8 +1941,10 @@
       "scroll-lock": "锁定滚动",
       "scroll-unlock": "解锁滚动",
       "session-settings": "设置会话设置",
-      "showChats": "显示聊天...",
-      "summarize-current-session": "总结当前会话"
+      "summarize-current-session": "总结当前会话",
+      "navigate-back": "返回导航",
+      "navigate-forward": "向前导航",
+      "showChats": "显示聊天..."
     },
     "ai-claude-code": {
       "open-config": "打开Claude代码配置",
@@ -1869,10 +1959,8 @@
         "description": "AI 设置已移至“AI 配置”视图。打开该视图可配置提供程序、模型、代理等。"
       },
       "preferences": {
-        "linuxEnvHint": "在 Linux 系统中,若通过桌面快捷方式启动应用程序,请确保该变量已在 `~/.profile`(而非仅在 `~/.bashrc`)中定义。详情请参阅 [文档](https://theia-ide.org/docs/user_ai/#setting-api-keys)。",
-        "title": "AI功能"
-      },
-      "showChat": "显示聊天"
+        "linuxEnvHint": "在 Linux 系统中,若通过桌面快捷方式启动应用程序,请确保该变量已在 `~/.profile`(而非仅在 `~/.bashrc`)中定义。详情请参阅 [文档](https://theia-ide.org/docs/user_ai/#setting-api-keys)。"
+      }
     },
     "ai-editor": {
       "contextMenu": "询问AI",
@@ -1932,7 +2020,6 @@
       "todoTool": {
         "noTasks": "无任务"
       },
-      "userInteractionCanceled": "已取消",
       "userInteractionCommentPlaceholder": "为这一步添加评论...",
       "userInteractionEmpty": "空",
       "userInteractionFinishStep": "完成",
@@ -1942,8 +2029,9 @@
       "userInteractionPreparing": "正在准备用户交互...",
       "userInteractionPreparingSteps": "准备工作:{0}({1} 步骤)",
       "userInteractionPreparingTitle": "准备中:{0}",
-      "userInteractionStepLabel": "{1} 的第{0}步",
-      "userInteractionWorkingCopy": "Working Copy"
+      "userInteractionWorkingCopy": "Working Copy",
+      "userInteractionCanceled": "已取消",
+      "userInteractionStepLabel": "{1} 的第{0}步"
     },
     "ai-mcp": {
       "blockedServersLabel": "MCP服务器(自动启动被阻止)"
@@ -1979,6 +2067,7 @@
         "mdDescription": "针对每个构建产物的 `#ai-features.registry.autoUpdate#` 覆盖设置,其键值为 `skill:<skillId>`、`mcp:<serverId>` 或 `plugin:<pluginId>`。 通常通过“扩展”视图中的齿轮菜单管理这些条目;没有相关条目的组件将遵循默认设置。"
       },
       "mcp": {
+        "registryLatestVersion": "MCP 注册表:{0}",
         "updated": "已更新 MCP 服务器“{0}”。"
       },
       "plugin": {
@@ -2126,8 +2215,6 @@
       "configurePermissions": "配置 shell 命令权限",
       "confirmExecution": "确认Shell命令",
       "denialReason": "原因",
-      "executionCanceled": "已取消",
-      "executionDenied": "拒绝",
       "executionDeniedWithReason": "拒绝并说明原因",
       "partialOutput": "部分输出",
       "shellCommandAllowlist": {
@@ -2137,7 +2224,7 @@
         "description": "应始终拒绝的shell命令模式列表。匹配这些模式的命令将自动拒绝且无需确认。采用模式语法:\"git push\"(精确匹配)或\"git push *\"(带任意参数)。默认包含危险命令模式(eval、exec、sudo、rm -rf等)。"
       },
       "timeout": "超时",
-      "workingDirectory": "工作目录"
+      "executionCanceled": "已取消"
     },
     "ai-tool-sketchpad": {
       "addItemProperty": "添加项目属性",
@@ -2216,7 +2303,6 @@
       "optional": "可选",
       "selectAuth": "选择身份验证方法",
       "selectCollaboration": "选择协作选项",
-      "serverUrl": "服务器URL",
       "serverUrlDescription": "用于实时协作会话的开放协作工具服务器实例的URL",
       "sharedSession": "共享了协作会话",
       "startSession": "启动或加入协作会话",
@@ -2243,6 +2329,9 @@
         "collapseLeftPanel": "切换左侧面板",
         "collapseRightPanel": "切换右侧面板",
         "collapseTab": "折叠侧边面板",
+        "hideSidePanelItem": "从侧边栏隐藏",
+        "keepSidePanelItem": "保留在侧边栏中",
+        "resetHiddenSidePanelItems": "重置隐藏的侧边栏项目",
         "showNextTabGroup": "切换到下一组标签页",
         "showNextTabInGroup": "切换到组中的下一个标签页",
         "showPreviousTabGroup": "切换到上一个标签组",
@@ -2258,10 +2347,23 @@
         "visual": "显示标签页的视觉预览。"
       },
       "highlightModifiedTabs": "控制是否在已修改(脏)的编辑器标签页上绘制顶部边框。",
+      "http": {
+        "proxy": "要使用的代理设置。如果未设置,将从 `http_proxy` 和 `https_proxy` 环境变量中继承。",
+        "proxyAuthorization": "每次网络请求中作为 `Proxy-Authorization` 头部发送的值。",
+        "proxyStrictSSL": "控制是否应根据提供的 CA 列表对代理服务器证书进行验证。",
+        "proxySupport": "请使用扩展的代理支持功能。",
+        "systemCertificates": "控制是否应从操作系统加载 CA 证书。在 Windows 和 macOS 系统上,关闭此选项后需要重新加载窗口。"
+      },
       "jumpListName": "最近的工作区",
       "keybinding": {
+        "characterRequiresCodeDispatch": "字符快捷键需要将“keyboard.dispatch”首选项设置为“code”。",
+        "commandModifierAltGraphCharacterUnavailable": "在当前键盘布局下,逻辑字符与{0}命令修饰符无法同时输入。",
         "duplicateModifierError": "无法解析键绑定 {0} 重复修饰符",
+        "invalidCharacter": "无效的 Unicode 字符 {0}。",
         "metaError": "无法解析键绑定{0}元数据仅适用于OSX系统",
+        "shiftedAltGraphCharacterUnavailable": "在当前键盘布局下,无法同时输入逻辑字符和 Shift 修饰键。",
+        "unavailableCharacter": "当前键盘布局中没有该键。",
+        "unknownScanCode": "未知扫描码 {0}。请使用受支持的 KeyboardEvent.code 名称。",
         "unrecognizedKeyError": "在{1}中未识别的键{0}"
       },
       "keybindingStatus": "{0} 按下后,等待更多按键输入",
@@ -2284,6 +2386,7 @@
         "selectPerspective": "选择视图",
         "switchPerspective": "切换视图(实验性功能)"
       },
+      "pinnedTabSizing": "控制固定编辑器标签页的大小。固定标签页通常在取消固定前不会关闭。固定标签页会将其移至标签栏顶部固定组的最末尾。当设置为“缩小”时,固定标签页还将以紧凑的固定尺寸显示。",
       "quitMessage": "任何未保存的更改都将不会被保存。",
       "resetWorkbenchLayout": "重置工作区布局",
       "searchbox": {
@@ -2295,14 +2398,20 @@
       },
       "secondaryWindow": {
         "alwaysOnTop": "启用后,次级窗口将始终位于所有其他窗口之上,包括不同应用程序的窗口。",
+        "closeBehavior": {
+          "close": "辅助窗口中的视图已关闭。那些会丢失状态的视图(例如包含未保存更改的编辑器)已移回主窗口。",
+          "moveToMainWindow": "次级窗口中的所有视图均已移回主窗口。"
+        },
         "description": "设置提取的辅助窗口的初始位置和大小。",
         "fullSize": "提取的控件位置与尺寸将与运行中的Theia应用程序保持一致。",
         "halfWidth": "提取的控件位置与尺寸将占运行中Theia应用程序宽度的一半。",
-        "originalSize": "提取的控件位置与尺寸将与原始控件保持一致。"
+        "originalSize": "提取的控件位置与尺寸将与原始控件保持一致。",
+        "restore": "控制启动时是否恢复子窗口。若禁用此选项,其视图将转而在主窗口中恢复。"
       },
       "severity": {
         "log": "日志"
       },
+      "shellEnvironmentResolutionTimeout": "控制应用程序启动时,在放弃解析登录 shell 环境之前等待的超时时间(以秒为单位)。其 `PATH` 变量可让终端、任务、调试适配器和扩展程序找到 shell 配置中提供的工具。该设置将在应用程序下次启动时生效。",
       "silentNotifications": "控制是否抑制通知弹窗。",
       "tabDefaultSize": "指定选项卡的默认大小。",
       "tabMaximize": "控制是否在双击标签页时将其最大化。",
@@ -2357,6 +2466,8 @@
       "missingConfiguration": "动态配置项“{0}:{1}”缺失或不适用",
       "pause": "暂停",
       "pauseAll": "暂停全部",
+      "restartFrameFailed": "无法重启框架。",
+      "restartFrameNotSupported": "调试适配器不支持重启帧。",
       "step": "步骤",
       "taskTerminatedBySignal": "任务 '{0}' 因信号 {1} 而终止。",
       "taskTerminatedForUnknownReason": "任务“{0}”因未知原因终止。",
@@ -2384,16 +2495,14 @@
       "editor.bracketPairColorization.enabled": "控制括号配对着色功能的启用状态。使用 `#workbench.colorCustomizations#` 可覆盖括号高亮颜色。",
       "editor.codeActions.triggerOnFocusChange": "当`#files.autoSave#`设置为`afterDelay`时,启用触发`#editor.codeActionsOnSave#`。代码操作必须设置为`always`才能在窗口和焦点变化时触发。",
       "editor.detectIndentation": "控制在打开文件时是否根据文件内容自动检测`#editor.tabSize#`和`#editor.insertSpaces#`设置。",
+      "editor.hover.enabled2": "按住 `Control` 或 `Alt` 键(即 `#editor.multiCursorModifier#` 的相反修饰键)时会显示悬停提示",
       "editor.inlayHints.enabled1": "嵌入式提示默认显示,按住Ctrl+Alt键时隐藏。",
       "editor.inlayHints.enabled2": "嵌入式提示默认隐藏,按住Ctrl+Alt键时显示",
       "editor.inlayHints.fontFamily": "控制编辑器内嵌提示的字体家族。若设置为空值,则使用`#editor.fontFamily#`。",
       "editor.inlayHints.fontSize": "控制编辑器内嵌提示的字体大小。当配置值小于`5`或大于编辑器字体大小时,默认使用`#editor.fontSize#`。",
-      "editor.inlineSuggest.edits.experimental.enabled": "控制是否启用内联建议中的实验性编辑功能。",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "控制是否仅在光标靠近建议时显示内联建议。",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "控制是否在内联建议中启用实验性的交错行差异比较功能。",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "控制是否启用内联建议中的实验性编辑功能。",
       "editor.insertSpaces": "按下`Tab`键时插入空格。当`#editor.detectIndentation#`启用时,此设置将根据文件内容被覆盖。",
       "editor.quickSuggestions": "控制输入时是否自动显示建议。此设置可分别针对注释、字符串及其他代码输入场景进行配置。快速建议可设置为幽灵文本显示或通过建议控件呈现。另请注意`#editor.suggestOnTriggerCharacters#`设置,该参数控制是否通过特殊字符触发建议功能。",
+      "editor.suggest.selectionMode": "控制小部件显示时是否选中建议项。请注意,此设置仅适用于自动触发的建议(`#editor.quickSuggestions#` 和 `#editor.suggestOnTriggerCharacters#`),而当通过 `Ctrl+Space` 等操作显式调用时,建议项始终会被选中。",
       "editor.suggestFontSize": "建议组件的字体大小。当设置为`0`时,将使用`#editor.fontSize#`的值。",
       "editor.suggestLineHeight": "建议控件的行高设置。当设置为`0`时,将使用`#editor.lineHeight#`的值。最小值为8。",
       "editor.tabSize": "制表符等同于多少个空格。当`#editor.detectIndentation#`启用时,此设置将根据文件内容被覆盖。",
@@ -2442,6 +2551,7 @@
       "cwd": "为新建外部终端选择当前工作目录"
     },
     "file-search": {
+      "placeholder": "按文件名搜索(输入 {0} 可跳转至该行,输入 {1} 可跳转至该符号)",
       "toggleExcludedFiles": " (按{0}可显示/隐藏被排除的文件)"
     },
     "fileDialog": {
@@ -2503,6 +2613,8 @@
       "editKeybindingTitle": "编辑{0}的键盘快捷键",
       "editWhenExpression": "编辑表达式...",
       "editWhenExpressionTitle": "{0} 的表达式编辑器",
+      "inactiveKeybinding": "在当前键盘布局下不可用",
+      "interpretationShadowing": "命令修饰符的解释优先于此键绑定。",
       "keybinding": {
         "copy": "复制键盘快捷键",
         "copyCommandId": "复制键盘快捷键命令ID",
@@ -2511,10 +2623,13 @@
         "editWhenExpression": "编辑键绑定时表达式..."
       },
       "keybindingCollidesValidation": "当前键绑定冲突",
+      "keybindingDescription": "用空格分隔的逻辑键或键序列。物理键请使用 [ScanCode],保留的 Unicode 字符请使用 [char:0x...]。",
+      "physicalRealizationUnavailable": "无物理实现",
       "requiredKeybindingValidation": "键绑定值为必填项",
       "resetKeybindingConfirmation": "您确定要将此键绑定重置为默认值吗?",
       "resetKeybindingTitle": "重置{0}的键盘快捷键",
-      "resetMultipleKeybindingsWarning": "若该命令存在多个键绑定,所有键绑定都将被重置。"
+      "resetMultipleKeybindingsWarning": "若该命令存在多个键绑定,所有键绑定都将被重置。",
+      "windowsRecorderGuidance": "按下所需的键盘组合,然后按 ENTER 键。AltGr 组合键将以对应的逻辑字符形式保存。"
     },
     "localize": {
       "offlineTooltip": "无法连接到后端。"
@@ -2680,8 +2795,18 @@
       "webviewWarnIfUnsecure": "警告用户当前部署的WebView存在安全隐患。"
     },
     "preferences": {
-      "ai-features": "AI功能",
+      "ai-features": {
+        "ai-enable": "AI 支持",
+        "code-completion": "代码补全",
+        "model-settings": "模型设置",
+        "open-ai-custom": "{0} 自定义模型",
+        "open-ai-official": "{0} 官方型号",
+        "promptTemplates": "提示模板",
+        "workspace-functions": "工作区功能"
+      },
       "hostedPlugin": "托管插件",
+      "restrictedSettings": "在受限模式下不生效的工作区设置",
+      "saveFailed": "无法保存 {0}。",
       "sessionOverride": {
         "suffix": "由会话覆盖",
         "suffixTooltip": "此首选项通过 --session-preference 设置会话值。在此处编辑该值将清除本会话剩余时间内的会话覆盖设置。"
@@ -2690,18 +2815,17 @@
         "statusBar": "会话首选项({0})",
         "tooltipBody": "这些设置是通过 --session-preference 参数传递的,仅存在于内存中。点击某个设置名称即可跳转至“设置”视图中的相应项。",
         "tooltipChangeNote": "编辑其中任何一项都会清除本次运行的会话覆盖设置。若要在下次启动时使用已保存的值,请在不带 --session-preference 参数的情况下重新启动。",
-        "tooltipHeader": "这些设置在本会话中被覆盖",
-        "valueOff": "关闭",
-        "valueOn": "on"
+        "tooltipHeader": "这些设置在本会话中被覆盖"
       },
-      "toolbar": "工具栏"
+      "toolbar": "工具栏",
+      "writeFailed": "无法将设置写入{0}。"
     },
     "property-view": {
-      "directory": "目录",
       "lastModified": "最后修改时间",
       "noProperties": "无可用属性。",
       "properties": "属性",
-      "symbolicLink": "符号链接"
+      "symbolicLink": "符号链接",
+      "directory": "目录"
     },
     "remote": {
       "dev-container": {
@@ -2759,23 +2883,26 @@
       "dirtyDiff": {
         "close": "关闭 更改 预览视图"
       },
-      "history": "历史",
       "justNow": "刚才",
       "mergeEditor": {
         "resetConfirmationTitle": "您确定要重置此编辑器中的合并结果吗?"
       },
+      "multiDiffEditor": {
+        "goToNextFile": "转到下一份文件",
+        "goToPreviousFile": "转到上一份文件",
+        "loadFailed": "加载差异失败:{0}"
+      },
       "noChanges": "没有修改过的文件。",
       "noHistory": "没有源代码控制历史记录。",
-      "noHistoryForError": "{0} 没有历史记录",
       "openCommit": "打开提交",
       "pickHistoryItemRefs": "选择历史记录项参考...",
       "pickHistoryItemRefsPlaceholder": "选择一个或多个历史记录项引用",
-      "prepositionIn": "以及",
       "refPickerBranches": "分支",
       "refPickerRemoteBranches": "远程分支",
       "refPickerTags": "标签",
       "unamend": "不修改",
-      "unamendCommit": "不修改提交"
+      "unamendCommit": "不修改提交",
+      "history": "历史"
     },
     "search-in-workspace": {
       "includeIgnoredFiles": "包含忽略文件",
@@ -2785,7 +2912,9 @@
       "searchOnEditorModification": "在编辑器内容修改时自动搜索当前编辑器。"
     },
     "secondary-window": {
-      "extract-widget": "将视图移至辅助窗口"
+      "extract-widget": "将视图移至辅助窗口",
+      "restore-all-widgets": "将所有视图移至主窗口",
+      "restore-widget": "将视图移至主窗口"
     },
     "shell-area": {
       "secondary": "辅助窗口"
@@ -2822,13 +2951,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "任务执行在受限模式下被禁用",
       "taskTerminatedBySignal": "任务 '{0}' 被信号 {1} 终止。",
-      "terminalWillBeReusedByTasks": "终端将被任务重复使用。"
+      "terminalWillBeReusedByTasks": "终端将被任务重复使用。",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "默认构建任务的名称"
+        }
+      }
     },
     "telemetry": {
       "filters": "限制发送到每个遥测接收端的主题模式。未指定条目表示允许所有接收端感兴趣的主题;空数组则表示禁用该接收端。"
     },
     "terminal": {
+      "blockActions": "终端块操作",
       "defaultProfile": "{0} 使用的默认配置文件",
+      "enableCommandBlockActions": "在终端中启用命令块操作。每个命令块都会添加一个操作按钮。其菜单可复制命令或输出内容、滚动至块的顶部或底部,或在启用 AI 功能时向 AI 咨询该块的相关信息。更改仅适用于修改此设置后执行的命令。仅在启用 {0} 时有效。",
       "enableCommandHistory": "通过 shell 注入功能,分别跟踪终端命令及其输出。这支持多种使用场景,例如在 UI 中直观区分命令,以及为 AI 代理提供更结构化的终端访问权限。切换此设置不会影响已打开的终端。\n\n&nbsp;\n\n目前,此功能仅支持运行 bash 或 zsh 的任务终端和用户终端。",
       "enableCommandSeparator": "在终端中,在已执行的命令与其输出结果之间启用视觉分隔线。更改仅适用于修改此设置后执行的命令。仅在启用{0}时生效。",
       "enableCopy": "启用 Ctrl+C(macOS 上为 Cmd+C)以复制选定文本",
@@ -2842,7 +2978,10 @@
       "profiles": "创建新终端时显示的配置文件。可手动设置路径属性并添加可选参数。\n将现有配置文件设为`null`可将其从列表中隐藏,例如:`\"{0}\": null`。",
       "rendererType": "控制终端的渲染方式。",
       "rendererTypeDeprecationMessage": "渲染器类型不再作为选项提供支持。",
+      "scrollBlockBottom": "滚动至代码块底部",
+      "scrollBlockTop": "滚动至该代码块顶部",
       "selectProfile": "为新终端选择配置文件",
+      "selectSplitProfile": "为分屏终端选择一个配置文件",
       "shell.deprecated": "此方法已弃用,当前推荐配置默认终端的方式是:在 'terminal.integrated.profiles.{0}' 路径下创建终端配置文件,并通过 'terminal.integrated.defaultProfile.{0}' 将其配置文件名设为默认值。",
       "shellArgsLinux": "在Linux终端中使用的命令行参数。",
       "shellArgsOsx": "在 macOS 终端中使用的命令行参数。",
@@ -2863,8 +3002,6 @@
       "deleteGroup": "删除组",
       "deletePage": "删除页面",
       "deleteTerminal": "删除终端",
-      "group": "组",
-      "label": "终端",
       "maximizeBottomPanel": "最大化底部面板",
       "minimizeBottomPanel": "最小化底部面板",
       "openTerminalManager": "打开终端管理器",
@@ -2873,7 +3010,8 @@
       "resetTerminalManagerLayout": "重置终端管理器布局",
       "tabsDisplay": "控制终端显示方式。\"树状\"模式在单一视图中以树形结构管理多个终端,\"标签页\"模式则将每个终端独立显示于单独标签页中。",
       "toggleTreeView": "切换树状视图",
-      "treeViewLocation": "终端管理器树状视图的位置。仅当 'terminal.grouping.mode' 设置为 'tree' 时生效。"
+      "treeViewLocation": "终端管理器树状视图的位置。仅当 'terminal.grouping.mode' 设置为 'tree' 时生效。",
+      "group": "组"
     },
     "test": {
       "cancelAllTestRuns": "取消所有测试运行",
@@ -2913,7 +3051,7 @@
       "confirmDialogMessage": "扩展程序\"{0}\"未经验证,可能存在安全风险。",
       "confirmDialogTitle": "您确定要继续安装吗?",
       "downloadCount": "下载次数:{0}",
-      "duplicateVSIX": "无法从 VSIX 安装“{0}”。该扩展已安装。请先卸载现有扩展,然后再从 VSIX 安装新版本。",
+      "duplicateVSIX": "无法从 VSIX 安装 {0}。{1}",
       "errorFetching": "获取扩展时出错。",
       "errorFetchingConfigurationHint": "这可能是由于网络配置问题导致的。",
       "failedInstallingVSIX": "无法从VSIX安装{0}。",
@@ -2922,6 +3060,10 @@
       "onlyShowVerifiedExtensionsDescription": "此设置使{0}仅显示经过验证的扩展程序。",
       "onlyShowVerifiedExtensionsTitle": "仅显示已验证的扩展",
       "recommendedExtensions": "此工作区推荐使用的扩展名称列表。",
+      "replaceBuiltInVSIXMessage": "扩展“{0}”的版本 {1} 已内置。您是否要将内置的版本 {1} 替换为该 VSIX 文件中的版本 {2}?",
+      "replaceVSIXMessage": "扩展“{0}”的版本 {1} 已安装。您是否要用此 VSIX 文件中的版本 {2} 替换它?",
+      "replaceVSIXTitle": "扩展已安装",
+      "replacedVSIX": "已将扩展名“{0}”替换为版本 {1}。请重新加载窗口以启用该功能。",
       "restrictedModeInstallWarning": "如果“{0}”扩展不支持在受限模式下运行,则可能会被禁用。请信任此工作区以确保扩展能按预期运行。",
       "searchPlaceholder": "在{0}中搜索扩展",
       "showInstalled": "显示已安装的扩展",
@@ -2937,7 +3079,6 @@
     },
     "workspace": {
       "bothAreDirectories": "这两个资源都是目录。",
-      "clickToManageTrust": "点击管理信任设置。",
       "compareWithEachOther": "相互比较",
       "confirmDeletePermanently.description": "使用回收站删除\"{0}\"失败。是否要永久删除?",
       "confirmDeletePermanently.solution": "您可在首选项中禁用回收站功能。",
@@ -2962,10 +3103,12 @@
       "removeFolder": "您确定要从工作区中删除以下文件夹吗?",
       "removeFolders": "您确定要从工作区中删除以下文件夹吗?",
       "restrictedModeDescription": "由于此工作区未被信任,部分功能已被禁用。",
-      "restrictedModeNote": "*请注意:Theia 中的工作区信任功能目前仍在开发中;并非所有功能都已与工作区信任集成*",
       "schema": {
         "folders": {
-          "description": "工作区中的根文件夹"
+          "description": "工作区中的根文件夹",
+          "name": {
+            "description": "文件夹的可选名称,将显示在此处以替代文件夹名称"
+          }
         },
         "title": "工作区文件"
       },
@@ -3014,7 +3157,9 @@
         }
       },
       "workspaceFolderAdded": "已创建具有多个根目录的工作区。是否将工作区配置保存为文件?",
-      "workspaceFolderAddedTitle": "文件夹已添加到工作区"
+      "workspaceFolderAddedTitle": "文件夹已添加到工作区",
+      "clickToManageTrust": "点击管理信任设置。",
+      "restrictedModeNote": "*请注意:Theia 中的工作区信任功能目前仍在开发中;并非所有功能都已与工作区信任集成*"
     }
   },
   "vsx.disabling": "禁用",

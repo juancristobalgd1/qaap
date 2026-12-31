@@ -73,6 +73,7 @@ describe('mobile-panel-resize-drag', () => {
             button: 0,
             pointerId: 7,
             pointerType: 'mouse',
+            isPrimary: true,
         }));
         document.dispatchEvent(new PointerEvent('pointermove', {
             bubbles: true,
@@ -81,6 +82,7 @@ describe('mobile-panel-resize-drag', () => {
             button: 0,
             pointerId: 7,
             pointerType: 'mouse',
+            isPrimary: true,
         }));
         document.dispatchEvent(new PointerEvent('pointerup', {
             bubbles: true,
@@ -89,6 +91,7 @@ describe('mobile-panel-resize-drag', () => {
             button: 0,
             pointerId: 7,
             pointerType: 'mouse',
+            isPrimary: true,
         }));
 
         expect(started).to.equal(1);
@@ -118,6 +121,7 @@ describe('mobile-panel-resize-drag', () => {
             button: 0,
             pointerId: 11,
             pointerType: 'mouse',
+            isPrimary: true,
         }));
         document.dispatchEvent(new PointerEvent('pointermove', {
             bubbles: true,
@@ -126,6 +130,7 @@ describe('mobile-panel-resize-drag', () => {
             button: 0,
             pointerId: 11,
             pointerType: 'mouse',
+            isPrimary: true,
         }));
         document.dispatchEvent(new PointerEvent('pointerup', {
             bubbles: true,
@@ -134,6 +139,7 @@ describe('mobile-panel-resize-drag', () => {
             button: 0,
             pointerId: 11,
             pointerType: 'mouse',
+            isPrimary: true,
         }));
 
         expect(moves).to.deep.equal([260]);
@@ -163,6 +169,7 @@ describe('mobile-panel-resize-drag', () => {
             button: 0,
             pointerId: 1,
             pointerType: 'mouse',
+            isPrimary: true,
         }));
 
         expect(started).to.equal(0);

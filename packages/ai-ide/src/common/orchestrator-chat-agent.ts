@@ -21,8 +21,8 @@ import { ChatToolRequest } from '@theia/ai-chat/lib/common/chat-tool-request-ser
 import { AbstractStreamParsingChatAgent, SystemMessageDescription } from '@theia/ai-chat/lib/common/chat-agents';
 import { MutableChatRequestModel, InformationalChatResponseContentImpl } from '@theia/ai-chat/lib/common/chat-model';
 import { generateUuid, ILogger, nls, PreferenceService } from '@theia/core';
-import { orchestratorTemplate } from './orchestrator-prompt-template';
-import { PREFERENCE_NAME_ORCHESTRATOR_EXCLUSION_LIST } from './ai-ide-preferences';
+import { orchestratorTemplate } from './orchestrator-prompt-template.js';
+import { PREFERENCE_NAME_ORCHESTRATOR_EXCLUSION_LIST } from './ai-ide-preferences.js';
 
 export const OrchestratorChatAgentId = 'Orchestrator';
 const OrchestratorRequestIdKey = 'orchestratorRequestIdKey';
@@ -36,7 +36,7 @@ export class OrchestratorChatAgent extends AbstractStreamParsingChatAgent {
     name = OrchestratorChatAgentId;
     languageModelRequirements: LanguageModelRequirement[] = [{
         purpose: 'agent-selection',
-        identifier: 'default/universal',
+        identifier: 'default/fast',
     }];
     protected defaultLanguageModelPurpose: string = 'agent-selection';
 
@@ -130,6 +130,7 @@ export class OrchestratorChatAgent extends AbstractStreamParsingChatAgent {
                 reasoning: commonSettings?.reasoning,
                 agentId: this.id,
                 sessionId: request.session.id,
+                parentSessionId: request.session.parentSessionId,
                 requestId: request.id,
                 subRequestId: subRequestId,
                 cancellationToken: request.response.cancellationToken,

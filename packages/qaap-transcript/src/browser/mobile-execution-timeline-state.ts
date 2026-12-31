@@ -18,16 +18,20 @@ import type { MobileExecutionEvent } from './mobile-execution-event-types';
 /** Data attribute: stable id of the execution event a `section` element renders. */
 export const MOBILE_EVENT_ID_ATTR = 'data-mobile-event-id';
 
-/** Caches the last-rendered event list for a timeline container so streaming
- *  patches can diff against it without re-parsing the DOM. */
+/**
+ * Caches the last-rendered event list for a timeline container so streaming
+ *  patches can diff against it without re-parsing the DOM.
+ */
 export const timelineEventCache = new WeakMap<HTMLElement, readonly MobileExecutionEvent[]>();
 
-/** Latest raw (un-stripped) terminal result for a collapsed terminal `<details>`
+/**
+ * Latest raw (un-stripped) terminal result for a collapsed terminal `<details>`
  *  card, keyed by the details element. Terminal cards are collapsed by
  *  default, so building the highlighted output (which requires
  *  stripAnsiEscapes over the full — possibly large — result) is deferred
  *  until the card is first opened; this map lets the deferred render pick up
- *  whatever the latest streamed result was by then. */
+ *  whatever the latest streamed result was by then.
+ */
 export const pendingTerminalOutputResult = new WeakMap<HTMLDetailsElement, string>();
 
 /** Where the rest of a card's output is, while {@link pendingTerminalOutputResult} holds only its start and end. */
@@ -81,8 +85,10 @@ export function timelineTerminalOpenStateKey(toolUseId: string): string {
     return TIMELINE_TERMINAL_OPEN_STATE_PREFIX + toolUseId;
 }
 
-/** Records the latest user/programmatic open state for `key`, evicting the
- *  least-recently-touched entry once the cap is exceeded. */
+/**
+ * Records the latest user/programmatic open state for `key`, evicting the
+ *  least-recently-touched entry once the cap is exceeded.
+ */
 export function recordTimelineDetailsOpenState(key: string, open: boolean): void {
     timelineDetailsOpenState.delete(key);
     timelineDetailsOpenState.set(key, open);
@@ -107,6 +113,8 @@ export function resetTimelineDetailsOpenStateForTesting(): void {
     timelineDetailsOpenState.clear();
 }
 
-/** Stable content signature for the whole rendered event list. Used to avoid
- *  touching DOM at all on duplicate SSE frames. */
+/**
+ * Stable content signature for the whole rendered event list. Used to avoid
+ *  touching DOM at all on duplicate SSE frames.
+ */
 export const timelineEventSignatureCache = new WeakMap<HTMLElement, string>();

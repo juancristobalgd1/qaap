@@ -1087,7 +1087,7 @@ export class MobileKeyboardHelper implements Disposable {
         // that Monaco's TextAreaInput observes, so it integrates with undo, IME,
         // and contenteditable handlers correctly across iOS Safari and Chromium.
         // It is deprecated in spec but still implemented in all relevant browsers.
-        // eslint-disable-next-line deprecation/deprecation
+        // eslint-disable-next-line @typescript-eslint/no-deprecated
         const inserted = document.execCommand?.('insertText', false, char);
         if (inserted) {
             return;

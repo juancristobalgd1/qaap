@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import * as markdownit from '@theia/core/shared/markdown-it';
+import markdownit from '@theia/core/shared/markdown-it';
 import { withoutFileNameLinks } from './qaap-markdown-file-names';
 
 describe('withoutFileNameLinks', () => {

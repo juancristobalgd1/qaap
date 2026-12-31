@@ -19,6 +19,8 @@ import remoteBackendModule, { remoteConnectionModule } from '@theia/remote/lib/e
 import { RemoteSSHConnectionProviderImpl } from '@theia/remote/lib/electron-node/ssh/remote-ssh-connection-provider';
 import { RemoteCopyRegistryImpl } from '@theia/remote/lib/electron-node/setup/remote-copy-contribution';
 import { RemoteSetupService } from '@theia/remote/lib/electron-node/setup/remote-setup-service';
+import { ArchiveExtractor, ArchiveExtractorImpl } from '@theia/filesystem/lib/node/archive/archive-extractor';
+import { ShellEnvironmentServer } from '@theia/core/lib/common/shell-environment';
 import { expect } from 'chai';
 import electronBackendHostingModule from '@theia/core/lib/electron-node/hosting/electron-backend-hosting-module';
 import { WsRequestValidator, WsRequestValidatorContribution } from '@theia/core/lib/node/ws-request-validators';
@@ -66,10 +68,18 @@ describe('qaap remote electron backend module', () => {
         return container;
     }
 
-    /** What the guards of the backend inject from Theia's application module. */
+    /**
+     * What the guards of the backend inject from Theia's application module, bound as the real backend binds them:
+     * `ArchiveExtractor` by `filesystemBackendModule` (the remote native-dependency service injects it, so the window
+     * validators reach it) and `ShellEnvironmentServer` by core's `backendApplicationModule` (here a stub: the real one
+     * needs the settings service and the shell, and nothing this spec resolves reaches it through a validator).
+     */
     function bindBackendStubs(container: Container): void {
         container.bind(EarlyExpressMiddleware).toConstantValue(new EarlyExpressMiddleware());
         container.bind(ILogger).to(MockLogger).inSingletonScope();
+        container.bind(ArchiveExtractorImpl).toSelf().inSingletonScope();
+        container.bind(ArchiveExtractor).toService(ArchiveExtractorImpl);
+        container.bind(ShellEnvironmentServer).toConstantValue({} as ShellEnvironmentServer);
     }
 
     it('validates the WebSocket origin with the Qaap validator when core\'s Electron hosting module is loaded', () => {

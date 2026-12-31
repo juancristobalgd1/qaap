@@ -30,7 +30,7 @@ import {
     AiConfigurationSearchProvider
 } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
 import { SinglePageCategoryRenderer } from '@theia/ai-core-ui/lib/browser/ai-configuration/renderers/single-page-category-renderer';
-import { AgentChip } from './agent-chips';
+import { AgentChip } from './agent-chips.js';
 import {
     CollapsibleGroup,
     CollapsibleList,
@@ -303,7 +303,7 @@ const VariableArgs: React.FC<{ variable: AIVariable }> = ({ variable }) => {
                 <div className='ai-variable-arg-description'>
                     {VariablesConfigurationCategory.normalizeDescription(arg.description)}
                     {arg.enum && arg.enum.length > 0 && <span className='ai-variable-arg-enum'>
-                        {nls.localize('theia/ai/ide/variableConfiguration/argEnum', 'One of: {0}', arg.enum.join(', '))}
+                        {nls.localizeByDefault('One of: {0}', arg.enum.join(', '))}
                     </span>}
                 </div>
             </div>)}

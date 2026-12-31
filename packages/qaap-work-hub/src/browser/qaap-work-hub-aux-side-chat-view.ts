@@ -262,7 +262,7 @@ export class QaapWorkHubAuxSideChatView implements Disposable {
             nls.localize('qaap/workHubAuxPanel/sideChatBringBack', 'Bring back'), () => this.bringBack(),
             nls.localize('qaap/workHubAuxPanel/sideChatBringBackTitle', 'Open this conversation in the main area'));
         this.deleteButton = this.headerButton('qaap-work-hub-aux-side-chat-delete', 'codicon-trash',
-            nls.localize('qaap/workHubAuxPanel/sideChatDelete', 'Delete side chat'), () => this.setConfirming(this.confirmBar.hidden));
+            nls.localize('qaap/workHubAuxPanel/sideChatDelete', 'Delete side chat'), () => this.setConfirming(!!this.confirmBar.hidden));
         this.closeButton = this.headerButton('qaap-work-hub-aux-side-chat-close', 'codicon-close',
             nls.localize('qaap/workHubAuxPanel/sideChatClose', 'Close side chat'), () => this.onClose());
         const actions = document.createElement('div');

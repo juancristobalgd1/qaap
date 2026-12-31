@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "AI設定を表示",
   "ai.executePlanWithCoder": "現在のプランをCoderで実行",
   "aiConfiguration:open": "AI設定ビューを開く",
+  "aiConfiguration:openToSide": "横に「AI設定」ビューを開く",
   "aiHistory:clear": "AI履歴:履歴を消去",
   "aiHistory:open": "AI履歴ビューを開く",
   "aiHistory:sortChronologically": "AI履歴:時系列順に並べ替え",
@@ -27,8 +28,7 @@
           "title": "機能のオーバーライド"
         },
         "completionNotification": {
-          "mdDescription": "このエージェントがタスクを完了した際の通知動作。設定されていない場合、グローバルデフォルトの通知設定が使用されます。\n                - `os-notification`: OS/システム通知を表示\n                - `message`: ステータスバー/メッセージ領域に通知を表示\n                - `blink`: UIを点滅またはハイライト表示\n                - `off`: このエージェントの通知を無効化",
-          "title": "補完通知"
+          "mdDescription": "このエージェントがタスクを完了した際の通知動作。設定されていない場合、グローバルデフォルトの通知設定が使用されます。\n                - `os-notification`: OS/システム通知を表示\n                - `message`: ステータスバー/メッセージ領域に通知を表示\n                - `blink`: UIを点滅またはハイライト表示\n                - `off`: このエージェントの通知を無効化"
         },
         "enable": {
           "mdDescription": "エージェントを有効化(true)するか無効化(false)するかを指定します。",
@@ -102,17 +102,17 @@
           "modelId": {
             "title": "モデルID"
           },
-          "reasoningApi": {
-            "title": "Anthropicの推論APIのどのシェイプを使用するか:適応型思考には `effort`(Claude 4.6+)、レガシー拡張思考には `budget`(Claude 4.0–4.5)、無効化するには `null`。デフォルトではモデル名から推測されます。"
-          },
-          "supportsXHighEffort": {
-            "title": "モデルがAnthropicの`xhigh`エフォート値を受け入れるかどうかを示します。デフォルトではモデル名から推測されます。"
-          },
           "url": {
             "title": "モデルがホストされているAnthropic API互換エンドポイント"
           },
           "useCaching": {
             "title": "モデルがプロンプトキャッシュをサポートしているかどうかを示します。デフォルトは`true`です。"
+          },
+          "reasoningApi": {
+            "title": "Anthropicの推論APIのどのシェイプを使用するか:適応型思考には `effort`(Claude 4.6+)、レガシー拡張思考には `budget`(Claude 4.0–4.5)、無効化するには `null`。デフォルトではモデル名から推測されます。"
+          },
+          "supportsXHighEffort": {
+            "title": "モデルがAnthropicの`xhigh`エフォート値を受け入れるかどうかを示します。デフォルトではモデル名から推測されます。"
           }
         },
         "customProvider": {
@@ -194,6 +194,16 @@
           "label": "画像ファイル"
         },
         "imagePickerPlaceholder": "画像ファイルを選択するか、名前で検索してください",
+        "networkError": {
+          "dns": "AI プロバイダーのホストを解決できませんでした。モデル/エンドポイントの URL、および DNS またはインターネット接続を確認してください。",
+          "generic": "AI プロバイダーに接続できませんでした。インターネット接続、設定済みのエンドポイント URL、およびプロキシやファイアウォールの設定を確認してください。",
+          "refused": "AI プロバイダーのエンドポイントによる接続が拒否されました。ホストとポートを確認し、ローカルのモデルサーバー(Ollama など)が実行されていることを確認してください。",
+          "reset": "AIプロバイダーへの接続が、応答を受け取る前にリセットされました。これは一時的な現象であることが多いため、再試行してください。",
+          "responseTimeout": "AI プロバイダーから時間内に応答がありませんでした。ローカルモデルサーバー(例:Ollama)を使用している場合は、プロバイダー設定でリクエストのタイムアウト時間を延長してください。",
+          "timeout": "AIプロバイダーへの接続がタイムアウトしました。ネットワーク、VPN、またはプロキシの設定を確認してください。",
+          "tls": "AI プロバイダーのエンドポイントの TLS 証明書を確認できませんでした。カスタムまたは自己署名型のエンドポイントを使用している場合は、その証明書またはプロキシ設定を確認してください。",
+          "unreachable": "AI プロバイダーのホストに接続できません。ネットワーク接続、VPN、またはプロキシ設定を確認してください。"
+        },
         "orchestrator": {
           "description": "このエージェントは、利用可能な全チャットエージェントの説明とユーザーのリクエストを照合し、リクエストに応答するのに最適なエージェントを(AIを用いて)選択します。ユーザーのリクエストは、追加の確認なしに選択されたエージェントに直接委譲されます。",
           "vars": {
@@ -213,6 +223,7 @@
           "description": "エージェント固定を有効にすると、指定したチャットエージェントがプロンプト間で自動的にアクティブ状態を維持され、繰り返しメンションする必要が軽減されます。        エージェントの固定解除や切り替えはいつでも手動で行えます。"
         },
         "revertSuggestion": "提案を元に戻す",
+        "saveLeftUnsavedChanges": "{0} を保存できませんでした:エディタにはまだ保存されていない変更があります。",
         "sessionStorageScope": {
           "description": "チャットセッションを、ワークスペースごとの個別のストレージに保存するか、単一のグローバルストレージに保存するかを選択します。開いているワークスペースがない場合、セッションはグローバルストレージにフォールバックします。",
           "global": "すべてのワークスペースで共有される単一のストアにチャットセッションを保存する。",
@@ -240,6 +251,20 @@
           "denialReason": "{0}秒後に確認のタイムアウトが発生しました",
           "description": "ツールの確認ダイアログのタイムアウト時間(秒単位)。正の値に設定すると、指定した時間が経過するとツールの確認は自動的に拒否されます。無効にするには 0 に設定してください(デフォルト)。"
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "チャットエージェントが同じ引数で同じツールを繰り返し呼び出し、同じエラーが発生していることを検知します。この機能を有効にすると、Theiaはまず追跡対象のファイル状態を強制的に更新してループを解除し、次に続行するかどうかを確認し、それでも同じエラーが続く場合はリクエストを失敗させます。"
+          },
+          "failThreshold": {
+            "description": "リフレッシュによってループを解除できない場合、Theia がリクエストを失敗とみなすまでの、同一のツール呼び出しエラーが連続して発生した回数。リフレッシュしきい値よりも大きくなければなりません。ツール呼び出しループガードが有効になっている場合にのみ適用されます。"
+          },
+          "promptThreshold": {
+            "description": "Theiaがエージェントによる再試行を継続するかどうかを確認する、同一のツール呼び出しエラーが連続して発生した回数。 継続するか中止するかを選択でき、その決定はセッションの残りの間、または永続的に記憶されます。0に設定すると、確認メッセージは表示されなくなります。この値は、リフレッシュしきい値より大きく、フェイルしきい値より小さくなければなりません。ツール呼び出しループガードが有効になっている場合にのみ適用されます。"
+          },
+          "refreshThreshold": {
+            "description": "Theiaがループを解除するために、追跡対象のファイル状態の更新を強制する、同一のツール呼び出しエラーが連続して発生した回数。ツール呼び出しループガードが有効になっている場合にのみ適用されます。"
+          }
+        },
         "universal": {
           "description": "このエージェントは、一般的なプログラミングやソフトウェア開発に関する質問に対して簡潔かつ正確な回答を提供することで、ソフトウェア開発者を支援するよう設計されています。また、ユーザーが尋ねる可能性のあるあらゆる汎用的な質問に対する代替手段でもあります。ユニバーサルエージェントは現在、デフォルトではコンテキストを一切保持しておらず、つまり現在のユーザーコンテキストやワークスペースにアクセスすることはできません。"
         },
@@ -265,9 +290,7 @@
           "ai": "AI",
           "generating": "生成",
           "noRenderer": "エラー: レンダラーが見つかりません",
-          "scrollToBottom": "最新のメッセージへ移動",
-          "waitingForInput": "入力待ち",
-          "you": "You"
+          "scrollToBottom": "最新のメッセージへ移動"
         },
         "chatInput": {
           "clearHistory": "入力プロンプト履歴をクリア",
@@ -281,22 +304,23 @@
         "chatResponses": "チャット応答",
         "clearAllSelections": "検索文字列と機能選択をクリア",
         "code-part-renderer": {
-          "copied": "コピー",
-          "generatedCode": "生成コード"
+          "generatedCode": "生成コード",
+          "copied": "コピー"
         },
         "collapseAll": "すべて折りたたむ",
         "collapseChangeSet": "変更セットを折りたたむ",
+        "collapseMessage": "メッセージを折りたたむ",
         "command-part-renderer": {
           "commandNotExecutable": "コマンドのIDは「{0}」ですが、チャットウィンドウからは実行できません。"
         },
         "compaction-part-renderer": {
           "compactionMarker": "会話の要約"
         },
-        "confirmDeleteChatMsg": "このチャットを削除してもよろしいですか?",
         "copyCodeBlock": "コードブロックをコピー",
         "couldNotSendRequestToSession": "セッション {1} へのリクエスト \"{0}\" を送信できませんでした",
         "delegatedSession": "委任",
         "delegation-response-renderer": {
+          "cancel": "デリゲーションのキャンセル",
           "interactionNeeded": "ユーザーによる操作が必要",
           "prompt": {
             "label": "委譲プロンプト:"
@@ -320,6 +344,7 @@
         "enterChatName": "チャット名を入力",
         "errorChatInvocation": "チャットサービスの呼び出し中にエラーが発生しました。",
         "expandChangeSet": "変更セットを展開",
+        "expandMessage": "メッセージを展開",
         "failedToDeleteSession": "チャットセッションの削除に失敗しました",
         "failedToLoadChats": "チャットセッションの読み込みに失敗しました",
         "failedToRestoreSession": "チャットセッションの復元に失敗しました",
@@ -334,7 +359,6 @@
         "manageModels": "モデルの管理…",
         "mcpFunctionsDescription": "接続済みサーバーからのモデルコンテキストプロトコル(MCP)機能",
         "modelBadgeTooltip": "この回答に使用された言語モデル:{0}",
-        "modelUnavailable": "利用不可",
         "noChatAgentsAvailable": "チャットエージェントは利用できません。",
         "noMatchingCapabilities": "一致する機能はありません",
         "openImage": "画像を開く",
@@ -342,12 +366,6 @@
         "performThisTask": "このタスクを実行してください。",
         "persistedSession": "永続化されたセッション(クリックで復元)",
         "promptFragmentsDescription": "会話に含めるカスタムプロンプトフラグメント",
-        "reasoning": {
-          "high": "高",
-          "low": "低",
-          "medium": "中",
-          "minimal": "最小限"
-        },
         "removeChat": "チャットを削除",
         "requestNotFoundForRetry": "リクエストが見つかりません。再試行してください。",
         "responseFrom": "{0}からの応答",
@@ -407,7 +425,16 @@
           "deny-session": "このチャットを拒否する",
           "deny-with-reason": "理由を添えて拒否...",
           "executionDenied": "ツールの実行が拒否されました",
-          "header": "ツールの実行を確認"
+          "header": "ツールの実行を確認",
+          "loopguard": {
+            "continue-forever": "続行、今後この確認を表示しない",
+            "continue-session": "このチャットでは、今後同じ質問を繰り返さないでください",
+            "header": "ループの可能性が検出されました",
+            "message": "エージェントが、失敗したツール呼び出しを繰り返し実行しているようです。再試行を続けますか?",
+            "messageDetailed": "エージェントは「{0}」を同じ引数で呼び出し、{1}回連続で同じエラーが発生しました。再試行を続けますか?",
+            "stop-forever": "停止、二度と尋ねない",
+            "stop-session": "もうやめて、このチャットで二度と尋ねないで"
+          }
         },
         "unableToSummarizeCurrentSession": "現在のセッションを要約できません。要約エージェントが無効化されていないことを確認してください。",
         "unknown-part-renderer": {
@@ -417,7 +444,62 @@
         "unselectAllInCategory": "このカテゴリの選択をすべて解除",
         "variablesDescription": "コンテキスト情報を提供する動的変数",
         "variantTooltip": "プロンプトのバリエーション: {0}",
-        "yourMessage": "あなたのメッセージ"
+        "yourMessage": "あなたのメッセージ",
+        "confirmDeleteChatMsg": "このチャットを削除してもよろしいですか?",
+        "reasoning": {
+          "high": "高",
+          "low": "低",
+          "medium": "中",
+          "minimal": "最小限"
+        }
+      },
+      "chatgpt": {
+        "authenticationMode": {
+          "description": "従来のCodex認証か、公式のOpenAI OSSトークン共有のいずれかを選択してください。一度にサインインできるアカウントは1つだけです。モードを変更すると、サインアウトされ、保留中のサインインがキャンセルされ、リクエストが無効になります。バックエンド上のすべてのフロントエンドは、選択されたモードを共有します。"
+        },
+        "callbackPrompt": "ブラウザから、クライアントIDを含むリダイレクトURL全体を貼り付けてください。",
+        "category": "ChatGPT",
+        "codexCallbackPrompt": "ブラウザから認証コードまたはリダイレクトURLを貼り付けてください",
+        "commands": {
+          "signIn": "サインイン",
+          "signOut": "サインアウト"
+        },
+        "compaction": {
+          "default": "グローバルチャットのサーバー側圧縮設定に従ってください。",
+          "description": "ChatGPTモデルに対して、プロバイダー固有のサーバーサイド圧縮機能をオーバーライドします。「default」はグローバルチャット設定({0})に従います。これが有効になっている場合、会話がプロバイダーのしきい値を超えると、Response APIに対して古いターン(会話のやり取り)の要約が要求されます。",
+          "disabled": "ChatGPTモデルに対して、サーバーサイドのコンパクションを要求してはいけません。",
+          "enabled": "ChatGPTモデルについては、常にサーバーサイドのコンパクションをリクエストしてください。"
+        },
+        "compactionTokenThreshold": {
+          "description": "ChatGPT モデルのサーバーサイド圧縮におけるグローバルな入力トークン閾値を上書きします。設定されていない場合は、グローバル設定またはプロバイダーのデフォルト値が適用されます。設定する場合は、値は 50,000 トークン以上である必要があります。"
+        },
+        "connected": "ChatGPTに接続されています。リクエストには、ご自身のChatGPTサブスクリプションが使用されます。",
+        "connectedAs": "{0}としてChatGPTに接続されています。リクエストには、ご自身のChatGPTサブスクリプションが使用されます。",
+        "discovery": {
+          "enableSharing": "ChatGPTには接続されていますが、トークンの共有は有効になっていません。このアカウントで有効にするには、再接続してください。",
+          "overridden": "モデルリストは手動で設定されます。ChatGPTプランで利用可能なモデルを表示するには、リストをクリアしてください。",
+          "sharingDisabled": "トークンの共有が無効になっています",
+          "signedOut": "ChatGPTにはログインしていません。ChatGPTプランのモデルを使用するには、ログインしてください。"
+        },
+        "enabled": {
+          "mdDescription": "ChatGPTプロバイダーを有効にします。有効にすると、認証用のステータスバー項目が表示され、ChatGPTのサブスクリプションから利用可能なモデルが検出されます。"
+        },
+        "enterCallback": "コールバックURLを貼り付ける",
+        "models": {
+          "mdDescription": "ChatGPTのサブスクリプションを通じて提供するモデルです。これらは、ログインしている間のみ利用可能です。この欄を空欄のままにすると、ChatGPTプランで実際に利用可能なモデルが提供され、ログイン後にそれらのモデルが照会されます。",
+          "signIn": "ChatGPTでサインイン"
+        },
+        "sharingRequired": "ChatGPTに接続されていますが、トークンの共有は有効になっていません。有効にするには、再度サインインしてください。",
+        "signInFailed": "ChatGPTへのサインインに失敗しました:{0}",
+        "signOutConfirm": "ChatGPTからログアウトしてもよろしいですか?",
+        "signOutTitle": "ChatGPTからサインアウトする",
+        "statusBar": {
+          "connected": "{0}としてChatGPTに接続されています。リクエストには、お使いのChatGPTサブスクリプションが使用されます。クリックしてサインアウトしてください。",
+          "enableSharing": "{0} として接続されていますが、トークンの共有は有効になっていません。クリックして再接続してください。",
+          "sharingDisabled": "トークンの共有が無効になっています",
+          "signedOut": "ChatGPTには接続されていません。クリックしてサインインしてください。"
+        },
+        "waiting": "ブラウザでChatGPTへのサインインを完了してください。"
       },
       "claude-code": {
         "agentDescription": "Anthropicのコーディングエージェント",
@@ -439,10 +521,7 @@
         },
         "currentDirectory": "現在のディレクトリ",
         "differentAgentRequestWarning": "前回のチャットリクエストは別のエージェントが対応しました。Claude Codeはそれらの他のメッセージを確認できません。",
-        "directory": "ディレクトリ",
-        "domain": "ドメイン",
         "editAutomatically": "自動編集",
-        "editing": "編集",
         "editsCount": "{0} 編集",
         "emptyTodoList": "No todos available",
         "entireFile": "ファイル全体",
@@ -469,6 +548,7 @@
         "findMatchingFiles": "現在のディレクトリ内で、グロブパターン「{0}」に一致するファイルを検索する",
         "findMatchingFilesWithPath": "{1} 内で、グロブパターン「{0}」に一致するファイルを検索する",
         "finding": "検索",
+        "from": "出典:",
         "globPattern": "globパターン",
         "grepOptions": {
           "caseInsensitive": "大文字小文字を区別しない",
@@ -511,7 +591,6 @@
         "project": "プロジェクト",
         "projectRoot": "プロジェクトルート",
         "readMode": "読み取りモード",
-        "reading": "読解",
         "replaceAllCount": "{0} replace-all",
         "replaceAllOccurrences": "すべての出現箇所を置換",
         "resumeCommand": {
@@ -521,10 +600,10 @@
           "description": "コードレビューを依頼する"
         },
         "searchPath": "検索パス",
-        "searching": "検索",
         "startingLine": "開始ライン",
         "timeout": "タイムアウト",
         "timeoutInMs": "タイムアウト: {0} ms",
+        "to": "宛先:",
         "todoList": "Todo List",
         "todoPriority": {
           "high": "high",
@@ -539,7 +618,9 @@
           }
         },
         "webFetch": "Web Fetch",
-        "writing": "執筆"
+        "writing": "執筆",
+        "directory": "ディレクトリ",
+        "domain": "ドメイン"
       },
       "code-completion": {
         "progressText": "AIコード補完を計算中..."
@@ -556,8 +637,6 @@
         "itemCount": "{0} 項目",
         "noItems": "項目なし",
         "oneItem": "1項目",
-        "searched": "検索",
-        "searching": "検索",
         "todoList": "Todo List"
       },
       "completion": {
@@ -666,7 +745,6 @@
       },
       "core": {
         "agentConfiguration": {
-          "actions": "アクション",
           "addCustomAgent": "カスタムエージェントを追加",
           "availableCapabilities": "利用可能な機能",
           "completionNotificationIntro": "このエージェントがユーザーの対応を必要とする場合(タスクの完了や入力の要求など)、どのような通知を受け取りたいか。「デフォルト」はグローバル設定を使用します。 ",
@@ -681,7 +759,30 @@
           "undeclaredTooltip": "この変数はプロンプトで使用されますが、エージェントによって宣言された説明はありません。",
           "usedAgentSpecificVariables": "使用済みエージェント固有変数",
           "usedGlobalVariables": "使用されたグローバル変数",
-          "usedTools": "使用したツール"
+          "usedTools": "使用したツール",
+          "actions": "アクション"
+        },
+        "agentsMd": {
+          "inactiveOverride": "非アクティブ",
+          "legacyOverrides": "これらの project-info プロンプトのオーバーライドは自動的に移行されず、AGENTS.md を使用する組み込みエージェントには反映されなくなりました。保持したい指示は、該当するプロジェクトの AGENTS.md に移動してください。これらは、project-info を参照するプロンプト({0})には引き続き適用されます。",
+          "migrationResult": {
+            "backedUp": "以前のプロジェクト情報は `{0}` として保持されました。",
+            "backupFailed": "{0}を`{1}`に名前変更できなかったため、{0}はそのまま残っており、{2}よりも優先されます。{2}を使用するには、{0}の名前を変更するか削除してください。",
+            "empty": "AGENTS.md の移行:移行対象はありません。",
+            "promptSyntax": "移行されたファイルのうち {0} には、{1} ではもはや解決されないプロンプトテンプレートの構文がまだ含まれています。これを確認して削除してください。",
+            "untrusted": "AGENTS.md の移行:ワークスペースが信頼されていないため、プロジェクト情報は移行されませんでした。"
+          },
+          "openOverrideSources": "オープンソースファイル",
+          "rerunMigration": "AGENTS.md の移行を再実行する"
+        },
+        "agentsMdAutoLoadedVariable": {
+          "description": "ワークスペースにルートが 1 つしかない場合、ワークスペースのルートにある AGENTS.md の内容を返す。これにより、常に文脈に沿った状態が保たれる。"
+        },
+        "agentsMdContentVariable": {
+          "description": "ワークスペース内の AGENTS.md ファイルの全内容を返します"
+        },
+        "agentsMdVariable": {
+          "description": "エージェントがオンデマンドで読み込む必要がある AGENTS.md ファイル、つまりまだ読み込まれていないファイルの一覧です。"
         },
         "agentsVariable": {
           "description": "システム内で利用可能なエージェントのリストを返します"
@@ -706,7 +807,11 @@
           },
           "scopeBanner": "{0}スコープの編集。",
           "searchPlaceholder": "AI設定を検索",
-          "selectCategory": "設定を行うカテゴリを選択してください。"
+          "selectCategory": "設定を行うカテゴリを選択してください。",
+          "sessionOverride": {
+            "tooltip": "--session-preference オプションでこのセッション用に設定されます。ここで変更またはリセットすると、ウィンドウが再読み込みされるまでセッションの値がクリアされます。",
+            "tooltipWithValue": "--session-preference: {0} を通じてこのセッション用に設定されます。ここで変更またはリセットすると、ウィンドウが再読み込みされるまでセッションの値がクリアされます。"
+          }
         },
         "blinkTitle": {
           "agentCompleted": "Theia - Agent Completed",
@@ -722,6 +827,7 @@
           },
           "description": "デフォルトのオン/オフ設定に基づいてプロンプトフラグメントを条件付きで解決する"
         },
+        "category": "AI",
         "changeSetSummaryVariable": {
           "description": "変更セット内のファイルとその内容の概要を提供します。"
         },
@@ -810,10 +916,10 @@
           "windowBlink": "ウィンドウ点滅"
         },
         "openEditorsShortVariable": {
-          "description": "現在開いている全ファイルの簡易参照(相対パス、カンマ区切り)"
+          "description": "現在開かれているすべてのエディタの概要(状態を含む相対パス、カンマ区切り)"
         },
         "openEditorsVariable": {
-          "description": "ワークスペースのルートディレクトリを基準とした、現在開いている全ファイルのカンマ区切りリスト。"
+          "description": "現在開かれているすべてのエディタの、ワークスペース相対パスによるカンマ区切りのリスト。各パスの後には、状態がある場合はその状態が続きます(例:「my-project/src/index.ts」(アクティブ、未保存の変更あり))。"
         },
         "preference": {
           "languageModelAliases": {
@@ -853,7 +959,9 @@
           "category": "AIプロンプトテンプレート"
         },
         "reasoning": {
-          "mdDescription": "推論機能に対応するモデルに適用される、チャット入力の推論セレクタのデフォルト値。\n\nこれは UI レベルの設定です。選択されたレベルは、リクエスト時にプロバイダーのネイティブ API パラメーターに変換されます(例:Anthropic の `thinking` / `output_config.effort`、OpenAI の `reasoning.effort`、Gemini の `thinkingConfig`)。また、同じフィールドに対して `#ai-features.modelSettings.requestSettings#` 経由で提供される生の値よりも優先されます。\n\n各エントリは以下の構成です:\n- `scope`: 設定が適用されるタイミングを定義します(`modelId`、`providerId`、`agentId`)。\n- `reasoning.level`: `off`、`minimal`、`low`、`medium`、`high`、`auto` のいずれか。\n\n実行時の優先順位(高い順):セレクターによるセッションのオーバーライド → この設定 → モデルで宣言されたデフォルト。セレクターに表示される値が送信されます。`#ai-features.modelSettings.requestSettings#` 経由でプロバイダーの reasoning フィールドを手動で上書きするには、ここで `reasoning.level` を `off` に設定し、レベルに基づく変換を無効にしてください。\n\nエントリはスコープの特異性に基づいて照合されます(agent: 100、model: 10、provider: 1 ポイント)。\n\n例:\n```json\n[\n  { \"scope\": { \"providerId\": \"anthropic\" }, \"reasoning\": { \"level\": \"medium\" } },\n  { \"scope\": { \"modelId\": \"openai/gpt-5\" }, \"reasoning\": { \"level\": \"high\" } },\n  { \"scope\": { \"agentId\": \"Coder\" }, \"reasoning\": { \"level\": \"off\" } }\n]\n```",
+          "mdDescription": "チャット入力の推論セレクタのデフォルト値。推論をサポートするモデルに適用されます。\n\nこれは UI レベルの設定です。選択されたレベルは、リクエスト時にプロバイダーのネイティブ API パラメータに変換されます(例:Anthropic の `thinking` / `output_config.effort`、OpenAIの`reasoning.effort`、Geminiの`thinkingConfig`)に変換され、同じフィールドに対して`#ai-features.modelSettings.requestSettings#`経由で指定された生の値よりも優先されます。\n\n各エントリは以下の要素で構成されます:\n- `scope`:設定が適用される条件を定義します(`modelId`、`providerId`、`agentId`)。\n- `reasoning.level`:`off`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`auto` のいずれかです。\nサポートされるレベルはモデルによって異なります。`none` は明示的に推論を行わないことを要求し、`off` は Ollama での推論を無効にします。他のプロバイダーの場合、`off` は明示的な推論処理を省略し、プロバイダーのデフォルト設定または生のリクエスト設定が適用されるようにします。`auto` はプロバイダーのデフォルト設定を使用します。\n\n実行時の優先順位(高い順):セレクタによるセッションのオーバーライド → この設定 → モデルで宣言されたデフォルト。セレクタに表示されている値が送信されます。 `#ai-features.modelSettings.requestSettings#` を通じてプロバイダーの推論フィールドを手動で上書きするには、ここで `reasoning.level` を `off` に設定し、レベルに基づく変換を無効にしてください(Ollama を除く)。\n\nエントリはスコープの特異性に基づいて照合されます(エージェント:100、モデル:10、プロバイダー:1ポイント)。\n\n例:\n```json\n[\n  { \"scope\": { \"providerId\": \"anthropic\" }, \"reasoning\": { \"level\": \"medium\" } },\n  { \"scope\": { \"modelId\": \"openai/gpt-5\" }, \"reasoning\": { \"level\": \"high\" } },\n  { \"scope\": { \"agentId\": \"Coder\" }, \"reasoning\": { \"level\": \"off\" } }\n]\n```",
+          "noneDescription": "理由の説明は明示的に求めない。",
+          "offDescription": "明示的な推論処理を省略し、プロバイダーのデフォルト設定または生のリクエスト設定を適用できるようにします。Ollamaでは、推論機能を無効にします。",
           "title": "デフォルト設定の根拠"
         },
         "requestSettings": {
@@ -910,10 +1018,10 @@
           "builtInVariable": "Theia 内蔵変数",
           "currentAbsoluteFilePath": "現在開かれているファイルの絶対パス。",
           "currentFileContent": "現在開いているファイルのプレーンテキスト内容。これにはコンテンツの出典情報は含まれません。ほとんどのエージェントは相対ファイルパス(現在のワークスペースからの相対パス)でより適切に動作することに留意してください。",
-          "currentRelativeDirPath": "現在開いているファイルが含まれるディレクトリの、ワークスペース相対パス(例:my-project/src)。",
-          "currentRelativeFilePath": "現在開いているファイルの相対パス。",
+          "currentRelativeDirPath": "現在開かれているファイルが含まれるディレクトリの、ワークスペースのルートからの相対パス(ルート名(例:src)は含まない)。",
+          "currentRelativeFilePath": "ワークスペースのルートに対する、現在開かれているファイルのパス(ルート名は含まない)(例:src/index.ts)。",
           "currentSelectedText": "開いているファイル内で現在選択されているプレーンテキスト。コンテンツの出典元情報は含まれません。ほとんどのエージェントは相対ファイルパス(現在のワークスペースを基準とした相対パス)でより適切に動作することに留意してください。",
-          "dotRelativePath": "現在開かれているファイルのワークスペース相対パス(「currentRelativeFilePath」)に関する簡易リファレンス。"
+          "dotRelativePath": "ワークスペースのルートに対する、現在開かれているファイルのパスを、ルート名を除いた形で示す簡易参照(「currentRelativeFilePath」)。"
         },
         "variantSet": {
           "unavailableVariant": "{0} (利用不可)",
@@ -973,8 +1081,8 @@
         "open-history-tooltip": "AIの履歴を開く...",
         "request-card": {
           "promptVariant": "プロンプトのバリエーション",
-          "request": "リクエスト",
           "timestamp": "タイムスタンプ",
+          "request": "リクエスト",
           "title": "リクエスト"
         },
         "sortChronologically": {
@@ -1015,16 +1123,19 @@
         "agentConfiguration": {
           "agentMode": "Coderのエージェントモード",
           "behavior": "動作",
+          "closeGenericCapabilitiesEditor": "汎用機能エディタを閉じる",
           "customAgentLocationQuickPick": {
-            "createNewFile": "新規ファイルを作成",
-            "openExistingFile": "既存のファイルを開く",
             "placeholder": "カスタムエージェントファイルを作成または開く場所を選択してください",
-            "title": "カスタムエージェントファイルの保存場所を選択"
+            "title": "カスタムエージェントファイルの保存場所を選択",
+            "createNewFile": "新規ファイルを作成",
+            "openExistingFile": "既存のファイルを開く"
           },
+          "defaultAgentTag": "チャットでエージェント名が言及されていない場合の応答です。{0}設定を変更して調整してください。",
           "defaultChatAgent": "デフォルトのチャットエージェント",
           "defaultChatAgentNone": "組み込みのデフォルト設定",
           "defaultChatAgentNoneDescription": "明示的なデフォルト設定はありません。Theiaがデフォルトのチャットエージェントを選択します。",
           "defaults": "デフォルト設定",
+          "editGenericCapabilities": "汎用機能の編集",
           "genericCapabilitiesSettings": "一般的な機能",
           "genericCapabilityType": {
             "agentDelegation": "エージェントの委任",
@@ -1090,9 +1201,9 @@
         },
         "architectAgent": {
           "mode": {
-            "plan": "プランモード",
             "planNext": "プランモード(次へ)",
-            "simple": "シンプルモード"
+            "simple": "シンプルモード",
+            "plan": "プランモード"
           },
           "suggestion": {
             "executePlanWithCoder": "Coderで「{0}」を実行"
@@ -1153,7 +1264,7 @@
           "mdDescription": "この設定により、最新のAI機能にアクセスできます。            \n            これらの機能は、アクセスを許可した言語モデル(LLM)に対して継続的なリクエストを生成する可能性があることを認識することが重要です。これにより、注意深く監視する必要のあるコストが発生する可能性があります。 このオプションを有効化することで、これらのリスクを認識したものとみなされます。            \n            **ご注意！このセクションの以下の設定は、\n            メイン機能設定が有効になって初めて有効になります。機能を有効化した後、以下のLLMプロバイダーを少なくとも1つ設定する必要があります。詳細は[ドキュメント](https://theia-ide.org/docs/user_ai/)も参照してください**。"
         },
         "exploreAgent": {
-          "description": "コードベースから情報を抽出して要約する、コードベース探索アシスタント。         コードベースに何が存在するかに関する事実を報告し、コードの抜粋を提供し、観察されたパターンを説明します。"
+          "description": "コードベースから情報を抽出して要約する、コードベース探索アシスタントです。         存在する要素に関する事実を報告し、コードの抜粋を提供し、観察されたパターンを説明します。         設計は明確であるが、ファイル全体にわたって事実(呼び出し箇所、データフロー、パターン、リップルチェックなど)を収集する必要がある場合は、このアシスタントに任せてください。         計画立案は行いません。 既知のファイルが1～2つある場合や、単一のターゲットを絞った検索を行う場合は、代わりにツールを直接使用してください。"
         },
         "generalConfiguration": {
           "aboutCosts": "費用およびデータ使用量について",
@@ -1222,7 +1333,6 @@
           "noModels": "まだモデルは見つかっていません。",
           "noProviders": "言語モデルプロバイダーはインストールされていません。",
           "providers": "プロバイダー",
-          "ready": "準備完了",
           "refresh": "モデル一覧を更新する",
           "refreshUnavailable": "プロバイダーが認証情報を取得するまでは、更新される項目はありません",
           "released": "{0} をリリースしました",
@@ -1265,8 +1375,7 @@
               "description": "プルリクエストをローカルにチェックアウトし、既存のワークツリーの変更を保護します。"
             },
             "localValidation": {
-              "description": "プルリクエストに対して、ローカルでのインストール、ビルド、リンティング、テスト、またはこれらに相当する検証タスクを実行します。",
-              "name": "ビルド"
+              "description": "プルリクエストに対して、ローカルでのインストール、ビルド、リンティング、テスト、またはこれらに相当する検証タスクを実行します。"
             },
             "pendingGitHubReview": {
               "description": "ユーザーの明示的な確認後、GitHubエージェントに委任して、準備済みのインラインコメントを含む保留中のプルリクエストレビューを作成または更新します。",
@@ -1309,7 +1418,6 @@
           "label": "スキルとスラッシュコマンド",
           "pageSubtitle": "モデルが利用できるスキルと、「/」で呼び出すスラッシュコマンド。スキルを開いて SKILL.md を編集するか、スラッシュコマンドのテンプレートを編集してください。"
         },
-        "recentChats": "最近のチャット",
         "requiresApproval": "承認が必要です",
         "restrictedModeDetails": "AIチャット、インライン提案、コードアクション、およびプロンプトテンプレートは無効になっています",
         "restrictedModeLabel": "AI機能(制限モードでは無効化されています)",
@@ -1342,6 +1450,9 @@
           "slashCommandsGroupDescription": "チャットで「/name」と入力して呼び出すプロンプトの断片。1人以上のエージェントが利用可能です。",
           "slashCommandsSectionHeader": "スラッシュコマンド"
         },
+        "theiaAgent": {
+          "description": "プロジェクトの指示に従い、関連するスキルをロードし、必要に応じて専門家に委任を行う汎用編集エージェント。"
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "このセッションでは、コマンドラインフラグを介して1つ以上のAIツールが自動的に承認されています。",
           "title": "AIツールによる確認設定の上書き"
@@ -1366,6 +1477,10 @@
             "title": "すべてのツール確認モードをリセット"
           },
           "resetAllTooltip": "すべてのツールをデフォルトにリセット",
+          "sessionOverride": {
+            "tooltip": "--session-preference オプションでこのセッションの設定を行います。ここでツールのモードを変更したり、すべてのツールをリセットしたりすると、ウィンドウが再読み込みされるまで、すべてのツールのセッション値がクリアされます。",
+            "tooltipWithValue": "--session-preference: {0} を通じてこのセッション用に設定されます。ここでツールのモードを変更したり、すべてのツールをリセットしたりすると、ウィンドウが再読み込みされるまで、すべてのツールのセッション値がクリアされます。"
+          },
           "shellExecution": "シェルコマンドの実行",
           "toolOptions": {
             "confirm": {
@@ -1383,7 +1498,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} 引数",
           "argCountSingular": "引数 1 つ",
-          "argEnum": "以下のいずれか:{0}",
           "contextGroup": "コンテキスト変数",
           "contextGroupDescription": "プロンプト内で{0}名として参照されるほか、エージェントおよびそのツールが確認できるコンテキストとしてリクエストに添付することも可能です。",
           "copyVariableName": "変数名をコピー",
@@ -1424,12 +1538,17 @@
             "description": "チャット機能はほんの始まりに過ぎません。AIは入力中にコードを補完したり、ターミナルで *Ctrl+I* キーを使って支援を行ったりします。\n\n- [プロンプトとスキル]({0}\n):エージェントが動作するための指示を読み、適応させます。\n- [MCP サーバー]({1}\n): {3}\nに標準で搭載されているツール以外にも、ツールを追加できます。\n- [トークンの使用状況]({2}\n): リクエストによって消費されるトークンの量を確認できます。\n- [パースペクティブの切り替え]({5}\n) (実験的機能): *AI First* レイアウトでは、チャットがメインエリアに移動し、エクスプローラーとソース管理が右側に表示されます。\n\n利用可能な場合、「AI 履歴」ビューには、モデルに実際に送信された内容が表示されます。\n\n詳細は[ドキュメント]({4}\n)をご覧ください。皆様からのフィードバックをいつでも歓迎いたします。\n",
             "title": "さらに詳しく"
           },
+          "modelAliases": {
+            "description": "エージェントは、役割(例:*default/code*)ごとにモデルをリクエストします。\n\n[「モデルエイリアス」ページ]({0}\n)を開き、各役割で使用するモデルを選択してください。\n",
+            "title": "モデルのエイリアスの設定"
+          },
           "title": "AIの始め方",
           "toolConfirmation": {
             "description": "エージェントは、ツールを通じてワークスペース上で動作します。具体的には、ファイルの読み取り、ターミナルコマンドの実行、コードの編集などを行います。\n\nツールを呼び出すたびに、まず確認が求められます。[ツール]({0}\n) ページでは、このデフォルト設定を変更したり、信頼できるツールを事前に承認したりすることができます。\n\nワークスペースが信頼されていない間は、AI 機能は完全に無効のままとなります。[ワークスペースの信頼を管理]({1}\n) から、プロジェクトごとに設定を決定してください。\n",
             "title": "エージェントの動作を管理し続ける"
           }
-        }
+        },
+        "recentChats": "最近のチャット"
       },
       "llamaFile": {
         "prefs": {
@@ -1521,8 +1640,7 @@
             "title": "認証ヘッダー名"
           },
           "serverUrl": {
-            "mdDescription": "リモートMCPサーバーのURL。指定された場合、サーバーはローカルプロセスを起動する代わりにこのURLに接続します。",
-            "title": "サーバーURL"
+            "mdDescription": "リモートMCPサーバーのURL。指定された場合、サーバーはローカルプロセスを起動する代わりにこのURLに接続します。"
           },
           "title": "MCP サーバー構成"
         },
@@ -1542,7 +1660,6 @@
         "addKeyValue": "KEY=value…を追加",
         "addScope": "スコープを追加…",
         "autostart": "自動起動",
-        "connectServer": "接続",
         "copiedAllList": "すべてのツールをクリップボードにコピーしました(全ツールのリスト)",
         "copiedAllSingle": "すべてのツールをクリップボードにコピーしました(すべてのツールを含む単一のプロンプト断片)",
         "copiedForPrompt": "{0}をクリップボードにコピーしました(チャットやプロンプトのテンプレート用)",
@@ -1555,7 +1672,6 @@
         "deleteServerDialogMsg": "サーバー「{0}」を削除してもよろしいですか?",
         "deleteServerDialogTitle": "MCPサーバーを削除",
         "deleteServerError": "MCPサーバーの削除に失敗しました: {0}",
-        "environmentVariables": "環境変数",
         "form": {
           "argsPlaceholder": "スペース区切り、例:-y @modelcontextprotocol/server-brave-search",
           "authHeaderPlaceholder": "デフォルト: Bearerによる認証",
@@ -1581,11 +1697,15 @@
         "saveServerError": "MCPサーバー設定の保存に失敗しました: {0}",
         "serverAuthToken": "認証トークン",
         "serverAuthTokenHeader": "認証ヘッダー名",
-        "serverTypeLabel": "MCPサーバー",
-        "serverUrl": "サーバーURL",
         "serversListTitle": "サーバー",
         "showToolSettings": "ツールを表示",
-        "typeRemoteOAuth": "リモート(OAuth)"
+        "typeRemoteOAuth": "リモート(OAuth)",
+        "connectServer": "接続"
+      },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Ollamaサーバーからのデータを待機する最大時間(ミリ秒単位)。無効にする場合は0に設定してください。"
+        }
       },
       "openai": {
         "allowEnvApiKey": {
@@ -1625,7 +1745,7 @@
           "id": {
             "title": "UI内でカスタムモデルを識別するために使用される一意の識別子"
           },
-          "mdDescription": "OpenAI API と互換性のあるカスタムモデルを、例えば `vllm` などを介して統合します。必須の属性は `model` および `url` です。            \n            オプションで、以下の設定が可能です。            \n            - UI 上でカスタムモデルを識別するための一意の `id` を指定します。 指定がない場合、`model` が `id` として使用されます。            \n            - 指定された URL で提供される API にアクセスするための `apiKey` を指定します。グローバルな OpenAI API キーを使用する場合は `true` を指定します。            \n            - 指定された URL で提供される Azure の API にアクセスするための `apiVersion` を指定します。グローバルな OpenAI API バージョンを使用する場合は `true` を指定します。            \n            - Azure デプロイメントの `deployment` 名を指定します。            \n            - `developerMessageSettings` を `user`、`system`、`developer`、`mergeWithFollowingUserMessage`、または `skip` のいずれかに設定して、開発者メッセージの            組み込み方法を制御します (ここで、`user`、`system`、および `developer` はロールとして使用され、`mergeWithFollowingUserMessage` は、次のユーザーメッセージの先頭にシステムメッセージを付加するか、次のメッセージがユーザーメッセージでない場合はシステムメッセージをユーザーメッセージに変換します。`skip` はシステムメッセージを単に削除します)。            デフォルトは `developer` です。            \n            - 構造化出力を使用しない場合は、`supportsStructuredOutput: false` を指定します。            \n            - ストリーミングを使用しない場合は、`enableStreaming: false` を指定します。            \n            - `useResponseApi: true` を指定すると、Chat Completion API の代わりに新しい OpenAI Response API を使用します(互換性のあるエンドポイントが必要です)。            \n            - `reasoningSupport` を指定すると、チャット推論セレクタを有効にします。 `supportedLevels`(例:`[\"off\", \"low\", \"medium\", \"high\", \"auto\"]`)と、オプションの `defaultLevel` を含むオブジェクトを指定します。            \n            - `headers` を指定すると、エンドポイントへのすべてのリクエストに追加の HTTP ヘッダーを送信できます。例:API の前に配置されたゲートウェイで必要なヘッダーなど。            \n            詳細については、[当社のドキュメント](https://theia-ide.org/docs/user_ai/#openai-compatible-models-eg-via-vllm)を参照してください。",
+          "mdDescription": "OpenAI API と互換性のあるカスタムモデルを、例えば `vllm` などを介して統合します。必須の属性は `model` および `url` です。            \n            オプションで、以下の設定が可能です。            \n            - UI 上でカスタムモデルを識別するための一意の `id` を指定します。 指定がない場合、`model` が `id` として使用されます。            \n            - 指定された URL で提供される API にアクセスするための `apiKey` を指定します。グローバルな OpenAI API キーを使用する場合は `true` を指定します。            \n            - 指定された URL で Azure 上で提供される API にアクセスするための `apiVersion` を指定します。グローバルな OpenAI API バージョンを使用する場合は `true` を指定します。            \n            - Azure デプロイメントの `deployment` 名を指定します。            \n            - `developerMessageSettings` を `user`、`system`、`developer`、`mergeWithFollowingUserMessage`、または `skip` のいずれかに設定して、開発者メッセージの            組み込み方法を制御します (ここで、`user`、`system`、および `developer` はロールとして使用され、`mergeWithFollowingUserMessage` は、次のユーザーメッセージの先頭にシステムメッセージを付加するか、次のメッセージがユーザーメッセージでない場合はシステムメッセージをユーザーメッセージに変換します。`skip` は単にシステムメッセージを削除します)。            デフォルトは `developer` です。            \n            - 構造化出力を使用しない場合は、`supportsStructuredOutput: false` を指定します。            \n            - ストリーミングを使用しない場合は、`enableStreaming: false` を指定します。            \n            - `useResponseApi: true` を指定すると、Chat Completion API の代わりに新しい OpenAI Response API を使用します(互換性のあるエンドポイントが必要です)。            \n            - `reasoningSupport` を指定すると、チャット推論セレクタを有効にします。 `supportedLevels`(選択肢:`off`、`none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`、`auto`)と、オプションの `defaultLevel` を含むオブジェクトを指定します。            `none` を指定すると、明示的に推論を行わない処理が送信されます。 `off` は生成された推論設定を省略します。`auto` はプロバイダーのデフォルトの処理レベルを使用します。            エンドポイントでサポートされているレベルのみを宣言してください。            \n            - `headers` を指定して、エンドポイントへのすべてのリクエストに追加の HTTP ヘッダーを送信します(例:API の前段にあるゲートウェイで必要なヘッダーなど)。            \n            詳細については、[当社のドキュメント](https://theia-ide.org/docs/user_ai/#openai-compatible-models-eg-via-vllm)を参照してください。",
           "modelId": {
             "title": "モデルID"
           },
@@ -1673,6 +1793,9 @@
           "description": "現在のワークスペース内の特定ファイルへの相対パス一覧。プロンプトテンプレートとして使用されます。同一ID(ファイル名)のテンプレートが複数場所に存在する場合、優先度で競合を解決します:特定のテンプレートファイル(最高)＞ワークスペースディレクトリ＞グローバルディレクトリ(最低)。",
           "title": "ワークスペース固有のプロンプトテンプレートファイル"
         }
+      },
+      "registry": {
+        "from": "出典:"
       },
       "scanoss": {
         "changeSet": {
@@ -1736,8 +1859,9 @@
             }
           }
         },
-        "askAi": "AIに質問する",
+        "askAiTerminal": "このコマンドについてAIに質問する",
         "askTerminalCommand": "ターミナルコマンドについて質問する...",
+        "generateCommand": "AIによるコマンドの生成",
         "hitEnterConfirm": "Enterキーを押して確定",
         "howCanIHelp": "ご用件をお聞かせください。",
         "tryAgain": "もう一度試してください...",
@@ -1749,52 +1873,17 @@
         "failedToGetTokenUsageData": "トークン使用状況データの取得に失敗しました: {0}",
         "inputTokens": "入力トークン",
         "label": "トークン使用例",
-        "lastUsed": "最後に使用した",
+        "lastUsed": "最終使用日",
         "noData": "トークン使用データはまだ利用できません。",
         "note": "トークンの使用状況はアプリケーション起動時から追跡されますが、永続化されません。",
         "outputTokens": "出力トークン",
         "readCachedInputTokens": "キャッシュから読み込まれた入力トークン",
         "total": "合計"
       },
-      "vercelai": {
-        "anthropicApiKey": {
-          "mdDescription": "Vercel AI SDKで使用されるAnthropicモデルのAPIキーを入力してください。                 **ご注意:** この設定を使用すると、APIキーはTheiaを実行しているマシン上に平文で保存されます。キーを安全に設定するには環境変数`ANTHROPIC_API_KEY`を使用してください。"
-        },
-        "customEndpoints": {
-          "apiKey": {
-            "title": "指定されたURLで提供されるAPIにアクセスするためのキー、またはグローバルAPIキーを使用する場合は`true`"
-          },
-          "enableStreaming": {
-            "title": "ストリーミングAPIを使用するかどうかを示します。デフォルトは`true`です。"
-          },
-          "id": {
-            "title": "UI内でカスタムモデルを識別するために使用される一意の識別子"
-          },
-          "mdDescription": "Vercel AI SDKと互換性のあるカスタムモデルを統合します。必須属性は`model`と`url`です。            \n            オプションで以下の設定が可能です:            \n            - UI上でカスタムモデルを識別するための一意の`id`を指定。未指定の場合、`model`が`id`として使用されます。            \n            - 指定されたURLで提供されるAPIにアクセスするための`apiKey`を指定。 グローバルAPIキーの使用を示すには`true`を使用します。            \n            - 構造化出力を使用しないことを示すには`supportsStructuredOutput: false`を指定します。            \n            - ストリーミングを使用しないことを示すには`enableStreaming: false`を指定します。            \n            - モデルの提供元(openai、anthropic)を示すには`provider`を指定します。",
-          "modelId": {
-            "title": "モデルID"
-          },
-          "supportsStructuredOutput": {
-            "title": "モデルが構造化出力をサポートするかどうかを示します。デフォルトは`true`です。"
-          },
-          "url": {
-            "title": "モデルがホストされているAPIエンドポイント"
-          }
-        },
-        "models": {
-          "description": "Vercel AI SDKで使用する公式モデル",
-          "id": {
-            "title": "モデルID"
-          },
-          "model": {
-            "title": "モデル名"
-          }
-        },
-        "openaiApiKey": {
-          "mdDescription": "Vercel AI SDKで使用されるOpenAIモデルのAPIキーを入力してください。                 **ご注意:** この設定を使用すると、APIキーはTheiaを実行しているマシン上に平文で保存されます。キーを安全に設定するには環境変数`OPENAI_API_KEY`を使用してください。"
-        }
-      },
       "workspace": {
+        "agentsMdAgent": {
+          "description": "他のAIエージェントが使用するプロジェクトコンテキストを管理するためのAIアシスタントです。このエージェントは、他のエージェントツールでも読み取られるオープンなAGENTS.md標準に準拠し、ワークスペースのルートにあるAGENTS.mdファイルの作成、更新、および確認を支援します。 また、ワークスペースを分析してプロジェクト情報を提案したり、CLAUDE.md や copilot-instructions.md などの既存の指示ファイルを統合したり、要件に基づいてファイルを更新したりすることができます。"
+        },
         "allowedExternalPaths": {
           "description": "AIツールがアクセス可能な、ワークスペース外の絶対パスまたはファイルURI(ディレクトリまたはファイル)のリスト。ユーザーのホームディレクトリを指定するために `~` を使用できます。デフォルトでは空で、オプトインのみ有効です。 パスを引数として受け取るすべてのツール(ファイルを作成するツールを含む)で有効です。ワークスペースが信頼されていない場合、ワークスペーススコープの値は無視されます。許可リストに登録されたディレクトリ内のシンボリックリンクは追跡され、許可リスト外のファイルを指す可能性があります。内容に信頼できるディレクトリのみを追加してください。",
           "title": "許可される外部パス"
@@ -1817,15 +1906,16 @@
           "description": "getFileContent ツールが返すコンテンツの最大サイズ(キロバイト単位)。ファイル全体を読み込む場合(offset や limit を指定しない場合)、この制限を超えるファイルはエラーを返します。offset および limit を指定して使用する場合、要求された範囲のみがこの制限に対してチェックされます。",
           "title": "ファイル内容の最大サイズ(KB)"
         },
-        "projectInfoAgent": {
-          "description": "プロジェクト情報テンプレートを管理するAIアシスタント。このエージェントは、他のAIエージェントにプロジェクトのコンテキストを提供する.prompts/project-info.prompttemplateファイルの作成、更新、レビューを支援します。ワークスペースを分析してプロジェクト情報を提案したり、要件に基づいて既存のテンプレートを更新したりできます。"
-        },
         "searchMaxResults": {
           "description": "ワークスペース検索機能で返される検索結果の最大数。",
           "title": "最大検索結果"
         },
         "workspaceAgent": {
-          "description": "Theia IDEに統合されたAIアシスタント。ソフトウェア開発者を支援するために設計されています。このエージェントはユーザーのワークスペースにアクセスでき、利用可能な全ファイルとフォルダのリストを取得し、その内容を参照できます。ただしファイルの編集はできません。したがって、プロジェクトのビルド方法、ソースコードの保存場所、特定のコードや設定の所在など、ワークスペース内の現在のプロジェクト、プロジェクトファイル、ソースコードに関する質問に回答できます。"
+          "description": "{0}に統合された、ソフトウェア開発者を支援するために設計されたAIアシスタントです。このエージェントはユーザーのワークスペースにアクセスでき、利用可能なすべてのファイルやフォルダのリストを取得し、その内容を読み取ることができます。 ファイルの変更はできません。そのため、プロジェクトのビルド方法、ソースコードの配置場所、特定のコードや設定の場所など、現在のプロジェクト、プロジェクトファイル、およびワークスペース内のソースコードに関する質問に回答できます。また、状況を調査し、実装計画(タスクコンテキスト)を策定します。 「何を変更すべきか」という点が未定の場合(設計上の決定、3つ以上のファイルや2つ以上のパッケージにまたがる変更、あるいはアーキテクチャのレイヤーをまたぐ変更など)は、このエージェントに委任してください。"
+        },
+        "writeContentMaxSizeKB": {
+          "description": "ファイル全体書き込みツール(writeFileContent および suggestFileContent)が受け付けるコンテンツの最大サイズ(キロバイト単位)。これを超える書き込みは拒否され、代わりに置換ベースのツールを使用するようヒントが表示されます。",
+          "title": "コンテンツの最大サイズ(KB)を入力してください"
         }
       }
     },
@@ -1843,8 +1933,6 @@
       "confirm": "確認",
       "deleteChat": "チャットを削除",
       "initiate-session-task-context": "タスクコンテキスト: セッションの開始",
-      "navigate-back": "戻る",
-      "navigate-forward": "前方へ移動",
       "noOutput": "出力なし",
       "open-current-session-summary": "現在のセッションの概要を開く",
       "open-settings-tooltip": "AI設定を開く...",
@@ -1853,8 +1941,10 @@
       "scroll-lock": "スクロールロック",
       "scroll-unlock": "スクロールのロック解除",
       "session-settings": "セッション設定を設定する",
-      "showChats": "チャットを表示...",
-      "summarize-current-session": "現在のセッションを要約する"
+      "summarize-current-session": "現在のセッションを要約する",
+      "navigate-back": "戻る",
+      "navigate-forward": "前方へ移動",
+      "showChats": "チャットを表示..."
     },
     "ai-claude-code": {
       "open-config": "Open Claude Code 設定",
@@ -1869,10 +1959,8 @@
         "description": "AIの設定は「AI設定」ビューに移動しました。このビューを開いて、プロバイダー、モデル、エージェントなどを設定してください。"
       },
       "preferences": {
-        "linuxEnvHint": "Linux では、デスクトップのショートカットからアプリケーションを起動する場合、変数が `~/.profile`(`~/.bashrc` だけでなく)に定義されていることを確認してください。詳細については、[ドキュメント](https://theia-ide.org/docs/user_ai/#setting-api-keys)を参照してください。",
-        "title": "AI機能"
-      },
-      "showChat": "チャットを表示"
+        "linuxEnvHint": "Linux では、デスクトップのショートカットからアプリケーションを起動する場合、変数が `~/.profile`(`~/.bashrc` だけでなく)に定義されていることを確認してください。詳細については、[ドキュメント](https://theia-ide.org/docs/user_ai/#setting-api-keys)を参照してください。"
+      }
     },
     "ai-editor": {
       "contextMenu": "AIに質問する",
@@ -1932,7 +2020,6 @@
       "todoTool": {
         "noTasks": "タスクなし"
       },
-      "userInteractionCanceled": "キャンセルされました",
       "userInteractionCommentPlaceholder": "この手順についてコメントを追加...",
       "userInteractionEmpty": "空",
       "userInteractionFinishStep": "完了",
@@ -1942,8 +2029,9 @@
       "userInteractionPreparing": "ユーザー操作の準備中...",
       "userInteractionPreparingSteps": "準備中:{0}({1}の手順)",
       "userInteractionPreparingTitle": "準備中:{0}",
-      "userInteractionStepLabel": "{1} のステップ{0}",
-      "userInteractionWorkingCopy": "Working Copy"
+      "userInteractionWorkingCopy": "Working Copy",
+      "userInteractionCanceled": "キャンセルされました",
+      "userInteractionStepLabel": "{1} のステップ{0}"
     },
     "ai-mcp": {
       "blockedServersLabel": "MCPサーバー(自動起動がブロックされています)"
@@ -1979,6 +2067,7 @@
         "mdDescription": "`#ai-features.registry.autoUpdate#` のアーティファクトごとの上書き設定。キーは `skill:<skillId>`、`mcp:<serverId>`、または `plugin:<pluginId>` です。 エントリは通常、[Extensions] ビューの歯車メニューから管理されます。エントリがないアーティファクトは、デフォルト設定に従います。"
       },
       "mcp": {
+        "registryLatestVersion": "MCP レジストリ:{0}",
         "updated": "MCPサーバー「{0}」を更新しました。"
       },
       "plugin": {
@@ -2126,8 +2215,6 @@
       "configurePermissions": "シェルコマンドの権限を設定する",
       "confirmExecution": "シェルコマンドの確認",
       "denialReason": "理由",
-      "executionCanceled": "キャンセル済み",
-      "executionDenied": "拒否されました",
       "executionDeniedWithReason": "拒否されました(理由あり)",
       "partialOutput": "部分的な出力",
       "shellCommandAllowlist": {
@@ -2137,7 +2224,7 @@
         "description": "常に拒否すべきシェルコマンドパターンのリスト。これらのパターンに一致するコマンドは確認なしで自動拒否されます。パターン構文を使用: \"git push\"(完全一致)または \"git push *\"(任意の引数付き)。危険なコマンド(eval、exec、sudo、rm -rfなど)のデフォルトパターンが同梱されています。"
       },
       "timeout": "タイムアウト",
-      "workingDirectory": "作業ディレクトリ"
+      "executionCanceled": "キャンセル済み"
     },
     "ai-tool-sketchpad": {
       "addItemProperty": "項目のプロパティを追加",
@@ -2216,7 +2303,6 @@
       "optional": "オプション",
       "selectAuth": "認証方法の選択",
       "selectCollaboration": "コラボレーションオプションを選択",
-      "serverUrl": "サーバーURL",
       "serverUrlDescription": "ライブコラボレーションセッション用のオープンコラボレーションツールサーバーインスタンスのURL",
       "sharedSession": "コラボレーションセッションを共有しました",
       "startSession": "コラボレーションセッションを開始または参加する",
@@ -2243,6 +2329,9 @@
         "collapseLeftPanel": "左パネルの表示/非表示を切り替える",
         "collapseRightPanel": "右パネルの切り替え",
         "collapseTab": "サイドパネルを折りたたむ",
+        "hideSidePanelItem": "サイドバーから非表示にする",
+        "keepSidePanelItem": "サイドバーに表示",
+        "resetHiddenSidePanelItems": "非表示のサイドバー項目をリセット",
         "showNextTabGroup": "次のタブグループに切り替える",
         "showNextTabInGroup": "グループ内の次のタブに切り替える",
         "showPreviousTabGroup": "前のタブグループに切り替える",
@@ -2258,10 +2347,23 @@
         "visual": "タブの視覚的なプレビューを表示する。"
       },
       "highlightModifiedTabs": "編集済み(変更済み)のエディタタブに上部の境界線を表示するかどうかを制御します。",
+      "http": {
+        "proxy": "使用するプロキシ設定。設定されていない場合は、`http_proxy` および `https_proxy` 環境変数から継承されます。",
+        "proxyAuthorization": "すべてのネットワークリクエストに対して、`Proxy-Authorization`ヘッダーとして送信する値。",
+        "proxyStrictSSL": "プロキシサーバーの証明書を、指定されたCAのリストと照合して検証するかどうかを制御します。",
+        "proxySupport": "拡張機能のプロキシ機能を利用してください。",
+        "systemCertificates": "OS から CA 証明書を読み込むかどうかを制御します。Windows および macOS では、これを無効にした後、ウィンドウを再読み込みする必要があります。"
+      },
       "jumpListName": "最近のワークスペース",
       "keybinding": {
+        "characterRequiresCodeDispatch": "文字キーのキーバインドを設定するには、設定項目「keyboard.dispatch」を「code」に設定する必要があります。",
+        "commandModifierAltGraphCharacterUnavailable": "現在のキーボードレイアウトでは、論理文字と{0}コマンド修飾子を同時に入力することはできません。",
         "duplicateModifierError": "キーバインディングを解析できません {0} 重複する修飾子",
+        "invalidCharacter": "無効な Unicode 文字 {0}。",
         "metaError": "{0}のキーバインディングを解析できません。metaはOSX専用です",
+        "shiftedAltGraphCharacterUnavailable": "現在のキーボードレイアウトでは、論理文字とShiftキーの組み合わせを入力することはできません。",
+        "unavailableCharacter": "現在のキーボードレイアウトでは、このキーは利用できません。",
+        "unknownScanCode": "不明なスキャンコード {0}。サポートされている KeyboardEvent.code 名を使用してください。",
         "unrecognizedKeyError": "{1} 内の認識されないキー {0}"
       },
       "keybindingStatus": "{0} キーが押されました、次のキー入力を待機中",
@@ -2284,6 +2386,7 @@
         "selectPerspective": "パースペクティブを選択してください",
         "switchPerspective": "パースペクティブの切り替え(実験的機能)"
       },
+      "pinnedTabSizing": "固定されたエディタタブのサイズを制御します。通常、固定されたタブは、固定を解除するまで閉じられません。タブを固定すると、タブバーの先頭にある固定グループの最後に移動します。「縮小」に設定すると、固定されたタブはさらにコンパクトな固定サイズで表示されます。",
       "quitMessage": "未保存の変更は保存されません。",
       "resetWorkbenchLayout": "ワークベンチレイアウトのリセット",
       "searchbox": {
@@ -2295,14 +2398,20 @@
       },
       "secondaryWindow": {
         "alwaysOnTop": "有効化されている場合、セカンダリウィンドウは他のアプリケーションのウィンドウを含む全てのウィンドウの最前面に表示されます。",
+        "closeBehavior": {
+          "close": "セカンダリウィンドウのビューが閉じられます。状態が失われる可能性のあるビュー(例:未保存の変更があるエディタ)は、メインウィンドウに戻されます。",
+          "moveToMainWindow": "セカンダリウィンドウのすべてのビューがメインウィンドウに戻されます。"
+        },
         "description": "抽出されたセカンダリウィンドウの初期位置とサイズを設定します。",
         "fullSize": "抽出されたウィジェットの位置とサイズは、実行中のTheiaアプリケーションと同一になります。",
         "halfWidth": "抽出されたウィジェットの位置とサイズは、実行中のTheiaアプリケーションの幅の半分になります。",
-        "originalSize": "抽出されたウィジェットの位置とサイズは、元のウィジェットと同じになります。"
+        "originalSize": "抽出されたウィジェットの位置とサイズは、元のウィジェットと同じになります。",
+        "restore": "起動時にサブウィンドウを復元するかどうかを制御します。無効にしている場合、サブウィンドウの内容はメインウィンドウに復元されます。"
       },
       "severity": {
         "log": "ログ"
       },
+      "shellEnvironmentResolutionTimeout": "アプリケーションの起動時に、ログインシェルの環境変数の解決を諦めるまでのタイムアウト時間を秒単位で制御します。その `PATH` により、ターミナル、タスク、デバッグアダプタ、および拡張機能が、シェル設定で提供されるツールを見つけられるようになります。この設定は、アプリケーションの次回起動時に有効になります。",
       "silentNotifications": "通知ポップアップの表示を抑制するかどうかを制御します。",
       "tabDefaultSize": "タブのデフォルトサイズを指定します。",
       "tabMaximize": "ダブルクリック時にタブを最大化するかどうかを制御します。",
@@ -2357,6 +2466,8 @@
       "missingConfiguration": "動的構成「{0}: {1}」が存在しないか、適用対象外です",
       "pause": "pause",
       "pauseAll": "すべてを一時停止",
+      "restartFrameFailed": "フレームの再起動に失敗しました。",
+      "restartFrameNotSupported": "デバッグアダプタは、フレームの再起動をサポートしていません。",
       "step": "ステップ",
       "taskTerminatedBySignal": "タスク '{0}' がシグナル {1} により終了しました。",
       "taskTerminatedForUnknownReason": "タスク「{0}」が不明な理由で終了しました。",
@@ -2384,16 +2495,14 @@
       "editor.bracketPairColorization.enabled": "括弧ペアの色分けを有効にするかどうかを制御します。括弧のハイライト色を上書きするには `#workbench.colorCustomizations#` を使用してください。",
       "editor.codeActions.triggerOnFocusChange": "`#files.autoSave#` が `afterDelay` に設定されている場合に `#editor.codeActionsOnSave#` のトリガーを有効化します。ウィンドウおよびフォーカス変更時にトリガーされるには、Code Actions を `always` に設定する必要があります。",
       "editor.detectIndentation": "ファイルを開いた際に、ファイルの内容に基づいて `#editor.tabSize#` および `#editor.insertSpaces#` が自動的に検出されるかどうかを制御します。",
+      "editor.hover.enabled2": "`Control` または `Alt`(`#editor.multiCursorModifier#` の反対の修飾キー)を押したままにすると、ホバーが表示されます。",
       "editor.inlayHints.enabled1": "インレイヒントはデフォルトで表示され、Ctrl+Altキーを押すと非表示になります",
       "editor.inlayHints.enabled2": "インレイヒントはデフォルトで非表示となっており、Ctrl+Altキーを押しながら操作すると表示されます",
       "editor.inlayHints.fontFamily": "エディタ内のインレイヒントのフォントファミリーを制御します。空に設定すると、`#editor.fontFamily#` が使用されます。",
       "editor.inlayHints.fontSize": "エディタ内のインレイヒントのフォントサイズを制御します。設定値が`5`未満、またはエディタのフォントサイズより大きい場合、デフォルトで`#editor.fontSize#`が使用されます。",
-      "editor.inlineSuggest.edits.experimental.enabled": "インライン提案での実験的編集を有効にするかどうかを制御します。",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "カーソルが提案の近くにのみインライン提案を表示するかどうかを制御します。",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "インライン提案における実験的な行間差分表示を有効化するかどうかを制御します。",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "インライン提案での実験的編集を有効にするかどうかを制御します。",
       "editor.insertSpaces": "`Tab`キーを押した際にスペースを挿入します。`#editor.detectIndentation#`が有効な場合、この設定はファイルの内容に基づいて上書きされます。",
       "editor.quickSuggestions": "入力中に候補を自動表示するかどうかを制御します。コメント、文字列、その他のコード入力時に個別に設定可能です。クイック候補はゴーストテキスト表示または候補ウィジェット表示で設定できます。また、特殊文字で候補を表示するかどうかを制御する`#editor.suggestOnTriggerCharacters#`設定にも注意してください。",
+      "editor.suggest.selectionMode": "ウィジェットが表示された際に、候補が選択されるかどうかを制御します。なお、これは自動的にトリガーされる候補(`#editor.quickSuggestions#` および `#editor.suggestOnTriggerCharacters#`)にのみ適用され、`Ctrl+Space` などを通じて明示的に呼び出された場合は、常に候補が選択される点に注意してください。",
       "editor.suggestFontSize": "提案ウィジェットのフォントサイズ。`0`に設定すると、`#editor.fontSize#`の値が使用されます。",
       "editor.suggestLineHeight": "サジェストウィジェットの行間。`0`に設定すると、`#editor.lineHeight#`の値が使用されます。最小値は8です。",
       "editor.tabSize": "タブが等しいスペース数。この設定は、`#editor.detectIndentation#` が有効な場合、ファイルの内容に基づいて上書きされます。",
@@ -2442,6 +2551,7 @@
       "cwd": "新しい外部ターミナル用の現在の作業ディレクトリを選択"
     },
     "file-search": {
+      "placeholder": "名前でファイルを検索({0} を追加すると行へ、{1} を追加するとシンボルへ移動します)",
       "toggleExcludedFiles": " ({0}を押すと、除外されたファイルの表示/非表示を切り替えられます)"
     },
     "fileDialog": {
@@ -2503,6 +2613,8 @@
       "editKeybindingTitle": "{0} のキーバインドを編集",
       "editWhenExpression": "式を編集...",
       "editWhenExpressionTitle": "{0} 用 Edit When Expression",
+      "inactiveKeybinding": "現在のキーボードレイアウトでは無効",
+      "interpretationShadowing": "コマンド修飾子の解釈は、このキーバインディングよりも優先されます。",
       "keybinding": {
         "copy": "キーバインディングのコピー",
         "copyCommandId": "キーバインディング コマンド ID をコピー",
@@ -2511,10 +2623,13 @@
         "editWhenExpression": "式が...のときにキーバインドを編集"
       },
       "keybindingCollidesValidation": "キーバインディングが現在競合しています",
+      "keybindingDescription": "スペースで区切られた論理キーまたはキーシーケンス。物理キーの場合は [ScanCode] を、予約済みの Unicode 文字の場合は [char:0x...] を使用してください。",
+      "physicalRealizationUnavailable": "物理的な実装は利用不可",
       "requiredKeybindingValidation": "キーバインディングの値が必要です",
       "resetKeybindingConfirmation": "このキーバインディングを本当にデフォルト値にリセットしますか?",
       "resetKeybindingTitle": "{0} のキーバインドをリセットする",
-      "resetMultipleKeybindingsWarning": "このコマンドに複数のキーバインドが存在する場合、それら全てがリセットされます。"
+      "resetMultipleKeybindingsWarning": "このコマンドに複数のキーバインドが存在する場合、それら全てがリセットされます。",
+      "windowsRecorderGuidance": "目的のキーの組み合わせを押してから、Enterキーを押してください。AltGrの組み合わせは、その論理的な文字として保存されます。"
     },
     "localize": {
       "offlineTooltip": "バックエンドに接続できません。"
@@ -2680,8 +2795,18 @@
       "webviewWarnIfUnsecure": "WebViewが現在安全でない状態でデプロイされていることをユーザーに警告します。"
     },
     "preferences": {
-      "ai-features": "AI機能",
+      "ai-features": {
+        "ai-enable": "AI対応",
+        "code-completion": "コード補完",
+        "model-settings": "モデル設定",
+        "open-ai-custom": "{0} カスタムモデル",
+        "open-ai-official": "{0} 公式モデル",
+        "promptTemplates": "プロンプトテンプレート",
+        "workspace-functions": "ワークスペースの機能"
+      },
       "hostedPlugin": "ホスト型プラグイン",
+      "restrictedSettings": "制限モードでは適用されないワークスペース設定",
+      "saveFailed": "{0} を保存できませんでした。",
       "sessionOverride": {
         "suffix": "セッションによって上書きされます",
         "suffixTooltip": "この設定には、--session-preference を通じて設定されるセッション値があります。ここで編集すると、そのセッションの残りの期間、セッションによる上書き設定が解除されます。"
@@ -2690,18 +2815,17 @@
         "statusBar": "セッション設定 ({0})",
         "tooltipBody": "これらは --session-preference オプションを介して渡され、メモリ上にのみ存在します。設定名をクリックすると、[設定] ビューの該当項目に移動します。",
         "tooltipChangeNote": "これらのいずれかを編集すると、その実行におけるセッションのオーバーライド設定がクリアされます。次回以降の起動から保存された値を使用するには、--session-preference 引数を指定せずに再起動してください。",
-        "tooltipHeader": "これらの設定は、このセッションでは上書きされます",
-        "valueOff": "オフ",
-        "valueOn": "on"
+        "tooltipHeader": "これらの設定は、このセッションでは上書きされます"
       },
-      "toolbar": "ツールバー"
+      "toolbar": "ツールバー",
+      "writeFailed": "{0} への設定の書き込みに失敗しました。"
     },
     "property-view": {
-      "directory": "ディレクトリ",
       "lastModified": "最終更新日",
       "noProperties": "プロパティは利用できません。",
       "properties": "プロパティ",
-      "symbolicLink": "シンボリックリンク"
+      "symbolicLink": "シンボリックリンク",
+      "directory": "ディレクトリ"
     },
     "remote": {
       "dev-container": {
@@ -2759,23 +2883,26 @@
       "dirtyDiff": {
         "close": "閉じる 変更 プレビュー表示"
       },
-      "history": "履歴",
       "justNow": "ついさっき",
       "mergeEditor": {
         "resetConfirmationTitle": "このエディターでマージ結果を本当にリセットしますか?"
       },
+      "multiDiffEditor": {
+        "goToNextFile": "次のファイルへ進む",
+        "goToPreviousFile": "前のファイルへ移動",
+        "loadFailed": "差分の読み込みに失敗しました:{0}"
+      },
       "noChanges": "変更されたファイルはありません。",
       "noHistory": "ソース管理の履歴はありません。",
-      "noHistoryForError": "{0}には履歴がありません",
       "openCommit": "コミットを開く",
       "pickHistoryItemRefs": "履歴項目を選択...",
       "pickHistoryItemRefsPlaceholder": "1つ以上の履歴項目の参照を選択してください",
-      "prepositionIn": "および",
       "refPickerBranches": "ブランチ",
       "refPickerRemoteBranches": "リモートブランチ",
       "refPickerTags": "タグ",
       "unamend": "変更不可",
-      "unamendCommit": "コミットを修正しない"
+      "unamendCommit": "コミットを修正しない",
+      "history": "履歴"
     },
     "search-in-workspace": {
       "includeIgnoredFiles": "除外ファイルを含める",
@@ -2785,7 +2912,9 @@
       "searchOnEditorModification": "編集中のファイルが変更された際に、アクティブなエディタを検索します。"
     },
     "secondary-window": {
-      "extract-widget": "ビューをセカンダリウィンドウに移動"
+      "extract-widget": "ビューをセカンダリウィンドウに移動",
+      "restore-all-widgets": "すべてのビューをメインウィンドウに移動",
+      "restore-widget": "ビューをメインウィンドウに移動"
     },
     "shell-area": {
       "secondary": "セカンダリウィンドウ"
@@ -2822,13 +2951,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "制限モードではタスクの実行が無効化されています",
       "taskTerminatedBySignal": "タスク「{0}」はシグナル{1}によって終了しました。",
-      "terminalWillBeReusedByTasks": "ターミナルはタスク間で再利用されます。"
+      "terminalWillBeReusedByTasks": "ターミナルはタスク間で再利用されます。",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "デフォルトのビルドタスクの名前"
+        }
+      }
     },
     "telemetry": {
       "filters": "各テレメトリシンクに配信されるトピックパターンを制限します。エントリがない場合はすべてのシンクの関心対象が許可され、配列が空の場合はシンクが無効化されます。"
     },
     "terminal": {
+      "blockActions": "ターミナルブロックの操作",
       "defaultProfile": "{0} で使用されるデフォルトのプロファイル",
+      "enableCommandBlockActions": "ターミナルでのコマンドブロックの操作を有効にします。各コマンドブロックに操作ボタンが追加されます。このボタンのメニューからは、コマンドや出力のコピー、ブロックの上部または下部へのスクロール、AI機能が有効になっている場合はそのブロックについてAIに質問することができます。変更は、この設定を変更した後に実行されるコマンドにのみ適用されます。{0}が有効になっている場合にのみ機能します。",
       "enableCommandHistory": "シェルインジェクションを使用して、ターミナルコマンドとその出力を個別に追跡します。これにより、UI上でコマンドを視覚的に区別したり、AIエージェントがターミナルにより構造化されたアクセスを行えるようになるなどのユースケースが可能になります。この設定を切り替えても、すでに開いているターミナルには影響しません。\n\n&nbsp;\n\nこの機能は現在、bashまたはzshを実行しているタスクターミナルおよびユーザーターミナルでのみサポートされています。",
       "enableCommandSeparator": "ターミナル内で、実行されたコマンドとその出力の間に視覚的な区切り線を表示します。変更は、この設定を変更した後に実行されるコマンドにのみ適用されます。{0}が有効になっている場合にのみ機能します。",
       "enableCopy": "選択したテキストをコピーするには、Ctrl+C(macOSではCmd+C)を有効にしてください",
@@ -2842,7 +2978,10 @@
       "profiles": "新規ターミナル作成時に表示するプロファイル。パスプロパティはオプション引数付きで手動設定可能。\n既存プロファイルを`null`に設定するとリストから非表示になります。例: `\"{0}\": null`。",
       "rendererType": "ターミナルの表示方法を制御します。",
       "rendererTypeDeprecationMessage": "レンダラータイプはオプションとしてサポートされなくなりました。",
+      "scrollBlockBottom": "ブロックの末尾までスクロール",
+      "scrollBlockTop": "ブロックの先頭へスクロール",
       "selectProfile": "新しいターミナル用のプロファイルを選択してください",
+      "selectSplitProfile": "分割ターミナルのプロファイルを選択してください",
       "shell.deprecated": "これは非推奨です。デフォルトシェルを設定する新しい推奨方法は、「terminal.integrated.profiles.{0}」にターミナルプロファイルを作成し、「terminal.integrated.defaultProfile.{0}」でそのプロファイル名をデフォルトとして設定することです。",
       "shellArgsLinux": "Linux ターミナル上で使用するコマンドライン引数。",
       "shellArgsOsx": "macOS ターミナル上で使用するコマンドライン引数。",
@@ -2863,8 +3002,6 @@
       "deleteGroup": "グループを削除",
       "deletePage": "ページを削除",
       "deleteTerminal": "ターミナルを削除",
-      "group": "グループ",
-      "label": "ターミナル",
       "maximizeBottomPanel": "下部パネルを最大化",
       "minimizeBottomPanel": "下部のパネルを最小化",
       "openTerminalManager": "ターミナル マネージャーを開く",
@@ -2873,7 +3010,8 @@
       "resetTerminalManagerLayout": "ターミナルマネージャーのレイアウトをリセット",
       "tabsDisplay": "ターミナルの表示方法を制御します。「ツリー」は管理用のツリービューで複数のターミナルを単一ビューに表示し、「タブ」は各ターミナルを個別のタブで独立したビューに表示します。",
       "toggleTreeView": "ツリービューの切り替え",
-      "treeViewLocation": "ターミナルマネージャーのツリービューの位置。これは「terminal.grouping.mode」が「tree」に設定されている場合にのみ適用されます。"
+      "treeViewLocation": "ターミナルマネージャーのツリービューの位置。これは「terminal.grouping.mode」が「tree」に設定されている場合にのみ適用されます。",
+      "group": "グループ"
     },
     "test": {
       "cancelAllTestRuns": "すべてのテスト実行をキャンセル",
@@ -2913,7 +3051,7 @@
       "confirmDialogMessage": "拡張機能「{0}」は未検証であり、セキュリティ上のリスクをもたらす可能性があります。",
       "confirmDialogTitle": "インストールを続行してもよろしいですか?",
       "downloadCount": "ダウンロード数: {0}",
-      "duplicateVSIX": "VSIXからの{0}のインストールに失敗しました。この拡張機能はすでにインストールされています。VSIXから新しいバージョンをインストールする前に、既存の拡張機能をアンインストールしてください。",
+      "duplicateVSIX": "VSIXからの{0}のインストールに失敗しました。{1}",
       "errorFetching": "拡張機能の取得に失敗しました。",
       "errorFetchingConfigurationHint": "これはネットワーク設定の問題が原因である可能性があります。",
       "failedInstallingVSIX": "{0}のVSIXからのインストールに失敗しました。",
@@ -2922,6 +3060,10 @@
       "onlyShowVerifiedExtensionsDescription": "これにより、{0}は検証済みの拡張機能のみを表示できるようになります。",
       "onlyShowVerifiedExtensionsTitle": "検証済み拡張機能のみを表示",
       "recommendedExtensions": "このワークスペースでの使用が推奨される拡張機能の名称一覧。",
+      "replaceBuiltInVSIXMessage": "拡張機能「{0}」のバージョン{1}が組み込まれています。組み込みのバージョン{1}を、このVSIXファイルに含まれるバージョン{2}に置き換えますか?",
+      "replaceVSIXMessage": "拡張機能「{0}」のバージョン{1}はすでにインストールされています。このVSIXファイルに含まれるバージョン{2}に置き換えますか?",
+      "replaceVSIXTitle": "拡張機能はすでにインストールされています",
+      "replacedVSIX": "拡張子「{0}」をバージョン {1} に置き換えました。変更を反映するには、ウィンドウを再読み込みしてください。",
       "restrictedModeInstallWarning": "拡張機能「{0}」は、制限モードでの実行に対応していない場合、無効化される可能性があります。拡張機能が期待どおりに動作するようにするには、このワークスペースを信頼してください。",
       "searchPlaceholder": "{0} で拡張機能を検索",
       "showInstalled": "インストール済み拡張機能を表示",
@@ -2937,7 +3079,6 @@
     },
     "workspace": {
       "bothAreDirectories": "両リソースはディレクトリです。",
-      "clickToManageTrust": "クリックして信頼設定を管理します。",
       "compareWithEachOther": "互いに比較する",
       "confirmDeletePermanently.description": "ゴミ箱を使用して「{0}」を削除できませんでした。代わりに完全に削除しますか?",
       "confirmDeletePermanently.solution": "設定でゴミ箱の使用を無効にできます。",
@@ -2962,10 +3103,12 @@
       "removeFolder": "以下のフォルダーをワークスペースから削除してもよろしいですか?",
       "removeFolders": "以下のフォルダをワークスペースから削除してもよろしいですか?",
       "restrictedModeDescription": "このワークスペースは信頼されていないため、一部の機能が無効化されています。",
-      "restrictedModeNote": "*ご注意:ワークスペース信頼機能は現在Theiaで開発中であり、全ての機能がワークスペース信頼と統合されているわけではありません*",
       "schema": {
         "folders": {
-          "description": "ワークスペース内のルートフォルダ"
+          "description": "ワークスペース内のルートフォルダ",
+          "name": {
+            "description": "フォルダ名の代わりに表示される、任意のフォルダ名"
+          }
         },
         "title": "ワークスペースファイル"
       },
@@ -3014,7 +3157,9 @@
         }
       },
       "workspaceFolderAdded": "複数のルートを持つワークスペースが作成されました。ワークスペース設定をファイルとして保存しますか?",
-      "workspaceFolderAddedTitle": "フォルダがワークスペースに追加されました"
+      "workspaceFolderAddedTitle": "フォルダがワークスペースに追加されました",
+      "clickToManageTrust": "クリックして信頼設定を管理します。",
+      "restrictedModeNote": "*ご注意:ワークスペース信頼機能は現在Theiaで開発中であり、全ての機能がワークスペース信頼と統合されているわけではありません*"
     }
   },
   "vsx.disabling": "無効化",

@@ -29,6 +29,7 @@ export const SERVER_SIDE_COMPACTION_TOKEN_THRESHOLD_PREF = 'ai-features.openAiOf
 export const CUSTOM_ENDPOINTS_PREF = 'ai-features.openAiCustom.customOpenAiModels';
 
 export const OpenAiPreferencesSchema: PreferenceSchema = {
+    defaultRestricted: true,
     properties: {
         [API_KEY_PREF]: {
             type: 'string',
@@ -59,7 +60,7 @@ on the machine running Theia. Use the environment variable `OPENAI_API_KEY` to s
         },
         [USE_RESPONSE_API_PREF]: {
             type: 'boolean',
-            default: false,
+            default: true,
             title: AI_CORE_PREFERENCES_TITLE,
             markdownDescription: nls.localize('theia/ai/openai/useResponseApi/mdDescription',
                 'Use the newer OpenAI Response API instead of the Chat Completion API for official OpenAI models. ' +
@@ -120,9 +121,10 @@ on the machine running Theia. Use the environment variable `OPENAI_API_KEY` to s
             \n\
             - specify `useResponseApi: true` to use the newer OpenAI Response API instead of the Chat Completion API (requires compatible endpoint).\
             \n\
-            - specify `reasoningSupport` to opt in to the chat reasoning selector. By default this is inferred from the\
-            `model` name (GPT-5 / o-series). Set to `null` to disable, or to an object with `supportedLevels` (e.g.\
-            `["off", "low", "medium", "high", "auto"]`) and an optional `defaultLevel` to customize.\
+            - specify `reasoningSupport` to opt in to the chat reasoning selector. Provide an object with\
+            `supportedLevels` (choices: `off`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`) and an optional `defaultLevel`.\
+            `none` sends an explicit no-reasoning effort; `off` omits generated reasoning settings; `auto` uses the provider default effort.\
+            Only declare levels supported by your endpoint.\
             \n\
             - specify `headers` to send additional HTTP headers with every request to the endpoint, e.g. headers required by a gateway in front of the API.\
             \n\
@@ -194,12 +196,12 @@ on the machine running Theia. Use the environment variable `OPENAI_API_KEY` to s
                                 type: 'array',
                                 items: {
                                     type: 'string',
-                                    enum: ['off', 'minimal', 'low', 'medium', 'high', 'auto']
+                                    enum: ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto']
                                 }
                             },
                             defaultLevel: {
                                 type: 'string',
-                                enum: ['off', 'minimal', 'low', 'medium', 'high', 'auto']
+                                enum: ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'auto']
                             }
                         }
                     },

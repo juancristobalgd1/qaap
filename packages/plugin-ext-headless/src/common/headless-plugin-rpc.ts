@@ -20,13 +20,14 @@ import { KeysToKeysToAnyValue } from '@theia/plugin-ext/lib/common/types';
 import {
     MAIN_RPC_CONTEXT, PLUGIN_RPC_CONTEXT
 } from '@theia/plugin-ext/lib/common/plugin-api-rpc';
-import { ExtPluginApi } from './plugin-ext-headless-api-contribution';
+import { ExtPluginApi } from './plugin-ext-headless-api-contribution.js';
 
 export const HEADLESSPLUGIN_RPC_CONTEXT = {
     MESSAGE_REGISTRY_MAIN: PLUGIN_RPC_CONTEXT.MESSAGE_REGISTRY_MAIN,
     ENV_MAIN: PLUGIN_RPC_CONTEXT.ENV_MAIN,
     NOTIFICATION_MAIN: PLUGIN_RPC_CONTEXT.NOTIFICATION_MAIN,
     LOCALIZATION_MAIN: PLUGIN_RPC_CONTEXT.LOCALIZATION_MAIN,
+    LOGGER_MAIN: PLUGIN_RPC_CONTEXT.LOGGER_MAIN,
 };
 
 export const HEADLESSMAIN_RPC_CONTEXT = {

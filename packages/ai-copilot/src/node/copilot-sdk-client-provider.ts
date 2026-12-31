@@ -20,12 +20,12 @@ import { inject, injectable, named, preDestroy } from '@theia/core/shared/invers
 import { ILogger, nls, URI } from '@theia/core';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { FileUri } from '@theia/core/lib/common/file-uri';
-import type { CopilotClient, CopilotClientOptions } from './copilot-sdk-types';
-import { CopilotCredentials, CopilotCredentialStore } from './copilot-credential-store';
-import { CopilotCliLocator } from './copilot-cli-locator';
-import { CopilotRuntimeEnv } from './copilot-runtime-env';
-import { CopilotSdkApi, CopilotSdkLoader } from './copilot-sdk-loader';
-import { selectSdkModelIds } from './copilot-sdk-mappers';
+import type { CopilotClient, CopilotClientOptions } from './copilot-sdk-types.js';
+import { CopilotCredentials, CopilotCredentialStore } from './copilot-credential-store.js';
+import { CopilotCliLocator } from './copilot-cli-locator.js';
+import { CopilotRuntimeEnv } from './copilot-runtime-env.js';
+import { CopilotSdkApi, CopilotSdkLoader } from './copilot-sdk-loader.js';
+import { selectSdkModelIds } from './copilot-sdk-mappers.js';
 
 /**
  * Manages the lifecycle of a {@link CopilotClient}, which spawns and talks to the
@@ -163,16 +163,35 @@ export class CopilotSdkClientProvider {
      * and declares the tools of each request, so none of that applies, and `empty` mode additionally
      * keeps the runtime away from the system keychain. Its two requirements are met here, a persistence
      * location ({@link getCopilotHome}) and an explicit tool list per session.
+     *
+     * The SDK comes with the CLI, and its options changed shape with the CLI versions: newer SDKs group
+     * them and expect the environment and the Copilot home on the connection, older ones take them as a
+     * flat object. The shape is chosen by the stdio factory the SDK provides.
      */
     protected createClientOptions(sdk: CopilotSdkApi, credentials: CopilotCredentials, cliPath: string, baseDirectory: string): CopilotClientOptions {
+        const env = this.createRuntimeEnv(credentials);
+        // The factories are called on the SDK's `RuntimeConnection`, in case an SDK implements them with `this`.
+        const connections = sdk.RuntimeConnection;
+        if (connections.forSpawnedStdio) {
+            return {
+                runtime: connections.forSpawnedStdio({ path: cliPath, env, baseDirectory }),
+                mode: 'empty',
+                github: { token: credentials.token, useLoggedInUser: false },
+                observability: { logLevel: 'error' }
+            };
+        }
+        if (!connections.forStdio) {
+            // The loader only accepts an SDK that has one of the two factories.
+            throw new Error('The Copilot SDK provides no stdio connection.');
+        }
         return {
-            connection: sdk.RuntimeConnection.forStdio({ path: cliPath }),
+            connection: connections.forStdio({ path: cliPath }),
             mode: 'empty',
             baseDirectory,
             gitHubToken: credentials.token,
             useLoggedInUser: false,
             logLevel: 'error',
-            env: this.createRuntimeEnv(credentials)
+            env
         };
     }
 

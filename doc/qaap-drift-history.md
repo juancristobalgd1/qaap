@@ -101,3 +101,9 @@ Added after the move out of `CLAUDE.md`; the July entries above are unchanged.
 
 - `e4218ad58` pinned the drift gate to a reviewed Theia revision in `scripts/qaap-upstream-base.txt` (currently `f24bc8b12`), so CI and local runs diff against the same SHA instead of whatever `refs/heads/upstream/master` points to.
 - `9a94698e5` / `e41e9eb25` recorded the historical non-`qaap-*` drift explicitly in `scripts/qaap-drift-baseline.txt`. As of 2026-09-27 the baseline holds 79 paths, all under `examples/*` (playwright, browser, api-samples, electron, browser-only, api-provider-sample) and `dev-packages/cli` — so the "exactly 1 entry" figure above no longer holds.
+
+### Theia 1.76 → 1.78.1 migration (December 2026)
+
+- The drift gate is pinned to Theia tag `v1.78.1` (`5214c9835b8cc3869ba4c6932df567c1c5350213`). The tag resolves to this exact upstream commit.
+- Against that revision, the only newly identified outside-allowlist path was `packages/core/shared/@theia/application-package/index.cjs`. Its generated CommonJS facade adds static names for `IDE_APPLICATION_ICON_ENV`, `IDE_APPLICATION_NAME_ENV`, and `applyLocalEnvFile`, exported from `dev-packages/application-package/src/local-env-file.ts`. Node uses those names to detect named exports when Qaap's application-package code imports the facade from ESM. The drift guard therefore allows only this exact generated file as a seam.
+- Removed eight historical baseline entries after checking the 1.78.1 diff: the seven `examples/api-samples` paths and `dev-packages/cli/src/download-plugins.ts` no longer differ outside the allowlist. The remaining baseline represents historical migration debt still present against the pinned tag.

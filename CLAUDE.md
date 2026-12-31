@@ -194,8 +194,7 @@ For more information also look at:
 
 **Key Config Files:**
 - `configs/base.tsconfig.json` - TypeScript base config (all packages extend this)
-- `configs/base.eslintrc.json` - ESLint parser/base rules
-- `configs/build.eslintrc.json` - ESLint build rules (packages extend this)
+- `eslint.config.mjs` - the one ESLint 10 flat config; upstream rules in `configs/*.eslint.mjs`, Qaap overrides in `scripts/qaap-eslint-ratchet.js`
 - `configs/mocharc.yml` - Mocha test runner config
 - `configs/nyc.json` - Test coverage config
 

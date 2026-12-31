@@ -17,7 +17,7 @@
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import type { Disposable } from '@theia/core/lib/common/disposable';
 import { inject, injectable } from '@theia/core/shared/inversify';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import type { Application, Request, Response } from '@theia/core/shared/express';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import {

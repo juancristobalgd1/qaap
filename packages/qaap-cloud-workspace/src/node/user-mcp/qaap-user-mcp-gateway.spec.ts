@@ -10,7 +10,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { AddressInfo } from 'net';
 import { DatabaseSync } from 'node:sqlite';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { MCPOAuthCallbackService } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-service';
 import { MCPOAuthCallbackResponder } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-responder';
 import { MCPOAuthCallbackBackendContribution } from '@theia/ai-mcp/lib/node/mcp-oauth-callback-backend-contribution';

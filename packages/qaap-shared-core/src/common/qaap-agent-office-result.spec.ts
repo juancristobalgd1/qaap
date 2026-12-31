@@ -70,7 +70,7 @@ describe('parseQaapOfficeResult (viewer results)', () => {
     });
 
     it('checks the location: label, page range and cell form', () => {
-        expect(parseQaapOfficeResult('goto', { location: { label: '' , page: 1 } }).ok).to.equal(false);
+        expect(parseQaapOfficeResult('goto', { location: { label: '', page: 1 } }).ok).to.equal(false);
         expect(parseQaapOfficeResult('goto', { location: { label: 'p', page: 0 } }).ok).to.equal(false);
         expect(parseQaapOfficeResult('goto', { location: { label: 'Sheet1!b20', sheet: 'Sheet1', cell: 'b20' } })).to.deep.include({
             ok: true,

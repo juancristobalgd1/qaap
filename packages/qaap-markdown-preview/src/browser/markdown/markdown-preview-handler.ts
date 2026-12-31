@@ -21,7 +21,7 @@ import { isOSX } from '@theia/core/lib/common';
 import { Path } from '@theia/core/lib/common/path';
 
 import * as hljs from 'highlight.js';
-import * as markdownit from '@theia/core/shared/markdown-it';
+import markdownit from '@theia/core/shared/markdown-it';
 import * as markdownitemoji from '@theia/core/shared/markdown-it-emoji';
 import * as anchor from '@theia/core/shared/markdown-it-anchor';
 import * as DOMPurify from '@theia/core/shared/dompurify';

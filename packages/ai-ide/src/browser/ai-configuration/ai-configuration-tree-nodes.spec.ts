@@ -18,7 +18,7 @@ import { expect } from 'chai';
 import { CompositeTreeNode } from '@theia/core/lib/browser/tree/tree';
 import { ExpandableTreeNode } from '@theia/core/lib/browser/tree/tree-expansion';
 import { AiConfigurationCategory, AiConfigurationTreeItem } from '@theia/ai-core-ui/lib/browser/ai-configuration/ai-configuration-category';
-import { AiConfigurationCategoryNode, AiConfigurationItemNode, AiConfigurationSeparatorNode, AiConfigurationTree } from './ai-configuration-tree-nodes';
+import { AiConfigurationCategoryNode, AiConfigurationItemNode, AiConfigurationSeparatorNode, AiConfigurationTree } from './ai-configuration-tree-nodes.js';
 
 function category(id: string, kind: 'single-page' | 'collection', options?: {
     contributed?: boolean;
@@ -85,6 +85,18 @@ describe('AiConfigurationTree.buildRoot', () => {
 
         expect(children.map(child => child.status?.kind)).to.deep.equal(['on', 'error', undefined]);
         expect(children[1].status?.tooltip).to.equal('spawn failed');
+    });
+
+    it('carries only the tags marked for the tree onto the item nodes', () => {
+        const items: AiConfigurationTreeItem[] = [
+            { id: 'coder', label: 'Coder', tags: [{ label: 'Default', showInTree: true }, 'Chat', { label: 'Alpha' }] },
+            { id: 'other', label: 'Other', tags: ['Chat'] }
+        ];
+        const root = AiConfigurationTree.buildRoot([category('agents', 'collection', { items })]);
+        const children = (root.children[0] as AiConfigurationCategoryNode).children as AiConfigurationItemNode[];
+
+        expect(children[0].tags?.map(tag => tag.label)).to.deep.equal(['Default']);
+        expect(children[1].tags).to.equal(undefined);
     });
 
     it('keeps the first of two items claiming the same id, since a node is addressed by its id', () => {

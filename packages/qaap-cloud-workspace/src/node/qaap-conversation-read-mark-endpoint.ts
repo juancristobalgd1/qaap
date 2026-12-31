@@ -50,7 +50,7 @@ export class QaapConversationReadMarkEndpoint implements BackendApplicationContr
             res.status(401).json({ error: 'Not signed in' });
             return;
         }
-        const conversationId = req.params.id;
+        const conversationId = req.params.id as string;
         const conv = this.conversations.get(conversationId);
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });

@@ -1,15 +1,15 @@
 {
   "name": "@theia/qaap-markdown-preview",
-  "version": "1.76.0",
+  "version": "1.78.1",
   "description": "Qaap - Markdown preview (kept from the @theia/preview extension that Theia 1.76 removed)",
   "dependencies": {
-    "@theia/core": "1.76.0",
-    "@theia/editor": "1.76.0",
-    "@theia/mini-browser": "1.76.0",
-    "@theia/monaco": "1.76.0",
+    "@theia/core": "1.78.1",
+    "@theia/editor": "1.78.1",
+    "@theia/mini-browser": "1.78.1",
+    "@theia/monaco": "1.78.1",
     "@types/highlight.js": "^10.1.0",
     "highlight.js": "10.4.1",
-    "tslib": "^2.8.1"
+    "tslib": "^2.9.1"
   },
   "publishConfig": {
     "access": "public"
@@ -42,7 +42,7 @@
     "watch": "theiaext watch"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.76.0"
+    "@theia/ext-scripts": "1.78.1"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

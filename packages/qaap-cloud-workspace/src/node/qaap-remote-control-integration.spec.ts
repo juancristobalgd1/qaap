@@ -15,7 +15,7 @@ import * as http from 'http';
 import type { AddressInfo } from 'net';
 import * as path from 'path';
 import { json } from 'body-parser';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { isQaapHandoffTransferRoute, qaapHandoffSendToDevicePath } from '@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol';
 import { qaapRemoteAuthorizePath, qaapRemoteCommandPath } from '@theia/qaap-adapters/lib/common/qaap-remote-control-protocol';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';

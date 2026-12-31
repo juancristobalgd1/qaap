@@ -13,7 +13,7 @@ import {
 } from './qaap-mcp-plugin-marketplace-catalog';
 
 export function readInstalledMcpServerSlugs(preferenceService: PreferenceService): Set<string> {
-    const current = preferenceService.get<Record<string, unknown>>(MCP_SERVERS_PREF, {});
+    const current = preferenceService.get<Record<string, unknown>>(MCP_SERVERS_PREF, { fallback: {} });
     return new Set(Object.keys(current));
 }
 
@@ -29,7 +29,7 @@ export async function installMcpMarketplacePlugin(
     if (!plugin) {
         return undefined;
     }
-    const current = preferenceService.get<Record<string, object>>(MCP_SERVERS_PREF, {});
+    const current = preferenceService.get<Record<string, object>>(MCP_SERVERS_PREF, { fallback: {} });
     if (current[plugin.slug]) {
         return plugin;
     }
@@ -45,7 +45,7 @@ export async function removeMcpServer(
     serverSlug: string,
     preferenceService: PreferenceService,
 ): Promise<boolean> {
-    const current = preferenceService.get<Record<string, object>>(MCP_SERVERS_PREF, {});
+    const current = preferenceService.get<Record<string, object>>(MCP_SERVERS_PREF, { fallback: {} });
     if (!current[serverSlug]) {
         return false;
     }

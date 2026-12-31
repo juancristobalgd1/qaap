@@ -3,15 +3,14 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { expect } from 'chai';
-import type { KeybindingRegistry } from '@theia/core/lib/browser';
+import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
+let disableJSDOM = enableJSDOM();
 
-// Browser services import Lumino modules that touch document at module load time. This package's
-// default test command is Node-only, so initialize the lightweight DOM before requiring them.
-const { enableJSDOM } = require('@theia/core/lib/browser/test/jsdom') as typeof import('@theia/core/lib/browser/test/jsdom');
-enableJSDOM();
-const { KeybindingScope } = require('@theia/core/lib/browser') as typeof import('@theia/core/lib/browser');
-const { QuickFileOpenService, quickFileOpen } = require('./quick-file-open') as typeof import('./quick-file-open');
+import { expect } from 'chai';
+import { KeybindingRegistry, KeybindingScope } from '@theia/core/lib/browser';
+import { QuickFileOpenService, quickFileOpen } from './quick-file-open.js';
+
+disableJSDOM();
 
 class TestQuickFileOpenService extends QuickFileOpenService {
 
@@ -25,6 +24,9 @@ class TestQuickFileOpenService extends QuickFileOpenService {
 }
 
 describe('QuickFileOpenService', () => {
+
+    before(() => { disableJSDOM = enableJSDOM(); });
+    after(() => disableJSDOM());
 
     it('does not resolve an undefined binding during bootstrap', () => {
         const service = new TestQuickFileOpenService();

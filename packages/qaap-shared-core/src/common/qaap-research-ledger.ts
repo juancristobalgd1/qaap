@@ -48,13 +48,17 @@ export interface ResearchExperimentRecord {
     readonly symptom?: string;
     readonly hypothesis: string;
     readonly lever?: string;
-    /** The agent's self-reported `config` from its `[QAAP experiment]` block. UNVERIFIED — see the
-     *  trust-boundary note above. Never use this (or its fingerprint) to guard against repeats. */
+    /**
+     * The agent's self-reported `config` from its `[QAAP experiment]` block. UNVERIFIED — see the
+     *  trust-boundary note above. Never use this (or its fingerprint) to guard against repeats.
+     */
     readonly declaredConfig: Record<string, unknown>;
     /** `configFingerprint(declaredConfig)` — informational only, same trust boundary as the field above. */
     readonly declaredConfigFingerprint: string;
-    /** `realChangeFingerprint` of the round's actual file changes, as observed by the runner via
-     *  git — not reported by the agent. THIS is what the repeat-config guard compares. */
+    /**
+     * `realChangeFingerprint` of the round's actual file changes, as observed by the runner via
+     *  git — not reported by the agent. THIS is what the repeat-config guard compares.
+     */
     readonly realChangeFingerprint: string;
     readonly sha?: string;
     readonly baselineSha?: string;

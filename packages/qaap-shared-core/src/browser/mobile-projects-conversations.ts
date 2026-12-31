@@ -274,8 +274,10 @@ export class MobileProjectsConversations {
     /** Fires after WS/SSE reconnect — open transcript should refetch (MessagesSnapshot-style). */
     readonly onDidReconnectTransport: Event<void> = this.onDidReconnectTransportEmitter.event;
 
-    /** Fires on any transport-liveness frame (heartbeat / pong) so the transcript can keep its
-     *  stream-health clock fresh while the connection is alive but no message has arrived yet. */
+    /**
+     * Fires on any transport-liveness frame (heartbeat / pong) so the transcript can keep its
+     *  stream-health clock fresh while the connection is alive but no message has arrived yet.
+     */
     /** @internal Used by the extracted mobile-projects-conversations-* modules. */
     public readonly onDidReceiveTransportActivityEmitter = new Emitter<void>();
     readonly onDidReceiveTransportActivity: Event<void> = this.onDidReceiveTransportActivityEmitter.event;

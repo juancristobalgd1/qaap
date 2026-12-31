@@ -849,6 +849,10 @@ describe('mobile-work-hub-sessions-sidebar', () => {
             onClose: () => undefined,
         });
         document.body.append(sidebar.node);
+        // The root starts `hidden`; jsdom 31 (like browsers) refuses focus under a hidden subtree, so show it first.
+        // show() schedules timers on `window`, which this spec's stub lacks; the stub also carries the app config.
+        Object.assign(window, { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout });
+        sidebar.show();
         sidebar.refreshList();
         sidebar.getScrollElement().scrollTop = 120;
         sidebar.node.querySelector<HTMLButtonElement>('[data-qaap-conversation-id="conv-1"] button')?.focus();
@@ -880,7 +884,9 @@ describe('mobile-work-hub-sessions-sidebar', () => {
         sidebar.refreshList();
         const clicked = sidebar.node.querySelector<HTMLButtonElement>('[data-qaap-conversation-id="conv-1"] button')!;
         const matches = clicked.matches.bind(clicked);
-        clicked.matches = (selector: string) => selector === ':focus-visible' ? false : matches(selector);
+        Object.defineProperty(clicked, 'matches', {
+            value: (selector: string): boolean => selector === ':focus-visible' ? false : matches(selector),
+        });
         clicked.focus();
 
         label = 'Updated';

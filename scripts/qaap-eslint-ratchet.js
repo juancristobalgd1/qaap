@@ -6,7 +6,7 @@
 /**
  * Lint ratchet for `packages/qaap-*`.
  *
- * Qaap packages extend the upstream `configs/build.eslintrc.json` like every Theia package. Rules
+ * `eslint.config.mjs` applies `flatConfig` to the Qaap packages on top of the upstream rules. Rules
  * with a large existing backlog (September 2026: ~5.8k findings, mostly `ctx: any` in extracted
  * `*Extracted()` modules) are downgraded to warnings so CI stays green while they are paid down.
  *
@@ -22,7 +22,9 @@
  */
 const QAAP_WARN_BACKLOG = [
     '@typescript-eslint/no-explicit-any',
-    '@typescript-eslint/tslint/config',
+    // Both were part of the tslint rule set that this list already had as `@typescript-eslint/tslint/config`.
+    '@theia/explicit-return-type',
+    '@theia/file-header',
     'no-void',
     'no-null/no-null',
     'max-len',
@@ -41,24 +43,40 @@ const QAAP_WARN_BACKLOG = [
     '@theia/preload-localization-check',
 ];
 
+const QAAP_RULES = {
+    ...Object.fromEntries(QAAP_WARN_BACKLOG.map(rule => [rule, 'warn'])),
+    // Same as upstream, but allow the `let timer; const done = () => clearTimeout(timer); timer = …`
+    // pattern (read in a closure before its single assignment), which cannot be a `const`.
+    'prefer-const': ['error', { destructuring: 'all', ignoreReadBeforeAssign: true }],
+    // Qaap-specific guard: an assignment in an argument position overwrites the caller's value
+    // (`fooExtracted(this, limit = 8)`); the *Extracted refactor shipped seven such bugs.
+    'no-restricted-syntax': ['error',
+        // The upstream entry: this rule replaces its options instead of adding to them.
+        {
+            selector: 'ExportNamedDeclaration > TSEnumDeclaration[const=true]',
+            message: 'Do not export `const enum`s; declare a regular `enum` instead.'
+        },
+        {
+            selector: 'CallExpression > AssignmentExpression.arguments',
+            message: 'Assignment used as a call argument overwrites the value; pass the variable (or the expression) instead.'
+        },
+        {
+            selector: 'NewExpression > AssignmentExpression.arguments',
+            message: 'Assignment used as a constructor argument overwrites the value; pass the variable (or the expression) instead.'
+        }
+    ],
+};
+
+/** Upstream switches these off in specs; the backlog entries above must not bring them back. */
+const OFF_IN_SPECS = ['@theia/runtime-import-check', '@theia/shared-dependencies', 'import/no-extraneous-dependencies', 'no-unused-expressions'];
+
 module.exports = {
     backlog: QAAP_WARN_BACKLOG,
-    rules: {
-        ...Object.fromEntries(QAAP_WARN_BACKLOG.map(rule => [rule, 'warn'])),
-        // Same as upstream, but allow the `let timer; const done = () => clearTimeout(timer); timer = …`
-        // pattern (read in a closure before its single assignment), which cannot be a `const`.
-        'prefer-const': ['error', { destructuring: 'all', ignoreReadBeforeAssign: true }],
-        // Qaap-specific guard: an assignment in an argument position overwrites the caller's value
-        // (`fooExtracted(this, limit = 8)`); the *Extracted refactor shipped seven such bugs.
-        'no-restricted-syntax': ['error',
-            {
-                selector: 'CallExpression > AssignmentExpression.arguments',
-                message: 'Assignment used as a call argument overwrites the value; pass the variable (or the expression) instead.'
-            },
-            {
-                selector: 'NewExpression > AssignmentExpression.arguments',
-                message: 'Assignment used as a constructor argument overwrites the value; pass the variable (or the expression) instead.'
-            }
-        ],
-    }
+    rules: QAAP_RULES,
+    /** @type {import('eslint').Linter.Config[]} */
+    flatConfig: [
+        { files: ['packages/qaap-*/**/*.{ts,tsx,js,jsx,mjs,cjs}'], rules: QAAP_RULES },
+        { files: ['packages/qaap-*/**/*.{spec,espec,slow-spec}.{js,ts,tsx}'], rules: Object.fromEntries(OFF_IN_SPECS.map(rule => [rule, 'off'])) },
+        { files: ['packages/qaap-*/**/electron-main/**'], rules: { '@theia/named-logger-check': 'off' } }
+    ]
 };

@@ -1,12 +1,12 @@
 {
   "name": "@theia/qaap-ai-openrouter",
-  "version": "1.76.0",
+  "version": "1.78.1",
   "description": "Theia - OpenRouter Integration",
   "dependencies": {
-    "@theia/ai-core": "1.76.0",
-    "@theia/ai-openai": "1.76.0",
-    "@theia/core": "1.76.0",
-    "tslib": "^2.8.1"
+    "@theia/ai-core": "1.78.1",
+    "@theia/ai-openai": "1.78.1",
+    "@theia/core": "1.78.1",
+    "tslib": "^2.9.1"
   },
   "publishConfig": {
     "access": "public"
@@ -43,7 +43,7 @@
     "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.76.0"
+    "@theia/ext-scripts": "1.78.1"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

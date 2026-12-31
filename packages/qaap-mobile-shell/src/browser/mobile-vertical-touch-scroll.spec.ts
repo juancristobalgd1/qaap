@@ -14,6 +14,7 @@ import {
     MOBILE_VERTICAL_SCROLL_NATIVE_ONLY_SELECTORS,
     MOBILE_VERTICAL_SCROLL_SELECTORS,
     needsMobileVerticalTouchScrollFallback,
+    resetNativeNestedTouchScrollSupportForTests,
 } from './mobile-vertical-touch-scroll';
 
 /** Overlay scroll hosts added with product UI — must stay registered in touch-scroll CSS. */
@@ -158,9 +159,18 @@ describe('mobile-vertical-touch-scroll', () => {
     });
 
     it('keeps the JS fallback for other hosts on engines without native nested touch scroll', () => {
-        // Mocha runs without `CSS.supports`, i.e. like an engine lacking `overscroll-behavior`.
-        const sheetList = { matches: () => false } as unknown as HTMLElement;
-        expect(needsMobileVerticalTouchScrollFallback(sheetList)).to.equal(true);
+        // jsdom 31 implements CSS.supports (true for overscroll-behavior-y), so the engine lacking the
+        // feature is simulated explicitly; the memoised support result is reset before and after.
+        const originalSupports = CSS.supports;
+        CSS.supports = () => false;
+        resetNativeNestedTouchScrollSupportForTests();
+        try {
+            const sheetList = { matches: () => false } as unknown as HTMLElement;
+            expect(needsMobileVerticalTouchScrollFallback(sheetList)).to.equal(true);
+        } finally {
+            CSS.supports = originalSupports;
+            resetNativeNestedTouchScrollSupportForTests();
+        }
     });
 
     it('isMobileScrollCompositorExcluded guards Work Hub projects scroll', () => {

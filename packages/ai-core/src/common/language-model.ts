@@ -20,7 +20,7 @@ import { inject, injectable, named, postConstruct } from '@theia/core/shared/inv
 export type MessageActor = 'user' | 'ai' | 'system';
 
 /** Provider-agnostic reasoning level; each provider maps this to its native API. */
-export type ReasoningLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'auto';
+export type ReasoningLevel = 'off' | 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'auto';
 
 export interface ReasoningSettings {
     level: ReasoningLevel;
@@ -43,11 +43,12 @@ export interface ReasoningSupport {
 }
 export namespace ReasoningSupport {
     /** Levels ordered by increasing effort; `'auto'` sits outside the scale. */
-    const EFFORT_SCALE: ReadonlyArray<ReasoningLevel> = ['off', 'minimal', 'low', 'medium', 'high'];
+    const EFFORT_SCALE: ReadonlyArray<ReasoningLevel> = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
     /**
      * Returns `level` when `support` lists it, otherwise the nearest supported level on the effort scale,
-     * preferring the higher neighbour (an unsupported `minimal` becomes `low`, not `off`). An unsupported
+     * preferring the higher neighbour (an unsupported `minimal` becomes `low`, not `off`), except that
+     * unsupported `'none'` prefers `'off'` to avoid enabling reasoning. An unsupported
      * `'auto'` resolves to `defaultLevel`, then to the first supported level. Returns `level` unchanged
      * when nothing suitable is supported.
      */
@@ -55,6 +56,9 @@ export namespace ReasoningSupport {
         const supported = support.supportedLevels;
         if (supported.includes(level)) {
             return level;
+        }
+        if (level === 'none' && supported.includes('off')) {
+            return 'off';
         }
         if (level === 'auto') {
             return support.defaultLevel && supported.includes(support.defaultLevel) ? support.defaultLevel : supported[0] ?? level;
@@ -188,8 +192,15 @@ export interface AutoActionResult {
     reason?: string;
 }
 
+/**
+ * The primitive JSON Schema types allowed in a {@link ToolRequestParameterProperty}.
+ * Follows JSON Schema 2020-12 / MCP: a property may declare a single type or a
+ * union of types (e.g. `type: ["string", "null"]`).
+ */
+export type ToolRequestParameterType = 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'null';
+
 export interface ToolRequestParameterProperty {
-    type?: | 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'null';
+    type?: ToolRequestParameterType | ToolRequestParameterType[];
     anyOf?: ToolRequestParameterProperty[];
     [key: string]: unknown;
 }
@@ -326,8 +337,17 @@ export namespace ToolRequest {
                 }
             }
         }
-        if ('type' in record && typeof record.type !== 'string') {
-            return false;
+        if ('type' in record) {
+            if (typeof record.type !== 'string' && !Array.isArray(record.type)) {
+                return false;
+            }
+            if (Array.isArray(record.type)) {
+                for (const typeItem of record.type) {
+                    if (typeof typeItem !== 'string') {
+                        return false;
+                    }
+                }
+            }
         }
 
         // No further checks required for additional properties.
@@ -474,6 +494,8 @@ export interface UserRequest extends LanguageModelRequest {
      * Identifier of the Ai/ChatSession
      */
     sessionId: string;
+    /** Identifier of the immediate parent chat session, when delegated. Providers may use it for cache affinity. */
+    parentSessionId?: string;
     /**
      * Identifier of the request or overall exchange. Corresponds to request id in Chat sessions
      */
@@ -584,7 +606,7 @@ export interface ToolCallTextResult { type: 'text', text: string; };
 export interface ToolCallImageResult extends Base64ImageContent { type: 'image' };
 export interface ToolCallAudioResult { type: 'audio', data: string; mimeType: string };
 export interface ToolCallHtmlAppResult { type: 'html'; html: string; title?: string };
-export type ToolCallErrorKind = 'tool-not-available';
+export type ToolCallErrorKind = 'tool-not-available' | 'tool-loop-detected';
 export interface ToolCallErrorResult { type: 'error', data: string; errorKind?: ToolCallErrorKind; };
 export type ToolCallContentResult = ToolCallTextResult | ToolCallImageResult | ToolCallAudioResult | ToolCallHtmlAppResult | ToolCallErrorResult;
 export interface ToolCallContent {
@@ -601,11 +623,18 @@ export const isToolCallHtmlAppResult = (item: unknown): item is ToolCallHtmlAppR
 export const isToolCallContent = (result: unknown): result is ToolCallContent =>
     !!(result && typeof result === 'object' && 'content' in result && Array.isArray((result as ToolCallContent).content));
 
+export function getToolCallImageResults(result: ToolCallResult): ToolCallImageResult[] {
+    return isToolCallContent(result) ? result.content.filter((item): item is ToolCallImageResult => item.type === 'image') : [];
+}
+
 export const isToolCallErrorResult = (item: unknown): item is ToolCallErrorResult =>
     !!(item && typeof item === 'object' && 'type' in item && (item as ToolCallErrorResult).type === 'error' && 'data' in item);
 
 export const isToolNotAvailableError = (item: unknown): item is ToolCallErrorResult =>
     isToolCallErrorResult(item) && item.errorKind === 'tool-not-available';
+
+export const isToolLoopDetectedError = (item: unknown): item is ToolCallErrorResult =>
+    isToolCallErrorResult(item) && item.errorKind === 'tool-loop-detected';
 
 export const hasToolCallError = (result: ToolCallResult): boolean =>
     isToolCallContent(result) && result.content.some(isToolCallErrorResult);
@@ -630,6 +659,7 @@ export function formatToolCallContentForModel(result: ToolCallResult): string {
             if (c.type === 'text') { return c.text; }
             if (c.type === 'html') { return `[interactive app displayed to the user${c.title ? ': ' + c.title : ''}]`; }
             if (c.type === 'error') { return c.data; }
+            if (c.type === 'image') { return '[image attached]'; }
             return JSON.stringify(c);
         }).join('\n');
     }

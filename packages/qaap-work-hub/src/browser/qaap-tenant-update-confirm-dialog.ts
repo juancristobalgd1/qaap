@@ -11,7 +11,11 @@ export class QaapTenantUpdateConfirmDialog {
     /** Resolves `true` only when the user explicitly accepts the interruption. */
     async confirm(runningTasks: number): Promise<boolean> {
         // Loaded on first use: the dialog module touches the DOM while loading, and the service stays DOM-free until then.
-        const { ConfirmDialog } = await import('@theia/core/lib/browser/dialogs');
+        const dialogImport = await import('@theia/core/lib/browser/dialogs');
+        const dialogModule = (dialogImport as unknown as {
+            default?: typeof dialogImport;
+        }).default ?? dialogImport;
+        const { ConfirmDialog } = dialogModule;
         const dialog = new ConfirmDialog({
             title: nls.localize('qaap/tenantUpdate/confirmTitle', 'Update Qaap now?'),
             msg: nls.localize('qaap/tenantUpdate/confirmMessage',

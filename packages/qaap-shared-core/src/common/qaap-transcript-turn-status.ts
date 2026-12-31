@@ -160,7 +160,8 @@ export function isTranscriptSummaryAgentWorking(
     return isTranscriptAgentExecutionBusy(summary, conv);
 }
 
-/** True when the last agent message should use live streaming markdown (plain/hybrid)
+/**
+ * True when the last agent message should use live streaming markdown (plain/hybrid)
  * instead of full settled rendering.
  */
 export function isTranscriptAgentTailStreaming(conv: QaapAgentConversationDTO): boolean {

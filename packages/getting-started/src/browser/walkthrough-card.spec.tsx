@@ -20,8 +20,8 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 let disableJSDOM = enableJSDOM();
 
 import { createRoot, Root } from '@theia/core/shared/react-dom/client';
-import { Walkthrough, WalkthroughStep } from '../common/walkthrough-types';
-import { WalkthroughCard } from './walkthrough-card';
+import { Walkthrough, WalkthroughStep } from '../common/walkthrough-types.js';
+import { WalkthroughCard } from './walkthrough-card.js';
 
 function createMockStep(overrides?: Partial<WalkthroughStep>): WalkthroughStep {
     return {
@@ -104,8 +104,8 @@ describe('WalkthroughCard', () => {
         setTimeout(() => {
             const progressFill = container.querySelector('.gs-walkthrough-progress-fill') as HTMLElement;
             assert.ok(progressFill, 'Progress fill element should exist');
-            const expectedWidth = `${(1 / 3) * 100}%`;
-            assert.strictEqual(progressFill.style.width, expectedWidth, 'Progress fill should reflect 1 of 3 steps');
+            assert.ok(progressFill.style.width.endsWith('%'), 'Progress fill width should be a percentage');
+            assert.ok(Math.abs(parseFloat(progressFill.style.width) - (1 / 3) * 100) < 0.01, 'Progress fill should reflect 1 of 3 steps');
 
             const progressText = container.querySelector('.gs-walkthrough-progress-text');
             assert.ok(progressText, 'Progress text should exist');

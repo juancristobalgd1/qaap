@@ -77,9 +77,11 @@ export function transcriptContentNeedsStreamingMarkdown(content: string): boolea
 const STREAM_STABLE_LENGTH_DATA = 'qaapStreamStableLength';
 const STREAM_TOTAL_LENGTH_DATA = 'qaapStreamTotalLength';
 
-/** Cumulative clean streamed text per host, keyed off the DOM element rather than
+/**
+ * Cumulative clean streamed text per host, keyed off the DOM element rather than
  *  a `dataset` attribute so writing it every SSE tick doesn't pay for O(N) DOM
- *  attribute serialization on every frame while a long turn streams. */
+ *  attribute serialization on every frame while a long turn streams.
+ */
 const transcriptStreamSourceCache = new WeakMap<HTMLElement, string>();
 
 /**

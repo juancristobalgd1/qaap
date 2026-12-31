@@ -66,6 +66,11 @@ export function supportsNativeNestedTouchScroll(): boolean {
     return nativeNestedTouchScrollSupport;
 }
 
+/** Forgets the memoised {@link supportsNativeNestedTouchScroll} result so a test can simulate another engine. */
+export function resetNativeNestedTouchScrollSupportForTests(): void {
+    nativeNestedTouchScrollSupport = undefined;
+}
+
 /** Whether {@link installMobileVerticalTouchScroll} would attach JS touch handlers to `element`. */
 export function needsMobileVerticalTouchScrollFallback(element: HTMLElement): boolean {
     if (supportsNativeNestedTouchScroll()) {

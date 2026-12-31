@@ -976,7 +976,7 @@ export class MobileWorkHubSessionsSidebar {
     }
 
     protected toggleSettingsSearch(): void {
-        this.setSettingsSearchOpen(this.settingsSearchField.hidden);
+        this.setSettingsSearchOpen(!!this.settingsSearchField.hidden);
     }
 
     /** Shows and focuses the settings search field, or hides it and clears any query. */
@@ -1067,9 +1067,11 @@ export class MobileWorkHubSessionsSidebar {
         }));
     }
 
-    /** Close after navigation on mobile overlays and in the IDE's embedded chat sidebar.
+    /**
+     * Close after navigation on mobile overlays and in the IDE's embedded chat sidebar.
      *  Wide Work Hub keeps the sessions list open so users can jump between chats
-     *  without reopening ☰ — including coarse-pointer tablets in landscape. */
+     *  without reopening ☰ — including coarse-pointer tablets in landscape.
+     */
     hideForMobileOverlay(): void {
         if (shouldKeepSessionsSidebarOpenAfterNavigation()) {
             return;

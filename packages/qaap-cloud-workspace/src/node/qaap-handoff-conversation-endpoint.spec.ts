@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { json } from 'body-parser';
 import { QAAP_TENANT_BACKEND_ASSERTION_HEADER, verifyQaapTenantBackendAssertion } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import {
@@ -338,7 +338,7 @@ describe('QaapHandoffConversationEndpoint (tenant backend)', () => {
             },
         };
         // The step 1 link endpoint 404s every handoff path in a tenant, except the conversation transfer routes.
-        const { QaapHandoffLinkEndpoint } = await import('./qaap-handoff-link-endpoint');
+        const { QaapHandoffLinkEndpoint } = await import('./qaap-handoff-link-endpoint.js');
         const link = new QaapHandoffLinkEndpoint();
         const app = express();
         link.configure(app);

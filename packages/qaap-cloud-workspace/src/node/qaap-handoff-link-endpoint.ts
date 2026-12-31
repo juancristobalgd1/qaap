@@ -236,7 +236,7 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
         if (!login) {
             return;
         }
-        const id = req.params.id;
+        const id = req.params.id as string;
         if (!DEVICE_ID_PATTERN.test(id ?? '') || !this.store.revoke(login, id)) {
             res.status(404).json({ error: 'Unknown device.' });
             return;
@@ -330,7 +330,7 @@ export class QaapHandoffLinkEndpoint implements BackendApplicationContribution {
             return;
         }
         const login = session.stored.user.login;
-        const id = req.params.id;
+        const id = req.params.id as string;
         if (!DEVICE_ID_PATTERN.test(id ?? '') || !this.store.revoke(login, id)) {
             this.sendEnterCode(res, 404, login, { notice: { tone: 'warn', text: L('thatDeviceWasAlreadyUnlinked', 'That device was already unlinked.') } });
             return;

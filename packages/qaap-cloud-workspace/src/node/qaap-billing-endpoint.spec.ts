@@ -11,7 +11,7 @@ import type { AddressInfo } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { json } from 'body-parser';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { createQaapTenantBackendAssertion, QAAP_TENANT_BACKEND_ASSERTION_HEADER } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import { QaapBillingEndpoint } from './qaap-billing-endpoint';

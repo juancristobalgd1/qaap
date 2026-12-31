@@ -9,6 +9,14 @@ Please see the latest version (`master`) for the most up-to-date information. Pl
 
 ### General
 
+_Loading indicator no longer delays the `ready` state_:
+
+`FrontendApplication.start()` no longer waits for the loading indicator (the `.theia-preload` element) to fade out and be removed before the application state becomes `ready`.
+`revealShell()` now resolves as soon as the fade-out starts; the indicator is removed from the DOM in the background once its CSS `transition-duration` has elapsed, through the new `removeStartupIndicator()` method.
+The default fade-out was shortened from 0.8 s to 0.15 s.
+Everything that waits for `ready` (plugin views, the getting-started editor, the Electron splash screen) now runs while the indicator is still fading out.
+Code that assumed that the `.theia-preload` element is gone when `ready` is reached should wait for its removal instead, e.g. with a `MutationObserver`, or override `revealShell()` to restore the previous behavior.
+
 _AI Configuration View_:
 
 The AI Configuration view (`@theia/ai-ide`) has been reworked from a tabbed dock panel into a master–detail tree driven by a new public contribution point, `AiConfigurationCategory`.
@@ -144,16 +152,195 @@ For example, in an `electron-builder` configuration, ensure the `lib/backend/she
 
 The `lib/**/*` glob already covers `lib/backend/shell-integrations/`. If you use a more restrictive `files` pattern, make sure `lib/backend/shell-integrations/**/*` is explicitly included, as `ShellIntegrationInjector` resolves these scripts relative to `__dirname` (i.e. `lib/backend/`).
 
-_Ripgrep in asar-packaged Electron applications_:
+_Bundled files in asar-packaged Electron applications_:
 
-`child_process.spawn` cannot execute a binary inside an asar archive. When the backend bundle runs from `app.asar`, `@theia/bundle-plugin` therefore resolves the ripgrep binary copied to `lib/backend/native/` from `app.asar.unpacked` instead. The binary is only there if your packaging extracts it, for example with `electron-builder`:
+Applications packaged with `asar: true` store their files inside `app.asar`, which only the application itself can read. Processes that Theia spawns therefore cannot use the files in the archive: the shells cannot source the terminal shell integration scripts, and `child_process.spawn` cannot execute the ripgrep binary that `@theia/bundle-plugin` copies to `lib/backend/native/`. Since `1.77.0` the application handles this: `BundledResourceProvider` (`@theia/core/lib/node`) extracts such files from the archive into the configuration directory (`~/.theia/bundled-resources/` by default) when they are first needed, and cleans up the copies of earlier versions. No packaging change is required.
+
+Extraction can be avoided by unpacking the files at packaging time. The provider prefers the unpacked files over its own copy whenever they are complete. With `electron-builder`:
 
 ```yaml
+asar: true
 asarUnpack:
+  - "**/lib/backend/shell-integrations/**"
   - "**/lib/backend/native/**"
 ```
 
-If you worked around this by overriding the `@vscode/ripgrep` replacement in your own esbuild configuration, that override is no longer needed.
+Use `BundledResourceProvider.resolveExternalPath(path)` for any other bundled file that is handed to a process outside of the application, such as a script or a helper executable. This also applies to code of your own that spawns the `rgPath` exported by `@vscode/ripgrep`: in the bundle, `rgPath` points to `app.asar.unpacked` only if the binary was unpacked, and into the archive otherwise.
+
+If you worked around the ripgrep problem by overriding the `@vscode/ripgrep` replacement in your own esbuild configuration, that override is no longer needed.
+
+### v1.78.0
+
+#### LSP upgraded to `vscode-languageserver-protocol` 3.18.7
+
+Theia now depends on `vscode-languageserver-protocol` 3.18.7 (pulling `vscode-languageserver-types` 3.18.6 and `vscode-jsonrpc` 10.0.2), re-exported as `@theia/core/shared/vscode-languageserver-protocol`.
+
+`Diagnostic.message` is now `string | MarkupContent`, so code that treats the message as a plain string no longer compiles. Use the accessor added in 3.18:
+
+```ts
+import { Diagnostic } from '@theia/core/shared/vscode-languageserver-protocol';
+
+// before
+const text: string = diagnostic.message;
+
+// after
+const text: string = Diagnostic.getMessageString(diagnostic);
+```
+
+This also applies to diagnostics reached through other APIs, for example `ProblemMarker.data.message` in `@theia/markers`.
+
+Note that Monaco's `IMarkerData.message` is still `string`, so markdown diagnostic messages cannot currently be rendered. Flattening to a string with `getMessageString` is the correct handling for now.
+
+#### Express 5
+
+`@theia/core` upgraded `express` from 4.x to 5.3.0 (`@types/express` 5.0.6) and `body-parser` from 1.x to 2.4.0 (`@types/body-parser` 2.2.0). Adopters implementing `BackendApplicationContribution.configure(app)` or consuming `@theia/core/shared/express` should review the [Express 5 migration guide](https://expressjs.com/en/guide/migrating-5.html):
+
+- **Wildcard route syntax (`path-to-regexp` v8):** unnamed `*` wildcards and regex suffixes like `'*.js'` or `/:path(*)` throw at route registration time. Replace suffix patterns with regular expressions (e.g. `/\.js$/`), catch-all `'*'` with `'/{*splat}'`, and named catch-alls `/:path(*)` with `/*path` (whose `req.params.path` value is now a `string[]` of path segments).
+- **Removed `res.send(status)` signature:** use `res.sendStatus(status)` or `res.status(status).send(...)`.
+- **`req.params` typing:** `@types/express@5` types `req.params` values as `string | string[]` to reflect wildcard parameters.
+- **`req.query`:** now a read-only getter using the `simple` query parser by default.
+- **`res.sendFile` `dotfiles` default:** Express 5 (`send` v1) defaults `dotfiles` to `'ignore'` even for absolute paths and checks every path segment. Callers serving files that may live under hidden directories (such as `~/.theia/` or `.vscode/`) must pass `{ dotfiles: 'allow' }` after validating the path.
+
+#### ESM-only re-exports: `yargs` 18 and `electron-store` 12
+
+- `@theia/core/shared/yargs` now re-exports `yargs` 18 as an ES module (`index.js` / `index.d.ts`). `yargs` 18 removed the default singleton API (`yargs.option(...)`, `yargs.parse(...)`, `yargs.terminalWidth()`, `yargs.global(...)`) — invoke the factory function `yargs(argv)` instead. Because `@types/yargs@17` is still the latest published type package and continues to type the default export with singleton members, code calling `yargs.option(...)` may compile and fail at runtime.
+- `@theia/electron/shared/electron-store` and `@theia/core/electron-shared/electron-store` now re-export `electron-store` 12 as ES modules (`index.js` / `index.d.ts`) instead of CommonJS (`index.cjs`). Update any direct `.../electron-store/index.cjs` imports to the package subpath or `index.js`.
+
+#### ESLint 10 and flat configuration
+
+Theia upgraded ESLint from 8 to 10 and consolidated linting into a root `eslint.config.mjs` using ESLint's flat configuration format.
+
+- The legacy `configs/*.eslintrc.json` files (`base.eslintrc.json`, `build.eslintrc.json`, `errors.eslintrc.json`, `warnings.eslintrc.json`) have been replaced with ESM flat-config modules: `configs/base.eslint.mjs`, `configs/build.eslint.mjs`, `configs/errors.eslint.mjs`, and `configs/warnings.eslint.mjs`.
+- `eslint-plugin-import` has been replaced by `eslint-plugin-import-x` (mounted under the `import` plugin namespace so existing `eslint-disable import/...` comments remain valid).
+- The unused `configs/xss.eslintrc.json`, `eslint-plugin-react`, and `eslint-plugin-no-unsanitized` have been removed.
+- `@stylistic/eslint-plugin` was upgraded to v6, `eslint-plugin-jsdoc` to v65, and `globals` was added for environment globals.
+- Per-package `.eslintrc.{js,cjs}` files are no longer needed inside the monorepo. Adopters extending Theia's shared ESLint configuration should migrate to flat config (`eslint.config.mjs`) and import `configs/build.eslint.mjs` (or `base`/`errors`/`warnings`).
+
+#### ChatGPT authentication modes [#18156](https://github.com/eclipse-theia/theia/pull/18156)
+
+`ChatGptAuthServiceConfig` now configures OSS authentication and requires `agentName` instead of a fixed `clientId`.
+Applications that previously supplied a custom Codex client ID or callback host through that binding must move those overrides
+to `ChatGptCodexAuthServiceConfig`. The default Codex configuration inherits shared fields, such as key-store identifiers,
+from `ChatGptAuthServiceConfig`.
+Codex OAuth constants and helpers previously exported by `chatgpt-oauth` now live in `chatgpt-codex-oauth`;
+`chatgpt-oauth` describes the OSS protocol instead.
+
+Custom auth implementations must support parameterless `startLogin` and login operations bound to its returned `loginId`.
+Signing out forgets the current session and registration; there are no account-list or account-selection RPC methods.
+Backend implementations also implement `setAuthenticationMode`, signing out the previous mode on changes;
+individual protocol sessions use `ChatGptBackendAuthSession` instead.
+Backend credentials include the mode's OAuth `clientId` (fixed for Codex, issued by OpenAI for OSS) and a session identity
+that remains stable through refresh and changes on reconnect. The frontend does not select accounts or client IDs.
+`ChatGptModel` takes separate `oss` and `codex` Responses utility instances; its `initializeOpenAi` hook receives the selected credentials.
+
+#### Electron: the backend resolves the login shell environment [#18204](https://github.com/eclipse-theia/theia/pull/18204)
+
+The generated `electron-main.js` no longer runs `fix-path` before the Electron main process starts, which blocked the start for as long as the user's interactive login shell took to initialize. Instead, the backend runs the login shell once it has started, in parallel with the window and the frontend bundle, and applies the shell's `PATH` to its own `process.env`, from where every process it spawns inherits it.
+
+Until the environment is known, the backend holds the channel of every service that a frontend opens on its connection, so that terminals, tasks, debug adapters, local MCP servers and whatever else runs the user's tools see the resolved environment without waiting for it. Services that the frontend needs in order to start up, and that start no processes, are declared independent of the shell environment and are not held: those of `@theia/core`, `@theia/filesystem`, `@theia/workspace`, `@theia/preferences` and the plugin metadata services of `@theia/plugin-ext`. The plugin host itself is forked once the environment is known, while the plugin metadata is served at once. The resolution is skipped in browser deployments, on Windows and in a backend that the login shell being resolved has started.
+
+What changes for adopters:
+
+- A backend service that the frontend needs to start up, and that starts no processes, should be declared independent of the shell environment, otherwise the workbench waits for the login shell on macOS and Linux: `new RpcConnectionHandler(path, factory, { independentOfShellEnvironment: true })`, `bindBackendService(path, Service, undefined, { independentOfShellEnvironment: true })` or `messagingService.registerChannelHandler(path, handler, { independentOfShellEnvironment: true })`. A service that starts processes must not be declared independent. Frontend services bound with `bindFrontendService` are never held. At the `debug` log level, the backend logs `Held the channel '<path>' for <n> ms until the login shell environment was resolved.` for every channel it held, which shows what to declare.
+- `RpcConnectionHandler` takes an options object (`RpcConnectionHandlerOptions`) as its third argument; a proxy factory constructor passed there is still accepted.
+- The Electron main process keeps the environment of the GUI application. Main-process code that spawns the user's tools has to resolve the `PATH` itself, for example with `@theia/electron/shared/fix-path`, which stays available.
+- Backend code that spawns processes on its own before any frontend connects, for example in `BackendApplicationContribution.onStart()`, has to await `ShellEnvironmentServer.whenResolved()` (`@theia/core/lib/common/shell-environment`) before spawning. The headless plugin host, which `@theia/plugin-ext-headless` forks on its own, is started by `HostedPluginServerImpl` once the environment is known; `HostedPluginServerImpl.whenPluginServerStarted()` settles when it has been forked. Code that serves the requests of a held service needs no change.
+- `EnvVariablesServerImpl` reads `process.env` on every request instead of a snapshot taken when it was created, so that the `PATH` of the login shell is reported; its `envs` field is a getter now, and `getValue` answers from it like `getVariables`. The service is not held, as the frontend needs the configuration directory to start, so a frontend that asks for a variable before the login shell has answered gets the `PATH` of the GUI application; it used to get the `fix-path`-ed `PATH` at any time. The `${env:...}` variable of `@theia/variable-resolver` waits for the login shell before it reads, so that a task or launch configuration started early does not pass the `PATH` of the GUI application to its process. A frontend service of your own that passes variables to a process should await `ShellEnvironmentServer.whenResolved()` likewise; the frontend proxy is bound in Electron applications only, so inject it `@optional()`.
+- The login shell runs with `THEIA_RESOLVING_ENVIRONMENT=1` in its environment, which dotfiles can check to skip prompts or programs that would keep the shell from exiting. A shell that does not answer within the new `application.shellEnvironmentResolutionTimeout` preference, 10 seconds by default, is killed, the environment is left as it is, and the user is notified. The preference takes effect at the next start.
+
+#### Electron: the window loads before the backend is listening [#18205](https://github.com/eclipse-theia/theia/pull/18205)
+
+`ElectronMainApplication` no longer waits for the backend port before it loads the frontend into the main window. The backend is forked in the background, the window content loads as soon as the window exists, and the preload script asks the main process for the port as soon as the window loads, through the new `getBackendPort()` of the preload API (`TheiaCoreAPI`), which resolves once the backend is listening and the security token cookie is set.
+
+- The URL that the main process loads into a window no longer carries a `?port=` parameter, except for windows that are opened with explicit `WindowSearchParams` (remote backends). The generated `index.js` resolves the port and writes it into the URL in the preload phase, once the `frontendPreload` modules are loaded and before the `Preloader` makes the first connection, so `Endpoint`, `getCurrentPort()` and other readers of `location.search` see it as before. It does so through the `ElectronBackendPortResolver`, which a `frontendPreload` module can rebind. Only code that runs earlier, such as the top level of a `frontendPreload` module or a custom generated entry point, cannot rely on it.
+- `ElectronMainApplicationContribution.onStart` now runs before the backend has started. A contribution that awaits `application.backendPort` there delays the window until the backend is up; chain on the promise instead, as `@theia/mini-browser` does for its security token cookie.
+- Adopters with a custom preload script must expose `getBackendPort()` on `electronTheiaCore`, forwarding to the `CHANNEL_GET_BACKEND_PORT` IPC channel.
+- `TheiaMainApi.onStart` registers the handler of the `CHANNEL_GET_BACKEND_PORT` channel. An override of it that does not call `super.onStart` must register that handler itself, otherwise the frontend never gets the port and the window stays blank.
+
+### v1.77.0
+
+#### TypeScript 6.0 [#18100](https://github.com/eclipse-theia/theia/pull/18100)
+
+Theia is built with TypeScript 6.0.x. Adopters that only consume Theia's declaration files are not required to upgrade immediately: declarations emitted by TypeScript 6 remain consumable by TypeScript 5.9. Upgrading is recommended so that applications and extensions use the same compiler behavior as the framework.
+
+When adopting TypeScript 6 or replicating Theia's `configs/base.tsconfig.json` settings, review these compiler changes:
+
+- `module` and `moduleResolution` are now `NodeNext` (see [Theia packages are ES modules](#theia-packages-are-es-modules)), which honors package `exports`; deep imports into paths that a dependency does not export will fail. TypeScript 6 deprecates the previous `node` / `node10` resolution mode.
+- TypeScript 6 defaults `types` to an empty array. Add the ambient types your project requires, typically `"types": ["node"]`; Theia's shared configuration includes Node and Mocha because package tests live next to their sources.
+- TypeScript 6 defaults `strict` to `true`. Theia currently sets `strict: false` explicitly and retains its existing individual strictness flags.
+- Remove `downlevelIteration`; TypeScript 6 reports the option as deprecated even when it is disabled.
+- TypeScript 6 defaults `noUncheckedSideEffectImports` to `true`. Theia sets it to `false` because extensions import CSS for side effects without shared module declarations. Adopters can instead declare their side-effect modules, such as `*.css`.
+- `esModuleInterop` is always enabled. Callable or constructable CommonJS modules must use default imports (`import express from 'express'`) rather than namespace imports. The emitted JavaScript uses the `tslib` `__importStar` and `__importDefault` helpers, so every published extension that emits those helpers must declare `tslib` in `dependencies` rather than relying on workspace hoisting.
+- Theia's emitted declarations can now contain default imports of `export =` modules. Consumers need `esModuleInterop`, `allowSyntheticDefaultImports`, or `skipLibCheck` when compiling those declarations.
+- `TreeProps.viewProps` and `TreeWidget.ViewProps` no longer accept the inherited HTML `width`, `height`, or `rows` properties. The tree widget owns those values and the public types now omit them from the forwarded `react-virtuoso` props.
+
+To make the IDE use the workspace compiler, add `"typescript.tsdk": "node_modules/typescript/lib"` to workspace settings when the IDE's bundled TypeScript is older than 6.
+
+The shared ESLint configuration no longer uses `@typescript-eslint/eslint-plugin-tslint`, `tslint`, or `eslint-plugin-deprecation`. Adopters extending `configs/*.eslintrc.json` need typescript-eslint v8, `@stylistic/eslint-plugin` v3, `eslint-plugin-jsdoc`, and the `@theia/eslint-plugin` `file-header` rule. The former TSLint `typedef: call-signature` check is now the `@theia/explicit-return-type` rule of `@theia/eslint-plugin`, and the space-after-asterisk part of TSLint `jsdoc-format` is now its `@theia/jsdoc-space-after-asterisk` rule. A file that intentionally uses a different license header must place `/* eslint-disable @theia/file-header */` on line 1 because the rule reports at line 1.
+
+#### Physical printable-key bindings
+
+##### User keymaps
+
+Printable keybinding tokens now identify logical characters on the active keyboard layout. Existing `keymaps.json` files and keybinding strings remain parseable, so no file-format migration is required. Shift in an authored logical-character stroke is absorbed when it produces the character; otherwise it remains a command modifier.
+
+Latin letters that the active layout does not produce on its base or Shift layer fall back to their US key position, matching VS Code so common shortcuts continue working on non-Latin layouts. This fallback applies to letters only; digits and punctuation always follow the logical character. The recorder stores the Latin fallback letter in this case: pressing Ctrl and the physical `V` key on a Russian layout records `ctrl+v`, not `ctrl+м`.
+
+Bindings that intentionally target a physical position must use explicit scan-code syntax. For example, replace a position-dependent `ctrl+[` binding with `ctrl+[BracketLeft]`. Reserved logical characters can be authored with `[char:0x...]`, such as `ctrl+[char:0x2B]` for logical `+`. The recorder stores non-printable keys, Space and numpad keys by name (for example `delete`, `f1`, `space` and `add`; numpad digits as `1`…`9`, like the top-row digits); `[ScanCode]` is reserved for printable keys without a committed character. On macOS, the recorder stores Option as the `alt` command modifier rather than the character it produces: Option+Shift+P records `shift+alt+p`, not `∏`.
+
+Available printable bindings now follow their logical characters. For example, German `ctrl+[` resolves to physical `Ctrl+AltGr+8` instead of the US `BracketLeft` position. On Windows, AltGr is reported as Ctrl+Alt, so the AltGr layer consumes both Ctrl and Alt: bindings that combine `ctrl` or `alt` with an AltGr-layer character, such as German `ctrl+[`, `ctrl+]` and `ctrl+\` (including Monaco defaults), are inactive. On macOS, the same applies to `alt` (Option) with an Option-layer character: German `cmd+alt+[` and `cmd+alt+]` (Monaco fold/unfold), which previously worked positionally as Cmd+Option+Ü and Cmd+Option++, are inactive. To keep such a shortcut, use `ctrl+[BracketLeft]`, set `"keyboard.dispatch": "keyCode"`, or choose a binding that does not require AltGr. Logical characters unavailable on the active layout remain loaded and visible but inactive; the same applies when authored Shift is a command modifier but the character requires an AltGr layer that consumes Shift. Theia no longer silently maps these bindings to a different key combination.
+
+Set `"keyboard.dispatch": "keyCode"` to restore positional key-code dispatch globally if the logical behavior changes existing shortcuts unexpectedly. Character-only tokens such as `ü` or `[char:0x...]` are inactive in this mode because they have no positional key code. See [`packages/keymaps/README.md`](../packages/keymaps/README.md) for the complete logical-character, scan-code, character-token, inactive-binding, and Windows AltGr recorder grammar.
+
+##### Adopter APIs
+
+- `KeyboardLayout` gained `latinFallbackByCode`; `KeyboardLayoutService.getLatinLetterFallback(key)` exposes it. Subclasses replacing `transformNativeLayout()` must call the protected `KeyboardLayoutService.addMissingLatinLetterCandidates()` method to keep Latin-letter shortcuts working on non-Latin layouts.
+- `isPrintableKey` and `isPrintableCharacter` are exported from `@theia/core/lib/common/keys`; the protected `KeyboardLayoutService` helpers of the same names were removed.
+- Replace consumers of `KeyboardLayout.key2KeyCode` with `candidatesByCharacter` or `candidatesByFoldedCharacter`. Each `KeyboardLayoutCandidate` provides the physical `key`, logical `character`, and required `layoutModifiers`. Subclasses of `KeyboardLayoutService` that overrode the removed protected `transformKeyCode()` or `getCharacterIndex()` methods must move their logic to `resolveKeyCode()` and candidate lookup.
+- Pass the normalized keyboard input as the second argument to `KeyboardLayoutService.validateKeyCode`.
+- Review `KeyCode` consumers: `equals()` requires the same physical key and `dispatchString()`, character-only values are not modifier-only, and `toString()` preserves authored spelling. Use `dispatchString()` when a runtime match identity is required.
+- Update `KeybindingRegistry.matchKeybinding()` consumers from `match.binding` to `match.runtime.binding`; the resolved sequence is available as `match.runtime.sequence`. Pass resolved sequences (`resolveKeybinding(binding)`) or runtime interpretations to `matchKeybinding()`; raw `KeySequence.parse()` output is no longer guaranteed to match under `keyboard.dispatch: 'code'`. Subclasses that override chord handling must replace the protected `keySequence` field with `keySequenceCandidates`. Protected keybinding-tree values are runtime records containing the original scoped binding and its resolved sequence, rather than `ScopedKeybinding[]`.
+- Pass an explicit `'logical'` or `'physical'` form to `AcceleratorSource.getAccelerator`. Browser UI uses logical labels, while Electron native menus require physical accelerators.
+
+#### Theia packages are ES modules
+
+The runtime packages (`packages/*`) are now published as ES modules: their `package.json` declares `"type": "module"` and an `exports` map, and `lib` contains ES modules.
+The build tooling in `dev-packages` (e.g. `@theia/cli`, `@theia/application-manager`, `@theia/application-package`) is still CommonJS.
+
+**Imports keep working.** The `exports` maps keep every path importable that was importable before, including deep imports without an extension
+(`@theia/core/lib/browser/widgets/widget`), barrel directories (`@theia/core/lib/browser`), JSON files (`@theia/core/lib/common/i18n/nls.metadata.json`)
+and the re-exports in `@theia/core/shared/*`.
+Within a package that is an ES module, relative imports need an extension though, as Node requires them: `import { X } from './x.js'`.
+
+**Keep importing shared libraries through `@theia/core/shared/*`** (and `@theia/electron/shared/*`), e.g. `@theia/core/shared/inversify` rather than `inversify`.
+Dual packages like `inversify` ship a CommonJS and an ES module entry point. The re-export loads the one Theia uses, whereas a CommonJS extension that imports
+`inversify` directly loads the CommonJS entry, a second copy of the library whose `Container` and decorators are not interchangeable with Theia's.
+
+**Extensions written as CommonJS** continue to work with the bundled application, as esbuild handles both formats.
+To run their code unbundled with Node, e.g. in unit tests, Node 24 loads the Theia ES modules with `require()` as long as they don't use top-level `await`.
+To convert an extension to an ES module, the codemods used for Theia itself can be a starting point: `scripts/esm/to-esm.mjs` adds the extensions to imports
+and converts `import x = require('...')`, `__dirname` and `__filename`, and `scripts/esm/package-exports.mjs` generates an `exports` map like the ones of the Theia packages.
+The generated map covers the modules and the JSON files below `lib`; a package that copies other assets into `lib` (e.g. `.wasm` or `.html` files)
+has to pass their extensions with `--lib-assets=json,wasm,html`, as the catch-all pattern of the map only resolves modules.
+
+**Behavioral differences of ES modules** that may affect code of adopters:
+
+- The exports of ES modules cannot be replaced, so `sinon.stub(module, 'name')` on a namespace import (`import * as module from '...'`) fails.
+  Stub a method of a service instead. `isWindows` and `isOSX` of `@theia/core/lib/common/os` can be overridden with `stubOS` of `@theia/core/lib/common/test/stub-os`.
+- Imports are evaluated before the code of the importing module. Code that has to run first, like enabling JSDOM in a test, has to be in a module of its own that is imported first,
+  or the modules depending on it have to be loaded with `await import(...)`. Theia's test setup enables JSDOM before the imports of specs that call `enableJSDOM()`.
+- Node detects the named exports of a CommonJS module statically, which fails for modules that create their exports dynamically (e.g. `fs-extra`, `chalk`, `iconv-lite`).
+  Import such modules as a whole with a default import (`import fs from 'fs-extra'`). The re-exports in `@theia/core/shared/*` list their named exports explicitly, so both kinds of imports work for them.
+- `require`, `module`, `exports`, `__dirname` and `__filename` are not defined. Use `import.meta.dirname`, `import.meta.filename` and `createRequire(import.meta.url)` instead.
+- A class that is accessed before the module declaring it has been evaluated throws a `ReferenceError`, where it was `undefined` before. With `emitDecoratorMetadata`, the type of every decorated property is accessed
+  when the class is declared, which fails for classes of modules in an import cycle, even if the injection itself uses a `LazyServiceIdentifier`. Theia no longer emits decorator metadata;
+  if you compile your extensions as ES modules, disable `emitDecoratorMetadata` as well and use `@inject` for all constructor parameters.
+
+**Bundling:** the generated entry points in `src-gen` are ES modules, and the backend and the Electron main process are bundled as ES modules into `lib/backend`, which contains a `package.json` declaring `"type": "module"`.
+The Electron preload script and the frontend are still bundled as classic scripts. Customizations in `esbuild.mjs` that relied on `require` or `module.exports` in the generated entry points need to be adapted.
+The `exposeModulePlugin` of `@theia/bundle-plugin` exposes the namespace of ES modules on `window.theia`, so `window.theia['@theia/core/lib/common/uri'].default` is the `URI` class as before.
+
+**Plugins** are not affected: both CommonJS and ES module plugins are supported, including ES modules importing `vscode` or `@theia/plugin`.
 
 ### v1.76.0
 
@@ -273,7 +460,6 @@ Adopters do not have to switch, but if you want the same setup in your own exten
 - set `jsx` and `jsxImportSource` as above in your `tsconfig.json` (if you use `jsx: "react-jsxdev"`, the `jsx-dev-runtime` re-export is used instead)
 - remove `import * as React from '@theia/core/shared/react'` from files that only needed it for JSX. Keep the import wherever `React.*` types or APIs are used (`React.ReactNode`, `React.FC`, `React.MouseEvent`, hooks, …). With `noUnusedLocals` enabled the compiler reports the now-obsolete imports.
 
-
 #### Removal of the webpack bundler
 
 The `webpack` bundling option has been removed, `theia build` now always bundles with [esbuild](https://esbuild.github.io/). esbuild has been the default bundler since 1.72.0 for applications without a `webpack.config.js`, and 1.74.0 announced the removal of webpack.
@@ -384,7 +570,7 @@ The PR makes preferences support available in the backend. Only default and user
 use Theia types (for example for scopes) and a straight-forward extension of standard IJSONSchema for properties. This means schemas from VS Code (contributed) must be converted to Theia format.
 - PrefenceSchemaService separates between adding a schema and registering a default override for a property. Also, the service uses explicit override identifiers instead of encoding the override in the preference key. The service strictly distinguishes between preference schema and the derived JSON Schema for preference files. `JSONValue` is used instead of `any` where applicable. Schema properties must be added before overrides are registered.
 `PreferenceSchemaService` now has the concept of`validScopes`. In the backend, only`Default` and `User` can be used. As a consequence, a preference provider for a particular preference scope might not be bound. Do not inject a preference provider with `@inject(PreferenceProvider) @named(<preference scope>)`, inject and use `PreferenceProviderProvider` instead.
-- `PreferenceContribution` now has a `initSchema()` method in addition to the declarative Schema contribution. It is used to register overrides.  
+- `PreferenceContribution` now has a `initSchema()` method in addition to the declarative Schema contribution. It is used to register overrides.
 
 ### v1.62.0
 

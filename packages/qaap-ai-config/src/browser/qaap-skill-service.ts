@@ -8,12 +8,11 @@ import { injectable, inject, optional, postConstruct } from '@theia/core/shared/
 import * as path from 'path';
 import URI from '@theia/core/lib/common/uri';
 import { DefaultSkillService } from '@theia/ai-core/lib/browser/skill-service';
-import { DisposableCollection } from '@theia/core/lib/common/disposable';
 import { PreferenceService } from '@theia/core/lib/common';
 import { Skill, SKILL_FILE_NAME } from '@theia/ai-core/lib/common/skill';
 import { PREFERENCE_NAME_SKILL_DIRECTORIES } from '@theia/ai-core/lib/common/ai-core-preferences';
 import { FileChangesEvent, FileChangeType } from '@theia/filesystem/lib/common/files';
-import { readQaapAuthUser } from '@theia/qaap-adapters/src/browser/qaap-auth-session';
+import { readQaapAuthUser } from '@theia/qaap-adapters/lib/browser/qaap-auth-session';
 import { safeUserIdSegment } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import {
     QaapProjectSkillRoots,
@@ -39,6 +38,8 @@ export class QaapSkillService extends DefaultSkillService {
     @inject(PreferenceService)
     protected readonly preferenceService: PreferenceService;
 
+    protected qaapServiceDisposed = false;
+
     /**
      * Do not block {@link SkillService.ready} on the first full directory scan — hosted scans can
      * take 20–30s while SkillPromptCoordinator (and the whole onStart chain) waits on `ready`.
@@ -47,49 +48,29 @@ export class QaapSkillService extends DefaultSkillService {
      */
     @postConstruct()
     protected override init(): void {
-        this.fileService.onDidFilesChange(async (event: FileChangesEvent) => {
-            for (const change of event.changes) {
-                if (change.type === FileChangeType.ADDED) {
-                    const changeUri = change.resource.toString();
-                    for (const [, skillsPath] of this.parentWatchers) {
-                        const expectedSkillsUri = URI.fromFilePath(skillsPath).toString();
-                        if (changeUri === expectedSkillsUri) {
-                            this.scheduleUpdate();
-                            return;
-                        }
-                    }
-                }
-                if (change.type === FileChangeType.DELETED) {
-                    const changeUri = change.resource.toString();
-                    if (this.watchedDirectories.has(changeUri)) {
-                        this.scheduleUpdate();
-                        return;
-                    }
-                }
-            }
-
+        this.toDisposeOnServiceDispose.push(this.fileService.onDidFilesChange((event: FileChangesEvent) => {
             const isRelevantChange = event.changes.some(change => {
-                const changeUri = change.resource.toString();
-                const isInWatchedDir = Array.from(this.watchedDirectories).some(dirUri =>
-                    changeUri.startsWith(dirUri)
-                );
-                if (!isInWatchedDir) {
+                const isAddedOrDeleted = change.type === FileChangeType.ADDED || change.type === FileChangeType.DELETED;
+                if (!isAddedOrDeleted && change.resource.path.base !== SKILL_FILE_NAME) {
                     return false;
                 }
-                const isSkillFile = change.resource.path.base === SKILL_FILE_NAME;
-                const isDirectoryChange = change.type === FileChangeType.ADDED || change.type === FileChangeType.DELETED;
-                return isSkillFile || isDirectoryChange;
+                // Workspace watches can report a whole tree at an added or deleted ancestor.
+                return Array.from(this.watchedDirectories).some(dir => dir.isEqualOrParent(change.resource)
+                    || (isAddedOrDeleted && change.resource.isEqualOrParent(dir)));
             });
             if (isRelevantChange) {
                 this.scheduleUpdate();
             }
-        });
+        }));
 
         void this.workspaceService.ready.then(() => {
+            if (this.qaapServiceDisposed) {
+                return;
+            }
             this._ready.resolve();
             this.lastSkillDirectoriesValue = JSON.stringify(this.preferences[PREFERENCE_NAME_SKILL_DIRECTORIES]);
 
-            this.preferences.onPreferenceChanged(event => {
+            this.toDisposeOnServiceDispose.push(this.preferences.onPreferenceChanged(event => {
                 if (event.preferenceName === PREFERENCE_NAME_SKILL_DIRECTORIES) {
                     const currentValue = JSON.stringify(this.preferences[PREFERENCE_NAME_SKILL_DIRECTORIES]);
                     if (currentValue === this.lastSkillDirectoriesValue) {
@@ -98,21 +79,29 @@ export class QaapSkillService extends DefaultSkillService {
                     this.lastSkillDirectoriesValue = currentValue;
                     this.scheduleUpdate();
                 }
-            });
+            }));
 
-            this.toDispose.push(this.preferenceService.onPreferenceChanged(event => {
+            this.toDisposeOnServiceDispose.push(this.preferenceService.onPreferenceChanged(event => {
                 if (event.preferenceName === QAAP_DISABLED_SKILLS_PREF) {
                     this.onSkillsChangedEmitter.fire();
                 }
             }));
 
-            this.workspaceService.onWorkspaceChanged(() => {
+            this.toDisposeOnServiceDispose.push(this.workspaceService.onWorkspaceChanged(() => {
                 this.scheduleUpdate();
-            });
+            }));
 
             void this.update();
         });
-        this.projectSkillRoots?.onDidChange(() => this.scheduleUpdate());
+        const projectRootsSubscription = this.projectSkillRoots?.onDidChange(() => this.scheduleUpdate());
+        if (projectRootsSubscription) {
+            this.toDisposeOnServiceDispose.push(projectRootsSubscription);
+        }
+    }
+
+    override dispose(): void {
+        this.qaapServiceDisposed = true;
+        super.dispose();
     }
 
     /** All discovered skills, including ones disabled in the composer. */
@@ -190,35 +179,33 @@ export class QaapSkillService extends DefaultSkillService {
     }
 
     protected async refreshQaapUserSkillDirectories(): Promise<void> {
+        if (this.qaapServiceDisposed) {
+            return;
+        }
         const homeDirUri = await this.envVariablesServer.getHomeDirUri();
+        if (this.qaapServiceDisposed) {
+            return;
+        }
         const homePath = new URI(homeDirUri).path.fsPath();
         let changed = false;
 
         for (const directoryPath of await this.getQaapUserSkillDirectories(homePath)) {
-            const directoryUri = URI.fromFilePath(directoryPath).toString();
-            if (this.watchedDirectories.has(directoryUri)) {
+            if (this.qaapServiceDisposed) {
+                return;
+            }
+            const directoryUri = URI.fromFilePath(directoryPath);
+            if (Array.from(this.watchedDirectories).some(watched => watched.toString() === directoryUri.toString())) {
                 continue;
             }
-            const before = this.skills.size;
-            const extraDisposables = new DisposableCollection();
-            const extraWatched = new Set<string>();
-            const extraParentWatchers = new Map<string, string>();
-            await this.processSkillDirectoryWithParentWatching(
-                directoryPath,
-                this.skills,
-                extraDisposables,
-                extraWatched,
-                extraParentWatchers,
-            );
-            for (const watched of extraWatched) {
-                this.watchedDirectories.add(watched);
-            }
-            for (const [parentUri, skillsPath] of extraParentWatchers) {
-                this.parentWatchers.set(parentUri, skillsPath);
-            }
-            this.toDispose.push(extraDisposables);
-            if (this.skills.size > before) {
-                changed = true;
+            try {
+                const before = this.skills.size;
+                this.watchedDirectories.add(directoryUri);
+                await this.processSkillDirectory(directoryUri, false, this.skills);
+                if (this.skills.size > before) {
+                    changed = true;
+                }
+            } catch (error) {
+                this.logger.error(`Error processing directory '${directoryPath}': ${error}`);
             }
         }
 
@@ -227,36 +214,4 @@ export class QaapSkillService extends DefaultSkillService {
         }
     }
 
-    protected override async processSkillDirectoryWithParentWatching(
-        directoryPath: string,
-        skills: Map<string, Skill>,
-        disposables: DisposableCollection,
-        watchedDirectories: Set<string>,
-        parentWatchers: Map<string, string>
-    ): Promise<void> {
-        const dirURI = URI.fromFilePath(directoryPath);
-
-        try {
-            const dirExists = await this.fileService.exists(dirURI);
-
-            if (dirExists) {
-                await this.processExistingSkillDirectory(dirURI, skills, disposables, watchedDirectories);
-            } else {
-                const parentPath = dirURI.parent.path.fsPath();
-                const parentURI = URI.fromFilePath(parentPath);
-                const parentExists = await this.fileService.exists(parentURI);
-
-                if (parentExists) {
-                    const parentUriString = parentURI.toString();
-                    disposables.push(this.fileService.watch(parentURI, { recursive: false, excludes: [] }));
-                    parentWatchers.set(parentUriString, directoryPath);
-                    this.logger.info(`Watching parent directory '${parentPath}' for skills folder creation`);
-                } else {
-                    this.logger.debug(`Skipping skills watch for '${directoryPath}': parent directory does not exist yet`);
-                }
-            }
-        } catch (error) {
-            this.logger.error(`Error processing directory '${directoryPath}': ${error}`);
-        }
-    }
 }

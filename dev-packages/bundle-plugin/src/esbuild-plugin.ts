@@ -80,6 +80,10 @@ export function monacoNlsPlugin(): Plugin {
  * It is opt-in: add it to the `plugins` array in your `esbuild.mjs` to enable it.
  */
 export function exposeModulePlugin(): Plugin {
+    function isCommonJsSource(source: string): boolean {
+        return !/^\s*(import\s*[\w{*'"]|export\s)/m.test(source);
+    }
+
     function findPackage(resourcePath: string): { name: string, dir: string } | undefined {
         let dir = path.dirname(resourcePath);
         while (true) {
@@ -116,7 +120,11 @@ export function exposeModulePlugin(): Plugin {
                 if (path.sep !== '/') {
                     moduleName = moduleName.split(path.sep).join('/');
                 }
-                const exposure = `\n;(globalThis['theia'] = globalThis['theia'] || {})['${moduleName}'] = (typeof module === 'object' && module.exports) || this;\n`;
+                const exposure = isCommonJsSource(source)
+                    ? `\n;(globalThis['theia'] = globalThis['theia'] || {})['${moduleName}'] = (typeof module === 'object' && module.exports) || this;\n`
+                    // An ES module exposes its namespace, which it gets by importing itself.
+                    : `\nimport * as __theiaExposedModule from './${path.basename(args.path)}';\n`
+                    + `(globalThis['theia'] = globalThis['theia'] || {})['${moduleName}'] = __theiaExposedModule;\n`;
                 return { contents: source + exposure, loader: 'js' };
             });
         }
@@ -357,16 +365,18 @@ class PluginImpl implements Plugin {
             contents = contents.replace('require(`./parsers/${name}`)', 'require(`./parsers/${name}.js`)');
             return { contents, loader: 'js' };
         });
-        build.onEnd(() => {
+        build.onEnd(async () => {
+            const copies: Promise<void>[] = [];
             if (this.options.trash) {
-                copyTrashHelper(outdir);
+                copies.push(copyTrashHelper(outdir));
             }
             if (this.options.ripgrep) {
-                copyRipgrep(outdir);
+                copies.push(copyRipgrep(outdir));
             }
             if (this.options.pty) {
-                copyNodePtySpawnHelper(outdir);
+                copies.push(copyNodePtySpawnHelper(outdir));
             }
+            await Promise.all(copies);
         });
         this.setupNodeRequires(build);
     }
@@ -411,13 +421,17 @@ class PluginImpl implements Plugin {
  *
  * In an asar-packaged Electron application, `__dirname` resolves inside `app.asar`. Electron redirects
  * `require` calls into the archive, but `child_process.spawn` receives the path as-is and fails.
- * Executables therefore have to be extracted using electron-builder's `asarUnpack`,
- * and the path needs to point to the `app.asar.unpacked` directory instead.
+ * If the packaging extracted the binary (e.g. with electron-builder's `asarUnpack`), the path points to the
+ * `app.asar.unpacked` directory instead. Otherwise it is left inside the archive, from which Theia's own
+ * consumers extract it via the `BundledResourceProvider` before spawning it.
  * Only the `app.asar` segment is rewritten, which is the name electron-builder and electron-forge give the archive.
  */
 function ripgrepReplacement(): string {
-    return `const path = require("path");
-export const rgPath = path.join(__dirname, \`./native/rg\${process.platform === "win32" ? ".exe" : ""}\`).replace(/([\\\\/])app\\.asar(?=[\\\\/])/, "$1app.asar.unpacked");`;
+    return `const fs = require("fs");
+const path = require("path");
+const bundledPath = path.join(__dirname, \`./native/rg\${process.platform === "win32" ? ".exe" : ""}\`);
+const unpackedPath = bundledPath.replace(/([\\\\/])app\\.asar(?=[\\\\/])/, "$1app.asar.unpacked");
+export const rgPath = unpackedPath !== bundledPath && fs.existsSync(unpackedPath) ? unpackedPath : bundledPath;`;
 }
 
 async function copyRipgrep(outdir: string): Promise<void> {
@@ -462,11 +476,22 @@ async function copyTrashHelper(outdir: string): Promise<void> {
     }
 }
 
+/**
+ * Copies an executable into the bundle. An existing target is replaced rather than overwritten in place:
+ * macOS caches the code signature of an executable per file and kills a process started from a file that was rewritten,
+ * and Linux does not allow writing to an executable that is running.
+ */
 async function copyExecutable(source: string, target: string): Promise<void> {
     const targetDirectory = path.dirname(target);
     await fs.promises.mkdir(targetDirectory, { recursive: true });
-    await fs.promises.copyFile(source, target);
-    await fs.promises.chmod(target, 0o777);
+    const temporaryTarget = `${target}.${process.pid}.tmp`;
+    try {
+        await fs.promises.copyFile(source, temporaryTarget);
+        await fs.promises.chmod(temporaryTarget, 0o777);
+        await fs.promises.rename(temporaryTarget, target);
+    } finally {
+        await fs.promises.rm(temporaryTarget, { force: true });
+    }
 }
 
 const bindingsReplacement = (bindings: Record<string, string>) => {

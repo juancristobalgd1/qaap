@@ -21,18 +21,23 @@ import URI from '@theia/core/lib/common/uri';
 import { UriSelection } from '@theia/core/lib/common/selection';
 import { isCancelled } from '@theia/core/lib/common/cancellation';
 import { ContextMenuRenderer, NodeProps, TreeProps, TreeNode, CompositeTreeNode, CompressedTreeWidget, CompressedNodeProps } from '@theia/core/lib/browser';
-import { DirNode, FileStatNode, FileStatNodeData } from './file-tree';
-import { FileTreeModel } from './file-tree-model';
+import { DirNode, FileStatNode, FileStatNodeData } from './file-tree.js';
+import { FileTreeModel } from './file-tree-model.js';
 import { IconThemeService } from '@theia/core/lib/browser/icon-theme-service';
 import { ApplicationShell } from '@theia/core/lib/browser/shell';
-import { FileStat, FileType } from '../../common/files';
+import { FileStat, FileType } from '../../common/files.js';
 import { isOSX, ILogger } from '@theia/core';
-import { FileUploadService } from '../../common/upload/file-upload';
+import { FileUploadService } from '../../common/upload/file-upload.js';
 
 export const FILE_TREE_CLASS = 'theia-FileTree';
 export const FILE_STAT_NODE_CLASS = 'theia-FileStatNode';
 export const DIR_NODE_CLASS = 'theia-DirNode';
 export const FILE_STAT_ICON_CLASS = 'theia-FileStatIcon';
+
+/**
+ * Constant indent guide padding value.
+ */
+const INDENT_GUIDE_PADDING = 6;
 
 @injectable()
 export class FileTreeWidget extends CompressedTreeWidget {
@@ -98,7 +103,10 @@ export class FileTreeWidget extends CompressedTreeWidget {
     }
 
     protected getNodeTooltip(node: TreeNode): string | undefined {
-        const operativeNode = this.compressionService.getCompressionChain(node)?.tail() ?? node;
+        const operativeNode = this.compressionToggle.compress
+            ? this.compressionService.getCompressionChain(node)?.tail() ?? node
+            : node;
+
         const uri = UriSelection.getUri(operativeNode);
         return uri ? uri.path.fsPath() : undefined;
     }
@@ -325,6 +333,13 @@ export class FileTreeWidget extends CompressedTreeWidget {
 
     protected override getDepthPadding(depth: number): number {
         // add additional depth so file nodes are rendered with padding in relation to the top level root node.
-        return super.getDepthPadding(depth + 1);
+        return depth * this.treeIndent + this.props.leftPadding;
+    }
+
+    protected override getIndentGuidePadding(depth: number): number {
+        if (this.hidesExplorerArrows) {
+            return this.getDepthPadding(depth - 1) + this.props.leftPadding + INDENT_GUIDE_PADDING;
+        }
+        return this.getDepthPadding(depth - 1) + INDENT_GUIDE_PADDING;
     }
 }

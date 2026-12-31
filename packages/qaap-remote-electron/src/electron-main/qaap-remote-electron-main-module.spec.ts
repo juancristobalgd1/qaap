@@ -67,6 +67,10 @@ class FakeWebContents extends EventEmitter {
     toggleDevTools(): void { this.emit('fake-toggle-devtools'); }
     windowOpenHandler: ((details: any) => any) | undefined;
     setWindowOpenHandler(handler: (details: any) => any): void { this.windowOpenHandler = handler; }
+    /** The edit commands the page's selection got (`webContents.copy()` / `cut()`). */
+    readonly edits: string[] = [];
+    copy(): void { this.edits.push('copy'); }
+    cut(): void { this.edits.push('cut'); }
 }
 
 class FakeBrowserWindow extends EventEmitter {
@@ -144,8 +148,9 @@ function fakeElectron(ipcMain: FakeIpcMain, effects: Effects): Record<string, un
             showItemInFolder: (path: string) => { effects.showItemInFolder.push(path); }
         },
         clipboard: {
-            readText: () => { effects.clipboardRead++; return 'the user\'s password'; },
-            writeText: (text: string) => { effects.clipboardWritten.push(text); }
+            // Electron 45: both return promises (`readText(): Promise<string>`, `writeText(text): Promise<void>`).
+            readText: async () => { effects.clipboardRead++; return 'the user\'s password'; },
+            writeText: async (text: string) => { effects.clipboardWritten.push(text); }
         },
         dialog: {
             showMessageBox: async (...args: unknown[]) => { effects.dialogs.push(args[args.length - 1]); return { response: effects.dialogAnswer }; },
@@ -260,11 +265,10 @@ describe('Electron main: the window of an SSH server against Theia\'s real IPC h
             const ssh = new FakeWebContents(2, SSH_PAGE);
             const token = event(ssh);
             ipcMain.emit(electronApi.CHANNEL_GET_SECURITY_TOKEN, token);
-            const clipboard = event(ssh);
-            ipcMain.emit(electronApi.CHANNEL_READ_CLIPBOARD, clipboard);
+            const clipboard = ipcMain.invoke(electronApi.CHANNEL_READ_CLIPBOARD, event(ssh));
             ipcMain.emit(electronApi.CHANNEL_OPEN_WITH_SYSTEM_APP, event(ssh), 'file:///System/Applications/Calculator.app');
             expect(token.returnValue).to.equal(REAL_TOKEN);
-            expect(clipboard.returnValue).to.equal('the user\'s password');
+            expect(await clipboard).to.equal('the user\'s password');
             expect(effects.openExternal).to.deep.equal(['file:///System/Applications/Calculator.app']);
         });
 
@@ -288,13 +292,9 @@ describe('Electron main: the window of an SSH server against Theia\'s real IPC h
 
         it('lets the desktop\'s window read the clipboard and keeps the clipboard from the window of an SSH server', async () => {
             const { local, ssh } = await startMainApi();
-            const remote = event(ssh);
-            ipcMain.emit(electronApi.CHANNEL_READ_CLIPBOARD, remote);
-            expect(remote.returnValue).to.equal('');
+            expect(await ipcMain.invoke(electronApi.CHANNEL_READ_CLIPBOARD, event(ssh))).to.equal('');
             expect(effects.clipboardRead).to.equal(0);
-            const own = event(local);
-            ipcMain.emit(electronApi.CHANNEL_READ_CLIPBOARD, own);
-            expect(own.returnValue).to.equal('the user\'s password');
+            expect(await ipcMain.invoke(electronApi.CHANNEL_READ_CLIPBOARD, event(local))).to.equal('the user\'s password');
         });
 
         it('lets the window of an SSH server copy (write the clipboard) while the user is in it, and not from the background (paste-jacking)', async () => {
@@ -309,6 +309,32 @@ describe('Electron main: the window of an SSH server against Theia\'s real IPC h
             new FakeBrowserWindow({}, local);
             ipcMain.emit(electronApi.CHANNEL_WRITE_CLIPBOARD, event(local), 'from the desktop');
             expect(effects.clipboardWritten).to.deep.equal(['copied in the server\'s terminal', 'from the desktop']);
+        });
+
+        it('lets the window of an SSH server copy or cut its own selection only while the user is in it, and never the desktop\'s window selection', async () => {
+            const { local, ssh } = await startMainApi();
+            const sshWindow = new FakeBrowserWindow({}, ssh);
+            new FakeBrowserWindow({}, local);
+            // In the background: refused, and nothing is copied.
+            expect(await ipcMain.invoke(electronApi.CHANNEL_COPY_OR_CUT_SELECTION, event(ssh), 'copy')).to.equal(undefined);
+            expect(ssh.edits).to.deep.equal([]);
+            sshWindow.focused = true;
+            await ipcMain.invoke(electronApi.CHANNEL_COPY_OR_CUT_SELECTION, event(ssh), 'copy');
+            await ipcMain.invoke(electronApi.CHANNEL_COPY_OR_CUT_SELECTION, event(ssh), 'cut', 'QaapSecondaryWindow_1');
+            expect(ssh.edits).to.deep.equal(['copy', 'cut']);
+            // A command that is not copy or cut is refused, and so is a name that is no window of the app.
+            await ipcMain.invoke(electronApi.CHANNEL_COPY_OR_CUT_SELECTION, event(ssh), 'paste').catch(() => undefined);
+            expect(ssh.edits).to.deep.equal(['copy', 'cut']);
+            // The desktop's window copies its own selection as before, with the window it names (or its sender's).
+            await ipcMain.invoke(electronApi.CHANNEL_COPY_OR_CUT_SELECTION, event(local), 'copy');
+            expect(local.edits).to.deep.equal(['copy']);
+            expect(ssh.edits).to.deep.equal(['copy', 'cut']);
+        });
+
+        it('hands the backend port to the desktop\'s window only, and never to the window of an SSH server', async () => {
+            const { local, ssh } = await startMainApi();
+            expect(await ipcMain.invoke(electronApi.CHANNEL_GET_BACKEND_PORT, event(local))).to.equal(LOCAL_PORT);
+            expect(await ipcMain.invoke(electronApi.CHANNEL_GET_BACKEND_PORT, event(ssh))).to.equal(undefined);
         });
 
         it('refuses a write of the clipboard when it cannot tell which window sent it (no window owns the sender)', async () => {
@@ -753,6 +779,10 @@ describe('Electron main: the window of an SSH server against Theia\'s real IPC h
                 return Object.assign(Object.create(upstreamModule.ElectronMainApplication.prototype), {
                     globals: { THEIA_SECONDARY_WINDOW_HTML_PATH: '/app/lib/frontend/secondary-window.html' },
                     useNativeWindowFrame: true,
+                    // A class field of upstream, which `Object.create` does not run: the secondary window's frame is read from it.
+                    didUseNativeWindowFrameOnStart: new Map<number, boolean>(),
+                    // The config `start` sets (its getter throws until then); the secondary window reads its icon from it.
+                    _config: { electron: {} },
                     getDefaultOptions: () => ({ minWidth: 200, minHeight: 120, webPreferences: { enableDeprecatedPaste: true } }),
                     getDefaultTheiaSecondaryWindowBounds: () => ({ width: 800, height: 600 })
                 });

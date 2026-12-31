@@ -88,6 +88,8 @@ const base = resolveDiffBase();
 
 /** @type {RegExp[]} Paths allowed to differ from upstream (seams + explicit QAAP tooling). */
 const ALLOWED = [
+    // Adds the Qaap lint overrides (scripts/qaap-eslint-ratchet.js) to the one flat config of the repository.
+    /^eslint\.config\.mjs$/,
     // Qaap's own browser tests: Playwright only collects them from this folder. The `qaap-` prefix keeps upstream's out.
     /^examples\/playwright\/src\/tests\/qaap-[a-z0-9-]+\.test\.ts$/,
     /^packages\/qaap-/,
@@ -110,7 +112,6 @@ const ALLOWED = [
     // were still referenced by the shared config and inline suppressions in these
     // upstream files. Keep the migration allowlisted until upstream adopts the same
     // rule names/configuration.
-    /^configs\/errors\.eslintrc\.json$/,
     /^(?:packages\/core\/src\/browser\/common-frontend-contribution\.ts|packages\/core\/src\/browser\/components\/card\.tsx|packages\/core\/src\/common\/json-schema\.ts|packages\/editor\/src\/common\/editor-generated-preference-schema\.ts|packages\/plugin-ext\/src\/plugin\/file-system-ext-impl\.ts|packages\/process\/src\/node\/(?:raw-process|terminal-process)\.ts|packages\/terminal\/src\/node\/shell-process\.ts)$/,
     // Localization lint requires an explicit key for the remote MCP connect label.
     /^packages\/ai-mcp\/src\/browser\/mcp-configuration-widget\.tsx$/,
@@ -198,6 +199,9 @@ const ALLOWED = [
     // Protected getBlinkAlertTitle hook (default uses applicationName like upstream).
     /^packages\/ai-core\/src\/browser\/window-blink-service\.ts$/,
     /^packages\/core\/src\/electron-main\/electron-main-application\.ts$/,
+    // Generated CommonJS re-export facade: Node's ESM named-export detection needs
+    // these static names for the application-package env helpers added by Qaap.
+    /^packages\/core\/shared\/@theia\/application-package\/index\.cjs$/,
     /^packages\/mini-browser\/src\/browser\/mini-browser-content\.ts$/,
     /^packages\/monaco\/src\/browser\/monaco-frontend-module\.ts$/,
     /^packages\/monaco\/src\/browser\/monaco-quick-input-service\.ts$/,
@@ -267,8 +271,8 @@ const ALLOWED = [
     /^configs\/base\.tsconfig\.json$/,
     /^\.github\/workflows\/set-milestone-on-pr\.yml$/,
     // Qaap does not use Theia's npm publishing, translation, SBOM, native release,
-    // discussion welcome, or API-doc publishing workflows.
-    /^\.github\/workflows\/(discussion-welcome|generate-sbom|native-dependencies|publish-api-doc-gh-pages|publish-ci|translation)\.yml$/,
+    // discussion welcome, PR welcome, or API-doc publishing workflows.
+    /^\.github\/workflows\/(discussion-welcome|generate-sbom|native-dependencies|pr-welcome|publish-api-doc-gh-pages|publish-ci|translation)\.yml$/,
     // ---- Product seams in upstream Theia AI packages -----------------------
     // Small tweaks in upstream Theia AI packages to match product behaviour
     // (model lists, branding strings, dropped-Theia-only test fixtures, minor
@@ -344,15 +348,15 @@ const ALLOWED = [
     // Work Hub terminal actions use the shared Qaap adapter context without making
     // the upstream ai-terminal package depend on the mobile shell implementation.
     /^packages\/ai-terminal\/package\.json$/,
-    // ai-ide drops @theia/file-search (single-root policy: the multi-root search
-    // provider that needed it is replaced by the fork's primary-root provider).
+    // Security floor retained for simple-git; the manifest diff test above this
+    // path guard restricts the allowed drift to dependencies.simple-git.
     /^packages\/ai-ide\/package\.json$/,
-    // Security-only dependency floors (August/December 2026): patched Electron, Undici,
+    // Security-only dependency floors (August/December 2026): patched Undici,
     // MCP SDK, body-parser, js-yaml and unzipper releases. No product behavior lives in
-    // these manifests; generated re-export docs mirror the Electron floor. Remove
-    // each seam once the pinned upstream base catches up.
-    /^dev-packages\/(?:ffmpeg|request)\/package\.json$/,
-    /^packages\/(ai-core|ai-google|ai-mcp|ai-mcp-server|core|dev-container|electron|filesystem|scanoss)\/package\.json$/,
+    // these manifests; generated re-export docs mirror the Electron floor. Remove each
+    // seam once the pinned upstream base catches up.
+    /^dev-packages\/(ffmpeg|request)\/package\.json$/,
+    /^packages\/(ai-core|ai-google|ai-mcp|ai-mcp-server|core|dev-container|filesystem|scanoss)\/package\.json$/,
     /^packages\/(core|electron)\/README\.md$/,
     // Security migration seams (August 2026): AI SDK 7 changes the provider,
     // message/tool stream and usage contracts; proxy-agent 0.44 centralizes

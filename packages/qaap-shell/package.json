@@ -1,12 +1,12 @@
 {
   "name": "@theia/qaap-shell",
-  "version": "1.76.0",
+  "version": "1.78.1",
   "description": "Qaap shell overrides (ApplicationShell product behavior)",
   "dependencies": {
-    "@theia/core": "1.76.0",
-    "@theia/qaap-mobile-shell": "1.76.0",
-    "@theia/toolbar": "1.76.0",
-    "tslib": "^2.8.1"
+    "@theia/core": "1.78.1",
+    "@theia/qaap-mobile-shell": "1.78.1",
+    "@theia/toolbar": "1.78.1",
+    "tslib": "^2.9.1"
   },
   "publishConfig": {
     "access": "public"
@@ -38,7 +38,7 @@
     "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.76.0"
+    "@theia/ext-scripts": "1.78.1"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

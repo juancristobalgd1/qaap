@@ -135,7 +135,7 @@ export class QaapWorkflowEndpoint implements BackendApplicationContribution {
         if (!ctx) {
             return;
         }
-        const record = this.store.get(this.ownerLogin(ctx), req.params.id);
+        const record = this.store.get(this.ownerLogin(ctx), req.params.id as string);
         if (!record) {
             res.status(404).json({ error: nls.localize('qaap/workflows/runNotFound', 'Workflow run not found.') });
             return;
@@ -150,7 +150,7 @@ export class QaapWorkflowEndpoint implements BackendApplicationContribution {
             return;
         }
         const owner = this.ownerLogin(ctx);
-        const record = this.store.get(owner, req.params.id);
+        const record = this.store.get(owner, req.params.id as string);
         if (!record) {
             res.status(404).json({ error: nls.localize('qaap/workflows/runNotFound', 'Workflow run not found.') });
             return;

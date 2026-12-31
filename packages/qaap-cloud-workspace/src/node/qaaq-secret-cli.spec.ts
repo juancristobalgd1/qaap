@@ -205,7 +205,7 @@ describe('qaaq-secret CLI', () => {
                 ['status'],
                 ['exec', '--', 'true'],                                   // no ref
                 ['exec', '--stdin', 'qsr_xyz', '--', 'true'],             // malformed ref
-                ['exec', '--stdin', REF_A, '--stdin', REF_B, '--', 'true'],// two stdin
+                ['exec', '--stdin', REF_A, '--stdin', REF_B, '--', 'true'], // two stdin
                 ['exec', '--env', `1BAD=${REF_A}`, '--', 'true'],         // bad name
                 ['exec', '--env', `PATH=${REF_A}`, '--', 'true'],         // forbidden name
                 ['exec', '--env', `HOME=${REF_A}`, '--', 'true'],

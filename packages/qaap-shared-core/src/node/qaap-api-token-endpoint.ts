@@ -69,7 +69,7 @@ export class QaapApiTokenEndpoint implements BackendApplicationContribution {
         if (!session) {
             return;
         }
-        if (!this.tokens.revoke(session.login, req.params.id)) {
+        if (!this.tokens.revoke(session.login, req.params.id as string)) {
             res.status(404).json({ error: 'Unknown token.' });
             return;
         }

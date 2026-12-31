@@ -24,9 +24,9 @@ import { Disposable, Emitter, URI } from '@theia/core';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { expect } from 'chai';
 import * as sinon from 'sinon';
-import { FileChangesEvent, FileChangeType, FileStatWithMetadata } from '../common/files';
-import { FileResource } from './file-resource';
-import { FileService } from './file-service';
+import { FileChangesEvent, FileChangeType, FileStatWithMetadata } from '../common/files.js';
+import { FileResource } from './file-resource.js';
+import { FileService } from './file-service.js';
 
 disableJSDOM();
 
@@ -43,19 +43,11 @@ describe('file-resource', () => {
     beforeEach(() => {
         sandbox.restore();
 
-        sandbox.stub(mockFileService, 'onDidFilesChange').get(() =>
-            mockOnChangeEmitter.event
-        );
+        sandbox.stub(mockFileService, 'onDidFilesChange').value(mockOnChangeEmitter.event);
         sandbox.stub(mockFileService, 'onDidRunOperation').returns(Disposable.NULL);
-        sandbox.stub(mockFileService, 'watch').get(() =>
-            mockEmitter.event
-        );
-        sandbox.stub(mockFileService, 'onDidChangeFileSystemProviderCapabilities').get(() =>
-            mockEmitter.event
-        );
-        sandbox.stub(mockFileService, 'onDidChangeFileSystemProviderReadOnlyMessage').get(() =>
-            mockEmitter.event
-        );
+        sandbox.stub(mockFileService, 'watch').returns(Disposable.NULL);
+        sandbox.stub(mockFileService, 'onDidChangeFileSystemProviderCapabilities').value(mockEmitter.event);
+        sandbox.stub(mockFileService, 'onDidChangeFileSystemProviderReadOnlyMessage').value(mockEmitter.event);
     });
 
     after(() => {

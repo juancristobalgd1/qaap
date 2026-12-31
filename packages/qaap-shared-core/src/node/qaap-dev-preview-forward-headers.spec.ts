@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import * as http from 'http';
 import { AddressInfo } from 'net';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { QAAP_PREVIEW_ACCESS_COOKIE, QaapDevPreviewEndpoint } from './qaap-dev-preview-endpoint';
 import {
     QAAP_PREVIEW_ACCESS_COOKIE_NAME,

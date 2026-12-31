@@ -30,7 +30,7 @@ import {
     captureSameOriginPreview,
     writePngBlobToClipboard,
 } from './qaap-preview-overflow-actions';
-import { buildAnnotationElementMeta,toPopoverElementRef } from './qaap-preview-annotation-controller';
+import { buildAnnotationElementMeta, toPopoverElementRef } from './qaap-preview-annotation-controller';
 
 export function installReanchorObserversExtracted(ctx: QaapPreviewAnnotationControllerContext): void {
         const schedule = (): void => ctx.scheduleReanchor();

@@ -10,6 +10,7 @@ import { Deferred } from '@theia/core/lib/common/promise-util';
 import { Disposable } from '@theia/core/lib/common/disposable';
 import { Emitter } from '@theia/core/lib/common/event';
 import { ILogger } from '@theia/core/lib/common/logger';
+import { ShellEnvironmentServer } from '@theia/core/lib/common/shell-environment';
 import { BackendApplicationContribution } from '@theia/core/lib/node/backend-application';
 import { CliContribution } from '@theia/core/lib/node/cli';
 import { LocalizationRegistry } from '@theia/core/lib/node/i18n/localization-contribution';
@@ -81,6 +82,11 @@ function createBackend(): { container: Container, deployer: FakePluginDeployer }
     container.bind(LocalizationProvider).toConstantValue({} as LocalizationProvider);
     container.bind(LocalizationServerImpl).to(PluginLocalizationServer).inSingletonScope();
     const backendPlugin = { metadata: { model: { entryPoint: { backend: 'extension.js' } } } } as unknown as DeployedPlugin;
+    // Upstream's HostedPluginServerImpl injects the login shell environment (core binds it synchronously in
+    // backend-application-module); the spec did not bind it, which inversify reports as an async dependency.
+    container.bind(ShellEnvironmentServer).toConstantValue({
+        whenResolved: async () => ({ status: 'skipped', reason: 'test' }),
+    } as unknown as ShellEnvironmentServer);
     container.bind(PluginDeployerHandlerImpl).toConstantValue({
         getDeployedBackendPlugins: async () => [backendPlugin],
         getDeployedBackendPluginIds: async () => [PLUGIN_ID],

@@ -18,10 +18,10 @@ import { KeybindingRegistry, QuickPickItem, QuickPickSeparator } from '@theia/co
 import { QuickAccessProviderDescriptor, QuickAccessRegistry } from '@theia/core/lib/browser/quick-input/quick-access';
 import { CancellationToken, Disposable } from '@theia/core/lib/common';
 import { inject, injectable } from '@theia/core/shared/inversify';
-import { MonacoQuickPickItem } from './monaco-quick-input-service';
+import { MonacoQuickPickItem } from './monaco-quick-input-service.js';
 import {
     IPickerQuickAccessProviderOptions, PickerQuickAccessProvider, Picks, Pick, IPickerQuickAccessItem
-} from '@theia/monaco-editor-core/esm/vs/platform/quickinput/browser/pickerQuickAccess';
+} from '@theia/monaco-editor-core/esm/vs/platform/quickinput/browser/pickerQuickAccess.js';
 import {
     Extensions,
     IQuickAccessProvider,
@@ -29,9 +29,11 @@ import {
     IQuickAccessProviderHelp,
     IQuickAccessRegistry,
     QuickAccessRegistry as VSCodeQuickAccessRegistry,
-} from '@theia/monaco-editor-core/esm/vs/platform/quickinput/common/quickAccess';
-import { IQuickPickItem, IQuickPickItemWithResource } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/common/quickInput';
-import { Registry } from '@theia/monaco-editor-core/esm/vs/platform/registry/common/platform';
+} from '@theia/monaco-editor-core/esm/vs/platform/quickinput/common/quickAccess.js';
+import { IQuickPickItem, IQuickPickItemWithResource } from '@theia/monaco-editor-core/esm/vs/platform/quickinput/common/quickInput.js';
+import { Registry } from '@theia/monaco-editor-core/esm/vs/platform/registry/common/platform.js';
+import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
+import { IContextKeyService } from '@theia/monaco-editor-core/esm/vs/platform/contextkey/common/contextkey.js';
 
 interface IAnythingQuickPickItem extends IPickerQuickAccessItem, IQuickPickItemWithResource { }
 
@@ -96,12 +98,12 @@ export class MonacoQuickAccessRegistry implements QuickAccessRegistry {
     }
 
     getQuickAccessProviders(): QuickAccessProviderDescriptor[] {
-        return this.monacoRegistry.getQuickAccessProviders()
+        return this.monacoRegistry.getQuickAccessProviders(StandaloneServices.get(IContextKeyService))
             .filter(provider => provider instanceof TheiaQuickAccessDescriptor)
             .map(provider => (provider as TheiaQuickAccessDescriptor).theiaDescriptor);
     }
     getQuickAccessProvider(prefix: string): QuickAccessProviderDescriptor | undefined {
-        const monacoDescriptor = this.monacoRegistry.getQuickAccessProvider(prefix);
+        const monacoDescriptor = this.monacoRegistry.getQuickAccessProvider(prefix, StandaloneServices.get(IContextKeyService));
         return monacoDescriptor ? (monacoDescriptor as TheiaQuickAccessDescriptor).theiaDescriptor : undefined;
     }
     clear(): void {

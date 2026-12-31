@@ -15,8 +15,8 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { updateActivationEvents } from './plugin-activation-events';
-import type { PluginManifest } from './manifest-types';
+import { updateActivationEvents } from './plugin-activation-events.js';
+import type { PluginManifest } from './manifest-types.js';
 
 function manifest(partial: Pick<PluginManifest, 'contributes' | 'activationEvents'>): Pick<PluginManifest, 'contributes' | 'activationEvents'> {
     return {
@@ -75,6 +75,20 @@ describe('plugin-activation-events', () => {
             'onAuthenticationRequest:github',
             'onNotebookSerializer:sample-notebook'
         ]);
+    });
+
+    it('derives activation events from contributed terminal profiles', () => {
+        const pkg = manifest({
+            contributes: {
+                terminal: {
+                    profiles: [{ id: 'sample.terminal', title: 'Sample Terminal' }]
+                }
+            }
+        });
+
+        updateActivationEvents(pkg);
+
+        expect(pkg.activationEvents).to.include('onTerminalProfile:sample.terminal');
     });
 
     it('supports a single command object instead of an array', () => {

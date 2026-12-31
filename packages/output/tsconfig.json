@@ -3,8 +3,7 @@
   "compilerOptions": {
     "composite": true,
     "rootDir": "src",
-    "outDir": "lib",
-    "esModuleInterop": true
+    "outDir": "lib"
   },
   "include": [
     "src"
@@ -17,7 +16,13 @@
       "path": "../editor"
     },
     {
+      "path": "../filesystem"
+    },
+    {
       "path": "../monaco"
+    },
+    {
+      "path": "../workspace"
     }
   ]
 }

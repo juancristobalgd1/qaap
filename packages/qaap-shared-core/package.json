@@ -1,33 +1,34 @@
 {
   "name": "@theia/qaap-shared-core",
-  "version": "1.76.0",
+  "version": "1.78.1",
   "description": "Qaap — shared product core: agent/conversation DTOs and clients, project services, GitHub and dev-preview backends (product layer)",
   "dependencies": {
-    "@lumino/algorithm": "^2.0.4",
-    "@theia/ai-chat": "1.76.0",
-    "@theia/ai-chat-ui": "1.76.0",
-    "@theia/ai-claude-code": "1.76.0",
-    "@theia/ai-core": "1.76.0",
-    "@theia/collaboration": "1.76.0",
-    "@theia/core": "1.76.0",
-    "@theia/filesystem": "1.76.0",
-    "@theia/memory-inspector": "1.76.0",
-    "@theia/mini-browser": "1.76.0",
-    "@theia/navigator": "1.76.0",
-    "@theia/outline-view": "1.76.0",
-    "@theia/preferences": "1.76.0",
-    "@theia/qaap-adapters": "1.76.0",
-    "@theia/qaap-ai-nvidia": "1.76.0",
-    "@theia/qaap-ai-openrouter": "1.76.0",
-    "@theia/qaap-mobile-shell": "1.76.0",
-    "@theia/qaap-persistence": "1.76.0",
-    "@theia/qaap-transcript-overlay": "1.76.0",
-    "@theia/scm": "1.76.0",
-    "@theia/terminal": "1.76.0",
-    "@theia/vsx-registry": "1.76.0",
-    "@theia/workspace": "1.76.0",
+    "@lumino/algorithm": "^2.0.5",
+    "@theia/ai-chat": "1.78.1",
+    "@theia/ai-chat-ui": "1.78.1",
+    "@theia/ai-claude-code": "1.78.1",
+    "@theia/ai-core": "1.78.1",
+    "@theia/collaboration": "1.78.1",
+    "@theia/core": "1.78.1",
+    "@theia/filesystem": "1.78.1",
+    "@theia/memory-inspector": "1.78.1",
+    "@theia/mini-browser": "1.78.1",
+    "@theia/navigator": "1.78.1",
+    "@theia/outline-view": "1.78.1",
+    "@theia/preferences": "1.78.1",
+    "@theia/qaap-adapters": "1.78.1",
+    "@theia/qaap-ai-nvidia": "1.78.1",
+    "@theia/qaap-ai-openrouter": "1.78.1",
+    "@theia/qaap-mobile-shell": "1.78.1",
+    "@theia/qaap-persistence": "1.78.1",
+    "@theia/qaap-transcript-overlay": "1.78.1",
+    "@theia/scm": "1.78.1",
+    "@theia/terminal": "1.78.1",
+    "@theia/vsx-registry": "1.78.1",
+    "@theia/workspace": "1.78.1",
     "cron-parser": "^5.5.0",
-    "ipaddr.js": "^1.9.1"
+    "ipaddr.js": "^1.9.1",
+    "tslib": "^2.9.1"
   },
   "publishConfig": {
     "access": "public"
@@ -63,7 +64,7 @@
     "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.76.0"
+    "@theia/ext-scripts": "1.78.1"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

@@ -163,16 +163,15 @@ export class QaapTenantAiUserPreferenceProvider implements PreferenceProvider {
 
     /** Shared-file changes to keys the tenant overlays do not change what the tenant sees. */
     protected forwardDelegateChanges(changes: PreferenceProviderDataChanges): void {
-        const forwarded: PreferenceProviderDataChanges = {};
-        let any = false;
-        for (const [key, change] of Object.entries(changes)) {
-            if (this.isTenantAiKey(key) && (this.overlay.has(key) || isQaapIsolatedAiSettingsPrefKey(key))) {
+        const forwarded: PreferenceProviderDataChanges = [];
+        for (const change of changes) {
+            if (this.isTenantAiKey(change.preferenceName)
+                && (this.overlay.has(change.preferenceName) || isQaapIsolatedAiSettingsPrefKey(change.preferenceName))) {
                 continue;
             }
-            forwarded[key] = change;
-            any = true;
+            forwarded.push(change);
         }
-        if (any) {
+        if (forwarded.length > 0) {
             this.onDidPreferencesChangedEmitter.fire(forwarded);
         }
     }
@@ -182,9 +181,7 @@ export class QaapTenantAiUserPreferenceProvider implements PreferenceProvider {
         if (JSON.stringify(oldValue) === JSON.stringify(newValue)) {
             return;
         }
-        this.onDidPreferencesChangedEmitter.fire({
-            [preferenceName]: { preferenceName, oldValue, newValue, scope: PreferenceScope.User },
-        });
+        this.onDidPreferencesChangedEmitter.fire([{ preferenceName, oldValue, newValue, scope: PreferenceScope.User }]);
     }
 }
 

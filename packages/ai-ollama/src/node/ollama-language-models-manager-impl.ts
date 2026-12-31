@@ -17,8 +17,8 @@
 import { LanguageModelRegistry, LanguageModelStatus } from '@theia/ai-core';
 import { getProxyUrl } from '@theia/ai-core/lib/node';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { OllamaModel } from './ollama-language-model';
-import { OllamaLanguageModelsManager, OllamaModelDescription } from '../common';
+import { OllamaLanguageModelFactory, OllamaModel } from './ollama-language-model.js';
+import { OllamaLanguageModelsManager, OllamaModelDescription } from '../common/index.js';
 import { ILogger } from '@theia/core';
 
 @injectable()
@@ -26,9 +26,13 @@ export class OllamaLanguageModelsManagerImpl implements OllamaLanguageModelsMana
 
     protected _host: string | undefined;
     protected _proxyUrl: string | undefined;
+    protected _requestTimeout: number | undefined;
 
     @inject(LanguageModelRegistry)
     protected readonly languageModelRegistry: LanguageModelRegistry;
+
+    @inject(OllamaLanguageModelFactory)
+    protected readonly ollamaLanguageModelFactory: OllamaLanguageModelFactory;
 
     @inject(ILogger) @named('ai-ollama:OllamaLanguageModelsManagerImpl')
     protected readonly logger: ILogger;
@@ -60,20 +64,22 @@ export class OllamaLanguageModelsManagerImpl implements OllamaLanguageModelsMana
                 const status = this.calculateStatus(host);
                 await this.languageModelRegistry.patchLanguageModel<OllamaModel>(modelDescription.id, {
                     proxy: proxyUrl,
+                    requestTimeout: this._requestTimeout,
                     status,
                     reasoningSupport: modelDescription.reasoningSupport
                 });
             } else {
                 const status = this.calculateStatus(host);
                 this.languageModelRegistry.addLanguageModels([
-                    new OllamaModel(
-                        modelDescription.id,
-                        modelDescription.model,
+                    this.ollamaLanguageModelFactory({
+                        id: modelDescription.id,
+                        model: modelDescription.model,
                         status,
-                        hostProvider,
-                        proxyUrl,
-                        modelDescription.reasoningSupport
-                    )
+                        host: hostProvider,
+                        proxy: proxyUrl,
+                        requestTimeout: this._requestTimeout,
+                        reasoningSupport: modelDescription.reasoningSupport
+                    })
                 ]);
             }
         }
@@ -89,6 +95,10 @@ export class OllamaLanguageModelsManagerImpl implements OllamaLanguageModelsMana
         } else {
             this._proxyUrl = undefined;
         }
+    }
+
+    setRequestTimeout(requestTimeout: number | undefined): void {
+        this._requestTimeout = requestTimeout;
     }
 
     async setHost(host: string | undefined): Promise<void> {

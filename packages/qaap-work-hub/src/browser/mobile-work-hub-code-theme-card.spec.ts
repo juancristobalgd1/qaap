@@ -13,7 +13,7 @@ describe('MobileWorkHubCodeThemeCard', () => {
 
     before(async () => {
         disableJSDOM = enableJSDOM();
-        ({ MobileWorkHubCodeThemeCard } = await import('./mobile-work-hub-code-theme-card'));
+        ({ MobileWorkHubCodeThemeCard } = await import('./mobile-work-hub-code-theme-card.js'));
     });
 
     after(() => {

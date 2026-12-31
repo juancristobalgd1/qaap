@@ -1,25 +1,26 @@
 {
   "name": "@theia/qaap-composer",
-  "version": "1.76.0",
+  "version": "1.78.1",
   "description": "Qaap — sticky composer: prompt input, agent/model sheets, attachments, slash commands and context (product layer)",
   "dependencies": {
-    "@lumino/widgets": "2.7.5",
-    "@theia/ai-chat": "1.76.0",
-    "@theia/ai-chat-ui": "1.76.0",
-    "@theia/ai-core": "1.76.0",
-    "@theia/ai-mcp": "1.76.0",
-    "@theia/core": "1.76.0",
-    "@theia/editor": "1.76.0",
-    "@theia/filesystem": "1.76.0",
-    "@theia/monaco": "1.76.0",
-    "@theia/qaap-adapters": "1.76.0",
-    "@theia/qaap-agents-ui": "1.76.0",
-    "@theia/qaap-diff-review": "1.76.0",
-    "@theia/qaap-mobile-shell": "1.76.0",
-    "@theia/qaap-shared-core": "1.76.0",
-    "@theia/qaap-transcript": "1.76.0",
-    "@theia/qaap-transcript-overlay": "1.76.0",
-    "@theia/workspace": "1.76.0"
+    "@lumino/widgets": "2.11.0",
+    "@theia/ai-chat": "1.78.1",
+    "@theia/ai-chat-ui": "1.78.1",
+    "@theia/ai-core": "1.78.1",
+    "@theia/ai-mcp": "1.78.1",
+    "@theia/core": "1.78.1",
+    "@theia/editor": "1.78.1",
+    "@theia/filesystem": "1.78.1",
+    "@theia/monaco": "1.78.1",
+    "@theia/qaap-adapters": "1.78.1",
+    "@theia/qaap-agents-ui": "1.78.1",
+    "@theia/qaap-diff-review": "1.78.1",
+    "@theia/qaap-mobile-shell": "1.78.1",
+    "@theia/qaap-shared-core": "1.78.1",
+    "@theia/qaap-transcript": "1.78.1",
+    "@theia/qaap-transcript-overlay": "1.78.1",
+    "@theia/workspace": "1.78.1",
+    "tslib": "^2.9.1"
   },
   "publishConfig": {
     "access": "public"
@@ -51,7 +52,7 @@
     "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.76.0"
+    "@theia/ext-scripts": "1.78.1"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

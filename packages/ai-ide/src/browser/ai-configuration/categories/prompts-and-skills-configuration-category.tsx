@@ -51,7 +51,7 @@ import {
     CollapsibleRowAction
 } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/collapsible-list';
 import { AiConfigurationOrigin } from '@theia/ai-core-ui/lib/browser/ai-configuration/components/ai-configuration-origin-badge';
-import { AgentChips } from './agent-chips';
+import { AgentChips } from './agent-chips.js';
 
 const SKILL_ROW_PREFIX = 'skill:';
 const COMMAND_ROW_PREFIX = 'cmd:';
@@ -259,7 +259,7 @@ export class PromptsAndSkillsConfigurationCategory extends SinglePageCategoryRen
                     {metadata.map(([key, value]) => <AiConfigurationValueRow key={key} label={key} value={value} onCopy={this.copyValue} />)}
                 </div>}
                 <div className='ai-variable-section'>
-                    <div className='ai-variable-section-label'>{nls.localizeByDefault('Allowed tools')}</div>
+                    <div className='ai-variable-section-label'>{nls.localizeByDefault('Allowed Tools')}</div>
                     {tools.length === 0
                         ? <div className='ai-variable-section-note'>
                             {nls.localize('theia/ai/ide/skillsConfiguration/noAllowedTools',

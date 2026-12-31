@@ -15,14 +15,15 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
+import { Container, injectable } from '@theia/core/shared/inversify';
+import { ILogger } from '@theia/core';
+import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { LanguageModelMessage, ToolCallExecutor, ToolCallExecutorImpl } from '@theia/ai-core';
 import { Message, Ollama } from 'ollama';
-import { OllamaModel } from './ollama-language-model';
+import { OllamaModel, OllamaModelParams } from './ollama-language-model.js';
 
+@injectable()
 class TestableOllamaModel extends OllamaModel {
-    constructor() {
-        super('test-id', 'test-model', { status: 'ready' }, () => 'http://localhost:11434');
-    }
-
     public callMergeConsecutiveAssistantMessages(messages: Message[]): Message[] {
         return this.mergeConsecutiveAssistantMessages(messages);
     }
@@ -35,10 +36,62 @@ class TestableOllamaModel extends OllamaModel {
         });
     }
 
+    public callToOllamaMessage(message: LanguageModelMessage): Message | undefined {
+        return this.toOllamaMessage(message);
+    }
+
+    public callInitializeOllama(): Ollama {
+        return this.initializeOllama();
+    }
+
+    public getProxyFetch(): typeof fetch | undefined {
+        return this.proxyFetch;
+    }
+
 }
 
+function createModel(): TestableOllamaModel {
+    const parent = new Container();
+    parent.bind(ToolCallExecutor).to(ToolCallExecutorImpl);
+    parent.bind(ILogger).to(MockLogger);
+    parent.bind(TestableOllamaModel).toSelf().inTransientScope();
+
+    const child = new Container();
+    child.parent = parent;
+    child.bind(OllamaModelParams).toConstantValue({
+        id: 'test-id',
+        model: 'test-model',
+        status: { status: 'ready' },
+        host: () => 'http://localhost:11434'
+    });
+    return child.get(TestableOllamaModel);
+}
+
+describe('OllamaModel - tool result images', () => {
+    it('should attach image data to the tool message', () => {
+        const result = createModel().callToOllamaMessage({
+            actor: 'user',
+            type: 'tool_result',
+            tool_use_id: 'call_image',
+            name: 'getImage',
+            content: {
+                content: [
+                    { type: 'text', text: 'generated image' },
+                    { type: 'image', base64data: 'aGVsbG8=', mimeType: 'image/png' }
+                ]
+            }
+        });
+
+        expect(result).to.deep.equal({
+            role: 'tool',
+            content: 'Tool call getImage returned: generated image\n[image attached]',
+            images: ['aGVsbG8=']
+        });
+    });
+});
+
 describe('OllamaModel - mergeConsecutiveAssistantMessages', () => {
-    const model = new TestableOllamaModel();
+    const model = createModel();
 
     it('should merge an assistant text message followed by an assistant tool_use into a single message', () => {
         const messages: Message[] = [
@@ -134,14 +187,14 @@ describe('OllamaModel - mergeConsecutiveAssistantMessages', () => {
 describe('OllamaModel - handleStreamingRequest', () => {
 
     it('should accept tool_calls as a valid done reason', async () => {
-        const model = new TestableOllamaModel();
+        const model = createModel();
 
         const responseStream = {
             async *[Symbol.asyncIterator](): AsyncGenerator<{
-            created_at: Date;
-            done: boolean;
-            done_reason: string;
-            message: { role: string; content: string };
+                created_at: Date;
+                done: boolean;
+                done_reason: string;
+                message: { role: string; content: string };
             }> {
                 yield {
                     created_at: new Date(),
@@ -176,3 +229,35 @@ describe('OllamaModel - handleStreamingRequest', () => {
 
 });
 
+describe('OllamaModel - proxy fetch caching', () => {
+
+    it('should reuse the fetch while proxy and timeout are unchanged', () => {
+        const model = createModel();
+        model.requestTimeout = 1000;
+        model.callInitializeOllama();
+        const first = model.getProxyFetch();
+        expect(first).to.be.a('function');
+        model.callInitializeOllama();
+        expect(model.getProxyFetch()).to.equal(first);
+    });
+
+    it('should recreate the fetch when the request timeout changes', () => {
+        const model = createModel();
+        model.requestTimeout = 1000;
+        model.callInitializeOllama();
+        const first = model.getProxyFetch();
+        model.requestTimeout = 2000;
+        model.callInitializeOllama();
+        expect(model.getProxyFetch()).to.not.equal(first);
+    });
+
+    it('should recreate the fetch when the proxy changes', () => {
+        const model = createModel();
+        model.requestTimeout = 1000;
+        model.callInitializeOllama();
+        const first = model.getProxyFetch();
+        model.proxy = 'http://proxy:3128';
+        model.callInitializeOllama();
+        expect(model.getProxyFetch()).to.not.equal(first);
+    });
+});

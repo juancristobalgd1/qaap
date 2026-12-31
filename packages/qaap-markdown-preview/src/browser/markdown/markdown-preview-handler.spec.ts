@@ -14,8 +14,6 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-/* eslint-disable no-unsanitized/property */
-
 import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 
 let disableJSDOM = enableJSDOM();
@@ -86,7 +84,7 @@ describe('markdown-preview-handler', () => {
         const element = previewHandler.findElementForSourceLine(document.body, 3);
         expect(element).not.to.be.equal(undefined);
         expect(element!.tagName).to.be.equal('P');
-        expect(element!.textContent).that.startWith('Shows a preview of supported resources.');
+        expect(element!.textContent).to.match(/^Shows a preview of supported resources\./);
     });
 
     it('finds source line for offset in html', () => {

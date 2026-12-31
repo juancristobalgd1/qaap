@@ -20,7 +20,7 @@ import { extractAgentTextFromLog, extractAgentTurnError } from '@theia/qaap-shar
 import { buildResearchRoundPrompt } from '@theia/qaap-shared-core/lib/common/qaap-research-prompt';
 import { parseAgentBlockedSignal } from '../common/qaap-agent-default-workflow';
 import { LEDGER_PATHSPEC_EXCLUDE, LEDGER_RELATIVE_PATH, PREFLIGHT_PROMPT, PREFLIGHT_TIMEOUT_MS, REMINDER_MISSING_BLOCK, REMINDER_NOOP_ROUND } from './qaap-research-runner';
-import { toAgentTaskModel,reminderRepeatedFingerprint } from './qaap-research-runner';
+import { toAgentTaskModel, reminderRepeatedFingerprint } from './qaap-research-runner';
 import { isQaapHostedEnvironment } from '@theia/qaap-adapters/lib/common/qaap-hosted-runtime';
 
 export async function reconcileOnBootExtracted(ctx: QaapResearchRunnerContext): Promise<void> {

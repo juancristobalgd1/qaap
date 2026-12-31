@@ -14,17 +14,18 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import * as archiver from 'archiver';
+import { TarArchive } from 'archiver';
+import { once } from 'events';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import { ApplicationPackage } from '@theia/core/shared/@theia/application-package';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { RemoteConnection } from '../remote-types';
+import { RemoteConnection } from '../remote-types.js';
 import { RemotePlatform } from '@theia/core/lib/node/remote/remote-cli-contribution';
-import { RemoteNativeDependencyService } from './remote-native-dependency-service';
+import { RemoteNativeDependencyService } from './remote-native-dependency-service.js';
 import { ContributionProvider } from '@theia/core';
-import { RemoteCopyRegistryImpl } from './remote-copy-contribution';
+import { RemoteCopyRegistryImpl } from './remote-copy-contribution.js';
 import { RemoteCopyContribution, RemoteFile } from '@theia/core/lib/node/remote/remote-copy-contribution';
 
 @injectable()
@@ -53,7 +54,8 @@ export class RemoteCopyService {
         // We stream to a file here and then copy it because it is faster
         // Copying files via sftp is 4x times faster compared to readable streams
         const stream = fs.createWriteStream(zipPath);
-        const archive = archiver('tar', {
+        const written = once(stream, 'close');
+        const archive = new TarArchive({
             gzip: true
         });
         archive.pipe(stream);
@@ -62,12 +64,16 @@ export class RemoteCopyService {
                 ? file.path
                 : path.join(projectPath, file.path);
 
+            const mode = file.options?.mode;
             archive.file(filePath, {
                 name: file.target,
-                mode: file.options?.mode
+                // archiver uses the mode of the file only if no `mode` property is given:
+                // an explicit `undefined` results in 0644 and drops the executable bits.
+                ...(mode !== undefined ? { mode } : {})
             });
         }
-        await archive.finalize();
+        // `finalize` resolves before the compressed data is flushed to the file, so wait for the file to be closed as well
+        await Promise.all([archive.finalize(), written]);
         await remote.copy(zipPath, destination);
         await fs.promises.rm(tempDir, {
             recursive: true,

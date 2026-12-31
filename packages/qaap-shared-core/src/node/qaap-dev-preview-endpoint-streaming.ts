@@ -322,7 +322,7 @@ export async function reapStoppedPreviewsExtracted(ctx: QaapDevPreviewEndpointCo
 }
 
 export async function handleProbeExtracted(ctx: QaapDevPreviewEndpointContext, req: Request, res: Response): Promise<void> {
-        const port = parseQaapDevPreviewPort(req.params.port);
+        const port = parseQaapDevPreviewPort(req.params.port as string);
         const origin = ctx.resolvePublicOrigin(req);
         if (port === undefined) {
             res.status(400).json({ ready: false, previewUrl: '' } satisfies QaapDevPreviewProbeResponse);
@@ -501,7 +501,7 @@ export async function handleCurrentProjectPreviewExtracted(ctx: QaapDevPreviewEn
 }
 
 export async function handleIdentityProbeExtracted(ctx: QaapDevPreviewEndpointContext, req: Request, res: Response): Promise<void> {
-        const previewId = req.params.previewId;
+        const previewId = req.params.previewId as string;
         const record = ctx.previewForRequest(req, previewId);
         if (!record) {
             // `gone`: no claim for this user — released, reaped, superseded, or lost on restart.
@@ -539,7 +539,7 @@ export async function handleIdentityProbeExtracted(ctx: QaapDevPreviewEndpointCo
 }
 
 export function handleProxyExtracted(ctx: QaapDevPreviewEndpointContext, req: Request, res: Response): void {
-        const port = parseQaapDevPreviewPort(req.params.port);
+        const port = parseQaapDevPreviewPort(req.params.port as string);
         if (port === undefined) {
             res.status(400).send('Invalid dev preview port');
             return;
@@ -561,7 +561,7 @@ function identityPreviewUnavailableMessage(): string {
 }
 
 export function handleIdentityProxyExtracted(ctx: QaapDevPreviewEndpointContext, req: Request, res: Response): void {
-        const previewId = req.params.previewId;
+        const previewId = req.params.previewId as string;
         const record = ctx.previewForRequest(req, previewId);
         if (!record) {
             if (isQaapPreviewDocumentNavigation(req.headers, req.method)) {

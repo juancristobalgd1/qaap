@@ -15,9 +15,11 @@
 // *****************************************************************************
 
 import {
-    createToolCallError,
+    formatToolCallContentForModel,
+    getToolCallImageResults,
     ImageContent,
     ImageMimeType,
+    isToolCallContent,
     LanguageModel,
     LanguageModelMessage,
     LanguageModelRequest,
@@ -34,15 +36,17 @@ import {
     ServerToolDescriptor,
     ToolCallContent,
     ToolCallResult,
-    ToolInvocationContext,
+    ToolCallExecutor,
+    createToolCallError,
     UserRequest
 } from '@theia/ai-core';
-import { CancellationToken, isArray, nls } from '@theia/core';
+import { CancellationToken, ILogger, isArray, nls } from '@theia/core';
+import { inject, injectable, named, postConstruct } from '@theia/core/shared/inversify';
 import { Anthropic } from '@anthropic-ai/sdk';
-import type { Base64ImageSource, ImageBlockParam, Message, MessageParam, TextBlockParam, ToolResultBlockParam } from '@anthropic-ai/sdk/resources';
+import type { Base64ImageSource, ImageBlockParam, Message, MessageParam, ToolResultBlockParam } from '@anthropic-ai/sdk/resources';
 import { createProxyFetch } from '@theia/ai-core/lib/node';
-import { anthropicReasoningFor } from './anthropic-reasoning';
-import { ANTHROPIC_TOOL_SEARCH, ANTHROPIC_TOOL_SEARCH_NATIVE, ANTHROPIC_WEB_FETCH, ANTHROPIC_WEB_SEARCH } from './anthropic-server-tools';
+import { anthropicReasoningFor } from './anthropic-reasoning.js';
+import { ANTHROPIC_TOOL_SEARCH, ANTHROPIC_TOOL_SEARCH_NATIVE, ANTHROPIC_WEB_FETCH, ANTHROPIC_WEB_SEARCH } from './anthropic-server-tools.js';
 
 export const DEFAULT_MAX_TOKENS = 4096;
 
@@ -52,6 +56,32 @@ export const DEFAULT_MAX_TOKENS = 4096;
  * for rendering (see {@link buildServerToolResultPart}).
  */
 export const ANTHROPIC_RESULT_BLOCK_DATA_KEY = 'anthropicResultBlock';
+/** Key in a tool call's `data` for the id of the API response that requested it, so that its round can be restored on replay. */
+export const ANTHROPIC_MESSAGE_ID_DATA_KEY = 'anthropicMessageId';
+
+/** Origin of the official Anthropic API, the SDK's default base URL. */
+const ANTHROPIC_API_ORIGIN = 'https://api.anthropic.com';
+
+/** Beta that adds `thinking.block_binding`, see {@link AnthropicModel.applyDropMismatchedThinking}. */
+const THINKING_BINDING_CONTROLS_BETA = 'thinking-binding-controls-2026-08-01';
+
+/**
+ * Whether the API rejected the request because a replayed thinking block no longer matches the content before it,
+ * e.g. because the system prompt, the tools or an earlier message changed since the block was created.
+ */
+const isThinkingPrefixMismatch = (error: unknown): boolean =>
+    error instanceof Error && (error as { status?: unknown }).status === 400 && error.message.includes('bound to a different conversation');
+
+/** Leaves out all thinking blocks, which the API accepts as long as none is left out in between. */
+const removeThinking = (messages: readonly MessageParam[]): MessageParam[] => mergeConsecutiveSameRoleMessages(messages
+    .map(message => ({ ...message, content: Array.isArray(message.content) ? message.content.filter(isNonThinkingParam) : message.content }))
+    .filter(message => !Array.isArray(message.content) || message.content.length > 0));
+
+/** The `thinking.block_binding` setting is only accepted while thinking is on. */
+const canBindThinkingBlocks = (thinking: unknown): boolean => {
+    const type = (thinking as { type?: unknown } | undefined)?.type;
+    return type === 'adaptive' || type === 'enabled';
+};
 
 interface ToolCallback {
     readonly name: string;
@@ -61,24 +91,28 @@ interface ToolCallback {
 }
 
 /**
- * Anthropic rejects replayed thinking blocks without content ('each thinking block must contain thinking')
- * or without a signature. Both can reach us from API-compatible endpoints that omit thinking text or
- * signature deltas, and from streams cancelled before the signature arrived.
+ * Anthropic rejects replayed thinking blocks without a signature, which reach us from API-compatible endpoints
+ * that omit signature deltas and from streams cancelled before the signature arrived.
+ *
+ * Signed blocks with empty text are legitimate on the official API (e.g. `display: 'omitted'`) and must be
+ * passed back as received. API-compatible gateways may however strip the text while forwarding the signature,
+ * which Anthropic rejects ('each thinking block must contain thinking'). As both look identical, empty blocks
+ * are only dropped when `dropEmptyThinking` is set, i.e. for custom endpoints.
  */
-const isReplayableThinking = (thinking: string | undefined, signature: string | undefined): boolean =>
-    !!thinking?.trim() && !!signature;
+const isReplayableThinking = (thinking: string | undefined, signature: string | undefined, dropEmptyThinking: boolean): boolean =>
+    !!signature && (!dropEmptyThinking || !!thinking?.trim());
 
 /** The tool loop replays streamed messages raw (bypassing {@link createMessageContent}); drop thinking blocks Anthropic would reject. */
-const dropUnreplayableThinking = (content: Message['content']): Message['content'] =>
+const dropUnreplayableThinking = (content: Message['content'], dropEmptyThinking: boolean): Message['content'] =>
     content.filter(block => {
-        if (block.type === 'thinking' && !isReplayableThinking(block.thinking, block.signature)) {
+        if (block.type === 'thinking' && !isReplayableThinking(block.thinking, block.signature, dropEmptyThinking)) {
             console.debug('Anthropic: dropping thinking block from tool loop replay that cannot be replayed (missing thinking text or signature)');
             return false;
         }
         return true;
     });
 
-const createMessageContent = (message: LanguageModelMessage, compactionEnabled: boolean): MessageParam['content'] => {
+const createMessageContent = (message: LanguageModelMessage, compactionEnabled: boolean, dropEmptyThinking: boolean): MessageParam['content'] => {
     if (LanguageModelMessage.isCompactionMessage(message)) {
         // Only replay our own provider's compaction blocks, and only when the request will use the beta endpoint.
         // Returning [] for a skipped/foreign/disabled compaction message lets the surrounding real history carry the context.
@@ -91,7 +125,7 @@ const createMessageContent = (message: LanguageModelMessage, compactionEnabled: 
         return [{ type: 'text', text: message.text }];
     } else if (LanguageModelMessage.isThinkingMessage(message)) {
         // Returning [] drops an unreplayable thinking block so the surrounding history still replays.
-        if (!isReplayableThinking(message.thinking, message.signature)) {
+        if (!isReplayableThinking(message.thinking, message.signature, dropEmptyThinking)) {
             console.debug('Anthropic: dropping thinking block from history that cannot be replayed (missing thinking text or signature)');
             return [];
         }
@@ -170,12 +204,14 @@ function isNonThinkingParam(
  * @param messages Array of LanguageModelRequestMessage to transform
  * @param addCacheControl whether to add prompt-cache control to the system message
  * @param compactionEnabled whether the request will use the beta endpoint, so compaction replay blocks may be emitted
+ * @param dropEmptyThinking whether to drop signed thinking blocks with empty text, which gateways stripping the text produce
  * @returns Object containing transformed messages and optional system message
  */
 export function transformToAnthropicParams(
     messages: readonly LanguageModelMessage[],
     addCacheControl: boolean = true,
-    compactionEnabled: boolean = false
+    compactionEnabled: boolean = false,
+    dropEmptyThinking: boolean = false
 ): { messages: MessageParam[]; systemMessage?: Anthropic.Messages.TextBlockParam[] } {
     // Extract the system message (if any), as it is a separate parameter in the Anthropic API.
     const systemMessageObj = messages.find(message => message.actor === 'system');
@@ -183,14 +219,14 @@ export function transformToAnthropicParams(
     const systemMessage: Anthropic.Messages.TextBlockParam[] | undefined =
         systemMessageText ? [{ type: 'text', text: systemMessageText, cache_control: addCacheControl ? { type: 'ephemeral' } : undefined }] : undefined;
 
-    const convertedMessages = messages
+    const convertedMessages = groupParallelToolCalls(messages)
         .filter(message => message.actor !== 'system')
         // The deferred-tool search is surfaced to the UI (see stream handling) but is executed by Anthropic
         // internally; it must not be echoed back as history, so drop it before replay.
         .filter(message => !(LanguageModelMessage.isServerToolUseMessage(message) && message.name === ANTHROPIC_TOOL_SEARCH))
         .map(message => ({
             role: toAnthropicRole(message),
-            content: createMessageContent(message, compactionEnabled)
+            content: createMessageContent(message, compactionEnabled, dropEmptyThinking)
         }))
         // Drop messages whose content converted to empty (e.g. a skipped compaction message), so no empty turns are sent.
         .filter(message => !Array.isArray(message.content) || message.content.length > 0);
@@ -199,6 +235,53 @@ export function transformToAnthropicParams(
         messages: mergeConsecutiveSameRoleMessages(convertedMessages),
         systemMessage,
     };
+}
+
+/**
+ * The chat history stores each tool call as a `tool_use` / `tool_result` pair, so parallel tool calls come back
+ * interleaved, whereas the tool loop sent them as one assistant message with all `tool_use` blocks followed by one
+ * user message with all `tool_result` blocks. Restores that original order, as thinking blocks are bound to the exact
+ * conversation that preceded them and the API rejects them once an earlier turn changed.
+ *
+ * Tool calls are grouped by the id of the API response that requested them, so that two rounds without a thinking or
+ * text block in between stay separate. Tool calls without that id, e.g. from sessions saved before it was recorded,
+ * keep their stored order.
+ */
+export function groupParallelToolCalls(messages: readonly LanguageModelMessage[]): LanguageModelMessage[] {
+    const result: LanguageModelMessage[] = [];
+    let index = 0;
+    while (index < messages.length) {
+        const toolUses: LanguageModelMessage[] = [];
+        const toolResults: LanguageModelMessage[] = [];
+        while (isToolCallPair(messages[index], messages[index + 1]) && (toolUses.length === 0 || isSameRound(toolUses[0], messages[index]))) {
+            // A tool call without a response id never starts a group, so it is replayed in its stored order.
+            toolUses.push(messages[index]);
+            toolResults.push(messages[index + 1]);
+            index += 2;
+        }
+        if (toolUses.length > 0) {
+            result.push(...toolUses, ...toolResults);
+        } else {
+            result.push(messages[index]);
+            index++;
+        }
+    }
+    return result;
+}
+
+function isSameRound(first: LanguageModelMessage, next: LanguageModelMessage): boolean {
+    const roundOf = (message: LanguageModelMessage): string | undefined =>
+        LanguageModelMessage.isToolUseMessage(message) ? message.data?.[ANTHROPIC_MESSAGE_ID_DATA_KEY] : undefined;
+    const firstRound = roundOf(first);
+    const nextRound = roundOf(next);
+    return firstRound !== undefined && firstRound === nextRound;
+}
+
+function isToolCallPair(toolUse: LanguageModelMessage | undefined, toolResult: LanguageModelMessage | undefined): boolean {
+    return !!toolUse && !!toolResult
+        && LanguageModelMessage.isToolUseMessage(toolUse)
+        && LanguageModelMessage.isToolResultMessage(toolResult)
+        && toolResult.tool_use_id === toolUse.id;
 }
 
 export function mergeConsecutiveSameRoleMessages(messages: MessageParam[]): MessageParam[] {
@@ -280,18 +363,16 @@ function toAnthropicRole(message: LanguageModelMessage): 'user' | 'assistant' {
 }
 
 function formatToolCallResult(result: ToolCallResult): ToolResultBlockParam['content'] {
-    if (typeof result === 'object' && result && 'content' in result && Array.isArray(result.content)) {
-        return result.content.map<TextBlockParam | ImageBlockParam>(content => {
-            if (content.type === 'text') {
-                return { type: 'text', text: content.text };
-            } else if (content.type === 'image') {
-                return { type: 'image', source: { type: 'base64', data: content.base64data, media_type: mimeTypeToMediaType(content.mimeType) } };
-            } else if (content.type === 'html') {
-                return { type: 'text', text: `[interactive app displayed to the user${content.title ? ': ' + content.title : ''}]` };
-            } else {
-                return { type: 'text', text: content.data };
-            }
-        });
+    if (isToolCallContent(result)) {
+        const text = formatToolCallContentForModel(result);
+        return [
+            // Anthropic rejects empty text blocks.
+            ...(text ? [{ type: 'text' as const, text }] : []),
+            ...getToolCallImageResults(result).map<ImageBlockParam>(image => ({
+                type: 'image',
+                source: { type: 'base64', data: image.base64data, media_type: mimeTypeToMediaType(image.mimeType) }
+            }))
+        ];
     }
 
     if (isArray(result)) {
@@ -304,6 +385,33 @@ function formatToolCallResult(result: ToolCallResult): ToolResultBlockParam['con
 
     return result;
 }
+
+export interface AnthropicModelParams {
+    id: string;
+    model: string;
+    status: LanguageModelStatus;
+    enableStreaming: boolean;
+    useCaching: boolean;
+    apiKey: () => string | undefined;
+    url: string | undefined;
+    maxTokens?: number;
+    maxRetries?: number;
+    proxy?: string;
+    reasoningSupport?: ReasoningSupport;
+    reasoningApi?: ReasoningApi;
+    maxInputTokens?: number;
+    serverTools?: ServerToolDescriptor[];
+    serverSideCompactionSupport?: boolean;
+    serverSideCompactionEnabledByDefault?: boolean;
+    serverSideCompactionTokenThresholdByDefault?: number;
+    headers?: Record<string, string>;
+    released?: number;
+}
+
+export const AnthropicModelParams = Symbol('AnthropicModelParams');
+
+export const AnthropicLanguageModelFactory = Symbol('AnthropicLanguageModelFactory');
+export type AnthropicLanguageModelFactory = (params: AnthropicModelParams) => AnthropicModel;
 
 /**
  * Builds a finished server tool call stream part from a provider result block. The raw block is stored on
@@ -330,10 +438,6 @@ function buildServerToolResultPart(
     };
 }
 
-/**
- * Implements the Anthropic language model integration for Theia. Reasoning-level
- * translation lives in {@link anthropicReasoningFor}.
- */
 /** Options for {@link createAnthropicClient}. */
 export interface AnthropicClientOptions {
     /** The key to authenticate with. A custom endpoint may need none. */
@@ -360,38 +464,76 @@ export function createAnthropicClient(options: AnthropicClientOptions): Anthropi
     });
 }
 
+/**
+ * Implements the Anthropic language model integration for Theia. Reasoning-level
+ * translation lives in {@link anthropicReasoningFor}.
+ */
+@injectable()
 export class AnthropicModel implements LanguageModel {
+
+    id: string;
+    model: string;
+    status: LanguageModelStatus;
+    enableStreaming: boolean;
+    useCaching: boolean;
+    apiKey: () => string | undefined;
+    url: string | undefined;
+    maxTokens: number;
+    maxRetries: number;
+    proxy?: string;
+    reasoningSupport?: ReasoningSupport;
+    reasoningApi?: ReasoningApi;
+    maxInputTokens?: number;
+    serverTools?: ServerToolDescriptor[];
+    serverSideCompactionSupport: boolean;
+    serverSideCompactionEnabledByDefault: boolean;
+    serverSideCompactionTokenThresholdByDefault?: number;
+    headers?: Record<string, string>;
+    released?: number;
 
     /** Provider identifier, used to key per-provider settings (e.g. server tool selections) and the capabilities UI. */
     readonly vendor = 'anthropic';
 
-    constructor(
-        public readonly id: string,
-        public model: string,
-        public status: LanguageModelStatus,
-        public enableStreaming: boolean,
-        public useCaching: boolean,
-        public apiKey: () => string | undefined,
-        public url: string | undefined,
-        public maxTokens: number = DEFAULT_MAX_TOKENS,
-        public maxRetries: number = 3,
-        public proxy?: string,
-        public reasoningSupport?: ReasoningSupport,
-        public reasoningApi?: ReasoningApi,
-        public supportsXHighEffort?: boolean,
-        public maxInputTokens?: number,
-        public serverTools?: ServerToolDescriptor[],
-        public serverSideCompactionSupport: boolean = false,
-        public serverSideCompactionEnabledByDefault: boolean = false,
-        public serverSideCompactionTokenThresholdByDefault?: number,
-        public headers?: Record<string, string>,
-        public released?: number
-    ) { }
+    @inject(AnthropicModelParams)
+    protected readonly params: AnthropicModelParams;
+
+    @inject(ToolCallExecutor)
+    protected readonly toolCallExecutor: ToolCallExecutor;
+
+    @inject(ILogger) @named('ai-anthropic:AnthropicModel')
+    protected readonly logger: ILogger;
+
+    @postConstruct()
+    protected init(): void {
+        const params = this.params;
+        this.id = params.id;
+        this.model = params.model;
+        this.status = params.status;
+        this.enableStreaming = params.enableStreaming;
+        this.useCaching = params.useCaching;
+        this.apiKey = params.apiKey;
+        this.url = params.url;
+        this.maxTokens = params.maxTokens ?? DEFAULT_MAX_TOKENS;
+        this.maxRetries = params.maxRetries ?? 3;
+        this.proxy = params.proxy;
+        this.reasoningSupport = params.reasoningSupport;
+        this.reasoningApi = params.reasoningApi;
+        this.maxInputTokens = params.maxInputTokens;
+        this.serverTools = params.serverTools;
+        this.serverSideCompactionSupport = params.serverSideCompactionSupport ?? false;
+        this.serverSideCompactionEnabledByDefault = params.serverSideCompactionEnabledByDefault ?? false;
+        this.serverSideCompactionTokenThresholdByDefault = params.serverSideCompactionTokenThresholdByDefault;
+        this.headers = params.headers;
+        this.released = params.released;
+    }
 
     protected getSettings(request: LanguageModelRequest): Readonly<Record<string, unknown>> {
+        const level = request.reasoning && this.reasoningSupport
+            ? ReasoningSupport.clampLevel(this.reasoningSupport, request.reasoning.level)
+            : undefined;
         return {
             ...request.settings,
-            ...anthropicReasoningFor(request.reasoning?.level, this.reasoningApi, this.supportsXHighEffort)
+            ...anthropicReasoningFor(level, this.reasoningApi)
         };
     }
 
@@ -439,6 +581,25 @@ export class AnthropicModel implements LanguageModel {
         return betaParams;
     }
 
+    /**
+     * Lets the API drop replayed thinking blocks that no longer match the content before them, instead of rejecting the request.
+     * The model then continues without that reasoning. Only used to retry a request that was rejected for that reason.
+     */
+    protected applyDropMismatchedThinking<T extends Anthropic.MessageCreateParams>(params: T): T {
+        const betaParams = params as T & { betas?: string[] };
+        betaParams.thinking = {
+            ...params.thinking,
+            block_binding: { prefix_mismatch_behavior: 'drop_block' }
+        } as unknown as Anthropic.ThinkingConfigParam;
+        betaParams.betas = [...(betaParams.betas ?? []), THINKING_BINDING_CONTROLS_BETA];
+        return betaParams;
+    }
+
+    /** Whether the streaming request is retried once without the thinking blocks that no longer match, after this error. */
+    protected willRetryWithoutMismatchedThinking(error: unknown, dropMismatchedThinking: boolean): boolean {
+        return !dropMismatchedThinking && isThinkingPrefixMismatch(error);
+    }
+
     async request(request: UserRequest, cancellationToken?: CancellationToken): Promise<LanguageModelResponse> {
         if (!request.messages?.length) {
             throw new Error('Request must contain at least one message');
@@ -461,13 +622,19 @@ export class AnthropicModel implements LanguageModel {
         anthropic: Anthropic,
         request: UserRequest,
         cancellationToken?: CancellationToken,
-        toolMessages?: readonly Anthropic.Messages.MessageParam[]
+        toolMessages?: readonly Anthropic.Messages.MessageParam[],
+        dropMismatchedThinking = false
     ): Promise<LanguageModelStreamResponse> {
         const settings = this.getSettings(request);
         const useCompaction = this.useServerSideCompaction(request);
-        const { messages, systemMessage } = transformToAnthropicParams(request.messages, this.useCaching, useCompaction);
+        const { messages, systemMessage } = transformToAnthropicParams(request.messages, this.useCaching, useCompaction, this.isCustomEndpoint(anthropic));
+        // With thinking on, the API drops the blocks that no longer match (see applyDropMismatchedThinking). Without a thinking setting to carry
+        // that option, e.g. when a model thinks by default, the thinking blocks of earlier turns are left out instead. The thinking of the
+        // current turn's tool loop (toolMessages) was created after that and stays.
+        const canDropMismatchedThinking = canBindThinkingBlocks(settings.thinking);
+        const historyMessages = dropMismatchedThinking && !canDropMismatchedThinking ? removeThinking(messages) : messages;
 
-        let anthropicMessages = this.prepareStreamingAnthropicMessages(messages, toolMessages);
+        let anthropicMessages = this.prepareStreamingAnthropicMessages(historyMessages, toolMessages);
 
         if (this.useCaching && anthropicMessages.length) {
             anthropicMessages = this.applyAnthropicMessageCacheControl(anthropicMessages);
@@ -475,13 +642,13 @@ export class AnthropicModel implements LanguageModel {
 
         const tools = this.createTools(request);
         if (request.deferredToolIds?.length && tools) {
-            console.debug('Anthropic: converted tools for deferred loading:', tools.map(tool => ({
+            this.logger.debug('Anthropic: converted tools for deferred loading:', tools.map(tool => ({
                 name: 'name' in tool ? tool.name : undefined,
                 type: 'type' in tool ? tool.type : 'custom',
                 defer_loading: 'defer_loading' in tool ? tool.defer_loading : undefined
             })));
         }
-        const params: Anthropic.MessageCreateParams = this.applyCompactionParams({
+        let params: Anthropic.MessageCreateParams = this.applyCompactionParams({
             max_tokens: this.maxTokens,
             messages: anthropicMessages,
             tools,
@@ -490,10 +657,14 @@ export class AnthropicModel implements LanguageModel {
             ...(systemMessage && { system: systemMessage }),
             ...settings
         }, request);
+        if (dropMismatchedThinking && canDropMismatchedThinking) {
+            params = this.applyDropMismatchedThinking(params);
+        }
+        const useBeta = useCompaction || (dropMismatchedThinking && canDropMismatchedThinking);
         // The beta message params are a structural superset of the stable ones for the content we build, so the cast at the beta call boundary is safe.
         // The beta stream is likewise structurally compatible with the stable MessageStream: we narrow compaction events via explicit casts in the
         // loop below, and casting the stream here keeps the iterator and lifecycle handling identical on both paths.
-        const stream = useCompaction
+        const stream = useBeta
             ? anthropic.beta.messages.stream(params as unknown as Anthropic.Beta.Messages.MessageCreateParamsStreaming,
                 { maxRetries: this.maxRetries }) as unknown as ReturnType<Anthropic['messages']['stream']>
             : anthropic.messages.stream(params, { maxRetries: this.maxRetries });
@@ -517,6 +688,7 @@ export class AnthropicModel implements LanguageModel {
                 let usageYielded = false;
                 // Accumulator for a streamed compaction block (beta path only): content + opaque encrypted_content across start + deltas.
                 let compaction: { index: number; content: string | null; encrypted_content: string | null } | undefined;
+                let retryWithoutMismatchedThinking = false;
 
                 try {
                     for await (const event of stream) {
@@ -536,7 +708,12 @@ export class AnthropicModel implements LanguageModel {
                             }
                             if (contentBlock.type === 'tool_use') {
                                 toolCall = { name: contentBlock.name!, args: '', id: contentBlock.id!, index: event.index };
-                                yield { tool_calls: [{ finished: false, id: toolCall.id, function: { name: toolCall.name, arguments: toolCall.args } }] };
+                                yield {
+                                    tool_calls: [{
+                                        finished: false, id: toolCall.id, function: { name: toolCall.name, arguments: toolCall.args },
+                                        data: currentMessage ? { [ANTHROPIC_MESSAGE_ID_DATA_KEY]: currentMessage.id } : undefined
+                                    }]
+                                };
                             }
                             if (contentBlock.type === 'server_tool_use') {
                                 // The deferred-tool search invocation also arrives as `server_tool_use` (native name
@@ -631,6 +808,10 @@ export class AnthropicModel implements LanguageModel {
                             currentMessages.push(event.message);
                             currentMessage = event.message;
                             currentOutputTokens = 0;
+                            const inputTransformations = (event.message as { input_transformations?: unknown[] }).input_transformations;
+                            if (inputTransformations?.length) {
+                                that.logger.info('Anthropic: the API changed the request input:', inputTransformations);
+                            }
                         } else if (event.type === 'message_stop') {
                             if (currentMessage) {
                                 usageYielded = true;
@@ -643,6 +824,15 @@ export class AnthropicModel implements LanguageModel {
                             }
                         }
                     }
+                } catch (error) {
+                    // Replayed thinking blocks are bound to the exact content before them. If that changed, retry once and let the API
+                    // drop the affected blocks, so that the chat can continue. Only possible as long as nothing was streamed yet.
+                    if (!currentMessage && that.willRetryWithoutMismatchedThinking(error, dropMismatchedThinking)) {
+                        that.logger.warn('Anthropic: retrying without the thinking blocks that no longer match the conversation:', (error as Error).message);
+                        retryWithoutMismatchedThinking = true;
+                    } else {
+                        throw error;
+                    }
                 } finally {
                     // Yield partial usage data when stream is aborted before message_stop
                     if (!usageYielded && currentMessage) {
@@ -654,17 +844,19 @@ export class AnthropicModel implements LanguageModel {
                         };
                     }
                 }
+                if (retryWithoutMismatchedThinking) {
+                    const retry = await that.handleStreamingRequest(anthropic, request, cancellationToken, toolMessages, true);
+                    for await (const retryEvent of retry.stream) {
+                        yield retryEvent;
+                    }
+                    return;
+                }
                 if (toolCalls.length > 0) {
-                    const toolResult = await Promise.all(toolCalls.map(async tc => {
-                        const tool = request.tools?.find(t => t.name === tc.name);
-                        const argsObject = tc.args.length === 0 ? '{}' : tc.args;
-                        const handlerResult = tool
-                            ? await tool.handler(argsObject, ToolInvocationContext.create(tc.id))
-                            : createToolCallError(`Tool '${tc.name}' not found in the available tools for this request.`, 'tool-not-available');
-
-                        return { name: tc.name, result: handlerResult, id: tc.id, arguments: argsObject };
-
-                    }));
+                    const toolResult = await that.toolCallExecutor.executeToolCalls(
+                        toolCalls.map(tc => ({ id: tc.id, name: tc.name, arguments: tc.args.length === 0 ? '{}' : tc.args })),
+                        request.tools,
+                        { cancellationToken }
+                    );
 
                     const calls = toolResult.map(tr => ({ finished: true, id: tr.id, result: tr.result, function: { name: tr.name, arguments: tr.arguments } }));
                     yield { tool_calls: calls };
@@ -683,10 +875,11 @@ export class AnthropicModel implements LanguageModel {
                         cancellationToken,
                         [
                             ...(toolMessages ?? []),
-                            ...currentMessages.map(m => ({ role: m.role, content: dropUnreplayableThinking(m.content) }))
+                            ...currentMessages.map(m => ({ role: m.role, content: dropUnreplayableThinking(m.content, that.isCustomEndpoint(anthropic)) }))
                                 .filter(m => m.content.length > 0),
                             toolResponseMessage
-                        ]
+                        ],
+                        dropMismatchedThinking
                     );
                     for await (const nestedEvent of result.stream) {
                         yield nestedEvent;
@@ -696,7 +889,10 @@ export class AnthropicModel implements LanguageModel {
         };
 
         stream.on('error', (error: Error) => {
-            console.error('Error in Anthropic streaming:', error);
+            // A mismatch that is retried below is logged as a warning there.
+            if (!this.willRetryWithoutMismatchedThinking(error, dropMismatchedThinking)) {
+                this.logger.error('Error in Anthropic streaming:', error);
+            }
         });
 
         return { stream: asyncIterator };
@@ -743,7 +939,7 @@ export class AnthropicModel implements LanguageModel {
     ): Promise<LanguageModelTextResponse> {
         const settings = this.getSettings(request);
         const useCompaction = this.useServerSideCompaction(request);
-        const { messages, systemMessage } = transformToAnthropicParams(request.messages, true, useCompaction);
+        const { messages, systemMessage } = transformToAnthropicParams(request.messages, true, useCompaction, this.isCustomEndpoint(anthropic));
 
         const params: Anthropic.MessageCreateParams = this.applyCompactionParams({
             max_tokens: this.maxTokens,
@@ -780,5 +976,18 @@ export class AnthropicModel implements LanguageModel {
         }
 
         return createAnthropicClient({ apiKey, baseURL: this.url, proxyUrl: this.proxy, headers: this.headers });
+    }
+
+    /**
+     * Whether requests go to a custom (API-compatible) endpoint rather than the official Anthropic API.
+     * Such gateways may strip thinking text while forwarding signatures, so empty thinking blocks are dropped on replay.
+     * Checks the client's resolved base URL, which also reflects the `ANTHROPIC_BASE_URL` environment variable.
+     */
+    protected isCustomEndpoint(anthropic: Anthropic): boolean {
+        try {
+            return new URL(anthropic.baseURL).origin !== ANTHROPIC_API_ORIGIN;
+        } catch {
+            return true;
+        }
     }
 }

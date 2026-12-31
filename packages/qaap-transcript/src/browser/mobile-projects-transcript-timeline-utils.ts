@@ -131,16 +131,20 @@ export function buildTranscriptExecutionTimelineItems(items: readonly Transcript
     return timeline;
 }
 
-/** Leading "Error: " marker prepended by {@link traceEventsToSegments} when it
+/**
+ * Leading "Error: " marker prepended by {@link traceEventsToSegments} when it
  *  converts an `error` trace event into a plain text segment. Stripped before
  *  comparing closing-narrative text against `msg.error` (which never carries
  *  the prefix) so identical content is recognized as a duplicate regardless
- *  of which side added the marker. */
+ *  of which side added the marker.
+ */
 const MOBILE_CLOSING_TEXT_ERROR_PREFIX = /^error:\s*/i;
 
-/** Normalizes closing-narrative text for duplicate detection: trims and
+/**
+ * Normalizes closing-narrative text for duplicate detection: trims and
  *  strips a leading "Error: " marker so a trace-derived error segment and the
- *  canonical `msg.error` string compare equal. */
+ *  canonical `msg.error` string compare equal.
+ */
 export function normalizeMobileClosingNarrativeText(text: string): string {
     return text.trim().replace(MOBILE_CLOSING_TEXT_ERROR_PREFIX, '').trim();
 }

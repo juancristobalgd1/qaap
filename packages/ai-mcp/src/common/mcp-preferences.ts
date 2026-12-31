@@ -20,6 +20,7 @@ export const MCP_SERVERS_PREF = 'ai-features.mcp.mcpServers';
 export const MCP_USE_WORKSPACE_AS_ROOT_PREF = 'ai-features.mcp.useWorkspaceAsRoot';
 
 export const McpServersPreferenceSchema: PreferenceSchema = {
+    defaultRestricted: true,
     properties: {
         [MCP_SERVERS_PREF]: {
             type: 'object',
@@ -113,7 +114,7 @@ Example configuration:\n\
                     },
                     serverUrl: {
                         type: 'string',
-                        title: nls.localize('theia/ai/mcp/servers/serverUrl/title', 'Server URL'),
+                        title: nls.localizeByDefault('Server URL'),
                         markdownDescription: nls.localize('theia/ai/mcp/servers/serverUrl/mdDescription',
                             'The URL of the remote MCP server. If provided, the server will connect to this URL instead of starting a local process.'),
                     },

@@ -784,7 +784,7 @@ export class MobileWorkHubPreferencesSheet {
         if (!preferenceService) {
             return;
         }
-        const current = preferenceService.get<Record<string, object>>('ai-features.mcp.mcpServers', {}) ?? {};
+        const current = preferenceService.get<Record<string, object>>('ai-features.mcp.mcpServers', { fallback: {} });
         const next = { ...current };
         delete next[name];
         await preferenceService.set('ai-features.mcp.mcpServers', next, PreferenceScope.User);

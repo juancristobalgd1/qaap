@@ -14,21 +14,26 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { ChatResponsePartRenderer } from '../chat-response-part-renderer';
+import { ChatResponsePartRenderer } from '../chat-response-part-renderer.js';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { ChatResponseContent, ToolCallChatResponseContent } from '@theia/ai-chat/lib/common';
 import { ReactNode } from '@theia/core/shared/react';
 import { nls } from '@theia/core/lib/common/nls';
-import { codicon, ContextMenuRenderer, HoverService, OpenerService } from '@theia/core/lib/browser';
-import { renderToolCallResult } from './toolcall-result';
+import { codicon, ContextMenuRenderer, HoverService, KeybindingRegistry, MarkdownRenderer, OpenerService } from '@theia/core/lib/browser';
 import * as React from '@theia/core/shared/react';
-import { createConfirmationHandlers, ToolConfirmation, useToolConfirmationState } from './tool-confirmation';
+import { createConfirmationHandlers, ToolConfirmation, ToolConfirmationKeybindingHints, useToolConfirmationState } from './tool-confirmation.js';
 import { ToolConfirmationMode } from '@theia/ai-chat/lib/common/chat-tool-preferences';
-import { ResponseNode } from '../chat-tree-view';
+import { ResponseNode } from '../chat-tree-view/index.js';
 import { ToolInvocationRegistry, ToolRequest } from '@theia/ai-core';
+import { renderToolCallResult } from './toolcall-result.js';
 import { ToolConfirmationManager } from '@theia/ai-chat/lib/browser/chat-tool-preference-bindings';
-import { condenseArguments, formatArgsForTooltip } from './toolcall-utils';
-import { Spinner } from './spinner';
+import { PendingToolConfirmationTracker } from '@theia/ai-chat/lib/browser/pending-tool-confirmation-tracker';
+import {
+    APPROVE_LATEST_TOOL_CONFIRMATION_COMMAND,
+    DENY_LATEST_TOOL_CONFIRMATION_COMMAND
+} from '../tool-confirmation-keybinding-contribution.js';
+import { condenseArguments, formatArgsForTooltip } from './toolcall-utils.js';
+import { Spinner } from './spinner.js';
 
 @injectable()
 export class ToolCallPartRenderer implements ChatResponsePartRenderer<ToolCallChatResponseContent> {
@@ -47,6 +52,15 @@ export class ToolCallPartRenderer implements ChatResponsePartRenderer<ToolCallCh
 
     @inject(ContextMenuRenderer)
     protected contextMenuRenderer: ContextMenuRenderer;
+
+    @inject(PendingToolConfirmationTracker)
+    protected pendingToolConfirmationTracker: PendingToolConfirmationTracker;
+
+    @inject(KeybindingRegistry)
+    protected keybindingRegistry: KeybindingRegistry;
+
+    @inject(MarkdownRenderer)
+    protected markdownRenderer: MarkdownRenderer;
 
     canHandle(response: ChatResponseContent): number {
         if (ToolCallChatResponseContent.is(response)) {
@@ -69,6 +83,10 @@ export class ToolCallPartRenderer implements ChatResponsePartRenderer<ToolCallCh
             onDeny={handleDeny}
             contextMenuRenderer={this.contextMenuRenderer}
             openerService={this.openerService}
+            pendingTracker={this.pendingToolConfirmationTracker}
+            keybindingHints={this.getKeybindingHints()}
+            chatId={chatId}
+            markdownRenderer={this.markdownRenderer}
         />;
     }
 
@@ -87,7 +105,24 @@ export class ToolCallPartRenderer implements ChatResponsePartRenderer<ToolCallCh
             responseRenderer={this.renderResult.bind(this)}
             requestCanceled={parentNode.response.isCanceled}
             contextMenuRenderer={this.contextMenuRenderer}
-            openerService={this.openerService} />;
+            openerService={this.openerService}
+            pendingTracker={this.pendingToolConfirmationTracker}
+            keybindingHints={this.getKeybindingHints()}
+            markdownRenderer={this.markdownRenderer} />;
+    }
+
+    protected getKeybindingHints(): ToolConfirmationKeybindingHints {
+        const allow = this.formatKeybinding(APPROVE_LATEST_TOOL_CONFIRMATION_COMMAND.id);
+        const deny = this.formatKeybinding(DENY_LATEST_TOOL_CONFIRMATION_COMMAND.id);
+        return { allow, deny };
+    }
+
+    protected formatKeybinding(commandId: string): string | undefined {
+        const bindings = this.keybindingRegistry.getKeybindingsForCommand(commandId);
+        if (!bindings.length) {
+            return undefined;
+        }
+        return this.keybindingRegistry.acceleratorFor(bindings[0], '+').join('+');
     }
 
     protected renderResult(response: ToolCallChatResponseContent): ReactNode {
@@ -143,6 +178,9 @@ interface ToolCallContentProps {
     requestCanceled: boolean;
     contextMenuRenderer: ContextMenuRenderer;
     openerService: OpenerService;
+    pendingTracker?: PendingToolConfirmationTracker;
+    keybindingHints?: ToolConfirmationKeybindingHints;
+    markdownRenderer?: MarkdownRenderer;
 }
 
 /**
@@ -159,10 +197,13 @@ const ToolCallContent: React.FC<ToolCallContentProps> = ({
     requestCanceled,
     showArgsTooltip,
     contextMenuRenderer,
-    openerService
+    openerService,
+    pendingTracker,
+    keybindingHints,
+    markdownRenderer
 }) => {
     const { confirmationState, rejectionReason } = useToolConfirmationState(response, confirmationMode);
-    const summaryRef = React.useRef<HTMLElement | undefined>(undefined);
+    const finishedLabelRef = React.useRef<HTMLElement | undefined>(undefined);
     const pendingRef = React.useRef<HTMLElement | undefined>(undefined);
     const allowedRef = React.useRef<HTMLElement | undefined>(undefined);
 
@@ -210,12 +251,15 @@ const ToolCallContent: React.FC<ToolCallContentProps> = ({
                 </span>
             ) : response.finished ? (
                 <details className='theia-toolCall-finished'>
-                    <summary
-                        ref={(el: HTMLElement | null) => { summaryRef.current = el ?? undefined; }}
-                        onMouseEnter={() => showArgsTooltip(response, summaryRef.current)}
-                    >
-                        {nls.localize('theia/ai/chat-ui/toolcall-part-renderer/finished', 'Ran')} {response.name}
-                        (<span className='theia-toolCall-args-label'>{argsLabel}</span>)
+                    <summary>
+                        {/* anchor the tooltip to the inline label, not the full-width summary, so it opens next to the text */}
+                        <span
+                            ref={(el: HTMLElement | null) => { finishedLabelRef.current = el ?? undefined; }}
+                            onMouseEnter={() => showArgsTooltip(response, finishedLabelRef.current)}
+                        >
+                            {nls.localize('theia/ai/chat-ui/toolcall-part-renderer/finished', 'Ran')} {response.name}
+                            (<span className='theia-toolCall-args-label'>{argsLabel}</span>)
+                        </span>
                     </summary>
                     <div className='theia-toolCall-response-result'>
                         {responseRenderer(response)}
@@ -250,6 +294,10 @@ const ToolCallContent: React.FC<ToolCallContentProps> = ({
                         onDeny={handleDeny}
                         contextMenuRenderer={contextMenuRenderer}
                         openerService={openerService}
+                        pendingTracker={pendingTracker}
+                        keybindingHints={keybindingHints}
+                        chatId={chatId}
+                        markdownRenderer={markdownRenderer}
                     />
                 </span>
             )}

@@ -1,11 +1,12 @@
 {
   "name": "@theia/qaap-mobile-shell",
-  "version": "1.76.0",
+  "version": "1.78.1",
   "description": "Qaap — mobile shell mechanics: gestures, touch scroll, keyboard helper, bottom bar and narrow-viewport layout primitives (product layer)",
   "dependencies": {
-    "@lumino/widgets": "2.7.5",
-    "@theia/core": "1.76.0",
-    "@theia/scm": "1.76.0"
+    "@lumino/widgets": "2.11.0",
+    "@theia/core": "1.78.1",
+    "@theia/scm": "1.78.1",
+    "tslib": "^2.9.1"
   },
   "publishConfig": {
     "access": "public"
@@ -37,7 +38,7 @@
     "test:coverage": "node ../../scripts/qaap-run-mocha.mjs --coverage"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.76.0"
+    "@theia/ext-scripts": "1.78.1"
   },
   "nyc": {
     "extends": "../../configs/nyc.json"

@@ -46,8 +46,10 @@ export const TRANSCRIPT_TOOL_RESULT_STREAM_CLASS = 'theia-mobile-agent-tool-resu
 /** Placeholder body mounted before tool stdout/result arrives (speculative pill). */
 export const TRANSCRIPT_TOOL_SPECULATIVE_CLASS = 'theia-mobile-agent-tool-pill-speculative';
 
-/** LobeHub ExecutionTime format (Inspector/ExecutionTime.tsx):
- *  <1000ms -> "Xms"; <60s -> "X.Xs"; >=60s -> "XminYs". */
+/**
+ * LobeHub ExecutionTime format (Inspector/ExecutionTime.tsx):
+ *  <1000ms -> "Xms"; <60s -> "X.Xs"; >=60s -> "XminYs".
+ */
 export function formatTranscriptExecutionTime(ms: number): string {
     if (ms < 1000) {
         return `${ms}ms`;

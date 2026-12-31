@@ -63,8 +63,10 @@ export interface ResearchGoal {
     readonly agentId?: string;
     /** The goal in words, shown to the agent verbatim in every round prompt. */
     readonly description: string;
-    /** Explicit model for propose turns; see {@link ResearchAgentModel}. Optional — omit to keep
-     *  today's Settings-alias routing behaviour. */
+    /**
+     * Explicit model for propose turns; see {@link ResearchAgentModel}. Optional — omit to keep
+     *  today's Settings-alias routing behaviour.
+     */
     readonly agentModel?: ResearchAgentModel;
     /** The long-running work (can take hours), e.g. a training run. Optional: some goals only measure. */
     readonly runCommand?: string;

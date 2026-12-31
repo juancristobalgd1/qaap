@@ -15,9 +15,19 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
+const pkg = require('./package.json');
+
+exports.meta = {
+    name: pkg.name,
+    version: pkg.version
+};
+
 /** @type {{[ruleId: string]: import('eslint').Rule.RuleModule}} */
 exports.rules = {
     "annotation-check": require('./rules/annotation-check'),
+    "file-header": require('./rules/file-header'),
+    "explicit-return-type": require('./rules/explicit-return-type'),
+    "jsdoc-space-after-asterisk": require('./rules/jsdoc-space-after-asterisk'),
     "localization-check": require('./rules/localization-check'),
     "named-logger-check": require('./rules/named-logger-check'),
     "no-src-import": require('./rules/no-src-import'),

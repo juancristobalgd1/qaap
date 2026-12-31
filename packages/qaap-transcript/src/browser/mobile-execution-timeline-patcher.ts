@@ -390,8 +390,10 @@ function patchMobileToolDetail(
     el.classList.toggle('theia-mod-clickable', canOpenFile);
 }
 
-/** Open/closed `<details>` state captured before a fallback full rebuild, keyed
- *  by stable ids so a rebuild that shifts DOM indices doesn't lose state. */
+/**
+ * Open/closed `<details>` state captured before a fallback full rebuild, keyed
+ *  by stable ids so a rebuild that shifts DOM indices doesn't lose state.
+ */
 interface MobileTimelineOpenState {
     readonly groups: Map<string, boolean>;
     readonly terminals: Map<string, boolean>;

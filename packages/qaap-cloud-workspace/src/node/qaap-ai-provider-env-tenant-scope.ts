@@ -10,7 +10,6 @@ import { GoogleLanguageModelsManagerImpl } from '@theia/ai-google/lib/node/googl
 import { HuggingFaceLanguageModelsManagerImpl } from '@theia/ai-huggingface/lib/node/huggingface-language-models-manager-impl';
 import { OllamaLanguageModelsManagerImpl } from '@theia/ai-ollama/lib/node/ollama-language-models-manager-impl';
 import { OpenAiLanguageModelsManagerImpl } from '@theia/ai-openai/lib/node/openai-language-models-manager-impl';
-import { VercelAiLanguageModelFactory, VercelAiProviderConfig } from '@theia/ai-vercel-ai/lib/node/vercel-ai-language-model-factory';
 import { mustWithholdOperatorProviderCredentials } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { stripSharedProviderEnv } from './qaap-agent-task-runner-utils2';
 import { QaapWebsocketAuthRegistry } from './qaap-websocket-auth-registry';
@@ -99,19 +98,6 @@ export function installQaapAiProviderEnvTenantScope(registry: QaapWebsocketAuthR
         }
         return result;
     };
-
-    // Vercel AI: `getApiKeyBasedOnProvider` (private upstream) falls back to OPENAI_API_KEY / ANTHROPIC_API_KEY.
-    const vercelPrototype = VercelAiLanguageModelFactory.prototype as unknown as {
-        getApiKeyBasedOnProvider(config: VercelAiProviderConfig): string | undefined;
-    };
-    const originalVercel = vercelPrototype.getApiKeyBasedOnProvider;
-    if (typeof originalVercel === 'function') {
-        vercelPrototype.getApiKeyBasedOnProvider = function patchedGetApiKeyBasedOnProvider(config: VercelAiProviderConfig): string | undefined {
-            return hide() ? config.apiKey || undefined : originalVercel.call(this, config);
-        };
-    } else {
-        console.warn('[qaap-ai-provider-env] VercelAiLanguageModelFactory.getApiKeyBasedOnProvider not found; operator env stays visible.');
-    }
 
     // Claude Code: `sendMessages` spawns the CLI with `{ ...process.env, ANTHROPIC_API_KEY: request.apiKey || env }`,
     // i.e. every operator credential plus the operator's Anthropic key when the user pushed none. Wrap the SDK's

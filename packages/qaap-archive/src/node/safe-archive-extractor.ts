@@ -202,7 +202,7 @@ async function readTar(
         };
         parser.on('entry', (header, stream, next) => {
             const chunks: Buffer[] = [];
-            const type = header.type;
+            const type: string | null | undefined = header.type;
             const skipData = type === 'pax-header'
                 || type === 'pax-global-header'
                 || type === 'gnu-long-link-path'
@@ -219,7 +219,7 @@ async function readTar(
                     return;
                 }
                 try {
-                    const value = Buffer.from(chunk);
+                    const value = Buffer.from(chunk as Uint8Array);
                     entryBytes = observeEntryData(state, limits, header.name, entryBytes, value.length);
                     if (!skipData) {
                         chunks.push(value);

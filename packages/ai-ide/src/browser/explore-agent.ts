@@ -18,8 +18,8 @@ import { AbstractStreamParsingChatAgent } from '@theia/ai-chat/lib/common/chat-a
 import { LanguageModelRequirement } from '@theia/ai-core/lib/common';
 import { ILogger, nls } from '@theia/core';
 import { inject, injectable, named } from '@theia/core/shared/inversify';
-import { exploreSystemPrompt, EXPLORE_SYSTEM_PROMPT_ID } from './explore-prompt-template';
-import { ExploreAgentId } from '../common/agent-ids';
+import { exploreSystemPrompt, EXPLORE_SYSTEM_PROMPT_ID } from './explore-prompt-template.js';
+import { ExploreAgentId } from '../common/agent-ids.js';
 
 export { ExploreAgentId };
 
@@ -32,12 +32,14 @@ export class ExploreAgent extends AbstractStreamParsingChatAgent {
     id = ExploreAgentId;
     languageModelRequirements: LanguageModelRequirement[] = [{
         purpose: 'chat',
-        identifier: 'default/code',
+        identifier: 'default/fast',
     }];
     protected defaultLanguageModelPurpose: string = 'chat';
     override description = nls.localize('theia/ai/ide/exploreAgent/description',
         'A codebase exploration assistant that extracts and distills information from the codebase. \
-        Reports facts about what exists, provides code excerpts, and describes observed patterns.');
+        Reports facts about what exists, provides code excerpts, and describes observed patterns. \
+        Delegate to it when the design is clear but facts must be gathered across files: call sites, data flow, patterns, ripple checks. \
+        It does not plan. For 1-2 known files or a single targeted search, use tools directly instead.');
 
     override prompts = [{ id: EXPLORE_SYSTEM_PROMPT_ID, defaultVariant: exploreSystemPrompt, variants: [] }];
     protected override systemPromptId: string = EXPLORE_SYSTEM_PROMPT_ID;

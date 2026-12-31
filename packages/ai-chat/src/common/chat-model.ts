@@ -39,8 +39,8 @@ import {
 import { ArrayUtils, CancellationToken, CancellationTokenSource, Command, Disposable, DisposableCollection, Emitter, Event, generateUuid, URI } from '@theia/core';
 import { MarkdownString, MarkdownStringImpl } from '@theia/core/lib/common/markdown-rendering';
 import { Position } from '@theia/core/shared/vscode-languageserver-protocol';
-import { ChangeSet, ChangeSetElement, ChangeSetImpl, ChatUpdateChangeSetEvent } from './change-set';
-import { ChatAgentLocation } from './chat-agents';
+import { ChangeSet, ChangeSetElement, ChangeSetImpl, ChatUpdateChangeSetEvent } from './change-set.js';
+import { ChatAgentLocation } from './chat-agents.js';
 import {
     SerializedChatModel,
     SerializableChatRequestData,
@@ -52,7 +52,7 @@ import {
     SerializableChangeSetElement,
     SerializableParsedRequest,
     SerializableParsedRequestPart
-} from './chat-model-serialization';
+} from './chat-model-serialization.js';
 import {
     ParsedChatRequest,
     ParsedChatRequestTextPart,
@@ -60,8 +60,8 @@ import {
     ParsedChatRequestFunctionPart,
     ParsedChatRequestAgentPart,
     ParsedChatRequestPart
-} from './parsed-chat-request';
-import debounce = require('@theia/core/shared/lodash.debounce');
+} from './parsed-chat-request.js';
+import debounce from '@theia/core/shared/lodash.debounce';
 export { ChangeSet, ChangeSetElement, ChangeSetImpl };
 
 /**********************
@@ -616,7 +616,6 @@ export interface ToolCallContentData {
     id?: string;
     name?: string;
     arguments?: string;
-    finished?: boolean;
     result?: ToolCallResult;
     data?: Record<string, string>;
 }
@@ -700,6 +699,8 @@ export interface ToolCallChatResponseContent extends Required<ChatResponseConten
     result?: ToolCallResult;
     /** Timeout in seconds for confirmation dialogs. 0 means no timeout. */
     confirmationTimeout?: number;
+    /** Absolute timestamp in milliseconds when the pending confirmation will time out. */
+    confirmationDeadline?: number;
     confirmed: Promise<boolean>;
     /** Resolves when the tool call requires user confirmation (show Allow/Deny UI). */
     needsUserConfirmation: Promise<void>;
@@ -709,6 +710,11 @@ export interface ToolCallChatResponseContent extends Required<ChatResponseConten
      */
     readonly isAwaitingUserConfirmation: boolean;
     whenFinished: Promise<void>;
+    /**
+     * Provider-specific metadata about the tool call that the language model needs back on
+     * subsequent turns (e.g. Google's `thoughtSignature`, cache pointers). The full record is
+     * passed to the model via {@link toLanguageModelMessage} as `ToolUseMessage.data`.
+     */
     data?: Record<string, string>;
     /**
      * Fires when the serialized form of this tool call changes outside of the agent's stream
@@ -2608,6 +2614,7 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
     protected _result?: ToolCallResult;
     protected _data?: Record<string, string>;
     protected _confirmationTimeout?: number;
+    protected _confirmationDeadline?: number;
     protected _needsUserConfirmation: Promise<void>;
     protected _needsUserConfirmationResolver?: () => void;
     protected _isAwaitingUserConfirmation = false;
@@ -2617,10 +2624,18 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
     protected _confirmationRejecter?: (reason?: unknown) => void;
     protected _whenFinished: Promise<void>;
     protected _finishedResolver?: () => void;
+
     protected readonly _onDidChangeEmitter = new Emitter<void>();
     readonly onDidChange: Event<void> = this._onDidChangeEmitter.event;
 
-    constructor(id?: string, name?: string, arg_string?: string, finished?: boolean, result?: ToolCallResult, data?: Record<string, string>) {
+    constructor(
+        id?: string,
+        name?: string,
+        arg_string?: string,
+        finished?: boolean,
+        result?: ToolCallResult,
+        data?: Record<string, string>
+    ) {
         this._id = id;
         this._name = name;
         this._arguments = arg_string;
@@ -2663,6 +2678,14 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
 
     set confirmationTimeout(value: number | undefined) {
         this._confirmationTimeout = value;
+    }
+
+    get confirmationDeadline(): number | undefined {
+        return this._confirmationDeadline;
+    }
+
+    set confirmationDeadline(value: number | undefined) {
+        this._confirmationDeadline = value;
     }
 
     get interactionId(): string | undefined {
@@ -2838,14 +2861,8 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
     }
 
     toLanguageModelMessage(): [ToolUseMessage, ToolResultMessage] {
-        // Format denial results as a human-readable message for the LLM
-        let content = this.result;
-        if (ToolCallChatResponseContent.isDenialResult(this.result)) {
-            content = this.result.reason
-                ? `The user denied the tool with reason: ${this.result.reason}.`
-                : 'The user denied the tool.';
-        }
-
+        // Replay the result exactly as the tool loop sent it, denials included. Rewriting it here would change
+        // an earlier turn, and providers such as Anthropic reject the thinking blocks that followed it.
         return [{
             actor: 'ai',
             type: 'tool_use',
@@ -2857,24 +2874,25 @@ export class ToolCallChatResponseContentImpl implements ToolCallChatResponseCont
             actor: 'user',
             type: 'tool_result',
             tool_use_id: this.id ?? '',
-            content,
+            content: this.result,
             name: this.name ?? ''
         }];
     }
 
     toSerializable(): SerializableChatResponseContentData<ToolCallContentData> {
-        return {
-            kind: 'toolCall',
-            data: {
-                id: this._id,
-                name: this._name,
-                arguments: this._arguments,
-                finished: this._finished,
-                result: this._result,
-                // Provider metadata the model needs back on later turns (e.g. Google's `thoughtSignature`).
-                ...(this._data && Object.keys(this._data).length > 0 ? { data: this._data } : {})
-            }
+        // `finished` is intentionally not persisted: on restore there is no live handler,
+        // so every restored tool call is necessarily finished. Whether the result is
+        // partial or final must be encoded in the result itself.
+        const data: ToolCallContentData = {
+            id: this._id,
+            name: this._name,
+            arguments: this._arguments,
+            result: this._result
         };
+        if (this._data && Object.keys(this._data).length > 0) {
+            data.data = this._data;
+        }
+        return { kind: 'toolCall', data };
     }
 }
 

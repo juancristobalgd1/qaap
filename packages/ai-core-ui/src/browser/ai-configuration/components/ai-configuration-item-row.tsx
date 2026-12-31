@@ -17,16 +17,18 @@
 import { nls } from '@theia/core';
 import { codicon } from '@theia/core/lib/browser';
 import * as React from '@theia/core/shared/react';
-import { AiConfigurationItemStatus } from '../ai-configuration-category';
-import { AiConfigurationKindBadge, AiConfigurationStatusBadge } from './ai-configuration-primitives';
-import { AiConfigurationOrigin, AiConfigurationOriginBadges } from './ai-configuration-origin-badge';
-import { AiSettingGearButton } from './ai-configuration-setting-row';
+import { AiConfigurationItemStatus } from '../ai-configuration-category.js';
+import { AiConfigurationStatusBadge, AiConfigurationTags } from './ai-configuration-primitives.js';
+import { AiConfigurationOrigin, AiConfigurationOriginBadges } from './ai-configuration-origin-badge.js';
+import { AiSettingGearButton, AiSettingSessionMarker } from './ai-configuration-setting-row.js';
 
 /** A classifying label on an item row, with a tooltip of its own where the label alone is too short to explain itself. */
 export interface AiConfigurationRowTag {
     readonly label: string;
     /** Hover text; defaults to {@link label}. */
     readonly title?: string;
+    /** Also shows the tag in the tree, e.g. for the default agent. */
+    readonly showInTree?: boolean;
 }
 
 export interface AiConfigurationItemRowProps {
@@ -47,6 +49,18 @@ export interface AiConfigurationItemRowProps {
     readonly origins?: AiConfigurationOrigin[];
     /** Status badge shown on the right (e.g. an alias' resolved model). */
     readonly status?: AiConfigurationItemStatus;
+    /**
+     * Value set for this item via `--session-preference`, such as a tool's entry in a session value of
+     * `ai-features.chat.toolConfirmation`. When defined, the label is marked "Overridden by session", matching
+     * {@link AiConfigurationSettingRow}.
+     */
+    readonly sessionValue?: unknown;
+    /**
+     * Tooltip of the "Overridden by session" marker, given the session value as JSON, or `undefined` when it must
+     * not be shown. Writing one entry of an object preference clears the session value of every entry, which the
+     * default tooltip doesn't say.
+     */
+    readonly sessionTooltip?: (shownValue: string | undefined) => string;
     /** `true` reveals the modified edge (left indicator bar), matching {@link AiConfigurationSettingRow}. */
     readonly modified?: boolean;
     /** Optional trailing content (extra stats, or an inline control such as a select) shown on the right. */
@@ -136,7 +150,8 @@ const AiConfigurationItemRowDescription: React.FC<{ description: string }> = ({ 
  * alternative to a card grid, matching the Settings and extensions lists; every non-label slot is optional.
  */
 export const AiConfigurationItemRow: React.FC<AiConfigurationItemRowProps> = ({
-    label, rowId, tags, origins, monospaceLabel, iconClass, description, status, modified, trailing, onOpenMenu, onSelect, onActivateLabel, labelTooltip
+    label, rowId, tags, origins, monospaceLabel, iconClass, description, status, sessionValue, sessionTooltip, modified, trailing, onOpenMenu, onSelect, onActivateLabel,
+    labelTooltip
 }) => {
     const navigable = onSelect !== undefined;
     const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>): void => {
@@ -172,12 +187,9 @@ export const AiConfigurationItemRow: React.FC<AiConfigurationItemRowProps> = ({
                         }}
                     >{label}</button>
                     : <span className={`ai-configuration-item-row-label${monospaceLabel ? ' mono' : ''}`}>{label}</span>}
-                {tags && tags.length > 0 && <span className='ai-configuration-item-row-tags'>
-                    {tags.map(tag => typeof tag === 'string'
-                        ? <AiConfigurationKindBadge key={tag} label={tag} variant='outline' />
-                        : <AiConfigurationKindBadge key={tag.label} label={tag.label} title={tag.title} variant='outline' />)}
-                </span>}
+                <AiConfigurationTags tags={tags} className='ai-configuration-item-row-tags' />
                 <AiConfigurationOriginBadges origins={origins} />
+                <AiSettingSessionMarker sessionValue={sessionValue} tooltip={sessionTooltip} />
             </div>
             {description && <AiConfigurationItemRowDescription description={description} />}
         </div>

@@ -16,7 +16,7 @@
 
 import * as React from '@theia/core/shared/react';
 import { SingleTextInputDialog } from '@theia/core/lib/browser/dialogs';
-import { ExpressionItem, DebugSessionProvider } from '../console/debug-console-items';
+import { ExpressionItem, DebugSessionProvider } from '../console/debug-console-items.js';
 import { DebugProtocol } from '@vscode/debugprotocol';
 import { codicon, TREE_NODE_SEGMENT_GROW_CLASS } from '@theia/core/lib/browser';
 import { nls } from '@theia/core';
@@ -63,7 +63,7 @@ export class DebugWatchExpression extends ExpressionItem {
         return <div className='theia-debug-console-variable theia-debug-watch-expression'>
             <div className={TREE_NODE_SEGMENT_GROW_CLASS}>
                 <span title={this.type || this._expression} className='name'>{this._expression}:</span>
-                <span title={this._value} ref={this.setValueRef} className={valueClass}>{this._value}</span>
+                <span title={this._value} className={valueClass}>{this._value}</span>
             </div>
             <div className={codicon('close', true)} title={nls.localizeByDefault('Remove Expression')} onClick={this.options.remove} />
         </div>;
@@ -93,16 +93,38 @@ export class DebugWatchExpression extends ExpressionItem {
     }
 
     get supportCopyValue(): boolean {
-        return !!this.valueRef && document.queryCommandSupported('copy');
+        return this.available;
     }
-    copyValue(): void {
-        const selection = document.getSelection();
-        if (this.valueRef && selection) {
-            selection.selectAllChildren(this.valueRef);
-            document.execCommand('copy');
-        }
+    async getValueToCopy(): Promise<string> {
+        return this.evaluateForClipboard(this.expression, 'watch', this.value);
     }
-    protected valueRef: HTMLSpanElement | undefined;
-    protected setValueRef = (valueRef: HTMLSpanElement | null): void => { this.valueRef = valueRef || undefined; };
 
+    get supportSetExpression(): boolean {
+        return !!this.session?.capabilities.supportsSetExpression;
+    }
+    async setValue(value: string): Promise<void> {
+        const session = this.session;
+        const frame = session?.currentFrame;
+        if (!session || !frame || !this.supportSetExpression || value === this.value) {
+            return;
+        }
+        const response = await session.sendRequest('setExpression', { expression: this.expression, value, frameId: frame.raw.id });
+        this.setResult({
+            result: response.body.value,
+            type: response.body.type,
+            variablesReference: response.body.variablesReference ?? 0,
+            namedVariables: response.body.namedVariables,
+            indexedVariables: response.body.indexedVariables,
+            presentationHint: response.body.presentationHint
+        });
+        frame.forgetScopes();
+        session['fireDidChange']();
+    }
+
+    async openSetValue(): Promise<void> {
+        if (!this.supportSetExpression || !this.available || this.readOnly) {
+            return;
+        }
+        await this.openSetValueDialog(nls.localize('theia/debug/debugVariableInput', 'Set {0} Value', this.expression), this.value, value => this.setValue(value));
+    }
 }

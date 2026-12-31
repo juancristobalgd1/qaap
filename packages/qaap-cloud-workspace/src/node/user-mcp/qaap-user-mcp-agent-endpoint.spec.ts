@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { QAAP_TENANT_BACKEND_MODE_ENV, QAAP_TENANT_LOGIN_ENV } from '@theia/qaap-adapters/lib/common/qaap-tenant-backend-auth';
 import {
     QAAP_AGENT_USER_MCP_API_PATH,

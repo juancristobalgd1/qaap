@@ -21,16 +21,15 @@ import {
     THEIA_PLUGIN_STOP_METHOD,
     UNPUBLISHED,
     VSCODE_EXTENSION_ACTIVATE,
-    VSCODE_EXTENSION_DEACTIVATE,
-    VSCODE_FRONTEND_INIT
-} from './constants';
+    VSCODE_EXTENSION_DEACTIVATE
+} from './constants.js';
 import type {
     PluginEntryPoint,
     PluginLifecycle,
     PluginModel,
     PluginManifest,
     PluginPackageCapabilities
-} from './manifest-types';
+} from './manifest-types.js';
 
 export interface PluginIdentifierSource {
     publisher?: string;
@@ -212,7 +211,6 @@ export function buildLifecycle(manifest: PluginManifest, engineType: 'theiaPlugi
     return {
         startMethod: VSCODE_EXTENSION_ACTIVATE,
         stopMethod: VSCODE_EXTENSION_DEACTIVATE,
-        frontendModuleName,
-        frontendInitPath: VSCODE_FRONTEND_INIT
+        frontendModuleName
     };
 }

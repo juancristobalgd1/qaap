@@ -11,7 +11,7 @@ import type {
 import {
     resolveTranscriptActivityTerminalDefaultOpenIndex as resolveTranscriptActivityTerminalDefaultOpenIndexHelper,
 } from './mobile-projects-transcript-messages-tool-helpers';
-import { TRANSCRIPT_EXPAND_STICKY_READ_MIN,TRANSCRIPT_EXPAND_STICKY_TERMINAL_MIN } from './mobile-projects-transcript-messages-tool-ui';
+import { TRANSCRIPT_EXPAND_STICKY_READ_MIN, TRANSCRIPT_EXPAND_STICKY_TERMINAL_MIN } from './mobile-projects-transcript-messages-tool-ui';
 
 export function appendTranscriptShellSummaryTailExtracted(ctx: MobileProjectsTranscriptMessagesToolUiContext, summary: HTMLElement,
         options: { finished: boolean; failed: boolean; copyFrom?: () => string; copyLabel?: string; showState?: boolean },): void {

@@ -2,6 +2,7 @@
   "ai-chat-ui.show-settings": "Show AI Settings",
   "ai.executePlanWithCoder": "Execute Current Plan with Coder",
   "aiConfiguration:open": "Open AI Configuration view",
+  "aiConfiguration:openToSide": "Open AI Configuration view to the side",
   "aiHistory:clear": "AI History: Clear History",
   "aiHistory:open": "Open AI History view",
   "aiHistory:sortChronologically": "AI History: Sort chronologically",
@@ -27,8 +28,7 @@
           "title": "Capability Overrides"
         },
         "completionNotification": {
-          "mdDescription": "Notification behavior when this agent completes a task. If not set, the global default notification setting will be used.\n                    - `os-notification`: Show OS/system notifications\n                    - `message`: Show notifications in the status bar/message area\n                    - `blink`: Blink or highlight the UI\n                    - `off`: Disable notifications for this agent",
-          "title": "Completion Notification"
+          "mdDescription": "Notification behavior when this agent completes a task. If not set, the global default notification setting will be used.\n                    - `os-notification`: Show OS/system notifications\n                    - `message`: Show notifications in the status bar/message area\n                    - `blink`: Blink or highlight the UI\n                    - `off`: Disable notifications for this agent"
         },
         "enable": {
           "mdDescription": "Specifies whether the agent should be enabled (true) or disabled (false).",
@@ -102,17 +102,17 @@
           "modelId": {
             "title": "Model ID"
           },
-          "reasoningApi": {
-            "title": "Which Anthropic reasoning API shape to use: `effort` for adaptive thinking (Claude 4.6+), `budget` for legacy extended thinking (Claude 4.0–4.5), or `null` to disable. Inferred from the model name by default."
-          },
-          "supportsXHighEffort": {
-            "title": "Indicates whether the model accepts the Anthropic `xhigh` effort value. Inferred from the model name by default."
-          },
           "url": {
             "title": "The Anthropic API compatible endpoint where the model is hosted"
           },
           "useCaching": {
             "title": "Indicates whether the model supports prompt caching. `true` by default"
+          },
+          "reasoningApi": {
+            "title": "Which Anthropic reasoning API shape to use: `effort` for adaptive thinking (Claude 4.6+), `budget` for legacy extended thinking (Claude 4.0–4.5), or `null` to disable. Inferred from the model name by default."
+          },
+          "supportsXHighEffort": {
+            "title": "Indicates whether the model accepts the Anthropic `xhigh` effort value. Inferred from the model name by default."
           }
         },
         "customProvider": {
@@ -194,6 +194,16 @@
           "label": "Image File"
         },
         "imagePickerPlaceholder": "Select an image file or search by name",
+        "networkError": {
+          "dns": "Could not resolve the AI provider host. Check the model/endpoint URL and your DNS or internet connection.",
+          "generic": "Could not reach the AI provider. Check your internet connection, the configured endpoint URL, and any proxy or firewall settings.",
+          "refused": "Connection refused by the AI provider endpoint. Verify the host and port, and that any local model server (e.g. Ollama) is running.",
+          "reset": "The connection to the AI provider was reset before a response was received. This is often transient — please retry.",
+          "responseTimeout": "The AI provider did not respond in time. For a local model server (e.g. Ollama), increase the request timeout in its provider settings.",
+          "timeout": "The connection to the AI provider timed out. Check your network, VPN, or proxy settings.",
+          "tls": "The TLS certificate of the AI provider endpoint could not be verified. If using a custom or self-signed endpoint, check its certificate or proxy configuration.",
+          "unreachable": "The AI provider host is unreachable. Check your network connection, VPN, or proxy settings."
+        },
         "orchestrator": {
           "description": "This agent analyzes the user request against the description of all available chat agents and selects the best fitting agent to answer the request     (by using AI).The user's request will be directly delegated to the selected agent without further confirmation.",
           "vars": {
@@ -213,6 +223,7 @@
           "description": "Enable agent pinning to automatically keep a mentioned chat agent active across prompts, reducing the need for repeated mentions.        You can manually unpin or switch agents anytime."
         },
         "revertSuggestion": "Revert suggestion",
+        "saveLeftUnsavedChanges": "Could not save {0}: the editor still has unsaved changes.",
         "sessionStorageScope": {
           "description": "Choose whether to persist chat sessions in separate per-workspace stores or in a single global store. If no workspace is open, sessions will fall back to global storage.",
           "global": "Store chat sessions in a single store, shared across all workspaces.",
@@ -240,6 +251,20 @@
           "denialReason": "Confirmation timed out after {0} seconds",
           "description": "Timeout in seconds for tool confirmation dialogs. When set to a positive value, tool confirmations will automatically be denied after the specified duration. Set to 0 to disable (default)."
         },
+        "toolLoopGuard": {
+          "enabled": {
+            "description": "Detect when a chat agent repeatedly calls the same tool with the same arguments and gets the same error. When enabled, Theia first forces a refresh of the tracked file state to break the loop, then asks you whether to continue, and finally fails the request if the identical error still persists."
+          },
+          "failThreshold": {
+            "description": "Number of consecutive identical tool-call errors after which Theia fails the request, assuming the loop could not be broken by a refresh. Must be greater than the refresh threshold. Only applies when the tool-call loop guard is enabled."
+          },
+          "promptThreshold": {
+            "description": "Number of consecutive identical tool-call errors after which Theia asks you whether the agent should keep retrying. You can choose to continue or stop, and remember that decision for the rest of the session or permanently. Set to 0 to never prompt. Must be greater than the refresh threshold and less than the fail threshold. Only applies when the tool-call loop guard is enabled."
+          },
+          "refreshThreshold": {
+            "description": "Number of consecutive identical tool-call errors after which Theia forces a refresh of the tracked file state to break the loop. Only applies when the tool-call loop guard is enabled."
+          }
+        },
         "universal": {
           "description": "This agent is designed to help software developers by providing concise and accurate answers to general programming and software development questions. It is also the fall-back for any generic questions the user might ask. The universal agent currently does not have any context by default, i.e. it cannot access the current user context or the workspace."
         },
@@ -265,9 +290,7 @@
           "ai": "AI",
           "generating": "Generating",
           "noRenderer": "Error: No renderer found",
-          "scrollToBottom": "Jump to latest message",
-          "waitingForInput": "Waiting for input",
-          "you": "You"
+          "scrollToBottom": "Jump to latest message"
         },
         "chatInput": {
           "clearHistory": "Clear Input Prompt History",
@@ -281,22 +304,23 @@
         "chatResponses": "Chat responses",
         "clearAllSelections": "Clear search string and capability selections to saved defaults",
         "code-part-renderer": {
-          "copied": "Copied",
-          "generatedCode": "Generated Code"
+          "generatedCode": "Generated Code",
+          "copied": "Copied"
         },
         "collapseAll": "Collapse all",
         "collapseChangeSet": "Collapse Change Set",
+        "collapseMessage": "Collapse Message",
         "command-part-renderer": {
           "commandNotExecutable": "The command has the id \"{0}\" but it is not executable from the Chat window."
         },
         "compaction-part-renderer": {
           "compactionMarker": "Conversation compacted"
         },
-        "confirmDeleteChatMsg": "Are you sure you want to delete this chat?",
         "copyCodeBlock": "Copy Code Block",
         "couldNotSendRequestToSession": "Was not able to send request \"{0}\" to session {1}",
         "delegatedSession": "Delegated",
         "delegation-response-renderer": {
+          "cancel": "Cancel delegation",
           "interactionNeeded": "User interaction needed",
           "prompt": {
             "label": "Delegated prompt:"
@@ -320,6 +344,7 @@
         "enterChatName": "Enter chat name",
         "errorChatInvocation": "An error occurred during chat service invocation.",
         "expandChangeSet": "Expand Change Set",
+        "expandMessage": "Expand Message",
         "failedToDeleteSession": "Failed to delete chat session",
         "failedToLoadChats": "Failed to load chat sessions",
         "failedToRestoreSession": "Failed to restore chat session",
@@ -334,7 +359,6 @@
         "manageModels": "Manage models…",
         "mcpFunctionsDescription": "Model Context Protocol (MCP) functions from connected servers",
         "modelBadgeTooltip": "Language model used for this response: {0}",
-        "modelUnavailable": "unavailable",
         "noChatAgentsAvailable": "No chat agents available.",
         "noMatchingCapabilities": "No matching capabilities",
         "openImage": "Open image",
@@ -342,12 +366,6 @@
         "performThisTask": "Perform this task.",
         "persistedSession": "Persisted session (click to restore)",
         "promptFragmentsDescription": "Custom prompt fragments to include in the conversation",
-        "reasoning": {
-          "high": "High",
-          "low": "Low",
-          "medium": "Medium",
-          "minimal": "Minimal"
-        },
         "removeChat": "Remove Chat",
         "requestNotFoundForRetry": "Request not found for retry",
         "responseFrom": "Response from {0}",
@@ -407,7 +425,16 @@
           "deny-session": "Deny for this Chat",
           "deny-with-reason": "Deny with reason...",
           "executionDenied": "Tool execution denied",
-          "header": "Confirm Tool Execution"
+          "header": "Confirm Tool Execution",
+          "loopguard": {
+            "continue-forever": "Continue, never ask again",
+            "continue-session": "Continue, don't ask again this chat",
+            "header": "Possible loop detected",
+            "message": "The agent appears to be stuck repeating the same failing tool call. Continue retrying?",
+            "messageDetailed": "The agent has called \"{0}\" with the same arguments and gotten the same error {1} times in a row. Continue retrying?",
+            "stop-forever": "Stop, never ask again",
+            "stop-session": "Stop, don't ask again this chat"
+          }
         },
         "unableToSummarizeCurrentSession": "Unable to summarize current session. Please confirm that the summary agent is not disabled.",
         "unknown-part-renderer": {
@@ -417,7 +444,62 @@
         "unselectAllInCategory": "Unselect all in this category",
         "variablesDescription": "Dynamic variables that provide context information",
         "variantTooltip": "Prompt variant: {0}",
-        "yourMessage": "Your message"
+        "yourMessage": "Your message",
+        "confirmDeleteChatMsg": "Are you sure you want to delete this chat?",
+        "reasoning": {
+          "high": "High",
+          "low": "Low",
+          "medium": "Medium",
+          "minimal": "Minimal"
+        }
+      },
+      "chatgpt": {
+        "authenticationMode": {
+          "description": "Select legacy Codex authentication or official OpenAI OSS token sharing. Only one account can be signed in at a time. Changing modes signs out, cancels pending sign-in and invalidates requests; all frontends on the backend share the selected mode."
+        },
+        "callbackPrompt": "Paste the full redirect URL from your browser, including the client ID",
+        "category": "ChatGPT",
+        "codexCallbackPrompt": "Paste the authorization code or redirect URL from your browser",
+        "commands": {
+          "signIn": "Sign in",
+          "signOut": "Sign out"
+        },
+        "compaction": {
+          "default": "Follow the global chat server-side compaction setting.",
+          "description": "Override provider-native server-side compaction for ChatGPT models. \"default\" follows the global chat setting ({0}). When effectively enabled, the Response API is asked to summarize older turns once the conversation grows past the provider's threshold.",
+          "disabled": "Never request server-side compaction for ChatGPT models.",
+          "enabled": "Always request server-side compaction for ChatGPT models."
+        },
+        "compactionTokenThreshold": {
+          "description": "Override the global input-token threshold for server-side compaction for ChatGPT models. When unset, the global setting or provider default applies. If set, the value must be at least 50,000 tokens."
+        },
+        "connected": "Connected to ChatGPT. Requests use your ChatGPT subscription.",
+        "connectedAs": "Connected to ChatGPT as {0}. Requests use your ChatGPT subscription.",
+        "discovery": {
+          "enableSharing": "Connected to ChatGPT, but token sharing is not enabled. Reconnect to enable it for this account.",
+          "overridden": "The model list is configured manually. Clear it to offer the models your ChatGPT plan grants.",
+          "sharingDisabled": "Token sharing disabled",
+          "signedOut": "Not signed in with ChatGPT. Sign in to use the models of your ChatGPT plan."
+        },
+        "enabled": {
+          "mdDescription": "Enable the ChatGPT provider. When enabled, a status bar entry appears for authentication and available models are discovered from your ChatGPT subscription."
+        },
+        "enterCallback": "Paste callback URL",
+        "models": {
+          "mdDescription": "Models to serve through your ChatGPT subscription. They are only available while you are signed in. Leave this empty to offer the models your ChatGPT plan actually grants, which are queried once you are signed in.",
+          "signIn": "Sign in with ChatGPT"
+        },
+        "sharingRequired": "Connected to ChatGPT, but token sharing is not enabled. Sign in again to enable it.",
+        "signInFailed": "The ChatGPT sign in failed: {0}",
+        "signOutConfirm": "Are you sure you want to sign out of ChatGPT?",
+        "signOutTitle": "Sign out of ChatGPT",
+        "statusBar": {
+          "connected": "Connected to ChatGPT as {0}. Requests use your ChatGPT subscription. Click to sign out.",
+          "enableSharing": "Connected as {0}, but token sharing is not enabled. Click to reconnect.",
+          "sharingDisabled": "Token sharing disabled",
+          "signedOut": "Not connected to ChatGPT. Click to sign in."
+        },
+        "waiting": "Complete the ChatGPT sign in in your browser."
       },
       "claude-code": {
         "agentDescription": "Anthropic's coding agent",
@@ -439,10 +521,7 @@
         },
         "currentDirectory": "current directory",
         "differentAgentRequestWarning": "The previous chat request was handled by a different agent. Claude Code does not see those other messages.",
-        "directory": "Directory",
-        "domain": "Domain",
         "editAutomatically": "Edit automatically",
-        "editing": "Editing",
         "editsCount": "{0} edits",
         "emptyTodoList": "No todos available",
         "entireFile": "Entire File",
@@ -469,6 +548,7 @@
         "findMatchingFiles": "Find files matching the glob pattern \"{0}\" in the current directory",
         "findMatchingFilesWithPath": "Find files matching the glob pattern \"{0}\" within {1}",
         "finding": "Finding",
+        "from": "From",
         "globPattern": "glob pattern",
         "grepOptions": {
           "caseInsensitive": "case-insensitive",
@@ -511,7 +591,6 @@
         "project": "project",
         "projectRoot": "project root",
         "readMode": "Read Mode",
-        "reading": "Reading",
         "replaceAllCount": "{0} replace-all",
         "replaceAllOccurrences": "Replace all occurrences",
         "resumeCommand": {
@@ -521,10 +600,10 @@
           "description": "Request code review"
         },
         "searchPath": "Search Path",
-        "searching": "Searching",
         "startingLine": "Starting Line",
         "timeout": "Timeout",
         "timeoutInMs": "Timeout: {0}ms",
+        "to": "To",
         "todoList": "Todo List",
         "todoPriority": {
           "high": "high",
@@ -539,7 +618,9 @@
           }
         },
         "webFetch": "Web Fetch",
-        "writing": "Writing"
+        "writing": "Writing",
+        "directory": "Directory",
+        "domain": "Domain"
       },
       "code-completion": {
         "progressText": "Calculating AI code completion..."
@@ -556,8 +637,6 @@
         "itemCount": "{0} items",
         "noItems": "No items",
         "oneItem": "1 item",
-        "searched": "Searched",
-        "searching": "Searching",
         "todoList": "Todo List"
       },
       "completion": {
@@ -666,7 +745,6 @@
       },
       "core": {
         "agentConfiguration": {
-          "actions": "Actions",
           "addCustomAgent": "Add Custom Agent",
           "availableCapabilities": "Available Capabilities",
           "completionNotificationIntro": "How you want to be notified when this agent needs your attention (it completes its task or requests input). \"Default\" uses the global ",
@@ -681,7 +759,30 @@
           "undeclaredTooltip": "This variable is used in the prompt but has no description declared by the agent.",
           "usedAgentSpecificVariables": "Used Agent-Specific Variables",
           "usedGlobalVariables": "Used Global Variables",
-          "usedTools": "Used Tools"
+          "usedTools": "Used Tools",
+          "actions": "Actions"
+        },
+        "agentsMd": {
+          "inactiveOverride": "Inactive",
+          "legacyOverrides": "These project-info prompt overrides are not migrated automatically and no longer reach the built-in agents that use AGENTS.md. Move the instructions you want to keep into the relevant project's AGENTS.md. They still apply to prompts that reference project-info: {0}",
+          "migrationResult": {
+            "backedUp": "The previous project info was kept as `{0}`.",
+            "backupFailed": "{0} could not be renamed to `{1}`, so it is still in place and takes precedence over {2}. Rename or remove it to start using {2}.",
+            "empty": "AGENTS.md migration: nothing to migrate.",
+            "promptSyntax": "{0} of the migrated files still contain prompt template syntax, which {1} no longer resolves. Review and remove it.",
+            "untrusted": "AGENTS.md migration: the workspace is not trusted, so no project info was migrated."
+          },
+          "openOverrideSources": "Open Source Files",
+          "rerunMigration": "Re-run AGENTS.md migration"
+        },
+        "agentsMdAutoLoadedVariable": {
+          "description": "Returns the content of the workspace root AGENTS.md when the workspace has a single root, so that it is always in context"
+        },
+        "agentsMdContentVariable": {
+          "description": "Returns the full content of the AGENTS.md files of the workspace"
+        },
+        "agentsMdVariable": {
+          "description": "Lists the AGENTS.md files an agent has to read on demand, i.e. the ones that are not already loaded"
         },
         "agentsVariable": {
           "description": "Returns the list of agents available in the system"
@@ -706,7 +807,11 @@
           },
           "scopeBanner": "Editing the {0} scope.",
           "searchPlaceholder": "Search AI settings",
-          "selectCategory": "Select a category to configure."
+          "selectCategory": "Select a category to configure.",
+          "sessionOverride": {
+            "tooltip": "Set for this session via --session-preference. Changing or resetting it here clears the session value until the window reloads.",
+            "tooltipWithValue": "Set for this session via --session-preference: {0}. Changing or resetting it here clears the session value until the window reloads."
+          }
         },
         "blinkTitle": {
           "agentCompleted": "Theia - Agent Completed",
@@ -722,6 +827,7 @@
           },
           "description": "Conditionally resolves prompt fragments based on default on/off setting"
         },
+        "category": "AI",
         "changeSetSummaryVariable": {
           "description": "Provides a summary of the files in a change set and their contents."
         },
@@ -810,10 +916,10 @@
           "windowBlink": "Window Blink"
         },
         "openEditorsShortVariable": {
-          "description": "Short reference to all currently open files (relative paths, comma-separated)"
+          "description": "Short reference to all currently open editors (relative paths with their state, comma-separated)"
         },
         "openEditorsVariable": {
-          "description": "A comma-separated list of all currently open files, relative to the workspace root."
+          "description": "A comma-separated list of all currently open editors as workspace-relative paths, each followed by its state, if any (e.g., 'my-project/src/index.ts' (active, unsaved changes))."
         },
         "preference": {
           "languageModelAliases": {
@@ -853,7 +959,9 @@
           "category": "AI Prompt Templates"
         },
         "reasoning": {
-          "mdDescription": "Default value for the chat input's reasoning selector, applied to models that support reasoning.\n\nThis is a UI-level setting: the chosen level is translated to the provider's native API parameters at request time (e.g. Anthropic `thinking` / `output_config.effort`, OpenAI `reasoning.effort`, Gemini `thinkingConfig`) and takes precedence over any raw values supplied via `#ai-features.modelSettings.requestSettings#` for the same fields.\n\nEach entry consists of:\n- `scope`: Defines when the setting applies (`modelId`, `providerId`, `agentId`).\n- `reasoning.level`: One of `off`, `minimal`, `low`, `medium`, `high`, `auto`.\n\nPrecedence at runtime (highest first): session override via the selector → this preference → the model's declared default. Whichever the selector displays is what gets sent. To override a provider's reasoning field manually via `#ai-features.modelSettings.requestSettings#`, set `reasoning.level` to `off` here so the level-based translation is disabled.\n\nEntries are matched based on scope specificity (agent: 100, model: 10, provider: 1 points).\n\nExample:\n```json\n[\n  { \"scope\": { \"providerId\": \"anthropic\" }, \"reasoning\": { \"level\": \"medium\" } },\n  { \"scope\": { \"modelId\": \"openai/gpt-5\" }, \"reasoning\": { \"level\": \"high\" } },\n  { \"scope\": { \"agentId\": \"Coder\" }, \"reasoning\": { \"level\": \"off\" } }\n]\n```",
+          "mdDescription": "Default value for the chat input's reasoning selector, applied to models that support reasoning.\n\nThis is a UI-level setting: the chosen level is translated to the provider's native API parameters at request time (e.g. Anthropic `thinking` / `output_config.effort`, OpenAI `reasoning.effort`, Gemini `thinkingConfig`) and takes precedence over any raw values supplied via `#ai-features.modelSettings.requestSettings#` for the same fields.\n\nEach entry consists of:\n- `scope`: Defines when the setting applies (`modelId`, `providerId`, `agentId`).\n- `reasoning.level`: One of `off`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`.\nSupported levels depend on the model. `none` explicitly requests no reasoning; `off` disables thinking on Ollama. For other providers, `off` omits explicit reasoning effort, allowing provider defaults or raw request settings to apply. `auto` uses the provider default.\n\nPrecedence at runtime (highest first): session override via the selector → this preference → the model's declared default. Whichever the selector displays is what gets sent. To override a provider's reasoning field manually via `#ai-features.modelSettings.requestSettings#`, set `reasoning.level` to `off` here so the level-based translation is disabled (except on Ollama).\n\nEntries are matched based on scope specificity (agent: 100, model: 10, provider: 1 points).\n\nExample:\n```json\n[\n  { \"scope\": { \"providerId\": \"anthropic\" }, \"reasoning\": { \"level\": \"medium\" } },\n  { \"scope\": { \"modelId\": \"openai/gpt-5\" }, \"reasoning\": { \"level\": \"high\" } },\n  { \"scope\": { \"agentId\": \"Coder\" }, \"reasoning\": { \"level\": \"off\" } }\n]\n```",
+          "noneDescription": "Explicitly requests no reasoning.",
+          "offDescription": "Omits explicit reasoning effort, allowing provider defaults or raw request settings to apply; on Ollama, disables thinking.",
           "title": "Reasoning Defaults"
         },
         "requestSettings": {
@@ -910,10 +1018,10 @@
           "builtInVariable": "Theia Built-in Variable",
           "currentAbsoluteFilePath": "The absolute path of the currently opened file.",
           "currentFileContent": "The plain content of the currently opened file. This excludes the information where the content is coming from.",
-          "currentRelativeDirPath": "The workspace-relative path of the directory containing the currently opened file (e.g., my-project/src).",
-          "currentRelativeFilePath": "The workspace-relative path of the currently opened file (e.g., my-project/src/index.ts).",
+          "currentRelativeDirPath": "The path of the directory containing the currently opened file relative to its workspace root, without the root name (e.g., src).",
+          "currentRelativeFilePath": "The path of the currently opened file relative to its workspace root, without the root name (e.g., src/index.ts).",
           "currentSelectedText": "The plain text that is currently selected in the opened file. This excludes the information where the content is coming from.",
-          "dotRelativePath": "Short reference to the workspace-relative path of the currently opened file ('currentRelativeFilePath')."
+          "dotRelativePath": "Short reference to the path of the currently opened file relative to its workspace root, without the root name ('currentRelativeFilePath')."
         },
         "variantSet": {
           "unavailableVariant": "{0} (unavailable)",
@@ -973,8 +1081,8 @@
         "open-history-tooltip": "Open AI Agent History",
         "request-card": {
           "promptVariant": "Prompt Variant",
-          "request": "Request",
           "timestamp": "Timestamp",
+          "request": "Request",
           "title": "Request"
         },
         "sortChronologically": {
@@ -1015,16 +1123,19 @@
         "agentConfiguration": {
           "agentMode": "Agent mode for Coder",
           "behavior": "Behavior",
+          "closeGenericCapabilitiesEditor": "Close the generic capabilities editor",
           "customAgentLocationQuickPick": {
-            "createNewFile": "Create new file",
-            "openExistingFile": "Open existing file",
             "placeholder": "Choose where to create or open a custom agents file",
-            "title": "Select Location for Custom Agents File"
+            "title": "Select Location for Custom Agents File",
+            "createNewFile": "Create new file",
+            "openExistingFile": "Open existing file"
           },
+          "defaultAgentTag": "Answers when no agent is mentioned in the chat. Change it with the {0} setting.",
           "defaultChatAgent": "Default Chat Agent",
           "defaultChatAgentNone": "Built-in default",
           "defaultChatAgentNoneDescription": "No explicit default; Theia picks the default Chat Agent.",
           "defaults": "Defaults",
+          "editGenericCapabilities": "Edit generic capabilities",
           "genericCapabilitiesSettings": "Generic Capabilities",
           "genericCapabilityType": {
             "agentDelegation": "Agent Delegation",
@@ -1090,9 +1201,9 @@
         },
         "architectAgent": {
           "mode": {
-            "plan": "Plan Mode",
             "planNext": "Plan Mode (Next)",
-            "simple": "Simple Mode"
+            "simple": "Simple Mode",
+            "plan": "Plan Mode"
           },
           "suggestion": {
             "executePlanWithCoder": "Execute \"{0}\" with Coder"
@@ -1153,7 +1264,7 @@
           "mdDescription": "This setting allows you to access the AI capabilities of Theia IDE.            \n            Please be aware that AI features may generate            continuous requests to the language models (LLMs) you provide access to. This might incur costs that you            need to monitor closely. By enabling this option, you acknowledge these risks.            \n            **Please note! The settings below in this section will only take effect\n            once the main feature setting is enabled. After enabling the feature, you need to configure at least one            LLM provider below. Also see [the documentation](https://theia-ide.org/docs/user_ai/)**."
         },
         "exploreAgent": {
-          "description": "A codebase exploration assistant that extracts and distills information from the codebase.         Reports facts about what exists, provides code excerpts, and describes observed patterns."
+          "description": "A codebase exploration assistant that extracts and distills information from the codebase.         Reports facts about what exists, provides code excerpts, and describes observed patterns.         Delegate to it when the design is clear but facts must be gathered across files: call sites, data flow, patterns, ripple checks.         It does not plan. For 1-2 known files or a single targeted search, use tools directly instead."
         },
         "generalConfiguration": {
           "aboutCosts": "About costs and data usage",
@@ -1222,7 +1333,6 @@
           "noModels": "No models discovered yet.",
           "noProviders": "No language-model providers are installed.",
           "providers": "Providers",
-          "ready": "Ready",
           "refresh": "Refresh the model list",
           "refreshUnavailable": "Nothing to refresh until the provider has a credential",
           "released": "released {0}",
@@ -1265,8 +1375,7 @@
               "description": "Checks out the pull request locally and protects existing worktree changes."
             },
             "localValidation": {
-              "description": "Runs local install, build, lint, test, or comparable validation tasks for the pull request.",
-              "name": "Build"
+              "description": "Runs local install, build, lint, test, or comparable validation tasks for the pull request."
             },
             "pendingGitHubReview": {
               "description": "Delegates to the GitHub agent to create or update a pending pull request review with prepared inline comments after explicit user confirmation.",
@@ -1309,7 +1418,6 @@
           "label": "Skills & Slash Commands",
           "pageSubtitle": "Skills the model can use and slash commands you invoke with /. Open a skill to edit its SKILL.md, or edit a slash command’s template."
         },
-        "recentChats": "Recent Chats",
         "requiresApproval": "Requires your approval",
         "restrictedModeDetails": "AI chat, inline suggestions, code actions, and prompt templates are disabled",
         "restrictedModeLabel": "AI Features (disabled in Restricted Mode)",
@@ -1342,6 +1450,9 @@
           "slashCommandsGroupDescription": "Prompt fragments you invoke by typing /name in chat, available to one or more agents.",
           "slashCommandsSectionHeader": "Slash Commands"
         },
+        "theiaAgent": {
+          "description": "A general-purpose editing agent that follows project instructions, loads relevant skills, and delegates to specialists when useful."
+        },
         "toolConfirmationOverrides": {
           "stripTooltip": "One or more AI tools are auto-approved for this session via command-line flags.",
           "title": "AI Tool Confirmation Overrides"
@@ -1366,6 +1477,10 @@
             "title": "Reset All Tool Confirmation Modes"
           },
           "resetAllTooltip": "Reset all tools to default",
+          "sessionOverride": {
+            "tooltip": "Set for this session via --session-preference. Changing any tool's mode here, or resetting all tools, clears the session value for every tool until the window reloads.",
+            "tooltipWithValue": "Set for this session via --session-preference: {0}. Changing any tool's mode here, or resetting all tools, clears the session value for every tool until the window reloads."
+          },
           "shellExecution": "Shell Command Execution",
           "toolOptions": {
             "confirm": {
@@ -1383,7 +1498,6 @@
         "variableConfiguration": {
           "argCountPlural": "{0} arguments",
           "argCountSingular": "1 argument",
-          "argEnum": "One of: {0}",
           "contextGroup": "Context Variables",
           "contextGroupDescription": "Referenced with {0}name in a prompt and also attachable to a request as context that the agent and its tools can inspect.",
           "copyVariableName": "Copy variable name",
@@ -1424,12 +1538,17 @@
             "description": "\nThe chat is only the beginning. AI also completes code as you type and assists in the terminal with *Ctrl+I*.\n\n- [Prompts and skills]({0}): read and adapt the instructions the agents work with.\n- [MCP servers]({1}): add tools beyond the ones {3} ships with.\n- [Token usage]({2}): see what your requests consume.\n- [Switch Perspective]({5}) (experimental): the *AI First* layout moves the chat into the main area, with the explorer and source control on the right.\n\nThe AI History view, where available, shows what was actually sent to the model.\n\nThere is more in [the documentation]({4}) - and your feedback is always welcome.\n",
             "title": "Go further"
           },
+          "modelAliases": {
+            "description": "\nAgents request models by role, for example *default/code*.\n\n[Open the Model Aliases page]({0}) to choose which model each role uses.\n",
+            "title": "Set up model aliases"
+          },
           "title": "Get started with AI",
           "toolConfirmation": {
             "description": "\nAgents act on your workspace through tools: they read files, run terminal commands or edit code.\n\nEvery tool call asks for your confirmation first. In the [Tools]({0}) page you can change that default or pre-approve the tools you trust.\n\nAI features stay off entirely while a workspace is not trusted. [Manage workspace trust]({1}) to decide per project.\n",
             "title": "Stay in control of what agents do"
           }
-        }
+        },
+        "recentChats": "Recent Chats"
       },
       "llamaFile": {
         "prefs": {
@@ -1521,8 +1640,7 @@
             "title": "Authentication Header Name"
           },
           "serverUrl": {
-            "mdDescription": "The URL of the remote MCP server. If provided, the server will connect to this URL instead of starting a local process.",
-            "title": "Server URL"
+            "mdDescription": "The URL of the remote MCP server. If provided, the server will connect to this URL instead of starting a local process."
           },
           "title": "MCP Server Configuration"
         },
@@ -1542,7 +1660,6 @@
         "addKeyValue": "Add KEY=value…",
         "addScope": "Add scope…",
         "autostart": "Autostart",
-        "connectServer": "Connect",
         "copiedAllList": "Copied all tools to clipboard (list of all tools)",
         "copiedAllSingle": "Copied all tools to clipboard (single prompt fragment with all tools)",
         "copiedForPrompt": "Copied {0} to clipboard (for chat or prompt template)",
@@ -1555,7 +1672,6 @@
         "deleteServerDialogMsg": "Are you sure you want to delete the server \"{0}\"?",
         "deleteServerDialogTitle": "Delete MCP Server",
         "deleteServerError": "Failed to delete MCP server: {0}",
-        "environmentVariables": "Environment Variables",
         "form": {
           "argsPlaceholder": "Space-separated, e.g., -y @modelcontextprotocol/server-brave-search",
           "authHeaderPlaceholder": "Default: Authorization with Bearer",
@@ -1581,11 +1697,15 @@
         "saveServerError": "Failed to save MCP server configuration: {0}",
         "serverAuthToken": "Auth Token",
         "serverAuthTokenHeader": "Auth Header Name",
-        "serverTypeLabel": "MCP server",
-        "serverUrl": "Server URL",
         "serversListTitle": "Servers",
         "showToolSettings": "Show tool",
-        "typeRemoteOAuth": "Remote (OAuth)"
+        "typeRemoteOAuth": "Remote (OAuth)",
+        "connectServer": "Connect"
+      },
+      "ollama": {
+        "requestTimeout": {
+          "description": "Maximum time in milliseconds to wait for data from the Ollama server. Set to 0 to disable."
+        }
       },
       "openai": {
         "allowEnvApiKey": {
@@ -1625,7 +1745,7 @@
           "id": {
             "title": "A unique identifier which is used in the UI to identify the custom model"
           },
-          "mdDescription": "Integrate custom models compatible with the OpenAI API, for example via `vllm`. The required attributes are `model` and `url`.            \n            Optionally, you can            \n            - specify a unique `id` to identify the custom model in the UI. If none is given `model` will be used as `id`.            \n            - provide an `apiKey` to access the API served at the given url. Use `true` to indicate the use of the global OpenAI API key.            \n            - provide an `apiVersion` to access the API served at the given url in Azure. Use `true` to indicate the use of the global OpenAI API version.            \n            - provide a `deployment` name for your Azure deployment.            \n            - set `developerMessageSettings` to one of `user`, `system`, `developer`, `mergeWithFollowingUserMessage`, or `skip` to control how the developer message is            included (where `user`, `system`, and `developer` will be used as a role, `mergeWithFollowingUserMessage` will prefix the following user message with the system            message or convert the system message to user message if the next message is not a user message. `skip` will just remove the system message).            Defaulting to `developer`.            \n            - specify `supportsStructuredOutput: false` to indicate that structured output shall not be used.            \n            - specify `enableStreaming: false` to indicate that streaming shall not be used.            \n            - specify `useResponseApi: true` to use the newer OpenAI Response API instead of the Chat Completion API (requires compatible endpoint).            \n            - specify `reasoningSupport` to opt in to the chat reasoning selector. Provide an object with            `supportedLevels` (e.g. `[\"off\", \"low\", \"medium\", \"high\", \"auto\"]`) and an optional `defaultLevel`.            \n            - specify `headers` to send additional HTTP headers with every request to the endpoint, e.g. headers required by a gateway in front of the API.            \n            Refer to [our documentation](https://theia-ide.org/docs/user_ai/#openai-compatible-models-eg-via-vllm) for more information.",
+          "mdDescription": "Integrate custom models compatible with the OpenAI API, for example via `vllm`. The required attributes are `model` and `url`.            \n            Optionally, you can            \n            - specify a unique `id` to identify the custom model in the UI. If none is given `model` will be used as `id`.            \n            - provide an `apiKey` to access the API served at the given url. Use `true` to indicate the use of the global OpenAI API key.            \n            - provide an `apiVersion` to access the API served at the given url in Azure. Use `true` to indicate the use of the global OpenAI API version.            \n            - provide a `deployment` name for your Azure deployment.            \n            - set `developerMessageSettings` to one of `user`, `system`, `developer`, `mergeWithFollowingUserMessage`, or `skip` to control how the developer message is            included (where `user`, `system`, and `developer` will be used as a role, `mergeWithFollowingUserMessage` will prefix the following user message with the system            message or convert the system message to user message if the next message is not a user message. `skip` will just remove the system message).            Defaulting to `developer`.            \n            - specify `supportsStructuredOutput: false` to indicate that structured output shall not be used.            \n            - specify `enableStreaming: false` to indicate that streaming shall not be used.            \n            - specify `useResponseApi: true` to use the newer OpenAI Response API instead of the Chat Completion API (requires compatible endpoint).            \n            - specify `reasoningSupport` to opt in to the chat reasoning selector. Provide an object with            `supportedLevels` (choices: `off`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `auto`) and an optional `defaultLevel`.            `none` sends an explicit no-reasoning effort; `off` omits generated reasoning settings; `auto` uses the provider default effort.            Only declare levels supported by your endpoint.            \n            - specify `headers` to send additional HTTP headers with every request to the endpoint, e.g. headers required by a gateway in front of the API.            \n            Refer to [our documentation](https://theia-ide.org/docs/user_ai/#openai-compatible-models-eg-via-vllm) for more information.",
           "modelId": {
             "title": "Model ID"
           },
@@ -1673,6 +1793,9 @@
           "description": "List of relative paths to specific files in the current workspace to be used as prompt templates. When templates with the same ID (filename) exist in multiple locations, conflicts are resolved by priority: specific template files (highest) > workspace directories > global directories (lowest).",
           "title": "Workspace-specific Prompt Template Files"
         }
+      },
+      "registry": {
+        "from": "From"
       },
       "scanoss": {
         "changeSet": {
@@ -1736,8 +1859,9 @@
             }
           }
         },
-        "askAi": "Ask AI",
+        "askAiTerminal": "Ask AI about this Command",
         "askTerminalCommand": "Ask about a terminal command...",
+        "generateCommand": "Generate Command via AI",
         "hitEnterConfirm": "Hit enter to confirm",
         "howCanIHelp": "How can I help you?",
         "tryAgain": "Try again...",
@@ -1756,45 +1880,10 @@
         "readCachedInputTokens": "Input Tokens Read From Cache",
         "total": "Total"
       },
-      "vercelai": {
-        "anthropicApiKey": {
-          "mdDescription": "Enter an API Key for Anthropic models used by the Vercel AI SDK.                 **Please note:** By using this preference the API key will be stored in clear text         on the machine running Theia. Use the environment variable `ANTHROPIC_API_KEY` to set the key securely."
-        },
-        "customEndpoints": {
-          "apiKey": {
-            "title": "Either the key to access the API served at the given url or `true` to use the global API key"
-          },
-          "enableStreaming": {
-            "title": "Indicates whether the streaming API shall be used. `true` by default."
-          },
-          "id": {
-            "title": "A unique identifier which is used in the UI to identify the custom model"
-          },
-          "mdDescription": "Integrate custom models compatible with the Vercel AI SDK. The required attributes are `model` and `url`.            \n            Optionally, you can            \n            - specify a unique `id` to identify the custom model in the UI. If none is given `model` will be used as `id`.            \n            - provide an `apiKey` to access the API served at the given url. Use `true` to indicate the use of the global API key.            \n            - specify `supportsStructuredOutput: false` to indicate that structured output shall not be used.            \n            - specify `enableStreaming: false` to indicate that streaming shall not be used.            \n            - specify `provider` to indicate which provider the model is from (openai, anthropic).",
-          "modelId": {
-            "title": "Model ID"
-          },
-          "supportsStructuredOutput": {
-            "title": "Indicates whether the model supports structured output. `true` by default."
-          },
-          "url": {
-            "title": "The API endpoint where the model is hosted"
-          }
-        },
-        "models": {
-          "description": "Official models to use with Vercel AI SDK",
-          "id": {
-            "title": "Model ID"
-          },
-          "model": {
-            "title": "Model Name"
-          }
-        },
-        "openaiApiKey": {
-          "mdDescription": "Enter an API Key for OpenAI models used by the Vercel AI SDK.                 **Please note:** By using this preference the API key will be stored in clear text         on the machine running Theia. Use the environment variable `OPENAI_API_KEY` to set the key securely."
-        }
-      },
       "workspace": {
+        "agentsMdAgent": {
+          "description": "An AI assistant for managing the project context that other AI agents use. This agent helps create, update and review the AGENTS.md file at the root of your workspace, following the open AGENTS.md standard that other agentic tools read as well. It can analyze your workspace to suggest project information, consolidate existing instruction files such as CLAUDE.md or copilot-instructions.md, or update the file based on your requirements."
+        },
         "allowedExternalPaths": {
           "description": "List of absolute paths or file URIs (directories or files) outside the workspace that AI tools may access. Supports `~` to refer to the user home directory. Empty by default; opt-in only. Honored by every tool that takes a path, including the tools that write files. Workspace-scoped values are ignored when the workspace is not trusted. Symbolic links inside allow-listed directories are followed and may point to files outside the allow-list; only add directories whose contents you trust.",
           "title": "Allowed External Paths"
@@ -1817,15 +1906,16 @@
           "description": "Maximum size in kilobytes of the content returned by the getFileContent tool. When reading a full file (no offset/limit), files exceeding this limit return an error. When using offset and limit, only the requested range is checked against this limit.",
           "title": "File Content Max Size (KB)"
         },
-        "projectInfoAgent": {
-          "description": "An AI assistant for managing project information templates. This agent helps create, update, and review the .prompts/project-info.prompttemplate file which provides context about your project to other AI agents. It can analyze your workspace to suggest project information or update existing templates based on your requirements."
-        },
         "searchMaxResults": {
           "description": "Maximum number of search results returned by the workspace search function.",
           "title": "Maximum Search Results"
         },
         "workspaceAgent": {
-          "description": "An AI assistant integrated into {0}, designed to assist software developers. This agent can access the users workspace, it can get a list of all available files and folders and retrieve their content. It cannot modify files. It can therefore answer questions about the current project, project files and source code in the workspace, such as how to build the project, where to put source code, where to find specific code or configurations, etc."
+          "description": "An AI assistant integrated into {0}, designed to assist software developers. This agent can access the users workspace, it can get a list of all available files and folders and retrieve their content. It cannot modify files. It can therefore answer questions about the current project, project files and source code in the workspace, such as how to build the project, where to put source code, where to find specific code or configurations, etc. It explores and produces an implementation plan (task context). Delegate to it when \"what should change?\" is itself open: design decisions, changes across 3+ files or 2+ packages, or crossing architectural layers."
+        },
+        "writeContentMaxSizeKB": {
+          "description": "Maximum size in kilobytes of the content accepted by the whole-file write tools (writeFileContent and suggestFileContent). Larger writes are rejected with a hint to use the replacement-based tools instead.",
+          "title": "Write Content Max Size (KB)"
         }
       }
     },
@@ -1843,8 +1933,6 @@
       "confirm": "Confirm",
       "deleteChat": "Delete Chat",
       "initiate-session-task-context": "Task Context: Initiate Session",
-      "navigate-back": "Navigate Back",
-      "navigate-forward": "Navigate Forward",
       "noOutput": "No output",
       "open-current-session-summary": "Open Current Session Summary",
       "open-settings-tooltip": "Open AI Settings",
@@ -1853,8 +1941,10 @@
       "scroll-lock": "Lock Scroll",
       "scroll-unlock": "Unlock Scroll",
       "session-settings": "Set Session Settings",
-      "showChats": "Show Chats...",
-      "summarize-current-session": "Summarize Current Session"
+      "summarize-current-session": "Summarize Current Session",
+      "navigate-back": "Navigate Back",
+      "navigate-forward": "Navigate Forward",
+      "showChats": "Show Chats..."
     },
     "ai-claude-code": {
       "open-config": "Open Claude Code Configuration",
@@ -1869,10 +1959,8 @@
         "description": "AI settings have moved to the AI Configuration view. Open it to configure providers, models, agents, and more."
       },
       "preferences": {
-        "linuxEnvHint": "On Linux, make sure the variable is defined in `~/.profile` (not just `~/.bashrc`) if you launch the application from a desktop shortcut. See the [documentation](https://theia-ide.org/docs/user_ai/#setting-api-keys) for details.",
-        "title": "AI Features"
-      },
-      "showChat": "Show Chat"
+        "linuxEnvHint": "On Linux, make sure the variable is defined in `~/.profile` (not just `~/.bashrc`) if you launch the application from a desktop shortcut. See the [documentation](https://theia-ide.org/docs/user_ai/#setting-api-keys) for details."
+      }
     },
     "ai-editor": {
       "contextMenu": "Ask AI",
@@ -1932,7 +2020,6 @@
       "todoTool": {
         "noTasks": "No tasks"
       },
-      "userInteractionCanceled": "Canceled",
       "userInteractionCommentPlaceholder": "Add a comment for this step...",
       "userInteractionEmpty": "Empty",
       "userInteractionFinishStep": "Finish",
@@ -1942,8 +2029,9 @@
       "userInteractionPreparing": "Preparing user interaction...",
       "userInteractionPreparingSteps": "Preparing: {0} ({1} steps)",
       "userInteractionPreparingTitle": "Preparing: {0}",
-      "userInteractionStepLabel": "Step {0} of {1}",
-      "userInteractionWorkingCopy": "Working Copy"
+      "userInteractionWorkingCopy": "Working Copy",
+      "userInteractionCanceled": "Canceled",
+      "userInteractionStepLabel": "Step {0} of {1}"
     },
     "ai-mcp": {
       "blockedServersLabel": "MCP Servers (autostart blocked)"
@@ -1979,6 +2067,7 @@
         "mdDescription": "Per-artifact overrides of `#ai-features.registry.autoUpdate#`, keyed by `skill:<skillId>`, `mcp:<serverId>` or `plugin:<pluginId>`. Entries are normally maintained through the gear menu in the Extensions view; an artifact without an entry follows the default."
       },
       "mcp": {
+        "registryLatestVersion": "MCP registry: {0}",
         "updated": "Updated MCP server \"{0}\"."
       },
       "plugin": {
@@ -2126,8 +2215,6 @@
       "configurePermissions": "Configure shell command permissions",
       "confirmExecution": "Confirm Shell Command",
       "denialReason": "Reason",
-      "executionCanceled": "Canceled",
-      "executionDenied": "Denied",
       "executionDeniedWithReason": "Denied with reason",
       "partialOutput": "Partial Output",
       "shellCommandAllowlist": {
@@ -2137,7 +2224,7 @@
         "description": "List of shell command patterns that should always be denied. Commands matching these patterns will be auto-rejected without confirmation. Uses pattern syntax: \"git push\" (exact match) or \"git push *\" (with any arguments). Ships with default patterns for dangerous commands (eval, exec, sudo, rm -rf, etc.)."
       },
       "timeout": "Timeout",
-      "workingDirectory": "Working directory"
+      "executionCanceled": "Canceled"
     },
     "ai-tool-sketchpad": {
       "addItemProperty": "Add Item Property",
@@ -2216,7 +2303,6 @@
       "optional": "optional",
       "selectAuth": "Select Authentication Method",
       "selectCollaboration": "Select collaboration option",
-      "serverUrl": "Server URL",
       "serverUrlDescription": "URL of the Open Collaboration Tools Server instance for live collaboration sessions",
       "sharedSession": "Shared a collaboration session",
       "startSession": "Start or join collaboration session",
@@ -2243,6 +2329,9 @@
         "collapseLeftPanel": "Toggle Left Panel",
         "collapseRightPanel": "Toggle Right Panel",
         "collapseTab": "Collapse Side Panel",
+        "hideSidePanelItem": "Hide from Side Bar",
+        "keepSidePanelItem": "Keep in Side Bar",
+        "resetHiddenSidePanelItems": "Reset Hidden Side Bar Items",
         "showNextTabGroup": "Switch to Next Tab Group",
         "showNextTabInGroup": "Switch to Next Tab in Group",
         "showPreviousTabGroup": "Switch to Previous Tab Group",
@@ -2258,10 +2347,23 @@
         "visual": "Display a visual preview of the tab."
       },
       "highlightModifiedTabs": "Controls whether a top border is drawn on modified (dirty) editor tabs or not.",
+      "http": {
+        "proxy": "The proxy setting to use. If not set, will be inherited from the `http_proxy` and `https_proxy` environment variables.",
+        "proxyAuthorization": "The value to send as the `Proxy-Authorization` header for every network request.",
+        "proxyStrictSSL": "Controls whether the proxy server certificate should be verified against the list of supplied CAs.",
+        "proxySupport": "Use the proxy support for extensions.",
+        "systemCertificates": "Controls whether CA certificates should be loaded from the OS. On Windows and macOS, a reload of the window is required after turning this off."
+      },
       "jumpListName": "Recent Workspaces",
       "keybinding": {
+        "characterRequiresCodeDispatch": "Character keybindings require the \"keyboard.dispatch\" preference to be set to \"code\".",
+        "commandModifierAltGraphCharacterUnavailable": "The logical character and the {0} command modifier cannot be produced together on the current keyboard layout.",
         "duplicateModifierError": "Can't parse keybinding {0} Duplicate modifiers",
+        "invalidCharacter": "Invalid Unicode character {0}.",
         "metaError": "Can't parse keybinding {0} meta is for OSX only",
+        "shiftedAltGraphCharacterUnavailable": "The logical character and Shift command modifier cannot be produced together on the current keyboard layout.",
+        "unavailableCharacter": "The key is not available on the current keyboard layout.",
+        "unknownScanCode": "Unknown scan code {0}. Use a supported KeyboardEvent.code name.",
         "unrecognizedKeyError": "Unrecognized key {0} in {1}"
       },
       "keybindingStatus": "{0} was pressed, waiting for more keys",
@@ -2284,6 +2386,7 @@
         "selectPerspective": "Select a perspective",
         "switchPerspective": "Switch Perspective (Experimental)"
       },
+      "pinnedTabSizing": "Controls the size of pinned editor tabs. Pinned tabs typically do not close until unpinned. Pinning a tab moves it to the end of the pinned group at the beginning of the tab bar. When set to \"shrink\", pinned tabs are additionally shown at a compact fixed size.",
       "quitMessage": "Any unsaved changes will not be saved.",
       "resetWorkbenchLayout": "Reset Workbench Layout",
       "searchbox": {
@@ -2295,14 +2398,20 @@
       },
       "secondaryWindow": {
         "alwaysOnTop": "When enabled, the secondary window stays above all other windows, including those of different applications.",
+        "closeBehavior": {
+          "close": "The views of the secondary window are closed. Views that would lose state, e.g. editors with unsaved changes, are moved back to the main window.",
+          "moveToMainWindow": "All views of the secondary window are moved back to the main window."
+        },
         "description": "Sets the initial position and size of the extracted secondary window.",
         "fullSize": "The position and size of the extracted widget will be the same as the running Theia application.",
         "halfWidth": "The position and size of the extracted widget will be half the width of the running Theia application.",
-        "originalSize": "The position and size of the extracted widget will be the same as the original widget."
+        "originalSize": "The position and size of the extracted widget will be the same as the original widget.",
+        "restore": "Controls whether secondary windows are restored on startup. When disabled, their views are restored in the main window instead."
       },
       "severity": {
         "log": "Log"
       },
+      "shellEnvironmentResolutionTimeout": "Controls the timeout in seconds before giving up resolving the environment of your login shell when the application starts. Its `PATH` lets terminals, tasks, debug adapters, and extensions find the tools that your shell configuration provides. Takes effect at the next start of the application.",
       "silentNotifications": "Controls whether to suppress notification popups.",
       "tabDefaultSize": "Specifies the default size for tabs.",
       "tabMaximize": "Controls whether to maximize tabs on double click.",
@@ -2357,6 +2466,8 @@
       "missingConfiguration": "Dynamic configuration '{0}:{1}' is missing or not applicable",
       "pause": "pause",
       "pauseAll": "Pause All",
+      "restartFrameFailed": "Failed to restart the frame.",
+      "restartFrameNotSupported": "The debug adapter does not support restarting frames.",
       "step": "step",
       "taskTerminatedBySignal": "Task '{0}' terminated by signal {1}.",
       "taskTerminatedForUnknownReason": "Task '{0}' terminated for unknown reason.",
@@ -2384,16 +2495,14 @@
       "editor.bracketPairColorization.enabled": "Controls whether bracket pair colorization is enabled or not. Use `#workbench.colorCustomizations#` to override the bracket highlight colors.",
       "editor.codeActions.triggerOnFocusChange": "Enable triggering `#editor.codeActionsOnSave#` when `#files.autoSave#` is set to `afterDelay`. Code Actions must be set to `always` to be triggered for window and focus changes.",
       "editor.detectIndentation": "Controls whether `#editor.tabSize#` and `#editor.insertSpaces#` will be automatically detected when a file is opened based on the file contents.",
+      "editor.hover.enabled2": "Hover is shown when holding `Control` or `Alt` (the opposite modifier of `#editor.multiCursorModifier#`)",
       "editor.inlayHints.enabled1": "Inlay hints are showing by default and hide when holding Ctrl+Alt",
       "editor.inlayHints.enabled2": "Inlay hints are hidden by default and show when holding Ctrl+Alt",
       "editor.inlayHints.fontFamily": "Controls font family of inlay hints in the editor. When set to empty, the `#editor.fontFamily#` is used.",
       "editor.inlayHints.fontSize": "Controls font size of inlay hints in the editor. As default the `#editor.fontSize#` is used when the configured value is less than `5` or greater than the editor font size.",
-      "editor.inlineSuggest.edits.experimental.enabled": "Controls whether to enable experimental edits in inline suggestions.",
-      "editor.inlineSuggest.edits.experimental.onlyShowWhenCloseToCursor": "Controls whether to only show inline suggestions when the cursor is close to the suggestion.",
-      "editor.inlineSuggest.edits.experimental.useInterleavedLinesDiff": "Controls whether to enable experimental interleaved lines diff in inline suggestions.",
-      "editor.inlineSuggest.edits.experimental.useMixedLinesDiff": "Controls whether to enable experimental edits in inline suggestions.",
       "editor.insertSpaces": "Insert spaces when pressing `Tab`. This setting is overridden based on the file contents when `#editor.detectIndentation#` is on.",
       "editor.quickSuggestions": "Controls whether suggestions should automatically show up while typing. This can be controlled for typing in comments, strings, and other code. Quick suggestion can be configured to show as ghost text or with the suggest widget. Also be aware of the `#editor.suggestOnTriggerCharacters#`-setting which controls if suggestions are triggered by special characters.",
+      "editor.suggest.selectionMode": "Controls whether a suggestion is selected when the widget shows. Note that this only applies to automatically triggered suggestions (`#editor.quickSuggestions#` and `#editor.suggestOnTriggerCharacters#`) and that a suggestion is always selected when explicitly invoked, e.g via `Ctrl+Space`.",
       "editor.suggestFontSize": "Font size for the suggest widget. When set to `0`, the value of `#editor.fontSize#` is used.",
       "editor.suggestLineHeight": "Line height for the suggest widget. When set to `0`, the value of `#editor.lineHeight#` is used. The minimum value is 8.",
       "editor.tabSize": "The number of spaces a tab is equal to. This setting is overridden based on the file contents when `#editor.detectIndentation#` is on.",
@@ -2442,6 +2551,7 @@
       "cwd": "Select current working directory for new external terminal"
     },
     "file-search": {
+      "placeholder": "Search files by name (append {0} to go to line or {1} to go to symbol)",
       "toggleExcludedFiles": " (Press {0} to show/hide excluded files)"
     },
     "fileDialog": {
@@ -2503,6 +2613,8 @@
       "editKeybindingTitle": "Edit Keybinding for {0}",
       "editWhenExpression": "Edit When Expression...",
       "editWhenExpressionTitle": "Edit When Expression for {0}",
+      "inactiveKeybinding": "Inactive on the current keyboard layout",
+      "interpretationShadowing": "A command-modifier interpretation takes precedence over this keybinding.",
       "keybinding": {
         "copy": "Copy Keybinding",
         "copyCommandId": "Copy Keybinding Command ID",
@@ -2511,10 +2623,13 @@
         "editWhenExpression": "Edit Keybinding When Expression..."
       },
       "keybindingCollidesValidation": "keybinding currently collides",
+      "keybindingDescription": "Logical key or key sequence separated by spaces. Use [ScanCode] for a physical key and [char:0x...] for reserved Unicode characters.",
+      "physicalRealizationUnavailable": "Physical realization unavailable",
       "requiredKeybindingValidation": "keybinding value is required",
       "resetKeybindingConfirmation": "Do you really want to reset this keybinding to its default value?",
       "resetKeybindingTitle": "Reset keybinding for {0}",
-      "resetMultipleKeybindingsWarning": "If multiple keybindings exist for this command, all of them will be reset."
+      "resetMultipleKeybindingsWarning": "If multiple keybindings exist for this command, all of them will be reset.",
+      "windowsRecorderGuidance": "Press the desired key combination, then press ENTER. AltGr combinations are saved as their logical character."
     },
     "localize": {
       "offlineTooltip": "Cannot connect to backend."
@@ -2680,8 +2795,18 @@
       "webviewWarnIfUnsecure": "Warns users that webviews are currently deployed insecurely."
     },
     "preferences": {
-      "ai-features": "AI Features",
+      "ai-features": {
+        "ai-enable": "AI Enablement",
+        "code-completion": "Code Completion",
+        "model-settings": "Model Settings",
+        "open-ai-custom": "{0} Custom Models",
+        "open-ai-official": "{0} Official Models",
+        "promptTemplates": "Prompt Templates",
+        "workspace-functions": "Workspace Functions"
+      },
       "hostedPlugin": "Hosted Plugin",
+      "restrictedSettings": "Workspace settings that are not applied in Restricted Mode",
+      "saveFailed": "Could not save {0}.",
       "sessionOverride": {
         "suffix": "Overridden by session",
         "suffixTooltip": "This preference has a session value set via --session-preference. Editing it here clears the session override for the rest of this session."
@@ -2690,18 +2815,17 @@
         "statusBar": "Session Preferences ({0})",
         "tooltipBody": "They were passed in via --session-preference and only live in memory. Click a setting name to jump to it in the Settings view.",
         "tooltipChangeNote": "Editing any of these clears its session override for this run. To use the saved values from the next launch on, restart without the --session-preference arguments.",
-        "tooltipHeader": "These settings are overridden for this session",
-        "valueOff": "off",
-        "valueOn": "on"
+        "tooltipHeader": "These settings are overridden for this session"
       },
-      "toolbar": "Toolbar"
+      "toolbar": "Toolbar",
+      "writeFailed": "Failed to write the settings to {0}."
     },
     "property-view": {
-      "directory": "Directory",
       "lastModified": "Last modified",
       "noProperties": "No properties available.",
       "properties": "Properties",
-      "symbolicLink": "Symbolic link"
+      "symbolicLink": "Symbolic link",
+      "directory": "Directory"
     },
     "remote": {
       "dev-container": {
@@ -2759,23 +2883,26 @@
       "dirtyDiff": {
         "close": "Close Change Peek View"
       },
-      "history": "History",
       "justNow": "just now",
       "mergeEditor": {
         "resetConfirmationTitle": "Do you really want to reset the merge result in this editor?"
       },
+      "multiDiffEditor": {
+        "goToNextFile": "Go to Next File",
+        "goToPreviousFile": "Go to Previous File",
+        "loadFailed": "Failed to load diff: {0}"
+      },
       "noChanges": "No changed files.",
       "noHistory": "No source control history available.",
-      "noHistoryForError": "There is no history available for {0}",
       "openCommit": "Open Commit",
       "pickHistoryItemRefs": "Pick History Item Reference...",
       "pickHistoryItemRefsPlaceholder": "Select one or more history item references",
-      "prepositionIn": "in",
       "refPickerBranches": "branches",
       "refPickerRemoteBranches": "remote branches",
       "refPickerTags": "tags",
       "unamend": "Unamend",
-      "unamendCommit": "Unamend commit"
+      "unamendCommit": "Unamend commit",
+      "history": "History"
     },
     "search-in-workspace": {
       "includeIgnoredFiles": "Include Ignored Files",
@@ -2785,7 +2912,9 @@
       "searchOnEditorModification": "Search the active editor when modified."
     },
     "secondary-window": {
-      "extract-widget": "Move View to Secondary Window"
+      "extract-widget": "Move View to Secondary Window",
+      "restore-all-widgets": "Move All Views to Main Window",
+      "restore-widget": "Move View to Main Window"
     },
     "shell-area": {
       "secondary": "Secondary Window"
@@ -2822,13 +2951,20 @@
       "taskIdLabel": "#{0}",
       "taskRestricted": "Task execution is disabled in Restricted Mode",
       "taskTerminatedBySignal": "Task '{0}' was terminated by signal {1}.",
-      "terminalWillBeReusedByTasks": "Terminal will be reused by tasks."
+      "terminalWillBeReusedByTasks": "Terminal will be reused by tasks.",
+      "variables": {
+        "defaultBuildTask": {
+          "description": "The name of the default build task"
+        }
+      }
     },
     "telemetry": {
       "filters": "Restrict the topic patterns delivered to each telemetry sink. Missing entries allow all sink interests; empty arrays disable a sink."
     },
     "terminal": {
+      "blockActions": "Terminal Block Actions",
       "defaultProfile": "The default profile used on {0}",
+      "enableCommandBlockActions": "Enable command block actions in the terminal. An action button is added to each command block. Its menu copies the command or output, scrolls to the top or bottom of the block, or asks AI about the block if AI features are enabled. Changes only apply to commands executed after this setting is modified. Only works when {0} is enabled.",
       "enableCommandHistory": "Track terminal commands and their output separately using shell injection. This enables use cases such as visually distinguishing commands in the UI and giving AI agents more structured access to terminals. Toggling this setting will not affect terminals that are already open.\n\n&nbsp;\n\nThis feature is currently only supported by task terminals and user terminals running bash or zsh.",
       "enableCommandSeparator": "Enable a visual separator between executed commands and their output in the terminal. Changes only apply to commands executed after this setting is modified. Only works when {0} is enabled.",
       "enableCopy": "Enable ctrl-c (cmd-c on macOS) to copy selected text",
@@ -2842,7 +2978,10 @@
       "profiles": "The profiles to present when creating a new terminal. Set the path property manually with optional args.\nSet an existing profile to `null` to hide the profile from the list, for example: `\"{0}\": null`.",
       "rendererType": "Controls how the terminal is rendered.",
       "rendererTypeDeprecationMessage": "The renderer type is no longer supported as an option.",
+      "scrollBlockBottom": "Scroll to Bottom of Block",
+      "scrollBlockTop": "Scroll to Top of Block",
       "selectProfile": "Select a profile for the new terminal",
+      "selectSplitProfile": "Select a profile for the split terminal",
       "shell.deprecated": "This is deprecated, the new recommended way to configure your default shell is by creating a terminal profile in 'terminal.integrated.profiles.{0}' and setting its profile name as the default in 'terminal.integrated.defaultProfile.{0}.'",
       "shellArgsLinux": "The command line arguments to use when on the Linux terminal.",
       "shellArgsOsx": "The command line arguments to use when on the macOS terminal.",
@@ -2863,8 +3002,6 @@
       "deleteGroup": "Delete Group",
       "deletePage": "Delete Page",
       "deleteTerminal": "Delete Terminal",
-      "group": "Group",
-      "label": "Terminals",
       "maximizeBottomPanel": "Maximize Bottom Panel",
       "minimizeBottomPanel": "Minimize Bottom Panel",
       "openTerminalManager": "Open Terminal Manager",
@@ -2873,7 +3010,8 @@
       "resetTerminalManagerLayout": "Reset Terminal Manager Layout",
       "tabsDisplay": "Controls how terminals are displayed. 'tree' shows multiple terminals in a single view with a tree view for management,'tabbed' shows each terminal in its own view in a separate tab.",
       "toggleTreeView": "Toggle Tree View",
-      "treeViewLocation": "The location of the terminal manager's tree view. Only applies when 'terminal.grouping.mode' is set to 'tree'."
+      "treeViewLocation": "The location of the terminal manager's tree view. Only applies when 'terminal.grouping.mode' is set to 'tree'.",
+      "group": "Group"
     },
     "test": {
       "cancelAllTestRuns": "Cancel All Test Runs",
@@ -2913,7 +3051,7 @@
       "confirmDialogMessage": "The extension \"{0}\" is unverified and might pose a security risk.",
       "confirmDialogTitle": "Are you sure you want to proceed with the installation?",
       "downloadCount": "Download count: {0}",
-      "duplicateVSIX": "Failed to install {0} from VSIX. The extension is already installed. Uninstall the existing extension before installing a new version from VSIX.",
+      "duplicateVSIX": "Failed to install {0} from VSIX. {1}",
       "errorFetching": "Error fetching extensions.",
       "errorFetchingConfigurationHint": "This could be caused by network configuration issues.",
       "failedInstallingVSIX": "Failed to install {0} from VSIX.",
@@ -2922,6 +3060,10 @@
       "onlyShowVerifiedExtensionsDescription": "This allows the {0} to only show verified extensions.",
       "onlyShowVerifiedExtensionsTitle": "Only Show Verified Extensions",
       "recommendedExtensions": "A list of the names of extensions recommended for use in this workspace.",
+      "replaceBuiltInVSIXMessage": "Version {1} of the extension '{0}' is built in. Do you want to replace the built-in version {1} with version {2} from this VSIX file?",
+      "replaceVSIXMessage": "Version {1} of the extension '{0}' is already installed. Do you want to replace it with version {2} from this VSIX file?",
+      "replaceVSIXTitle": "Extension Already Installed",
+      "replacedVSIX": "Replaced the extension '{0}' with version {1}. Reload the window to use it.",
       "restrictedModeInstallWarning": "The extension '{0}' may be disabled if it does not support running in Restricted Mode. Trust this workspace to ensure the extension works as expected.",
       "searchPlaceholder": "Search Extensions in {0}",
       "showInstalled": "Show Installed Extensions",
@@ -2937,7 +3079,6 @@
     },
     "workspace": {
       "bothAreDirectories": "Both resources are directories.",
-      "clickToManageTrust": "Click to manage trust settings.",
       "compareWithEachOther": "Compare with Each Other",
       "confirmDeletePermanently.description": "Failed to delete \"{0}\" using the Trash. Do you want to permanently delete instead?",
       "confirmDeletePermanently.solution": "You can disable the use of Trash in the preferences.",
@@ -2962,10 +3103,12 @@
       "removeFolder": "Are you sure you want to remove the following folder from the workspace?",
       "removeFolders": "Are you sure you want to remove the following folders from the workspace?",
       "restrictedModeDescription": "Some features are disabled because this workspace is not trusted.",
-      "restrictedModeNote": "*Please note: The workspace trust feature is currently under development in Theia; not all features are integrated with workspace trust yet*",
       "schema": {
         "folders": {
-          "description": "Root folders in the workspace"
+          "description": "Root folders in the workspace",
+          "name": {
+            "description": "An optional name for the folder, shown instead of the folder name"
+          }
         },
         "title": "Workspace File"
       },
@@ -3014,7 +3157,9 @@
         }
       },
       "workspaceFolderAdded": "A workspace with multiple roots was created. Do you want to save your workspace configuration as a file?",
-      "workspaceFolderAddedTitle": "Folder added to Workspace"
+      "workspaceFolderAddedTitle": "Folder added to Workspace",
+      "clickToManageTrust": "Click to manage trust settings.",
+      "restrictedModeNote": "*Please note: The workspace trust feature is currently under development in Theia; not all features are integrated with workspace trust yet*"
     }
   },
   "vsx.disabling": "Disabling",

@@ -44,8 +44,8 @@ import {
     ProgressContentData,
     ErrorContentData,
     QuestionContentData
-} from './chat-model';
-import { SerializableChatResponseContentData } from './chat-model-serialization';
+} from './chat-model.js';
+import { SerializableChatResponseContentData } from './chat-model-serialization.js';
 import { createToolCallError } from '@theia/ai-core/lib/common/language-model';
 import { ContributionProvider, ILogger, MaybePromise } from '@theia/core';
 
@@ -283,16 +283,17 @@ export class DefaultChatContentDeserializerContribution implements ChatContentDe
         registry.register({
             kind: 'toolCall',
             deserialize: (data: ToolCallContentData) => {
-                const wasInterrupted = data.finished !== true && data.result === undefined;
-                const finished = wasInterrupted || data.finished;
-                const result = wasInterrupted
-                    ? createToolCallError('Tool call was interrupted. No result is available.')
-                    : data.result;
+                // Restored tool calls have no live handler, so always mark them finished.
+                // A persisted (partial) result is preserved as-is; otherwise we synthesize
+                // a stand-in so the LLM history stays valid when the chat continues.
+                const result = data.result ?? createToolCallError(
+                    'Tool call was interrupted. No result is available.'
+                );
                 return new ToolCallChatResponseContentImpl(
                     data.id,
                     data.name,
                     data.arguments,
-                    finished,
+                    true,
                     result,
                     data.data
                 );

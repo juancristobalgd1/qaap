@@ -97,11 +97,13 @@ export function createTranscriptAgentSegmentsRowExtracted(ctx: MobileProjectsTra
         options?: {
             readonly deferHeavyContent?: boolean;
             readonly streaming?: boolean;
-            /** The specific agent message being rendered, if known -- lets
+            /**
+             * The specific agent message being rendered, if known -- lets
              *  cancellation be derived from THIS message rather than
              *  whichever agent message happens to be last in the
              *  conversation (which mislabels historical accordions once a
-             *  later turn has run). */
+             *  later turn has run).
+             */
             readonly message?: QaapAgentMessageDTO;
         },): HTMLElement {
         if (error && !options?.streaming) {
@@ -293,10 +295,12 @@ export function renderMobileExecutionEventTimelineExtracted(ctx: MobileProjectsT
             readonly conv?: QaapAgentConversationDTO;
             /** The failure reason recorded on the message being rendered (`msg.error`), if any. */
             readonly error?: string;
-            /** The specific agent message being rendered, if known -- see
+            /**
+             * The specific agent message being rendered, if known -- see
              *  {@link createTranscriptAgentSegmentsRow}'s `options.message`. Falls
              *  back to the conversation's last agent message when omitted (e.g.
-             *  benchmark/test callers that only have a `conv`). */
+             *  benchmark/test callers that only have a `conv`).
+             */
             readonly message?: QaapAgentMessageDTO;
         },): void {
         const { streaming, defer, conv, error, message } = options;

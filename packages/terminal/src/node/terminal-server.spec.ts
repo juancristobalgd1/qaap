@@ -15,8 +15,8 @@
 // *****************************************************************************
 
 import * as chai from 'chai';
-import { createTerminalTestContainer } from './test/terminal-test-container';
-import { ITerminalServer } from '../common/terminal-protocol';
+import { createTerminalTestContainer } from './test/terminal-test-container.js';
+import { ITerminalServer } from '../common/terminal-protocol.js';
 
 /**
  * Globals
@@ -38,5 +38,18 @@ describe('TerminalServer', function (): void {
         const args = ['--version'];
         const createResult = await terminalServer.create({ command: process.execPath, 'args': args });
         expect(createResult).to.be.greaterThan(-1);
+    });
+
+    it('reports the size that the terminal process writes its output for', async function (): Promise<void> {
+        const terminalId = await terminalServer.create({
+            command: process.execPath,
+            args: ['-e', 'setTimeout(() => { }, 10000);'],
+            options: { cols: 120, rows: 30 }
+        });
+        try {
+            expect(await terminalServer.getProcessInfo(terminalId)).to.deep.include({ dimensions: { cols: 120, rows: 30 } });
+        } finally {
+            await terminalServer.close(terminalId);
+        }
     });
 });

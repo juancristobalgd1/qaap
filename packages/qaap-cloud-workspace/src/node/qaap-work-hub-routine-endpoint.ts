@@ -114,7 +114,7 @@ export class QaapWorkHubRoutineEndpoint implements BackendApplicationContributio
     }
 
     protected handleUpdate(req: Request, res: Response): void {
-        const routine = this.getRoutineIfOwned(req, res, req.params.id);
+        const routine = this.getRoutineIfOwned(req, res, req.params.id as string);
         if (!routine) {
             return;
         }
@@ -133,7 +133,7 @@ export class QaapWorkHubRoutineEndpoint implements BackendApplicationContributio
             }
             updateBody = { ...body, cwd: resolved.cwd };
         }
-        const updated = this.store.update(req.params.id, updateBody);
+        const updated = this.store.update(req.params.id as string, updateBody);
         if (!updated) {
             res.status(404).json({ error: 'Routine not found.' });
             return;
@@ -142,10 +142,10 @@ export class QaapWorkHubRoutineEndpoint implements BackendApplicationContributio
     }
 
     protected handleDelete(req: Request, res: Response): void {
-        if (!this.getRoutineIfOwned(req, res, req.params.id)) {
+        if (!this.getRoutineIfOwned(req, res, req.params.id as string)) {
             return;
         }
-        if (!this.store.delete(req.params.id)) {
+        if (!this.store.delete(req.params.id as string)) {
             res.status(404).json({ error: 'Routine not found.' });
             return;
         }
@@ -153,11 +153,11 @@ export class QaapWorkHubRoutineEndpoint implements BackendApplicationContributio
     }
 
     protected handleRun(req: Request, res: Response): void {
-        if (!this.getRoutineIfOwned(req, res, req.params.id)) {
+        if (!this.getRoutineIfOwned(req, res, req.params.id as string)) {
             return;
         }
         try {
-            const routine = this.runner.runNow(req.params.id);
+            const routine = this.runner.runNow(req.params.id as string);
             res.json(routine);
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);

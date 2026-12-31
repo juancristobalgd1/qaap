@@ -33,7 +33,7 @@ import {
     ILogger
 } from '@theia/core';
 
-import { commandTemplate } from './command-prompt-template';
+import { commandTemplate } from './command-prompt-template.js';
 
 interface ParsedCommand {
     type: 'theia-command' | 'custom-handler' | 'no-command'
@@ -56,7 +56,7 @@ export class CommandChatAgent extends AbstractTextToModelParsingChatAgent<Parsed
     name = 'Command';
     languageModelRequirements: LanguageModelRequirement[] = [{
         purpose: 'command',
-        identifier: 'default/universal',
+        identifier: 'default/fast',
     }];
     override iconClass: string = 'codicon codicon-server-process';
     protected defaultLanguageModelPurpose: string = 'command';

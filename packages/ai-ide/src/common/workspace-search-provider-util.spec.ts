@@ -17,7 +17,7 @@
 import { expect } from 'chai';
 import { OS, URI } from '@theia/core';
 import { SearchInWorkspaceResult } from '@theia/search-in-workspace/lib/common/search-in-workspace-interface';
-import { optimizeSearchResults } from './workspace-search-provider-util';
+import { optimizeSearchResults, WorkspacePathResolver } from './workspace-search-provider-util.js';
 
 const result = (fileUri: string): SearchInWorkspaceResult => ({
     root: 'file:///workspace',
@@ -25,13 +25,19 @@ const result = (fileUri: string): SearchInWorkspaceResult => ({
     matches: [{ line: 3, character: 1, length: 4, lineText: '    hit  ' }]
 });
 
-const workspaceRoot = new URI('file:///workspace');
+/** Resolves paths below `file:///workspace` and treats everything else as external. */
+const workspaceResolver: WorkspacePathResolver = {
+    toWorkspaceRelativePath: (uri: URI) => {
+        const relative = new URI('file:///workspace').relative(uri)?.toString();
+        return relative === undefined ? undefined : `workspace/${relative}`;
+    }
+};
 
 describe('optimizeSearchResults', () => {
 
-    it('returns relative paths and trimmed line text for workspace hits', () => {
-        expect(optimizeSearchResults([result('file:///workspace/src/a.ts')], workspaceRoot)).to.deep.equal([
-            { file: 'src/a.ts', matches: [{ line: 3, text: 'hit' }] }
+    it('returns root-prefixed relative paths and trimmed line text for workspace hits', () => {
+        expect(optimizeSearchResults([result('file:///workspace/src/a.ts')], workspaceResolver)).to.deep.equal([
+            { file: 'workspace/src/a.ts', matches: [{ line: 3, text: 'hit' }] }
         ]);
     });
 
@@ -42,13 +48,13 @@ describe('optimizeSearchResults', () => {
 
         it('falls back to the native path, so it can be passed back to the file tools', () => {
             OS.backend.isWindows = true;
-            const [optimized] = optimizeSearchResults([result('file:///c%3A/external/data/x.ts')], workspaceRoot);
+            const [optimized] = optimizeSearchResults([result('file:///c%3A/external/data/x.ts')], workspaceResolver);
             expect(optimized.file).to.equal('C:\\external\\data\\x.ts');
         });
 
         it('falls back to the absolute path on POSIX', () => {
             OS.backend.isWindows = false;
-            const [optimized] = optimizeSearchResults([result('file:///external/data/x.ts')], workspaceRoot);
+            const [optimized] = optimizeSearchResults([result('file:///external/data/x.ts')], workspaceResolver);
             expect(optimized.file).to.equal('/external/data/x.ts');
         });
     });

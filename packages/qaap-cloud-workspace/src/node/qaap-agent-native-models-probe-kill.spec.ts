@@ -4,9 +4,9 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import * as childProcess from 'child_process';
+import childProcess from 'child_process';
 import { EventEmitter } from 'events';
-import * as fs from 'fs';
+import fs from 'fs';
 import * as path from 'path';
 import * as sinon from 'sinon';
 import { discoverClaudeCliModels } from './qaap-agent-native-models';

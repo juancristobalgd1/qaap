@@ -9,9 +9,11 @@
  * mounts are never available.
  */
 
-/** Built-in Claude Code tools QAIQ may use on VPS (no delegation, no IDE bridge).
+/**
+ * Built-in Claude Code tools QAIQ may use on VPS (no delegation, no IDE bridge).
  * Agent is included so the verification subagent can run — all other subagent types
- * are blocked by the subagent policy prompt and isKnownUnavailableSubagentType(). */
+ * are blocked by the subagent policy prompt and isKnownUnavailableSubagentType().
+ */
 export const QAAP_QAIQ_CORE_CODING_TOOLS = [
     'Read',
     'Write',

@@ -322,7 +322,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
     }
 
     protected async serve(req: Request, res: Response, route: QaapHandoffRoute, caller: QaapHandoffCaller, deviceId?: string): Promise<void> {
-        const id = req.params.id ?? '';
+        const id = req.params.id as string ?? '';
         if ((route === 'export' || route === 'heartbeat' || route === 'activate' || route === 'pull' || route === 'deviceAck' || route === 'deviceClaim' || route === 'sendToDevice' || route === 'remoteAuthorize')
             && !req.is('application/json')) {
             res.status(415).json({ error: 'bad_request', message: nls.localize('theia/qaap/handoff/jsonOnly', 'Send this request as JSON.') });
@@ -446,10 +446,18 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         res.json(this.service.heartbeat(caller, id, await this.readJsonBody(req)));
     }
 
+    /**
+     * body-parser 2 no longer sets `req._body` (body-parser 1 did). A request a global parser already read is recognised by
+     * what that parser leaves behind: the `req.body` it set, or an ended stream (the body can no longer be read here).
+     */
+    protected isBodyConsumed(req: Request): boolean {
+        return req.body !== undefined || req.readableEnded;
+    }
+
     /** A small JSON body, already parsed by a global JSON parser or read here (at most 16 KB). */
     protected async readJsonBody(req: Request, limit = 16 * 1024): Promise<unknown> {
-        if ((req as Request & { _body?: boolean })._body) {
-            return req.body;
+        if (this.isBodyConsumed(req)) {
+            return req.body === undefined ? {} : req.body;
         }
         const raw = await readQaapHandoffBody(req, limit);
         if (raw.length === 0) {
@@ -526,7 +534,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             planId: await this.billing?.planToSign(login),
         }, docker.getTenantBackendAssertionSecret(login));
         this.auth.logSecurityEvent('handoff_forwarded', { userLogin: login, deviceId: record.id, route });
-        const parsedJson = (req as Request & { _body?: boolean })._body ? Buffer.from(JSON.stringify(req.body ?? {}), 'utf8') : undefined;
+        const parsedJson = this.isBodyConsumed(req) ? Buffer.from(JSON.stringify(req.body ?? {}), 'utf8') : undefined;
         const headers: Record<string, string> = {
             host: `${target.host}:${target.port}`,
             accept: 'application/json',
@@ -684,7 +692,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
         if (!owned.online) {
             throw new QaapHandoffError('device_offline', nls.localize('theia/qaap/handoff/deviceOffline', '{0} is not online right now.', owned.deviceName));
         }
-        const id = req.params.id ?? '';
+        const id = req.params.id as string ?? '';
         let result: { conversationIds: readonly string[]; requests: Array<import('@theia/qaap-adapters/lib/common/qaap-cloud-handoff-transfer-protocol').QaapHandoffDeviceRequest> };
         if (this.isForwardingControlPlane()) {
             const root = this.auth.userWorkspaceRoot({ kind: 'authenticated', userLogin: login, session: session.stored, sessionId: session.sessionId }) ?? resolveUserReposRoot(resolveQaapReposRoot(), login);
@@ -791,7 +799,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
             res.status(404).end();
             return;
         }
-        const id = req.params.id ?? '';
+        const id = req.params.id as string ?? '';
         const body = await this.readJsonBody(req, QAAP_REMOTE_MESSAGE_MAX_BODY_BYTES);
         const limiter = isRecord(body) && body.kind === 'watch' ? this.watchLimiter : this.commandLimiter;
         if (!limiter.tryTake(login.toLowerCase())) {
@@ -926,7 +934,7 @@ export class QaapHandoffConversationEndpoint implements BackendApplicationContri
      * laptop sleeps, and nothing else would hold it).
      */
     protected protectArmedTenant(login: string, route: QaapHandoffRoute, req: Request): void {
-        const body = (req as Request & { _body?: boolean })._body ? req.body as { armed?: unknown; ttlMs?: unknown } | undefined : undefined;
+        const body = this.isBodyConsumed(req) ? req.body as { armed?: unknown; ttlMs?: unknown } | undefined : undefined;
         if (route === 'heartbeat' && body?.armed === true) {
             const ttl = typeof body.ttlMs === 'number' && Number.isFinite(body.ttlMs) ? Math.min(QAAP_HANDOFF_MAX_ARMED_TTL_MS, Math.max(0, body.ttlMs)) : QAAP_HANDOFF_MAX_ARMED_TTL_MS;
             this.activity?.protect(login, ttl + ARMED_TENANT_GRACE_MS, 'user');

@@ -36,8 +36,8 @@ import {
     ChatRequestInvocation,
     ThinkingChatResponseContent,
     ToolCallChatResponseContent,
-} from '../common';
-import { TASK_CONTEXT_VARIABLE } from './task-context-variable';
+} from '../common/index.js';
+import { TASK_CONTEXT_VARIABLE } from './task-context-variable.js';
 
 @injectable()
 export class AgentDelegationTool implements ToolProvider {
@@ -66,7 +66,7 @@ export class AgentDelegationTool implements ToolProvider {
                 'Each result ends with a "[delegation sessionId: <id>]" line. To send a follow-up request to the same agent with its previous conversation retained ' +
                 '(e.g. to request fixes after reviewing its result), pass that id as sessionId. Prefer resuming for follow-ups on the same task; ' +
                 'start a fresh session (omit sessionId) for unrelated tasks, as a resumed session grows with every round. ' +
-                'You may optionally pass a taskContextId to make a specific task context (e.g. a plan) available to the delegated agent via its system prompt.',
+                'You may optionally pass a taskContextId to attach a specific task context (e.g. a plan) to the delegated session.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -78,11 +78,16 @@ export class AgentDelegationTool implements ToolProvider {
                     prompt: {
                         type: 'string',
                         description:
-                            'The task, question, or prompt to pass to the specified agent.',
+                            'The task, question, or prompt to pass to the specified agent. Include the overall goal, the specific question, ' +
+                            'and relevant file paths. Keep the question narrow (e.g. "list every call site of X with surrounding lines"); ' +
+                            'vague prompts produce slow, generic reports. ' +
+                            'To pass a skill, include /<qualified-skill-name> so the delegated agent can load it. ' +
+                            'To invoke a registered slash command in the delegated request, include /command arguments. ' +
+                            'Put each on its own line, separate from the task instructions.',
                     },
                     taskContextId: {
                         type: 'string',
-                        description: 'Optional task context ID to make available to the delegated agent. The agent will see the task context in its system prompt.',
+                        description: 'Optional ID of a task context to attach to the delegated session. The agent may read it through its prompt or its context tools.',
                     },
                     sessionId: {
                         type: 'string',
@@ -102,6 +107,15 @@ export class AgentDelegationTool implements ToolProvider {
 
     getDelegation(toolCallId: string): { prompt: string; invocation: ChatRequestInvocation } | undefined {
         return this.pendingDelegations.get(toolCallId);
+    }
+
+    cancelDelegation(toolCallId: string): void {
+        const delegation = this.pendingDelegations.get(toolCallId);
+        if (delegation) {
+            delegation.invocation.requestCompleted.then(request =>
+                this.getChatService().cancelRequest(request.session.id, request.id)
+            ).catch(error => this.logger.error('Failed to cancel delegation', error));
+        }
     }
 
     private async delegateToAgent(
@@ -226,6 +240,8 @@ export class AgentDelegationTool implements ToolProvider {
                 }
             }
 
+            const sessionIdSuffix = `[delegation sessionId: ${session.id}]`;
+
             // Send the request. The `finally` releases the event bubbling on every outcome: a resumed
             // session is long-lived, so leaking a listener per failed round would forward its events
             // into stale parent responses.
@@ -237,7 +253,7 @@ export class AgentDelegationTool implements ToolProvider {
                 let response: ChatRequestInvocation | undefined;
                 try {
                     if (ctx.cancellationToken?.isCancellationRequested) {
-                        return 'Operation cancelled by user';
+                        return `Operation cancelled by user\n\n${sessionIdSuffix}`;
                     }
 
                     const chatService = this.getChatService();
@@ -290,14 +306,14 @@ export class AgentDelegationTool implements ToolProvider {
 
                         // Return the raw text to the top-level Agent, as a tool result. The session id
                         // allows the caller to send follow-up requests into the same session.
-                        const sessionIdSuffix = `[delegation sessionId: ${session.id}]`;
-                        return stringResult ? `${stringResult}\n\n${sessionIdSuffix}` : sessionIdSuffix;
+                        const cancellationNotice = result.isCanceled ? `Delegation to agent '${agentId}' was cancelled by the user.` : '';
+                        return [stringResult, cancellationNotice, sessionIdSuffix].filter(text => text !== '').join('\n\n');
                     } catch (completionError) {
                         if (
                             completionError instanceof Error &&
                             completionError.message.includes('cancelled')
                         ) {
-                            return 'Operation cancelled by user';
+                            return `Operation cancelled by user\n\n${sessionIdSuffix}`;
                         }
                         const errorMsg = `Failed to complete response from agent '${agentId}': ${completionError instanceof Error ? completionError.message : completionError}`;
                         this.logger.error(errorMsg, completionError);
@@ -322,7 +338,7 @@ export class AgentDelegationTool implements ToolProvider {
     /**
      * Makes the given task context the session's task context, replacing a previously set one.
      * `addVariables` deduplicates on variable id *and* argument, so adding a different task context
-     * id would otherwise leave the session with both in its system prompt.
+     * id would otherwise leave both attached to the session.
      */
     private setTaskContext(context: ChatContextManager, taskContextId: string): void {
         const staleIndices = context.getVariables().reduce<number[]>((indices, variable, index) => {

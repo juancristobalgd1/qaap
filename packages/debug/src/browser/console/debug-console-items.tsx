@@ -15,10 +15,10 @@
 // *****************************************************************************
 
 import * as React from '@theia/core/shared/react';
-import { DebugProtocol } from '@vscode/debugprotocol/lib/debugProtocol';
+import { DebugProtocol } from '@vscode/debugprotocol/lib/debugProtocol.js';
 import { codicon, SingleTextInputDialog } from '@theia/core/lib/browser';
 import { ConsoleItem, CompositeConsoleItem } from '@theia/console/lib/browser/console-session';
-import { DebugSession, formatMessage } from '../debug-session';
+import { DebugSession, formatMessage } from '../debug-session.js';
 import { Severity } from '@theia/core/lib/common/severity';
 import * as monaco from '@theia/monaco-editor-core';
 import { generateUuid, nls } from '@theia/core';
@@ -70,6 +70,10 @@ export class ExpressionContainer implements CompositeConsoleItem {
         return !!this.presentationHint?.lazy;
     }
 
+    get readOnly(): boolean {
+        return !!this.presentationHint?.attributes?.includes('readOnly') || this.lazy;
+    }
+
     async resolveLazy(): Promise<void> {
         const { session, variablesReference, lazy } = this;
         if (!session || !variablesReference || !lazy) {
@@ -92,12 +96,17 @@ export class ExpressionContainer implements CompositeConsoleItem {
 
     protected elements: Promise<ExpressionContainer[]> | undefined;
     async getElements(): Promise<IterableIterator<ExpressionContainer>> {
-        if (!this.hasElements || !this.session) {
+        if (!this.hasElements) {
             return [][Symbol.iterator]();
         }
         if (!this.elements) {
+            if (!this.session) {
+                // Nothing was resolved while the session ran, and there is no session left to resolve it with.
+                return [][Symbol.iterator]();
+            }
             this.elements = this.doResolve();
         }
+        // What was resolved while the session ran stays available after it has ended, as it does in VS Code.
         return (await this.elements)[Symbol.iterator]();
     }
     protected async doResolve(): Promise<ExpressionContainer[]> {
@@ -166,6 +175,47 @@ export class ExpressionContainer implements CompositeConsoleItem {
         }
     }
 
+    protected async evaluateForClipboard(expression: string, context: DebugProtocol.EvaluateArguments['context'], fallback: string): Promise<string> {
+        const { session } = this;
+        if (!session) {
+            return fallback;
+        }
+        try {
+            const evaluationContext = session.capabilities.supportsClipboardContext ? 'clipboard' : context;
+            return (await session.evaluate(expression, evaluationContext)).result;
+        } catch {
+            return fallback;
+        }
+    }
+
+    protected async openSetValueDialog(title: string, initialValue: string, setValue: (value: string) => Promise<void>): Promise<void> {
+        const input = new SingleTextInputDialog({
+            title,
+            initialValue,
+            placeholder: nls.localizeByDefault('Value'),
+            validate: async (value, mode) => {
+                if (!value) {
+                    return false;
+                }
+                if (mode === 'open') {
+                    try {
+                        await setValue(value);
+                    } catch (error) {
+                        console.error('setValue failed:', error);
+                        if (error.body?.error) {
+                            const errorMessage: DebugProtocol.Message = error.body.error;
+                            if (errorMessage.showUser) {
+                                return formatMessage(errorMessage.format, errorMessage.variables);
+                            }
+                        }
+                    }
+                }
+                return true;
+            }
+        });
+        await input.open();
+    }
+
 }
 export namespace ExpressionContainer {
     export interface Options {
@@ -214,16 +264,12 @@ export class DebugVariable extends ExpressionContainer {
         return this._value || this.variable.value;
     }
 
-    get readOnly(): boolean {
-        return this.presentationHint?.attributes?.includes('readOnly') || this.lazy;
-    }
-
     override render(): React.ReactNode {
         const { type, value, name, lazy } = this;
         return <div className={this.variableClassName}>
             <span title={type || name} className='name' ref={this.setNameRef}>{name}{(value || lazy) && ': '}</span>
             {lazy && <span title={nls.localizeByDefault('Click to expand')} className={codicon('eye') + ' lazy-button'} onClick={this.handleLazyButtonClick} />}
-            <span title={value} className='value' ref={this.setValueRef}>{value}</span>
+            <span title={value} className='value'>{value}</span>
         </div>;
     }
 
@@ -267,21 +313,33 @@ export class DebugVariable extends ExpressionContainer {
         this.namedVariables = response.body.namedVariables;
         this.indexedVariables = response.body.indexedVariables;
         this.elements = undefined;
+        if (this.belongsToExpression) {
+            // The Variables view shows other instances of this variable, so it has to fetch them again to show the new value.
+            this.session.currentFrame?.forgetScopes();
+        }
         this.session['fireDidChange']();
     }
 
-    get supportCopyValue(): boolean {
-        return !!this.valueRef && document.queryCommandSupported('copy');
-    }
-    copyValue(): void {
-        const selection = document.getSelection();
-        if (this.valueRef && selection) {
-            selection.selectAllChildren(this.valueRef);
-            document.execCommand('copy');
+    /**
+     * Whether this variable is a child of an evaluated expression, e.g. a watch expression,
+     * rather than of a scope of the current stack frame.
+     */
+    protected get belongsToExpression(): boolean {
+        let container: ExpressionContainer = this.parent;
+        while (container instanceof DebugVariable) {
+            container = container.parent;
         }
+        return container instanceof ExpressionItem;
     }
-    protected valueRef: HTMLSpanElement | undefined;
-    protected setValueRef = (valueRef: HTMLSpanElement | null): void => { this.valueRef = valueRef || undefined; };
+
+    get supportCopyValue(): boolean {
+        return !!this.value;
+    }
+    async getValueToCopy(): Promise<string> {
+        return this.evaluateName
+            ? await this.evaluateForClipboard(this.evaluateName, 'variables', this.value)
+            : this.value;
+    }
 
     get supportCopyAsExpression(): boolean {
         return !!this.nameRef && document.queryCommandSupported('copy');
@@ -300,31 +358,7 @@ export class DebugVariable extends ExpressionContainer {
         if (!this.supportSetVariable || this.readOnly) {
             return;
         }
-        const input = new SingleTextInputDialog({
-            title: nls.localize('theia/debug/debugVariableInput', 'Set {0} Value', this.name),
-            initialValue: this.value,
-            placeholder: nls.localizeByDefault('Value'),
-            validate: async (value, mode) => {
-                if (!value) {
-                    return false;
-                }
-                if (mode === 'open') {
-                    try {
-                        await this.setValue(value);
-                    } catch (error) {
-                        console.error('setValue failed:', error);
-                        if (error.body?.error) {
-                            const errorMessage: DebugProtocol.Message = error.body.error;
-                            if (errorMessage.showUser) {
-                                return formatMessage(errorMessage.format, errorMessage.variables);
-                            }
-                        }
-                    }
-                }
-                return true;
-            }
-        });
-        await input.open();
+        await this.openSetValueDialog(nls.localize('theia/debug/debugVariableInput', 'Set {0} Value', this.name), this.value, value => this.setValue(value));
     }
 
 }

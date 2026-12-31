@@ -26,11 +26,12 @@ import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { WorkspaceService } from '@theia/workspace/lib/browser/workspace-service';
 import { FileStat } from '@theia/filesystem/lib/common/files';
 import { ContextFileValidationService, FileValidationState } from '@theia/ai-chat/lib/browser/context-file-validation-service';
-import { ContextFileValidationServiceImpl } from './context-file-validation-service-impl';
-import { WorkspaceFunctionScope } from './workspace-functions';
+import { ContextFileValidationServiceImpl } from './context-file-validation-service-impl.js';
+import { WorkspaceFunctionScope } from './workspace-functions.js';
 import { AiConfigurationService } from '@theia/ai-core';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
+import { withWorkspaceServiceDefaults } from '@theia/workspace/lib/browser/test/with-workspace-service-defaults';
 
 disableJSDOM();
 
@@ -79,7 +80,8 @@ describe('ContextFileValidationService', () => {
             roots: Promise.resolve([{
                 resource: workspaceRoot,
                 isDirectory: true
-            } as FileStat])
+            } as FileStat]),
+            onWorkspaceChanged: () => ({ dispose: () => { } })
         } as unknown as WorkspaceService;
 
         // Mock FileService
@@ -111,7 +113,7 @@ describe('ContextFileValidationService', () => {
         } as unknown as PreferenceService;
 
         container.bind(FileService).toConstantValue(mockFileService);
-        container.bind(WorkspaceService).toConstantValue(mockWorkspaceService);
+        container.bind(WorkspaceService).toConstantValue(withWorkspaceServiceDefaults(mockWorkspaceService));
         container.bind(PreferenceService).toConstantValue(mockPreferenceService);
         container.bind(AiConfigurationService).toConstantValue({
             get: <T>(_name: string, fallback?: T) => fallback,
@@ -301,6 +303,17 @@ describe('ContextFileValidationService', () => {
                     isDirectory: true
                 } as FileStat
             ];
+            // Also override the async roots property for multi-root path resolution
+            (mockWorkspaceService as { roots: Promise<FileStat[]> }).roots = Promise.resolve([
+                {
+                    resource: workspaceRoot,
+                    isDirectory: true
+                } as FileStat,
+                {
+                    resource: workspaceRoot2,
+                    isDirectory: true
+                } as FileStat
+            ]);
 
             // Add files in the second workspace
             existingFiles.set('file:///home/user/other-project/index.js', true);
@@ -314,23 +327,28 @@ describe('ContextFileValidationService', () => {
         });
 
         it('should validate file in first workspace root', async () => {
-            const result = await validationService.validateFile('src/index.tsx');
+            // Use root-prefixed path since resolveRelativePath requires it in multi-root
+            const result = await validationService.validateFile('workspace/src/index.tsx');
             expect(result.state).to.equal(FileValidationState.VALID);
         });
 
         it('should validate file in second workspace root with relative path', async () => {
-            const result = await validationService.validateFile('index.js');
-            expect(result.state).to.equal(FileValidationState.INVALID_SECONDARY);
+            // Use root-prefixed path since resolveRelativePath requires it in multi-root
+            const result = await validationService.validateFile('other-project/index.js');
+            // With multi-root support, files in any root are valid
+            expect(result.state).to.equal(FileValidationState.VALID);
         });
 
         it('should validate file in second workspace root with absolute path', async () => {
             const result = await validationService.validateFile('/home/user/other-project/index.js');
-            expect(result.state).to.equal(FileValidationState.INVALID_SECONDARY);
+            // With multi-root support, files in any root are valid
+            expect(result.state).to.equal(FileValidationState.VALID);
         });
 
         it('should validate file in second workspace root with file:// URI', async () => {
             const result = await validationService.validateFile('file:///home/user/other-project/lib/utils.js');
-            expect(result.state).to.equal(FileValidationState.INVALID_SECONDARY);
+            // With multi-root support, files in any root are valid
+            expect(result.state).to.equal(FileValidationState.VALID);
         });
 
         it('should still reject files outside both workspace roots', async () => {

@@ -20,9 +20,11 @@ import { isTranscriptScrollNearBottom } from '../common/qaap-transcript-user-scr
 /** Keep in sync with `qaap-transcript-scroll-intent` (string literal avoids circular import). */
 const TRANSCRIPT_USER_SCROLL_INTENT_AT_ATTR = 'data-transcript-user-scroll-intent-at';
 const TRANSCRIPT_USER_SCROLL_INTENT_REASON_ATTR = 'data-transcript-user-scroll-intent-reason';
-/** Reading-runway chrome the consumer (render-ui) installs to pin a turn for reading.
+/**
+ * Reading-runway chrome the consumer (render-ui) installs to pin a turn for reading.
  * Cleared here whenever the reader (re)adopts the live edge, otherwise the runway
- * spacer would leave dead space below the tail that follow-tail scrolls into. */
+ * spacer would leave dead space below the tail that follow-tail scrolls into.
+ */
 const TRANSCRIPT_READING_RUNWAY_CLASS = 'theia-mod-transcript-reading-runway';
 const TRANSCRIPT_READING_ANCHOR_CLASS = 'theia-mod-transcript-reading-anchor';
 const TRANSCRIPT_READING_CONTEXT_PROPERTY = '--qaap-transcript-reading-context-px';
@@ -81,9 +83,11 @@ export function captureTranscriptScrollAnchor(scroller: HTMLElement): Transcript
     };
 }
 
-/** Smallest scroll correction worth writing. Sub-pixel restores only cost a reflow + a
+/**
+ * Smallest scroll correction worth writing. Sub-pixel restores only cost a reflow + a
  * spurious `scroll` event (which re-runs every scroll listener) without moving the viewport,
- * so during detached streaming — where this runs on every SSE tick — they read as jank. */
+ * so during detached streaming — where this runs on every SSE tick — they read as jank.
+ */
 const ANCHOR_RESTORE_MIN_DELTA_PX = 0.5;
 
 /** Returns `true` only when the viewport actually moved, so callers can skip follow-up work. */

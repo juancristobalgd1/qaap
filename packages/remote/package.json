@@ -1,23 +1,23 @@
 {
   "name": "@theia/remote",
-  "version": "1.76.0",
+  "version": "1.78.1",
   "description": "Theia - Remote",
+  "type": "module",
   "dependencies": {
-    "@theia/core": "1.76.0",
-    "@theia/filesystem": "1.76.0",
-    "@theia/qaap-archive": "1.76.0",
-    "@theia/userstorage": "1.76.0",
-    "@theia/variable-resolver": "1.76.0",
-    "@theia/workspace": "1.76.0",
-    "archiver": "^5.3.2",
+    "@theia/core": "1.78.1",
+    "@theia/filesystem": "1.78.1",
+    "@theia/userstorage": "1.78.1",
+    "@theia/variable-resolver": "1.78.1",
+    "@theia/workspace": "1.78.1",
+    "archiver": "^8.0.0",
     "express-http-proxy": "^2.1.2",
     "glob": "^8.1.0",
-    "socket.io": "^4.8.3",
-    "socket.io-client": "^4.8.3",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
     "ssh-config": "~5.0.4",
     "ssh2": "^1.17.0",
     "ssh2-sftp-client": "^9.1.0",
-    "tslib": "^2.8.1"
+    "tslib": "^2.9.1"
   },
   "publishConfig": {
     "access": "public"
@@ -53,8 +53,8 @@
     "watch": "theiaext watch"
   },
   "devDependencies": {
-    "@theia/ext-scripts": "1.76.0",
-    "@types/archiver": "^5.3.4",
+    "@theia/ext-scripts": "1.78.1",
+    "@types/archiver": "^8.0.0",
     "@types/express-http-proxy": "^1.6.7",
     "@types/glob": "^8.1.0",
     "@types/ssh2": "^1.15.6",
@@ -63,5 +63,12 @@
   "nyc": {
     "extends": "../../configs/nyc.json"
   },
-  "gitHead": "21358137e41342742707f660b8e222f940a27652"
+  "gitHead": "21358137e41342742707f660b8e222f940a27652",
+  "exports": {
+    "./package.json": "./package.json",
+    "./lib/*.json": "./lib/*.json",
+    "./lib/*.js": "./lib/*.js",
+    "./lib/*": "./lib/*.js",
+    "./*": "./*"
+  }
 }

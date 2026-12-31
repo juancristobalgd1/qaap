@@ -5,7 +5,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import { createPluginHostProxyAgentParams } from './plugin-host-proxy';
+import { createPluginHostProxyAgentParams } from './plugin-host-proxy.js';
 
 describe('plugin-host-proxy', () => {
     it('reads the current proxy and certificate preferences dynamically', async () => {

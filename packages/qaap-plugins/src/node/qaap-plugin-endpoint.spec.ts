@@ -6,7 +6,7 @@
 import { expect } from 'chai';
 import * as http from 'http';
 import type { AddressInfo } from 'net';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { QAAP_PLUGINS_API_PATH, QaapPluginError, QaapPluginErrorCode } from '../common/qaap-plugin-types';
 import type { QaapGithubAuthContext } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapPluginCatalogService } from './qaap-plugin-catalog-service';

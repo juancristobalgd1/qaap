@@ -79,8 +79,10 @@ class FakeTaskRunner {
         this.logs.set(taskId, log);
     }
 
-    /** Fires an `onDidChangeTask` completion for `taskId`, as the real runner does when a task settles.
-     *  `extra` merges additional task fields (e.g. `verification`/`review`) into the settled task. */
+    /**
+     * Fires an `onDidChangeTask` completion for `taskId`, as the real runner does when a task settles.
+     *  `extra` merges additional task fields (e.g. `verification`/`review`) into the settled task.
+     */
     finishTask(taskId: string, state: QaapAgentTask['state'] = 'completed', extra: Partial<QaapAgentTask> = {}): void {
         const task: QaapAgentTask = { id: taskId, title: '', command: '', cwd: '/repo', state, createdAt: 0, ...extra };
         for (const listener of [...this.listeners]) {
@@ -160,8 +162,10 @@ class FakeResearchStore {
         return (this.ledgers.get(goal.cwd) ?? []).filter(record => record.goalId === goal.id);
     }
 
-    /** Sync stand-in: returning void (not a Promise) keeps `persistRecord` from yielding a
-     *  microtask so tests can finish the propose task in the same turn as `callStartNewRound`. */
+    /**
+     * Sync stand-in: returning void (not a Promise) keeps `persistRecord` from yielding a
+     *  microtask so tests can finish the propose task in the same turn as `callStartNewRound`.
+     */
     upsertRecord(cwd: string, record: ResearchExperimentRecord): void {
         const list = this.ledgers.get(cwd) ?? [];
         const index = list.findIndex(existing => existing.id === record.id);
@@ -188,8 +192,10 @@ class FakeResearchStore {
     }
 }
 
-/** Exposes the runner's protected phase methods for direct, focused testing — same pattern as
- *  `TestableQaapAgentTaskRunner` in the sibling verification spec. */
+/**
+ * Exposes the runner's protected phase methods for direct, focused testing — same pattern as
+ *  `TestableQaapAgentTaskRunner` in the sibling verification spec.
+ */
 class TestableQaapResearchRunner extends QaapResearchRunner {
     public callStartNewRound(goal: ResearchGoal, round: number): Promise<void> {
         return this.startNewRound(goal, round);
@@ -254,11 +260,13 @@ function proposalBlock(config: Record<string, unknown>, extra: Partial<{ hypothe
 
 const METRIC: ResearchMetricSpec = { name: 'accuracy', direction: 'max', metricCommand: 'python measure.py', primary: true, target: 0.9 };
 
-/** Real QAIQ/Claude Code stream-json log captured from a smoke test where the propose turn's CLI
+/**
+ * Real QAIQ/Claude Code stream-json log captured from a smoke test where the propose turn's CLI
  *  process exited 0 having authenticated nothing: `{"type":"result","is_error":true,"result":
  *  "Failed to authenticate: OAuth session expired and could not be refreshed"}`. Before the BUG 1
  *  fix the runner could not tell this apart from a no-op turn and burned the whole round budget
- *  re-prompting an agent that could never respond. */
+ *  re-prompting an agent that could never respond.
+ */
 function loadAuthFailureFixture(): string {
     return fs.readFileSync(path.resolve(__dirname, '../../test-resources/qaap-research-agent-turn-auth-failure.jsonl'), 'utf8');
 }
@@ -644,11 +652,13 @@ describe('QaapResearchRunner state machine', () => {
 
     describe('repeat-config guard: fingerprints the REAL file change, not the agent\'s declared config', () => {
 
-        /** `status` always reports the same file changed, simulating the runner observing the
+        /**
+         * `status` always reports the same file changed, simulating the runner observing the
          *  identical real edit round after round — independent of anything a test declares as the
          *  agent's `config`. `/repo` is not a real directory, so `fs.readFileSync` inside
          *  `collectRealFileChanges` always fails the same way for the same path, which is exactly
-         *  what makes the resulting fingerprint stable and comparable across rounds here. */
+         *  what makes the resulting fingerprint stable and comparable across rounds here.
+         */
         function stubGitSameRealChange(): { runGit: (cwd: string, args: readonly string[]) => { stdout: string; ok: boolean } } {
             let shaCounter = 0;
             return {

@@ -22,11 +22,11 @@ FrontendApplicationConfigProvider.set({});
 import { expect } from 'chai';
 import { MessageService } from '@theia/core';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
-import { PromptService, ToolCallContentResult, ToolInvocationRegistry, ToolRequest } from '@theia/ai-core';
-import { MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/mcp-server-manager';
-import type { MCPFrontendServiceImpl } from './mcp-frontend-service';
-const { MCPFrontendServiceImpl: MCPFrontendServiceImplConstructor, mapCallContent } = require('./mcp-frontend-service') as
-    { MCPFrontendServiceImpl: new () => MCPFrontendServiceImpl, mapCallContent: (callContent: Record<string, unknown>) => ToolCallContentResult };
+import { PromptService, ToolInvocationRegistry, ToolRequest } from '@theia/ai-core';
+import { MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/mcp-server-manager.js';
+import type { MCPFrontendServiceImpl } from './mcp-frontend-service.js';
+// Loaded after the frontend application config has been set above, as imports are evaluated first.
+const { MCPFrontendServiceImpl: MCPFrontendServiceImplConstructor, mapCallContent } = await import('./mcp-frontend-service.js');
 
 disableJSDOM();
 
@@ -87,6 +87,39 @@ describe('MCPFrontendServiceImpl', () => {
                 }]
             })
         };
+    });
+
+    describe('sanitizeMCPName', () => {
+        it('keeps valid names', () => {
+            expect(service['sanitizeMCPName']('my_server-123')).to.equal('my_server-123');
+        });
+
+        it('trims the name and replaces invalid characters with underscores', () => {
+            expect(service['sanitizeMCPName'](' My Server! ')).to.equal('My_Server_');
+        });
+    });
+
+    it('uses the sanitized server name for tool IDs, provider and prompt fragment', async () => {
+        const toolCalls: string[] = [];
+        const serverManager = (service as unknown as { mcpServerManager: Partial<MCPServerManager> }).mcpServerManager;
+        serverManager.callTool = async (serverName: string, toolName: string) => {
+            toolCalls.push(`${serverName}:${toolName}`);
+            return { content: [] };
+        };
+
+        await service.registerTools('My Server');
+
+        expect(toolRegistry.unregisteredProviders).to.deep.equal(['mcp_My_Server']);
+        expect(promptService.removed).to.deep.equal(['mcp_My_Server_tools']);
+        expect(toolRegistry.registered.map(tool => ({ id: tool.id, name: tool.name, providerName: tool.providerName }))).to.deep.equal([{
+            id: 'mcp_My_Server_create_project_confirm',
+            name: 'mcp_My_Server_create_project_confirm',
+            providerName: 'mcp_My_Server'
+        }]);
+        expect(promptService.added).to.deep.equal(['mcp_My_Server_tools']);
+
+        await toolRegistry.registered[0].handler('{}');
+        expect(toolCalls).to.deep.equal(['My Server:create_project_confirm']);
     });
 
     it('starts the server and registers tools', async () => {

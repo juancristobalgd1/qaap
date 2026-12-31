@@ -290,10 +290,12 @@ export function createTranscriptMessageRowExtracted(ctx: MobileProjectsTranscrip
         options?: {
             readonly deferHeavyContent?: boolean;
             readonly streaming?: boolean;
-            /** Only meaningful for `role === 'agent'`: lets a turn rendered with no
+            /**
+             * Only meaningful for `role === 'agent'`: lets a turn rendered with no
              *  segments at all (e.g. raw shell stdout -- no tool calls, no thinking)
              *  still show the turn-provenance badge. See
-             *  {@link syncTranscriptStandaloneTurnProvenance}. */
+             *  {@link syncTranscriptStandaloneTurnProvenance}.
+             */
             readonly conv?: QaapAgentConversationDTO;
             readonly message?: QaapAgentMessageDTO;
         },): HTMLElement {

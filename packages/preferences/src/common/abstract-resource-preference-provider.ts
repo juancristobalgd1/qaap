@@ -23,7 +23,7 @@ import { Disposable } from '@theia/core/lib/common/disposable';
 import {
     PreferenceProviderImpl, PreferenceScope, PreferenceProviderDataChange, PreferenceSchemaService,
     PreferenceConfigurations, PreferenceUtils, PreferenceLanguageOverrideService,
-    Listener
+    PreferenceExclusionService, ExcludedPreference, PreferenceDataProperty, Listener
 } from '@theia/core/lib/common';
 import URI from '@theia/core/lib/common/uri';
 import { Deferred } from '@theia/core/lib/common/promise-util';
@@ -59,11 +59,17 @@ export interface PreferenceStorage extends Disposable {
 export const PreferenceStorageFactory = Symbol('PreferenceStorageFactory');
 export type PreferenceStorageFactory = (uri: URI, scope: PreferenceScope) => PreferenceStorage;
 
+const OVERRIDDEN_PREFERENCE_PATTERN = /^((?:\[[^\]]+\])+)\.(.+)$/;
 @injectable()
 export abstract class AbstractResourcePreferenceProvider extends PreferenceProviderImpl {
     protected preferenceStorage: PreferenceStorage;
 
     protected preferences: Record<string, any> = {};
+    /** The content of the settings file, including the values the {@link PreferenceExclusionService} omits from {@link preferences}. */
+    protected fileContent: Record<string, any> = {};
+    protected appliedExclusions: { fileContent: Record<string, any>, excluded: string } | undefined;
+    /** The keys of the settings file that were reported as not valid in the scope of this provider since the file was last read. */
+    protected readonly reportedOutOfScopeKeys = new Set<string>();
     protected _fileExists = false;
     protected readonly loading = new Deferred();
     protected readonly onDidChangeValidityEmitter = new Emitter<boolean>();
@@ -87,6 +93,8 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
     protected readonly preferenceOverrideService: PreferenceLanguageOverrideService;
     @inject(PreferenceStorageFactory)
     protected readonly preferenceStorageFactory: PreferenceStorageFactory;
+    @inject(PreferenceExclusionService)
+    protected readonly exclusionService: PreferenceExclusionService;
 
     @inject(ILogger) @named('preferences:AbstractResourcePreferenceProvider')
     protected readonly logger: ILogger;
@@ -108,6 +116,10 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
             await this.fireDidPreferencesChanged(); // Ensure all consumers of the event have received it.¨
             return true;
         });
+        this.toDispose.pushAll([
+            this.exclusionService.onDidChange(() => this.applyExclusions()),
+            this.schemaProvider.onDidChangeSchema(() => this.applyExclusions())
+        ]);
         await this.readPreferencesFromFile();
         this._ready.resolve();
         this.loading.resolve();
@@ -149,9 +161,13 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
         return this.valid && this.contains(resourceUri) ? this.preferences : {};
     }
 
-    async setPreference(key: string, value: any, resourceUri?: string): Promise<boolean> {
+    async setPreference(key: string, value: any, resourceUri?: string, overrideIdentifier?: string): Promise<boolean> {
         let path: string[] | undefined;
-        if (this.toDispose.disposed || !(path = this.getPath(key)) || !this.contains(resourceUri)) {
+        if (this.toDispose.disposed || !(path = this.getPath(key, overrideIdentifier)) || !this.contains(resourceUri)) {
+            return false;
+        }
+        // A value outside of the schema scope would not be provided, but removing it is allowed.
+        if (value !== undefined && !this.isInSchemaScope(this.schemaProvider.getSchemaProperty(key), this.getScope())) {
             return false;
         }
         return this.doSetPreference(key, path, value);
@@ -161,10 +177,9 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
         return this.preferenceStorage.writeValue(key, path, value);
     }
 
-    protected getPath(preferenceName: string): string[] | undefined {
-        const asOverride = this.preferenceOverrideService.overriddenPreferenceName(preferenceName);
-        if (asOverride?.overrideIdentifier) {
-            return [this.preferenceOverrideService.markLanguageOverride(asOverride.overrideIdentifier), asOverride.preferenceName];
+    protected getPath(preferenceName: string, overrideIdentifier?: string): string[] | undefined {
+        if (overrideIdentifier) {
+            return [`[${overrideIdentifier}]`, preferenceName];
         }
         return [preferenceName];
     }
@@ -186,8 +201,70 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
         } catch {
             preferencesInJson = {};
         }
-        const parsedPreferences = this.getParsedContent(preferencesInJson);
-        this.handlePreferenceChanges(parsedPreferences);
+        if (this.toDispose.disposed) {
+            return;
+        }
+        this.fileContent = this.getParsedContent(preferencesInJson);
+        this.reportedOutOfScopeKeys.clear();
+        this.applyExclusions();
+    }
+
+    /**
+     * Applies the schema scopes and the {@link PreferenceExclusionService} to the content of the settings file.
+     * Values whose schema scope does not include the scope of this provider are not provided.
+     * Values that become excluded or included fire the same change events as an edit of the file.
+     */
+    protected applyExclusions(): void {
+        const configUri = this.getUri();
+        const scope = this.getScope();
+        const preferences: Record<string, any> = {};
+        const excluded: ExcludedPreference[] = [];
+        const outOfScope: string[] = [];
+        for (const [key, value] of Object.entries(this.fileContent)) {
+            const { preferenceName, overrideIdentifier } = this.parsePreferenceKey(key);
+            const property = this.schemaProvider.getSchemaProperty(preferenceName);
+            if (!this.isInSchemaScope(property, scope)) {
+                outOfScope.push(key);
+                this.reportOutOfScope(key, preferenceName, property);
+            } else if (this.exclusionService.isExcluded(preferenceName, { scope, configUri, property, overrideIdentifier })) {
+                excluded.push({ preferenceName, overrideIdentifier, scope, configUri });
+            } else {
+                preferences[key] = value;
+            }
+        }
+        const applied = {
+            fileContent: this.fileContent,
+            excluded: JSON.stringify([scope, outOfScope, excluded.map(({ preferenceName, overrideIdentifier }) => [preferenceName, overrideIdentifier])])
+        };
+        if (this.appliedExclusions?.fileContent === applied.fileContent && this.appliedExclusions.excluded === applied.excluded) {
+            return;
+        }
+        this.appliedExclusions = applied;
+        this.exclusionService.setExcludedPreferences(configUri, excluded);
+        this.handlePreferenceChanges(preferences);
+    }
+
+    /**
+     * Whether a value may be defined in the given scope according to the schema of the preference.
+     * Values of preferences without a registered schema or without a schema scope are kept.
+     */
+    protected isInSchemaScope(property: PreferenceDataProperty | undefined, scope: PreferenceScope): boolean {
+        return property?.scope === undefined || property.scope >= scope;
+    }
+
+    protected reportOutOfScope(key: string, preferenceName: string, property: PreferenceDataProperty | undefined): void {
+        if (!this.reportedOutOfScopeKeys.has(key)) {
+            this.reportedOutOfScopeKeys.add(key);
+            const scopeNames = PreferenceScope.getScopeNames(property?.scope);
+            this.logger.warn(scopeNames.length
+                ? `Preference ${preferenceName} in ${this.getUri()} can only be defined in scopes: ${scopeNames.join(', ')}.`
+                : `Preference ${preferenceName} in ${this.getUri()} is not valid in the ${PreferenceScope[this.getScope()]} scope.`);
+        }
+    }
+
+    protected parsePreferenceKey(key: string): { preferenceName: string, overrideIdentifier?: string } {
+        const match = OVERRIDDEN_PREFERENCE_PATTERN.exec(key);
+        return match ? { preferenceName: match[2], overrideIdentifier: match[1].slice(1, -1) } : { preferenceName: key };
     }
 
     protected parse(content: string): any {
@@ -204,22 +281,14 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
         this.preferences = newPrefs;
         const prefNames = new Set([...Object.keys(oldPrefs), ...Object.keys(newPrefs)]);
         const prefChanges: PreferenceProviderDataChange[] = [];
-        const uri = this.getUri();
         for (const prefName of prefNames.values()) {
+            const { preferenceName: realName, overrideIdentifier } = this.parsePreferenceKey(prefName);
+
             const oldValue = oldPrefs[prefName];
             const newValue = newPrefs[prefName];
-            const schemaProperty = this.schemaProvider.getSchemaProperty(prefName);
-            if (schemaProperty && schemaProperty.included) {
-                const scope = schemaProperty.scope;
-                // do not emit the change event if the change is made out of the defined preference scope
-                if (!this.schemaProvider.isValidInScope(prefName, this.getScope())) {
-                    this.logger.warn(`Preference ${prefName} in ${uri} can only be defined in scopes: ${PreferenceScope.getScopeNames(scope).join(', ')}.`);
-                    continue;
-                }
-            }
             if (!PreferenceUtils.deepEqual(newValue, oldValue)) {
                 prefChanges.push({
-                    preferenceName: prefName, newValue, oldValue, scope: this.getScope(), domain: this.getDomain()
+                    preferenceName: realName, newValue, oldValue, scope: this.getScope(), overrideIdentifier, domain: this.getDomain()
                 });
             }
         }
@@ -230,19 +299,7 @@ export abstract class AbstractResourcePreferenceProvider extends PreferenceProvi
     }
 
     protected reset(): void {
-        const preferences = this.preferences;
-        this.preferences = {};
-        const changes: PreferenceProviderDataChange[] = [];
-        for (const prefName of Object.keys(preferences)) {
-            const value = preferences[prefName];
-            if (value !== undefined) {
-                changes.push({
-                    preferenceName: prefName, newValue: undefined, oldValue: value, scope: this.getScope(), domain: this.getDomain()
-                });
-            }
-        }
-        if (changes.length > 0) {
-            this.emitPreferencesChangedEvent(changes);
-        }
+        this.fileContent = {};
+        this.applyExclusions();
     }
 }

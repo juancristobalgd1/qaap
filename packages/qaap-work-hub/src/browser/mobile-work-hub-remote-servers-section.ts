@@ -89,7 +89,7 @@ export class MobileWorkHubRemoteServersSection implements Disposable {
         this.addButton.type = 'button';
         this.addButton.className = 'theia-button secondary qaap-user-mcp-add';
         this.addButton.textContent = nls.localize('qaap/remoteServers/add', 'Add server');
-        this.addButton.addEventListener('click', () => this.toggleForm(this.form.hidden));
+        this.addButton.addEventListener('click', () => this.toggleForm(!!this.form.hidden));
         header.append(title, this.addButton);
 
         const intro = document.createElement('p');

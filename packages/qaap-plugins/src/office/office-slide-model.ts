@@ -51,7 +51,7 @@ export function slideTitle(nodes: readonly SlideNode[]): string | undefined {
             continue;
         }
         const text = node.textBody.paragraphs
-            .map(paragraph => paragraph.runs.map(run => run.text).join(''))
+            .map((paragraph: { runs: readonly { text: string }[] }) => paragraph.runs.map((run: { text: string }) => run.text).join(''))
             .join(' ')
             .replace(/\s+/g, ' ')
             .trim();

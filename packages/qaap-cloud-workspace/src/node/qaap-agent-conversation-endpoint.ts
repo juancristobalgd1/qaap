@@ -108,8 +108,10 @@ const WS_V2_HELLO_TIMEOUT_MS = 3_000;
 const VISUAL_EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;
 /** Ping interval for WebSocket connections — keeps the socket alive through proxies. */
 const WS_PING_MS = 25_000;
-/** Negotiate permessage-deflate so large tool-result JSON frames shrink on the wire without
- * holding per-connection zlib context buffers (~300KB/socket) or burning level-6 CPU. */
+/**
+ * Negotiate permessage-deflate so large tool-result JSON frames shrink on the wire without
+ * holding per-connection zlib context buffers (~300KB/socket) or burning level-6 CPU.
+ */
 const WS_PER_MESSAGE_DEFLATE = {
     serverNoContextTakeover: true,
     clientNoContextTakeover: true,
@@ -297,7 +299,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 'X-Content-Type-Options': 'nosniff',
                 'Content-Type': file.contentType,
             });
-            res.sendFile(file.path, { acceptRanges: true }, error => {
+            // `dotfiles`: the evidence folder is below a hidden one, which Express 5 answers with 404 by default. The file name is a
+            // checked UUID inside that folder (see resolveVisualVerificationFile).
+            res.sendFile(file.path, { acceptRanges: true, dotfiles: 'allow' }, error => {
                 if (error && !res.headersSent) {
                     res.sendStatus(404);
                 }
@@ -433,7 +437,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             });
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/messages`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+            if (!this.getConversationIfOwned(req, res, req.params.id as string)) {
                 return;
             }
             await this.handlePostMessage(req, res);
@@ -445,7 +449,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             this.handleCancelQueuedMessage(req, res);
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/queued-messages/:queuedMessageId/dispatch`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+            if (!this.getConversationIfOwned(req, res, req.params.id as string)) {
                 return;
             }
             await this.handleDispatchQueuedMessage(req, res);
@@ -463,7 +467,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             this.handlePostPreviewBootstrapFailure(req, res);
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/visual-verifications`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+            if (!this.getConversationIfOwned(req, res, req.params.id as string)) {
                 return;
             }
             await this.handlePostVisualVerification(req, res);
@@ -489,7 +493,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             });
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/visual-verification-failures`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+            if (!this.getConversationIfOwned(req, res, req.params.id as string)) {
                 return;
             }
             await this.handlePostVisualVerificationFailure(req, res);
@@ -501,7 +505,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             this.handlePostGitAction(req, res);
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/visual-evidence-images`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+            if (!this.getConversationIfOwned(req, res, req.params.id as string)) {
                 return;
             }
             await this.handlePostVisualEvidenceImage(req, res);
@@ -513,24 +517,24 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             this.handleUpdate(req, res);
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/task-pull-request/consent`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+            if (!this.getConversationIfOwned(req, res, req.params.id as string)) {
                 return;
             }
             await this.handleTaskPullRequestConsent(req, res);
         }));
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/task-pull-request/commits`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            if (this.getConversationIfOwned(req, res, req.params.id)) {
-                const pending = await this.taskPullRequests?.hasUnpublishedCommits(req.params.id) ?? false;
+            if (this.getConversationIfOwned(req, res, req.params.id as string)) {
+                const pending = await this.taskPullRequests?.hasUnpublishedCommits(req.params.id as string) ?? false;
                 res.json({ pending } satisfies QaapTaskPullRequestCommitsResponse);
             }
         }));
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/task-pull-request/commits`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            if (this.getConversationIfOwned(req, res, req.params.id)) {
+            if (this.getConversationIfOwned(req, res, req.params.id as string)) {
                 await this.handlePushOwnCommits(req, res);
             }
         }));
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/pull-request-watch`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+            if (!this.getConversationIfOwned(req, res, req.params.id as string)) {
                 return;
             }
             await this.handleStartPullRequestWatch(req, res);
@@ -548,7 +552,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             this.handleMergeWhenReady(req, res);
         });
         app.post(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/pull-request-watch/autofix/retry`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            if (!this.getConversationIfOwned(req, res, req.params.id)) {
+            if (!this.getConversationIfOwned(req, res, req.params.id as string)) {
                 return;
             }
             await this.handleRetryPullRequestAutofix(req, res);
@@ -666,7 +670,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         });
         // Old turns saved only totals. Resolve both immutable objects server-side from the owned conversation.
         app.get(`${QAAP_AGENT_CONVERSATION_API_PATH}/:id/checkpoints/:checkpointId/files`, QaapAsyncRoute.wrap('qaap-agent-conversation', async (req, res) => {
-            const conv = this.getConversationIfOwned(req, res, req.params.id);
+            const conv = this.getConversationIfOwned(req, res, req.params.id as string);
             if (!conv) {
                 return;
             }
@@ -762,16 +766,16 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
      * silently discard the user's work.
      */
     protected handleDelete(req: Request, res: Response): void {
-        const conv = this.getConversationIfOwned(req, res, req.params.id);
+        const conv = this.getConversationIfOwned(req, res, req.params.id as string);
         if (!conv) {
             return;
         }
-        const tasksExit = this.store.stopForDeletion(req.params.id);
-        const ok = this.store.delete(req.params.id);
+        const tasksExit = this.store.stopForDeletion(req.params.id as string);
+        const ok = this.store.delete(req.params.id as string);
         if (ok) {
-            this.closeConversationDevices(req.params.id);
+            this.closeConversationDevices(req.params.id as string);
             // Read after the delete: its event stops the jobs that Stop left alone.
-            const jobsExit = this.backgroundJobs?.waitForJobsExit(req.params.id, QAAP_DELETE_PROCESS_EXIT_TIMEOUT_MS);
+            const jobsExit = this.backgroundJobs?.waitForJobsExit(req.params.id as string, QAAP_DELETE_PROCESS_EXIT_TIMEOUT_MS);
             const cleanup = (): void => this.cleanupDeletedConversationWorktree(conv, req.query?.keepDirtyWorktree === '1');
             if (tasksExit || jobsExit) {
                 void this.afterProcessesExit(conv.id, [tasksExit, jobsExit], cleanup);
@@ -942,7 +946,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
 
     /** Stops the running turn, unless the task is held by a computer: only that computer can stop it. */
     protected handleCancel(req: Request, res: Response): void {
-        const owned = this.getConversationIfOwned(req, res, req.params.id);
+        const owned = this.getConversationIfOwned(req, res, req.params.id as string);
         if (!owned) {
             return;
         }
@@ -961,8 +965,8 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         const body = (req.body ?? {}) as { userMessageId?: unknown };
         const userMessageId = typeof body.userMessageId === 'string' ? body.userMessageId.trim() : '';
         const conv = userMessageId
-            ? this.store.cancelRun(req.params.id, userMessageId)
-            : this.store.cancel(req.params.id);
+            ? this.store.cancelRun(req.params.id as string, userMessageId)
+            : this.store.cancel(req.params.id as string);
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
             return;
@@ -1435,7 +1439,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
                 body.deliveryMode === 'queue' || body.deliveryMode === 'parallel' || body.deliveryMode === 'interrupt'
                     ? body.deliveryMode
                     : QAAP_DEFAULT_DELIVERY_MODE;
-            const parent = this.store.get(req.params.id);
+            const parent = this.store.get(req.params.id as string);
             const ctx = this.auth.authenticate(req);
             if (parent && !await this.ensureConversationWorkspaceReady(ctx, parent, res)) {
                 return;
@@ -1447,7 +1451,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             // creates the same account in the background anyway, so the message need not wait for it.
             void this.warmBilling(this.auth.resolveUserLogin(ctx) ?? parent?.ownerLogin).catch(() => undefined);
             const conv = this.store.postUserMessage(
-                req.params.id,
+                req.params.id as string,
                 content,
                 agent || undefined,
                 agentModel,
@@ -1502,12 +1506,12 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
     }
 
     protected handleCancelQueuedMessage(req: Request, res: Response): void {
-        const queuedMessageId = req.params.queuedMessageId;
+        const queuedMessageId = req.params.queuedMessageId as string;
         if (!queuedMessageId) {
             res.status(400).json({ error: '"queuedMessageId" is required.' });
             return;
         }
-        const conv = this.store.cancelQueuedMessage(req.params.id, queuedMessageId);
+        const conv = this.store.cancelQueuedMessage(req.params.id as string, queuedMessageId);
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
             return;
@@ -1518,7 +1522,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
 
     protected async handleDispatchQueuedMessage(req: Request, res: Response): Promise<void> {
         const body = (req.body ?? {}) as Partial<{ deliveryMode?: string }>;
-        const queuedMessageId = req.params.queuedMessageId;
+        const queuedMessageId = req.params.queuedMessageId as string;
         if (!queuedMessageId) {
             res.status(400).json({ error: '"queuedMessageId" is required.' });
             return;
@@ -1527,7 +1531,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             ? body.deliveryMode
             : QAAP_DEFAULT_DELIVERY_MODE;
         try {
-            const conv = this.store.dispatchQueuedMessage(req.params.id, queuedMessageId, deliveryMode);
+            const conv = this.store.dispatchQueuedMessage(req.params.id as string, queuedMessageId, deliveryMode);
             if (!conv) {
                 res.status(404).json({ error: 'Conversation not found.' });
                 return;
@@ -1547,7 +1551,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(400).json({ error: '"event" must be an AG-UI event object with a string "type".' });
             return;
         }
-        const conv = this.store.applyAgUiTranscriptEvent(req.params.id, event as QaapAgUiEvent);
+        const conv = this.store.applyAgUiTranscriptEvent(req.params.id as string, event as QaapAgUiEvent);
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
             return;
@@ -1562,7 +1566,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(400).json({ error: '"reason" must be a non-empty string.' });
             return;
         }
-        const conv = this.store.reportPreviewBootstrapFailure(req.params.id, reason);
+        const conv = this.store.reportPreviewBootstrapFailure(req.params.id as string, reason);
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found or preview failure cannot be recorded yet.' });
             return;
@@ -1631,7 +1635,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         try {
-            const evidenceId = await this.store.saveVisualEvidenceImage(req.params.id, png);
+            const evidenceId = await this.store.saveVisualEvidenceImage(req.params.id as string, png);
             if (!evidenceId) {
                 res.status(409).json({ error: 'Evidence could not be stored (conversation missing or storage cap reached).' });
                 return;
@@ -1664,7 +1668,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         try {
-            const conv = await this.store.recordVisualVerificationFlow(req.params.id, steps, targetMessageId, previewUrl);
+            const conv = await this.store.recordVisualVerificationFlow(req.params.id as string, steps, targetMessageId, previewUrl);
             if (!conv) {
                 res.status(404).json({ error: 'Conversation, agent response, or evidence not found.' });
                 return;
@@ -1700,7 +1704,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         try {
             const target = req.get('x-qaap-visual-target')?.trim() || undefined;
             const previewUrl = normalizeQaapVisualPreviewUrl(req.get('x-qaap-visual-preview'));
-            const conv = await this.store.recordVisualVerification(req.params.id, result, png, target, previewUrl);
+            const conv = await this.store.recordVisualVerification(req.params.id as string, result, png, target, previewUrl);
             if (!conv) {
                 res.status(404).json({ error: 'Conversation or agent response not found.' });
                 return;
@@ -1720,7 +1724,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         const conv = await this.store.recordVisualVerificationFailure(
-            req.params.id,
+            req.params.id as string,
             reason,
             targetMessageId,
             body.retryForCodeChanges !== false,
@@ -1744,7 +1748,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
         const baselineCommit = typeof body.baselineCommit === 'string' && /^[0-9a-f]{40,64}$/.test(body.baselineCommit.trim())
             ? body.baselineCommit.trim()
             : undefined;
-        const conv = this.store.recordGitAction(req.params.id, metadata, { messageId, replaceMessageId, baselineCommit });
+        const conv = this.store.recordGitAction(req.params.id as string, metadata, { messageId, replaceMessageId, baselineCommit });
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
             return;
@@ -1850,9 +1854,9 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(400).json({ error: 'No mutable fields supplied.' });
             return;
         }
-        const conv = this.store.update(req.params.id, patch);
+        const conv = this.store.update(req.params.id as string, patch);
         if (patch.archived === true) {
-            this.closeConversationDevices(req.params.id);
+            this.closeConversationDevices(req.params.id as string);
         }
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
@@ -1873,7 +1877,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
 
     /** Edit / Run / Run as one task / Cancel on a task plan (`doc/qaap-task-plan-fanout.md`). */
     protected handleTaskPlan(req: Request, res: Response, action: (plans: QaapTaskPlanFanOutService) => QaapAgentConversation): void {
-        if (!this.getConversationIfOwned(req, res, req.params.id)) {
+        if (!this.getConversationIfOwned(req, res, req.params.id as string)) {
             return;
         }
         if (!this.taskPlans) {
@@ -1902,7 +1906,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         try {
-            const conv = await this.taskPullRequests.respondToConsent(req.params.id, allow, body.taskRepository);
+            const conv = await this.taskPullRequests.respondToConsent(req.params.id as string, allow, body.taskRepository);
             if (!conv) {
                 res.status(404).json({ error: 'Conversation not found.' });
                 return;
@@ -1920,7 +1924,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         try {
-            const { owner, repo, branch, number, url } = await this.taskPullRequests.pushOwnCommits(req.params.id);
+            const { owner, repo, branch, number, url } = await this.taskPullRequests.pushOwnCommits(req.params.id as string);
             res.json({ owner, repo, branch, number, url: url ?? `https://github.com/${owner}/${repo}/pull/${number}` });
         } catch (error) {
             res.status(409).json({ error: error instanceof Error ? error.message : String(error) });
@@ -1941,7 +1945,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             ...(typeof raw.url === 'string' ? { url: raw.url } : {}),
         };
         try {
-            const conv = await this.pullRequestWatches.startWatch(req.params.id, { ...body, startedBy: 'user' });
+            const conv = await this.pullRequestWatches.startWatch(req.params.id as string, { ...body, startedBy: 'user' });
             res.json(conv);
         } catch (error) {
             const status = error instanceof QaapPullRequestWatchError ? error.status : 400;
@@ -1956,7 +1960,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         try {
-            res.json(await this.pullRequestWatches.retryAutofix(req.params.id));
+            res.json(await this.pullRequestWatches.retryAutofix(req.params.id as string));
         } catch (error) {
             const status = error instanceof QaapPullRequestWatchError ? error.status : 400;
             res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
@@ -1975,7 +1979,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         try {
-            res.json(this.pullRequestWatches.setMergeWhenReady(req.params.id, enabled));
+            res.json(this.pullRequestWatches.setMergeWhenReady(req.params.id as string, enabled));
         } catch (error) {
             res.status(error instanceof QaapPullRequestWatchError ? error.status : 400).json({ error: error instanceof Error ? error.message : String(error) });
         }
@@ -1987,7 +1991,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             res.status(503).json({ error: 'Pull request watching is not available on this server.' });
             return;
         }
-        const conv = this.pullRequestWatches.stopWatch(req.params.id, 'user');
+        const conv = this.pullRequestWatches.stopWatch(req.params.id as string, 'user');
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
             return;
@@ -2002,13 +2006,13 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
             return;
         }
         try {
-            this.backgroundJobs.stop(req.params.id, req.params.jobId);
+            this.backgroundJobs.stop(req.params.id as string, req.params.jobId as string);
         } catch (error) {
             const status = error instanceof QaapAgentBackgroundJobError ? error.status : 400;
             res.status(status).json({ error: error instanceof Error ? error.message : String(error) });
             return;
         }
-        const conv = this.store.get(req.params.id);
+        const conv = this.store.get(req.params.id as string);
         if (!conv) {
             res.status(404).json({ error: 'Conversation not found.' });
             return;
@@ -2101,7 +2105,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
      * conversation that does not reference the id gets the same 404 as a missing attachment.
      */
     protected handleGetAttachment(req: Request, res: Response): void {
-        const conv = this.getConversationIfOwned(req, res, req.params.id);
+        const conv = this.getConversationIfOwned(req, res, req.params.id as string);
         if (!conv) {
             return;
         }
@@ -2168,7 +2172,7 @@ export class QaapAgentConversationEndpoint implements BackendApplicationContribu
      * at creation (`parallelBaseCwd`), both with a `worktreeBranch`.
      */
     protected async handleApplyWorktree(req: Request, res: Response): Promise<void> {
-        const conv = this.getConversationIfOwned(req, res, req.params.id);
+        const conv = this.getConversationIfOwned(req, res, req.params.id as string);
         if (!conv) {
             return;
         }

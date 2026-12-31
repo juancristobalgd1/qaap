@@ -4,10 +4,10 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { CommandRegistry } from '../../common';
-import { injectable } from '../../../shared/inversify';
-import { ApplicationShell } from '../shell/application-shell';
-import { Widget } from '../widgets/widget';
+import { CommandRegistry } from '../../common/index.js';
+import { injectable } from 'inversify';
+import { ApplicationShell } from '../shell/application-shell.js';
+import { Widget } from '../widgets/widget.js';
 
 /**
  * Product hook for widgets placed in `#theia-top-panel` beside the menu bar.

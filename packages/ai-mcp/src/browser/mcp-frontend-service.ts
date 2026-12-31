@@ -16,7 +16,7 @@
 import { injectable, inject, named } from '@theia/core/shared/inversify';
 import { MessageService, nls, ILogger } from '@theia/core';
 import { WorkspaceTrustService } from '@theia/workspace/lib/browser/workspace-trust-service';
-import { isRemoteMCPServerDescription, MCPFrontendService, MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/mcp-server-manager';
+import { isRemoteMCPServerDescription, MCPFrontendService, MCPServerDescription, MCPServerManager, MCPServerStatus } from '../common/mcp-server-manager.js';
 import { ToolInvocationRegistry, ToolRequest, PromptService, ToolCallContent, ToolCallContentResult, isToolCallHtmlAppResult } from '@theia/ai-core';
 import { ListToolsResult, TextContent } from '@modelcontextprotocol/sdk/types';
 
@@ -152,11 +152,11 @@ export class MCPFrontendServiceImpl implements MCPFrontendService {
     }
 
     getPromptTemplateId(serverName: string): string {
-        return `mcp_${serverName}_tools`;
+        return `${this.getToolIdPrefix(serverName)}_tools`;
     }
 
     protected unregisterTools(serverName: string): void {
-        this.toolInvocationRegistry.unregisterAllTools(`mcp_${serverName}`);
+        this.toolInvocationRegistry.unregisterAllTools(this.getToolIdPrefix(serverName));
         this.promptService.removePromptFragment(this.getPromptTemplateId(serverName));
     }
 
@@ -215,12 +215,24 @@ export class MCPFrontendServiceImpl implements MCPFrontendService {
         return this.mcpServerManager.addOrUpdateServer(description);
     }
 
+    protected sanitizeMCPName(name: string): string {
+        return name.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    }
+
+    getToolIdPrefix(serverName: string): string {
+        return `mcp_${this.sanitizeMCPName(serverName)}`;
+    }
+
+    getToolId(serverName: string, toolName: string): string {
+        return `${this.getToolIdPrefix(serverName)}_${toolName}`;
+    }
+
     private convertToToolRequest(tool: Awaited<ReturnType<MCPServerManager['getTools']>>['tools'][number], serverName: string): ToolRequest {
-        const id = `mcp_${serverName}_${tool.name}`;
+        const id = this.getToolId(serverName, tool.name);
         return {
             id: id,
             name: id,
-            providerName: `mcp_${serverName}`,
+            providerName: this.getToolIdPrefix(serverName),
             parameters: ToolRequest.isToolRequestParameters(tool.inputSchema) ? {
                 type: tool.inputSchema.type,
                 properties: tool.inputSchema.properties,

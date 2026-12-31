@@ -23,7 +23,7 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { Disposable } from '@theia/core/lib/common/disposable';
-import * as markdownit from '@theia/core/shared/markdown-it';
+import markdownit from '@theia/core/shared/markdown-it';
 import type {
     QaapAgentConversationDTO,
     QaapAgentMessageDTO,
@@ -190,14 +190,18 @@ describe('turn-provenance badge (end-to-end: seal -> wire -> render)', () => {
     // avatar + provider sub-icon overlaid in the corner + a short text label -- see
     // qaap-agent-ui.ts. These helpers read that shape instead of a flat text string.
 
-    /** The badge's visible text -- ONLY the short model id (or the agent name alone when no
-     *  model is known). The agent/provider are conveyed visually by the avatar, not by text. */
+    /**
+     * The badge's visible text -- ONLY the short model id (or the agent name alone when no
+     *  model is known). The agent/provider are conveyed visually by the avatar, not by text.
+     */
     function badgeLabelText(badge: HTMLElement): string {
         return badge.querySelector('.theia-qaap-agent-identity-label')?.textContent ?? '';
     }
 
-    /** The provider's icon overlaid in the corner of the avatar -- present only when a model is
-     *  known (never invented). */
+    /**
+     * The provider's icon overlaid in the corner of the avatar -- present only when a model is
+     *  known (never invented).
+     */
     function badgeProviderIcon(badge: HTMLElement): Element | null {
         return badge.querySelector('.theia-qaap-agent-identity-provider-badge .theia-qaap-llm-provider-icon');
     }

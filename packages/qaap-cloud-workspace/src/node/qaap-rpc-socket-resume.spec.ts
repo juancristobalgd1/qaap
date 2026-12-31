@@ -7,7 +7,7 @@ import { expect } from 'chai';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import * as http from 'http';
 import * as net from 'net';
-import { io, Socket as ClientSocket } from 'socket.io-client';
+import { io } from 'socket.io-client';
 import { Container } from '@theia/core/shared/inversify';
 import { FrontendApplicationConfigProvider } from '@theia/core/lib/browser/frontend-application-config-provider';
 import { FrontendIdProvider } from '@theia/core/lib/browser/messaging/frontend-id-provider';
@@ -24,7 +24,7 @@ import { QaapWebsocketFrontendConnectionService } from './qaap-websocket-fronten
 describe('RPC socket resume after a cut', function (): void {
     this.timeout(20_000);
 
-    type Page = WebSocketConnectionSource & { socket: ClientSocket };
+    type Page = WebSocketConnectionSource;
     interface Setup {
         readonly page: Page;
         readonly toPage: string[];
@@ -122,8 +122,8 @@ describe('RPC socket resume after a cut', function (): void {
             protected override createWebSocketUrl(): string {
                 return `http://127.0.0.1:${port}/services`;
             }
-            protected override createWebSocket(url: string): ClientSocket {
-                return io(url, { transports: ['websocket'], reconnectionDelay: 50, reconnectionDelayMax: 50, forceNew: true });
+            protected override createWebSocket(url: string): WebSocketConnectionSource['socket'] {
+                return io(url, { transports: ['websocket'], reconnectionDelay: 50, reconnectionDelayMax: 50, forceNew: true }) as unknown as WebSocketConnectionSource['socket'];
             }
         }
         const frontend = new Container();

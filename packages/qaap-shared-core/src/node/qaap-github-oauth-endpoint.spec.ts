@@ -1682,6 +1682,7 @@ describe('QaapGithubOauthEndpoint.resolveMergeTargetRepository (Work Hub PR merg
         endpoint = Object.create(QaapGithubOauthEndpoint.prototype) as QaapGithubOauthEndpoint;
         Object.assign(endpoint, {
             reposRoot,
+            gitOperationTimeoutMs: 120_000,
             projectSessions: { isRepositoryRemoved: (_login: string, key: string) => removed.has(key.toLowerCase()) },
             workspaceServer: { getMostRecentlyUsedWorkspace: async () => mostRecentWorkspace },
             // Stands in for the GitHub API: the repositories this token can reach.

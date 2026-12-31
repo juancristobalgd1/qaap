@@ -161,9 +161,9 @@ jobs:
             dev-packages/*/.eslintcache
             packages/*/.eslintcache
             examples/*/.eslintcache
-          key: ${{ runner.os }}-eslintcache-v1-${{ hashFiles('package-lock.json', 'configs/*eslintrc*', '.eslintrc*') }}-${{ github.sha }}
+          key: ${{ runner.os }}-eslintcache-v1-${{ hashFiles('package-lock.json', 'configs/*.eslint.mjs', 'eslint.config.mjs', 'scripts/qaap-eslint-ratchet.js') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-eslintcache-v1-${{ hashFiles('package-lock.json', 'configs/*eslintrc*', '.eslintrc*') }}-
+            ${{ runner.os }}-eslintcache-v1-${{ hashFiles('package-lock.json', 'configs/*.eslint.mjs', 'eslint.config.mjs', 'scripts/qaap-eslint-ratchet.js') }}-
 
       - name: Install and Build
         if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'
@@ -295,6 +295,13 @@ jobs:
           key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-electron-
+      # GCC before 13 (ubuntu-22.04 ships 11 and 12) cannot compile the V8 headers of Electron 44
+      - name: Use Clang on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          echo "CC=clang-15" >> "$GITHUB_ENV"
+          echo "CXX=clang++-15" >> "$GITHUB_ENV"
 
       - name: Build
         if: needs.gate.outputs.redundant != 'true' && steps.changes.outputs.docs_only != 'true'

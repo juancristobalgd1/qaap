@@ -20,7 +20,7 @@ import {
     SelectableTreeNode,
     TreeModelImpl,
 } from '@theia/core/lib/browser/tree';
-import { TimelineItem } from '../common/timeline-model';
+import { TimelineItem } from '../common/timeline-model.js';
 import { Command, nls } from '@theia/core';
 
 export const LOAD_MORE_COMMAND: Command = {
@@ -44,7 +44,8 @@ export class TimelineTreeModel extends TreeModelImpl {
         const children = items.map(item =>
         ({
             timelineItem: item,
-            id: item.id ? item.id : item.timestamp.toString(),
+            // the handle includes the source, item IDs are only unique per source
+            id: item.handle || item.id || item.timestamp.toString(),
             parent: root,
             detail: item.tooltip,
             selected: false,

@@ -5,7 +5,7 @@
 
 import { injectable } from '@theia/core/shared/inversify';
 import { ElectronLocalWebSocketConnectionSource } from '@theia/core/lib/electron-browser/messaging/electron-local-ws-connection-source';
-import { io, Socket } from 'socket.io-client';
+import { io } from 'socket.io-client';
 
 /**
  * The channel a remote window (served from `http://localhost:<tunnel port>`) opens to the desktop app's local backend
@@ -16,7 +16,7 @@ import { io, Socket } from 'socket.io-client';
 @injectable()
 export class QaapElectronLocalWebSocketConnectionSource extends ElectronLocalWebSocketConnectionSource {
 
-    protected override createWebSocket(url: string): Socket {
+    protected override createWebSocket(url: string): ElectronLocalWebSocketConnectionSource['socket'] {
         return io(url, {
             path: this.createSocketIoPath(url),
             transports: ['websocket'],
@@ -24,6 +24,6 @@ export class QaapElectronLocalWebSocketConnectionSource extends ElectronLocalWeb
             reconnectionDelay: 1000,
             reconnectionDelayMax: 10000,
             reconnectionAttempts: Infinity
-        });
+        }) as unknown as ElectronLocalWebSocketConnectionSource['socket'];
     }
 }

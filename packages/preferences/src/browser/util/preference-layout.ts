@@ -305,7 +305,7 @@ export const DEFAULT_LAYOUT: PreferenceLayout[] = [
     },
     {
         id: 'ai-features',
-        label: nls.localize('theia/preferences/ai-features', 'AI Features'),
+        label: nls.localizeByDefault('AI Features'),
         children: [
             {
                 id: 'ai-features.aiEnablement',
@@ -321,6 +321,11 @@ export const DEFAULT_LAYOUT: PreferenceLayout[] = [
                 id: 'ai-features.chat',
                 label: nls.localizeByDefault('Chat'),
                 settings: ['ai-features.chat.*']
+            },
+            {
+                id: 'ai-features.chatGpt',
+                label: 'ChatGPT',
+                settings: ['ai-features.chatGpt.*']
             },
             {
                 id: 'ai-features.copilot',

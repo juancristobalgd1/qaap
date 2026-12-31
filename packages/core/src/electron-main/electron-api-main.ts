@@ -21,8 +21,8 @@ import {
 import * as nativeKeymap from '@theia/electron/shared/native-keymap';
 
 import { inject, injectable } from 'inversify';
-import { FrontendApplicationState, StopReason } from '../common/frontend-application-state';
-import { ElectronSecurityToken } from '../electron-common/electron-token';
+import { FrontendApplicationState, StopReason } from '../common/frontend-application-state.js';
+import { ElectronSecurityToken } from '../electron-common/electron-token.js';
 import {
     CHANNEL_GET_SECURITY_TOKEN, CHANNEL_SET_MENU, MenuDto, CHANNEL_INVOKE_MENU, CHANNEL_FOCUS_WINDOW,
     CHANNEL_ATTACH_SECURITY_TOKEN, CHANNEL_OPEN_POPUP, CHANNEL_ON_CLOSE_POPUP, CHANNEL_CLOSE_POPUP,
@@ -45,6 +45,7 @@ import {
     CHANNEL_SHOW_ITEM_IN_FOLDER,
     CHANNEL_READ_CLIPBOARD,
     CHANNEL_WRITE_CLIPBOARD,
+    CHANNEL_COPY_OR_CUT_SELECTION,
     CHANNEL_IPC_CONNECTION,
     CHANNEL_IS_FULL_SCREEN,
     InternalMenuDto,
@@ -54,17 +55,22 @@ import {
     CHANNEL_REQUEST_SECONDARY_CLOSE,
     CHANNEL_SET_BACKGROUND_COLOR,
     CHANNEL_WC_METADATA,
+    CHANNEL_GET_BACKEND_PORT,
     CHANNEL_ABOUT_TO_CLOSE,
     CHANNEL_OPEN_WITH_SYSTEM_APP,
     CHANNEL_OPEN_URL,
+    electronMenuAccelerator,
     CHANNEL_SET_THEME,
     CHANNEL_OPEN_DEVTOOLS_FOR_WINDOW,
-    CHANNEL_UPDATE_RECENT_WORKSPACES
-} from '../electron-common/electron-api';
-import { ElectronMainApplication, ElectronMainApplicationContribution } from './electron-main-application';
-import { Disposable, DisposableCollection, isOSX, isWindows, MaybePromise, URI } from '../common';
-import { FileUri } from '../node';
-import { createDisposableListener } from './event-utils';
+    CHANNEL_UPDATE_RECENT_WORKSPACES,
+    CHANNEL_SET_AUTO_HIDE_MENU_BAR,
+    CHANNEL_ON_SECONDARY_WINDOW_EVENT,
+    CHANNEL_SUBSCRIBE_SECONDARY_WINDOW_EVENT
+} from '../electron-common/electron-api.js';
+import { ElectronMainApplication, ElectronMainApplicationContribution } from './electron-main-application.js';
+import { Disposable, DisposableCollection, isOSX, isWindows, MaybePromise, URI } from '../common/index.js';
+import { FileUri } from '../node/index.js';
+import { createDisposableListener } from './event-utils.js';
 import * as path from 'node:path';
 
 @injectable()
@@ -73,6 +79,7 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
     protected electronSecurityToken: ElectronSecurityToken;
 
     protected readonly openPopups = new Map<number, Menu>();
+    protected readonly subscribedSecondaryWindowNames = new Set<string>();
 
     onStart(application: ElectronMainApplication): MaybePromise<void> {
         ipcMain.on(CHANNEL_WC_METADATA, event => {
@@ -85,11 +92,16 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
             };
         });
 
+        // The window loads before the backend is listening; its preload script asks for the port right away,
+        // and the answer waits until the backend is listening and the security token cookie is set.
+        ipcMain.handle(CHANNEL_GET_BACKEND_PORT, () => application.backendPort);
+
         // electron security token
         ipcMain.on(CHANNEL_GET_SECURITY_TOKEN, event => {
             event.returnValue = this.electronSecurityToken.value;
         });
 
+        // Kept as a fallback, see `ElectronSecurityTokenService.setElectronSecurityTokenCookie`
         ipcMain.handle(CHANNEL_ATTACH_SECURITY_TOKEN, (event, endpoint) => session.defaultSession.cookies.set({
             url: endpoint,
             name: ElectronSecurityToken,
@@ -115,16 +127,20 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
         });
 
         ipcMain.on(CHANNEL_SET_MENU_BAR_VISIBLE, (event, visible: boolean, windowName: string | undefined) => {
-            let electronWindow;
-            if (windowName) {
-                electronWindow = BrowserWindow.getAllWindows().find(win => win.webContents.mainFrame.name === windowName);
-            } else {
-                electronWindow = BrowserWindow.fromWebContents(event.sender);
-            }
+            const electronWindow = this.resolveWindow(event, windowName);
             if (electronWindow) {
                 electronWindow.setMenuBarVisibility(visible);
             } else {
                 console.warn(`There is no known secondary window '${windowName}'. Thus, the menu bar could not be made visible.`);
+            }
+        });
+
+        ipcMain.on(CHANNEL_SET_AUTO_HIDE_MENU_BAR, (event, enabled: boolean, windowName: string | undefined) => {
+            const electronWindow = this.resolveWindow(event, windowName);
+            if (electronWindow) {
+                electronWindow.autoHideMenuBar = enabled;
+            } else {
+                console.warn(`There is no known secondary window '${windowName}'. Thus, autoHideMenuBar could not be set.`);
             }
         });
 
@@ -138,12 +154,7 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
             y = Math.round(y * zoom) + offset;
             const popup = Menu.buildFromTemplate(this.fromMenuDto(event.sender, menuId, menu));
             this.openPopups.set(menuId, popup);
-            let electronWindow: BrowserWindow | undefined;
-            if (windowName) {
-                electronWindow = BrowserWindow.getAllWindows().find(win => win.webContents.mainFrame.name === windowName);
-            } else {
-                electronWindow = BrowserWindow.fromWebContents(event.sender) || undefined;
-            }
+            const electronWindow = this.resolveWindow(event, windowName);
             popup.popup({
                 window: electronWindow,
                 x,
@@ -163,9 +174,7 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
 
         // focus windows for secondary window support
         ipcMain.on(CHANNEL_FOCUS_WINDOW, (event, windowName) => {
-            const electronWindow = windowName
-                ? BrowserWindow.getAllWindows().find(win => win.webContents.mainFrame.name === windowName)
-                : BrowserWindow.fromWebContents(event.sender);
+            const electronWindow = this.resolveWindow(event, windowName);
             if (electronWindow) {
                 if (electronWindow.isMinimized()) {
                     electronWindow.restore();
@@ -192,24 +201,47 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
 
         ipcMain.on(CHANNEL_SET_THEME, (event, theme) => application.setTheme(theme));
 
-        ipcMain.on(CHANNEL_MINIMIZE, event => {
-            BrowserWindow.fromWebContents(event.sender)?.minimize();
+        ipcMain.on(CHANNEL_MINIMIZE, (event, windowName?: string) => {
+            this.resolveWindow(event, windowName)?.minimize();
         });
 
-        ipcMain.on(CHANNEL_IS_MAXIMIZED, event => {
-            event.returnValue = BrowserWindow.fromWebContents(event.sender)?.isMaximized();
+        ipcMain.on(CHANNEL_IS_MAXIMIZED, (event, windowName?: string) => {
+            event.returnValue = this.resolveWindow(event, windowName)?.isMaximized() ?? false;
         });
 
-        ipcMain.on(CHANNEL_MAXIMIZE, event => {
-            BrowserWindow.fromWebContents(event.sender)?.maximize();
+        ipcMain.on(CHANNEL_MAXIMIZE, (event, windowName?: string) => {
+            this.resolveWindow(event, windowName)?.maximize();
         });
 
-        ipcMain.on(CHANNEL_UNMAXIMIZE, event => {
-            BrowserWindow.fromWebContents(event.sender)?.unmaximize();
+        ipcMain.on(CHANNEL_UNMAXIMIZE, (event, windowName?: string) => {
+            this.resolveWindow(event, windowName)?.unmaximize();
         });
 
-        ipcMain.on(CHANNEL_CLOSE, event => {
-            BrowserWindow.fromWebContents(event.sender)?.close();
+        ipcMain.on(CHANNEL_CLOSE, (event, windowName?: string) => {
+            this.resolveWindow(event, windowName)?.close();
+        });
+
+        ipcMain.on(CHANNEL_SUBSCRIBE_SECONDARY_WINDOW_EVENT, (event, windowName: string) => {
+            if (this.subscribedSecondaryWindowNames.has(windowName)) {
+                return;
+            }
+            const targetWindow = this.resolveWindow(event, windowName);
+            if (targetWindow) {
+                this.subscribedSecondaryWindowNames.add(windowName);
+                const sender = event.sender;
+                const onMaximize = () => sender.send(CHANNEL_ON_SECONDARY_WINDOW_EVENT, windowName, 'maximize');
+                const onUnmaximize = () => sender.send(CHANNEL_ON_SECONDARY_WINDOW_EVENT, windowName, 'unmaximize');
+                const onFocus = () => sender.send(CHANNEL_ON_SECONDARY_WINDOW_EVENT, windowName, 'focus');
+                targetWindow.on('maximize', onMaximize);
+                targetWindow.on('unmaximize', onUnmaximize);
+                targetWindow.on('focus', onFocus);
+                targetWindow.once('closed', () => {
+                    targetWindow.removeListener('maximize', onMaximize);
+                    targetWindow.removeListener('unmaximize', onUnmaximize);
+                    targetWindow.removeListener('focus', onFocus);
+                    this.subscribedSecondaryWindowNames.delete(windowName);
+                });
+            }
         });
 
         ipcMain.on(CHANNEL_RESTART, event => {
@@ -221,7 +253,7 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
         });
 
         ipcMain.on(CHANNEL_OPEN_DEVTOOLS_FOR_WINDOW, (event, windowName: string) => {
-            const electronWindow = BrowserWindow.getAllWindows().find(win => win.webContents.mainFrame.name === windowName);
+            const electronWindow = this.resolveWindow(event, windowName);
             if (electronWindow) {
                 electronWindow.webContents.openDevTools();
             } else {
@@ -230,12 +262,7 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
         });
 
         ipcMain.on(CHANNEL_SET_ZOOM_LEVEL, (event, zoomLevel: number, windowName: string | undefined) => {
-            let electronWindow;
-            if (windowName) {
-                electronWindow = BrowserWindow.getAllWindows().find(win => win.webContents.mainFrame.name === windowName);
-            } else {
-                electronWindow = BrowserWindow.fromWebContents(event.sender);
-            }
+            const electronWindow = this.resolveWindow(event, windowName);
             if (electronWindow) {
                 electronWindow.webContents.setZoomLevel(zoomLevel);
             } else {
@@ -259,11 +286,26 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
             event.returnValue = BrowserWindow.fromWebContents(event.sender)?.isFullScreen();
         });
 
-        ipcMain.on(CHANNEL_READ_CLIPBOARD, event => {
-            event.returnValue = clipboard.readText();
-        });
+        ipcMain.handle(CHANNEL_READ_CLIPBOARD, () => clipboard.readText().catch(error => {
+            console.warn('Could not read from the clipboard', error);
+            return '';
+        }));
         ipcMain.on(CHANNEL_WRITE_CLIPBOARD, (event, text) => {
-            clipboard.writeText(text);
+            clipboard.writeText(text).catch(error => console.warn('Could not write to the clipboard', error));
+        });
+        ipcMain.handle(CHANNEL_COPY_OR_CUT_SELECTION, (event, command: unknown, windowName?: string) => {
+            if (command !== 'copy' && command !== 'cut') {
+                throw new Error('Invalid clipboard command');
+            }
+            const electronWindow = this.resolveWindow(event, windowName);
+            if (!electronWindow) {
+                throw new Error(`There is no known window '${windowName}'. Thus, the '${command}' command could not be executed.`);
+            }
+            if (command === 'copy') {
+                electronWindow.webContents.copy();
+            } else {
+                electronWindow.webContents.cut();
+            }
         });
 
         nativeKeymap.onDidChangeKeyboardLayout(() => {
@@ -326,16 +368,11 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
         });
     }
 
-    private isASCI(accelerator: string | undefined): boolean {
-        if (typeof accelerator !== 'string') {
-            return false;
+    protected resolveWindow(event: { sender: WebContents }, windowName?: string): BrowserWindow | undefined {
+        if (windowName) {
+            return BrowserWindow.getAllWindows().find(w => w.webContents.mainFrame.name === windowName);
         }
-        for (let i = 0; i < accelerator.length; i++) {
-            if (accelerator.charCodeAt(i) > 127) {
-                return false;
-            }
-        }
-        return true;
+        return BrowserWindow.fromWebContents(event.sender) ?? undefined;
     }
 
     fromMenuDto(sender: WebContents, menuId: number, menuDto: InternalMenuDto[]): MenuItemConstructorOptions[] {
@@ -348,7 +385,7 @@ export class TheiaMainApi implements ElectronMainApplicationContribution {
                 enabled: dto.enabled,
                 visible: dto.visible,
                 role: dto.role,
-                accelerator: this.isASCI(dto.accelerator) ? dto.accelerator : undefined
+                ...electronMenuAccelerator(dto)
             };
             if (dto.submenu) {
                 result.submenu = this.fromMenuDto(sender, menuId, dto.submenu);

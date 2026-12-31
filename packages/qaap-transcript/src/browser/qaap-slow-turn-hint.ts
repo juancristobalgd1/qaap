@@ -140,10 +140,12 @@ export function ensureSlowTurnHint(accordion: HTMLElement, options: SlowTurnHint
     });
 }
 
-/** Builds and inserts the hint element right after `accordion` (if not
+/**
+ * Builds and inserts the hint element right after `accordion` (if not
  *  already present), then marks the turn as "shown" -- only once insertion
  *  actually succeeds, so a no-op call (no parent, e.g. a detached element)
- *  never falsely records the turn as shown. */
+ *  never falsely records the turn as shown.
+ */
 function showSlowTurnHint(accordion: HTMLElement, turnStartMs: number, onStopTurn: (() => void) | undefined): void {
     const existing = accordion.nextElementSibling;
     if (existing?.hasAttribute(MOBILE_SLOW_TURN_HINT_ATTR)) {
@@ -157,9 +159,11 @@ function showSlowTurnHint(accordion: HTMLElement, turnStartMs: number, onStopTur
     setSlowTurnHintState(turnStartMs, 'shown');
 }
 
-/** Re-inserts the hint next to `accordion` if it isn't already there --
+/**
+ * Re-inserts the hint next to `accordion` if it isn't already there --
  *  without touching the turn's recorded state (it is already "shown"). Used
- *  when a timeline rebuild replaced the accordion element mid-turn. */
+ *  when a timeline rebuild replaced the accordion element mid-turn.
+ */
 function reinsertSlowTurnHintIfMissing(accordion: HTMLElement, turnStartMs: number, onStopTurn: (() => void) | undefined): void {
     const existing = accordion.nextElementSibling;
     if (existing?.hasAttribute(MOBILE_SLOW_TURN_HINT_ATTR)) {
@@ -171,20 +175,24 @@ function reinsertSlowTurnHintIfMissing(accordion: HTMLElement, turnStartMs: numb
     insertSlowTurnHintElement(accordion, turnStartMs, onStopTurn);
 }
 
-/** Marks `turnStartMs` as permanently dismissed, removes `hint`, and stops
+/**
+ * Marks `turnStartMs` as permanently dismissed, removes `hint`, and stops
  *  the shared ticker for `accordion` immediately rather than waiting for its
  *  next tick to notice the turn is now dismissed -- there is nothing left
  *  for it to drive once the hint has been dismissed. Shared by both the
- *  dismiss (✕) and "Stop turn" click handlers. */
+ *  dismiss (✕) and "Stop turn" click handlers.
+ */
 function dismissSlowTurnHint(accordion: HTMLElement, hint: HTMLElement, turnStartMs: number): void {
     setSlowTurnHintState(turnStartMs, 'dismissed');
     hint.remove();
     sharedSecondTicker.unregister(accordion);
 }
 
-/** Builds the hint element and inserts it right after `accordion`. Does not
+/**
+ * Builds the hint element and inserts it right after `accordion`. Does not
  *  check for an existing sibling or update any recorded state -- callers are
- *  responsible for both. */
+ *  responsible for both.
+ */
 function insertSlowTurnHintElement(accordion: HTMLElement, turnStartMs: number, onStopTurn: (() => void) | undefined): void {
     const hint = document.createElement('div');
     hint.className = MOBILE_SLOW_TURN_HINT_CLASS;
@@ -228,10 +236,12 @@ function insertSlowTurnHintElement(accordion: HTMLElement, turnStartMs: number, 
     accordion.insertAdjacentElement('afterend', hint);
 }
 
-/** Removes the hint sibling of `accordion`, if present. Does NOT mark the
+/**
+ * Removes the hint sibling of `accordion`, if present. Does NOT mark the
  *  turn as seen -- a turn that stops working before the threshold is simply
  *  no longer eligible (`isWorking` gates that in {@link ensureSlowTurnHint}),
- *  it does not need to be remembered forever. */
+ *  it does not need to be remembered forever.
+ */
 function removeSlowTurnHint(accordion: HTMLElement): void {
     const sibling = accordion.nextElementSibling;
     if (sibling?.hasAttribute(MOBILE_SLOW_TURN_HINT_ATTR)) {

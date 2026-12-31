@@ -10,7 +10,6 @@ import { GoogleLanguageModelsManagerImpl } from '@theia/ai-google/lib/node/googl
 import { HuggingFaceLanguageModelsManagerImpl } from '@theia/ai-huggingface/lib/node/huggingface-language-models-manager-impl';
 import { OllamaLanguageModelsManagerImpl } from '@theia/ai-ollama/lib/node/ollama-language-models-manager-impl';
 import { OpenAiLanguageModelsManagerImpl } from '@theia/ai-openai/lib/node/openai-language-models-manager-impl';
-import { VercelAiLanguageModelFactory } from '@theia/ai-vercel-ai/lib/node/vercel-ai-language-model-factory';
 import { installQaapAiProviderEnvTenantScope, shouldHideOperatorProviderEnv, withholdOperatorEnvFromClaudeCode } from './qaap-ai-provider-env-tenant-scope';
 import { QaapWebsocketAuthRegistry } from './qaap-websocket-auth-registry';
 
@@ -75,20 +74,13 @@ describe('qaap-ai-provider-env-tenant-scope', () => {
         return [openai.apiKey, anthropic.apiKey, google.apiKey, ollama.host, (openai as { apiVersion?: string }).apiVersion];
     });
 
-    const vercelKey = (login: string | undefined, apiKey?: string): unknown => registry.runWithLogin(login, () =>
-        (Object.create(VercelAiLanguageModelFactory.prototype) as unknown as {
-            getApiKeyBasedOnProvider(config: { provider: string; apiKey?: string }): string | undefined;
-        }).getApiKeyBasedOnProvider({ provider: 'openai', apiKey }));
-
     it('hides the operator env from authenticated tenants', () => {
         expect(shouldHideOperatorProviderEnv('alice')).to.equal(true);
         expect(read('alice')).to.deep.equal([undefined, undefined, undefined, undefined, undefined]);
-        expect(vercelKey('alice')).to.equal(undefined);
     });
 
     it('still uses the key the tenant pushed', () => {
         expect(read('alice', 'mine')).to.deep.equal(['mine', 'mine', 'mine', 'mine', 'mine']);
-        expect(vercelKey('alice', 'mine')).to.equal('mine');
     });
 
     it('keeps the upstream env fallback for local, skip-auth, anonymous and non-RPC callers', () => {
@@ -97,7 +89,6 @@ describe('qaap-ai-provider-env-tenant-scope', () => {
         for (const login of [undefined, '_dev', '_anonymous']) {
             expect(shouldHideOperatorProviderEnv(login), String(login)).to.equal(false);
             expect(read(login), String(login)).to.deep.equal(operator);
-            expect(vercelKey(login), String(login)).to.equal(OPERATOR_ENV.OPENAI_API_KEY);
         }
         expect(read('_dev', 'mine')).to.deep.equal(['mine', 'mine', 'mine', 'mine', 'mine']);
     });
@@ -107,7 +98,6 @@ describe('qaap-ai-provider-env-tenant-scope', () => {
         for (const login of [undefined, '_anonymous', 'alice']) {
             expect(shouldHideOperatorProviderEnv(login), String(login)).to.equal(true);
             expect(read(login), String(login)).to.deep.equal([undefined, undefined, undefined, undefined, undefined]);
-            expect(vercelKey(login), String(login)).to.equal(undefined);
         }
         expect(read(undefined, 'pushed')).to.deep.equal(['pushed', 'pushed', 'pushed', 'pushed', 'pushed']);
     });

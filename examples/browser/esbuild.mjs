@@ -184,12 +184,14 @@ const LAZY_DYNAMIC_IMPORT_REWRITES = [
         filter: /[\\/]packages[\\/]ai-chat-ui[\\/]lib[\\/]browser[\\/]chat-response-renderer[\\/]mermaid-rendering\.js$/,
         moduleName: '@theia/ai-chat-ui/lib/browser/chat-response-renderer/mermaid-rendering',
         target: "Promise.resolve().then(() => require('mermaid'))",
+        nativeImport: "import('mermaid')",
         replacement: "import('mermaid').then(m => (m && m.default && typeof m.default.initialize === 'function' ? m : { default: (m && m.default && m.default.default) || (m && m.default) || m }))",
     },
     {
         filter: /[\\/]packages[\\/]core[\\/]lib[\\/]common[\\/]encoding-service\.js$/,
         moduleName: '@theia/core/lib/common/encoding-service',
         target: "Promise.resolve().then(() => require('jschardet'))",
+        nativeImport: "import('jschardet')",
         replacement: "import('jschardet').then(m => (m && typeof m.detect === 'function' ? m : (m && m.default) || m))",
     },
 ];
@@ -200,10 +202,11 @@ const restoreLazyDynamicImportsPlugin = {
         for (const rule of LAZY_DYNAMIC_IMPORT_REWRITES) {
             build.onLoad({ filter: rule.filter }, async args => {
                 const source = await fs.promises.readFile(args.path, 'utf8');
-                if (!source.includes(rule.target)) {
+                if (!source.includes(rule.target) && !source.includes(rule.nativeImport)) {
                     return { errors: [{ text: `[qaap] expected lazy require pattern not found in ${args.path}: ${rule.target}` }] };
                 }
-                const contents = source.replace(rule.target, rule.replacement) + theiaExposeSuffix(rule.moduleName);
+                const contents = (source.includes(rule.target) ? source.replace(rule.target, rule.replacement) : source)
+                    + theiaExposeSuffix(rule.moduleName);
                 return { contents, loader: 'js', resolveDir: path.dirname(args.path) };
             });
         }
@@ -248,14 +251,19 @@ const englishOnlyNlsMetadataPlugin = {
             if (!normalized.includes(target)) {
                 return { errors: [{ text: `[qaap] expected localizeByDefault pattern not found in ${args.path}` }] };
             }
+            const localizationImport = normalized.match(/\bimport\s*\{\s*Localization(?:\s+as\s+([\w$]+))?\s*\}\s*from\s*['"]\.\/i18n\/localization\.js['"]/);
+            if (!localizationImport) {
+                return { errors: [{ text: `[qaap] expected ESM Localization import in ${args.path}` }] };
+            }
+            const localizationName = localizationImport[1] || 'Localization';
             const replacement = [
                 'if (nls.localization) {',
                 '            const replacement = nls.localization.replacements?.[defaultValue];',
                 "            if (typeof replacement === 'string') {",
-                '                return localization_1.Localization.format(replacement, args);',
+                `                return ${localizationName}.format(replacement, args);`,
                 '            }',
                 '            if (!nls.localization.languagePack) {',
-                '                return localization_1.Localization.format(defaultValue, args);',
+                `                return ${localizationName}.format(defaultValue, args);`,
                 '            }',
                 '            const key = getDefaultKey(defaultValue);',
             ].join('\n');

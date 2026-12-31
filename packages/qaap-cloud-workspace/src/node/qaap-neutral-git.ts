@@ -79,14 +79,14 @@ export namespace QaapNeutralGit {
     const STRIPPED_KEY_RE = /^(?:GIT_CONFIG(?:_.*)?|GIT_EXTERNAL_DIFF|GIT_PAGER|GIT_SSH(?:_COMMAND)?|GIT_ASKPASS|SSH_ASKPASS|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE|GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_NAMESPACE|GIT_CEILING_DIRECTORIES|LD_PRELOAD|DYLD_INSERT_LIBRARIES)$/;
 
     /**
- * `base` (default: the backend's own env) with the user-level git config switched off. `extra` is applied last, so
- * a deliberate `GIT_INDEX_FILE` (the throwaway index) survives the stripping of an inherited one.
- *
- * Known limitation: settings the user keeps in global config for correctness (`core.autocrlf`, `core.eol`,
- * `core.longpaths`) are not read either. They cannot be forwarded safely: in a hosted tenant the backend's HOME is the
- * agent's HOME, so the global file is model-writable and there is no trustworthy source for them. A Windows user
- * relying on a global `core.autocrlf=true` therefore gets git's defaults (no CRLF conversion) in `child_apply`.
- */
+     * `base` (default: the backend's own env) with the user-level git config switched off. `extra` is applied last, so
+     * a deliberate `GIT_INDEX_FILE` (the throwaway index) survives the stripping of an inherited one.
+     *
+     * Known limitation: settings the user keeps in global config for correctness (`core.autocrlf`, `core.eol`,
+     * `core.longpaths`) are not read either. They cannot be forwarded safely: in a hosted tenant the backend's HOME is the
+     * agent's HOME, so the global file is model-writable and there is no trustworthy source for them. A Windows user
+     * relying on a global `core.autocrlf=true` therefore gets git's defaults (no CRLF conversion) in `child_apply`.
+     */
     export function env(base: NodeJS.ProcessEnv = process.env, extra?: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
         const result: NodeJS.ProcessEnv = {};
         for (const [key, value] of Object.entries(base)) {

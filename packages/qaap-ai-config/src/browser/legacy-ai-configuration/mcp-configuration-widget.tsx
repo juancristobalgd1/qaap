@@ -623,7 +623,7 @@ export class AIMCPConfigurationWidget extends ReactWidget {
         const shouldDelete = await dialog.open();
         if (shouldDelete) {
             try {
-                const currentServers = this.preferenceService.get<Record<string, object>>(MCP_SERVERS_PREF, {}) ?? {};
+                const currentServers = this.preferenceService.get<Record<string, object>>(MCP_SERVERS_PREF, { fallback: {} });
                 const newServers = { ...currentServers };
                 delete newServers[serverName];
                 await this.preferenceService.set(MCP_SERVERS_PREF, newServers, PreferenceScope.User);

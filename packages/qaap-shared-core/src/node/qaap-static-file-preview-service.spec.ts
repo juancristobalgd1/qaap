@@ -4,7 +4,7 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import * as express from '@theia/core/shared/express';
+import express from '@theia/core/shared/express';
 import { FileUri } from '@theia/core/lib/node';
 import { execFileSync } from 'child_process';
 import * as fs from 'fs';

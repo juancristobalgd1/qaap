@@ -16,7 +16,7 @@
 
 import { ChatResponseContent, ToolCallChatResponseContent } from '@theia/ai-chat';
 import { expect } from 'chai';
-import { buildExecutionEventTimeline, formatEventSummary } from './execution-event-model';
+import { buildExecutionEventTimeline, formatEventSummary } from './execution-event-model.js';
 
 describe('buildExecutionEventTimeline', () => {
 

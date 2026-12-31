@@ -517,7 +517,7 @@ export function startOfficeViewer(viewer: OfficeViewer): void {
             view?.setFit?.(fitMode);
         });
     }
-    navigationToggle.addEventListener('click', () => setNavigation(navigation.hidden));
+    navigationToggle.addEventListener('click', () => setNavigation(!!navigation.hidden));
     for (const popup of [files, menu]) {
         document.addEventListener('pointerdown', event => {
             if (event.target instanceof Node && !popup.contains(event.target)) {

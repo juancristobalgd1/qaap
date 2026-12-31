@@ -19,7 +19,7 @@ async function createTar(entries: Array<{ name: string; type?: 'file' | 'symlink
     const pack = tarStream.pack();
     const chunks: Buffer[] = [];
     const done = new Promise<void>((resolve, reject) => {
-        pack.on('data', chunk => chunks.push(Buffer.from(chunk)));
+        pack.on('data', chunk => chunks.push(Buffer.from(chunk as Uint8Array)));
         pack.on('end', resolve);
         pack.on('error', reject);
     });

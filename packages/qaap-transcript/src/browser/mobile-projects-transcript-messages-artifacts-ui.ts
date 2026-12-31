@@ -60,11 +60,13 @@ import { appendTranscriptActivityEditDiffTailExtracted, enrichTranscriptActivity
 import { createTranscriptActivityFileChipExtracted, createTranscriptActivityIconExtracted, createTranscriptActivityLabelExtracted, createTranscriptPremiumHeadExtracted, populateTranscriptActivityStepCopyExtracted, shouldRenderTranscriptActivityDetailAsPillExtracted, syncTranscriptActivityErrorCopyExtracted, syncTranscriptActivityRunningBadgeExtracted, syncTranscriptActivityThinkingCopyExtracted } from './mobile-projects-transcript-messages-artifacts-ui-activity-content';
 import { appendTranscriptChangedFileDiffStatsExtracted, createTranscriptChangedFileMiniDiffPreviewExtracted, createTranscriptChangedFileRowExtracted, createTranscriptChangedFilesReviewButtonExtracted, createTranscriptStreamMetaExtracted, createTranscriptStreamingActivityRowExtracted, createTranscriptTechnicalDetailsCardExtracted, resolveTranscriptStreamDurationLabelExtracted, resolveTranscriptStreamingActivityExtracted } from './mobile-projects-transcript-messages-artifacts-ui-activity-summary';
 
-/** Leading "Error: " marker prepended by {@link traceEventsToSegments} when it
+/**
+ * Leading "Error: " marker prepended by {@link traceEventsToSegments} when it
  *  converts an `error` trace event into a plain text segment. Stripped before
  *  comparing closing-narrative text against `msg.error` (which never carries
  *  the prefix) so identical content is recognized as a duplicate regardless
- *  of which side added the marker. */
+ *  of which side added the marker.
+ */
 
 export interface TranscriptActivityTimelineOptions {
     /** Last N steps in chat; omit or ≤0 to show the full trace. */
@@ -155,11 +157,13 @@ export class MobileProjectsTranscriptMessagesArtifactsUi {
         options?: {
             readonly deferHeavyContent?: boolean;
             readonly streaming?: boolean;
-            /** The specific agent message being rendered, if known -- lets
+            /**
+             * The specific agent message being rendered, if known -- lets
              *  cancellation be derived from THIS message rather than
              *  whichever agent message happens to be last in the
              *  conversation (which mislabels historical accordions once a
-             *  later turn has run). */
+             *  later turn has run).
+             */
             readonly message?: QaapAgentMessageDTO;
         },): HTMLElement {
         return createTranscriptAgentSegmentsRowExtracted(this, segments, error, conv, options);
@@ -174,10 +178,12 @@ export class MobileProjectsTranscriptMessagesArtifactsUi {
             readonly conv?: QaapAgentConversationDTO;
             /** The failure reason recorded on the message being rendered (`msg.error`), if any. */
             readonly error?: string;
-            /** The specific agent message being rendered, if known -- see
+            /**
+             * The specific agent message being rendered, if known -- see
              *  {@link createTranscriptAgentSegmentsRow}'s `options.message`. Falls
              *  back to the conversation's last agent message when omitted (e.g.
-             *  benchmark/test callers that only have a `conv`). */
+             *  benchmark/test callers that only have a `conv`).
+             */
             readonly message?: QaapAgentMessageDTO;
         },): void {
         renderMobileExecutionEventTimelineExtracted(this, body, segments, options);

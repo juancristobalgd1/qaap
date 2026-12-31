@@ -16,7 +16,7 @@
 
 import type { CallToolResult, ListResourcesResult, ListToolsResult, ReadResourceResult } from '@modelcontextprotocol/sdk/types';
 import { Event } from '@theia/core/lib/common/event';
-import { MCPOAuthConfig } from './mcp-oauth';
+import { MCPOAuthConfig } from './mcp-oauth.js';
 
 export const MCPFrontendService = Symbol('MCPFrontendService');
 export interface MCPFrontendService {
@@ -51,6 +51,8 @@ export interface MCPFrontendService {
     getServerDescription(name: string): Promise<MCPServerDescription | undefined>;
     getTools(serverName: string): Promise<ListToolsResult | undefined>;
     getPromptTemplateId(serverName: string): string;
+    getToolIdPrefix(serverName: string): string;
+    getToolId(serverName: string, toolName: string): string;
 }
 
 export const MCPFrontendNotificationService = Symbol('MCPFrontendNotificationService');

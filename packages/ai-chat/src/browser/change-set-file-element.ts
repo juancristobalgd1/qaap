@@ -22,22 +22,22 @@ import { inject, injectable, postConstruct, named } from '@theia/core/shared/inv
 import { EditorPreferences } from '@theia/editor/lib/common/editor-preferences';
 import { FileSystemPreferences } from '@theia/filesystem/lib/common';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
-import { IReference } from '@theia/monaco-editor-core/esm/vs/base/common/lifecycle';
-import { TrimTrailingWhitespaceCommand } from '@theia/monaco-editor-core/esm/vs/editor/common/commands/trimTrailingWhitespaceCommand';
-import { Selection } from '@theia/monaco-editor-core/esm/vs/editor/common/core/selection';
-import { CommandExecutor } from '@theia/monaco-editor-core/esm/vs/editor/common/cursor/cursor';
-import { formatDocumentWithSelectedProvider, FormattingMode } from '@theia/monaco-editor-core/esm/vs/editor/contrib/format/browser/format';
-import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices';
-import { IInstantiationService } from '@theia/monaco-editor-core/esm/vs/platform/instantiation/common/instantiation';
+import { IReference } from '@theia/monaco-editor-core/esm/vs/base/common/lifecycle.js';
+import { TrimTrailingWhitespaceCommand } from '@theia/monaco-editor-core/esm/vs/editor/common/commands/trimTrailingWhitespaceCommand.js';
+import { Selection } from '@theia/monaco-editor-core/esm/vs/editor/common/core/selection.js';
+import { CommandExecutor } from '@theia/monaco-editor-core/esm/vs/editor/common/cursor/cursor.js';
+import { formatDocumentWithSelectedProvider, FormattingMode } from '@theia/monaco-editor-core/esm/vs/editor/contrib/format/browser/format.js';
+import { StandaloneServices } from '@theia/monaco-editor-core/esm/vs/editor/standalone/browser/standaloneServices.js';
+import { IInstantiationService } from '@theia/monaco-editor-core/esm/vs/platform/instantiation/common/instantiation.js';
 import { MonacoTextModelService } from '@theia/monaco/lib/browser/monaco-text-model-service';
 import { insertFinalNewline } from '@theia/monaco/lib/browser/monaco-utilities';
 import { MonacoEditorModel } from '@theia/monaco/lib/browser/monaco-editor-model';
 import { MonacoWorkspace } from '@theia/monaco/lib/browser/monaco-workspace';
-import { ChangeSetElement } from '../common';
-import { FileReadTracker } from '../common/file-read-tracker';
-import { SerializableChangeSetElement } from '../common/chat-model-serialization';
-import { createChangeSetFileUri } from './change-set-file-resource';
-import { ChangeSetFileService } from './change-set-file-service';
+import { ChangeSetElement } from '../common/index.js';
+import { FileReadTracker } from '../common/file-read-tracker.js';
+import { SerializableChangeSetElement } from '../common/chat-model-serialization.js';
+import { createChangeSetFileUri } from './change-set-file-resource.js';
+import { ChangeSetFileService } from './change-set-file-service.js';
 import { Deferred } from '@theia/core/lib/common/promise-util';
 import { MonacoCodeActionService } from '@theia/monaco/lib/browser';
 
@@ -326,6 +326,7 @@ export class ChangeSetFileElement implements ChangeSetElement {
      */
     protected async applyChangesWithMonaco(contents?: string): Promise<void> {
         let modelReference: IReference<MonacoEditorModel> | undefined;
+        let saveLeftUnsavedChanges: boolean;
         try {
             modelReference = await this.monacoTextModelService.createModelReference(this.uri);
             const model = modelReference.object;
@@ -342,13 +343,26 @@ export class ChangeSetFileElement implements ChangeSetElement {
             await this.codeActionService.applyOnSaveCodeActions(model.textEditorModel, languageId, uriStr, CancellationToken.None);
             await this.applyFormatting(model, languageId, uriStr);
             await model.save();
-            this.state = 'applied';
+            if (model.dirty) {
+                // Another save can cancel the first attempt while its save participants are running.
+                // Retry once through Monaco's save queue before treating a dirty model as a failure.
+                await model.save();
+            }
+            // Monaco logs write failures without rejecting save(); unsaved edits must not be marked as applied.
+            saveLeftUnsavedChanges = model.dirty;
         } catch (error) {
             this.logger.error('Failed to apply changes with Monaco:', error);
             await this.writeChanges(contents);
+            return;
         } finally {
             modelReference?.dispose();
         }
+        if (saveLeftUnsavedChanges) {
+            // Do not retry via writeChanges, which can also silently leave an open model dirty.
+            throw new Error(nls.localize('theia/ai/chat/saveLeftUnsavedChanges',
+                'Could not save {0}: the editor still has unsaved changes.', this.uri.path.toString()));
+        }
+        this.state = 'applied';
     }
 
     protected applyCodeActionsToTargetState(): Promise<string> {

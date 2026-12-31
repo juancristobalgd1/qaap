@@ -18,7 +18,7 @@ import { MaybePromise, nls } from '@theia/core';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { AIVariable, ResolvedAIVariable, AIVariableContribution, AIVariableResolver, AIVariableService, AIVariableResolutionRequest, AIVariableContext } from '@theia/ai-core';
 import { WorkspaceService } from '@theia/workspace/lib/browser';
-import { CHANGE_SET_SUMMARY_VARIABLE_ID, ChatSessionContext } from '../common';
+import { CHANGE_SET_SUMMARY_VARIABLE_ID, ChatSessionContext } from '../common/index.js';
 
 export const CHANGE_SET_SUMMARY_VARIABLE: AIVariable = {
     id: CHANGE_SET_SUMMARY_VARIABLE_ID,
@@ -48,9 +48,10 @@ export class ChangeSetVariableContribution implements AIVariableContribution, AI
                 value: ''
             };
         }
-        const entries = await Promise.all(
-            context.model.changeSet.getElements().map(async element => `- file: ${await this.workspaceService.getWorkspaceRelativePath(element.uri)}, status: ${element.state}`)
-        );
+        const entries = context.model.changeSet.getElements().map(element => {
+            const rootPrefixedPath = this.workspaceService.getRootPrefixedPath(element.uri);
+            return `- file: ${rootPrefixedPath}, status: ${element.state}`;
+        });
         return {
             variable: CHANGE_SET_SUMMARY_VARIABLE,
             value: `## Previously Proposed Changes

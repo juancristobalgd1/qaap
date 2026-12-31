@@ -704,11 +704,15 @@ export async function mountSideSheetWidgetExtracted(ctx: MobileOneColumnShellCon
  */
 export async function openConversationInWorkHubExtracted(ctx: MobileOneColumnShellContributionContext, conversationId: string, cwd?: string): Promise<void> {
     try {
+        const conversationClientImport = await import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client.js');
+        const conversationClientModule = (conversationClientImport as unknown as {
+            default?: typeof conversationClientImport;
+        }).default ?? conversationClientImport;
         const {
             getConversation,
             conversationToSummary,
             QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
-        } = await import('@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client');
+        } = conversationClientModule;
         const dto = await getConversation(conversationId, {
             limit: QAAP_INITIAL_CONVERSATION_MESSAGE_LIMIT,
             compact: true,

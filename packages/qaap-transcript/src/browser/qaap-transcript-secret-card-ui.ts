@@ -137,7 +137,7 @@ export function buildTranscriptSecretCard(secret: QaapSecretCardDTO, handlers: T
             nls.localize('theia/qaap/agentSecretViaCommand', 'Requested by a command the agent ran.')));
     }
 
-    const head =element('div', 'theia-mobile-agent-approval-card-head theia-mobile-agent-secret-head');
+    const head = element('div', 'theia-mobile-agent-approval-card-head theia-mobile-agent-secret-head');
     const icon = element('span', 'theia-mobile-agent-approval-card-icon codicon codicon-lock');
     icon.setAttribute('aria-hidden', 'true');
     const title = element('div', 'theia-mobile-agent-approval-card-title theia-mobile-agent-secret-title', secret.label);
