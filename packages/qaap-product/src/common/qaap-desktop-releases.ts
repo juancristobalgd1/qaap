@@ -9,10 +9,13 @@ export const QAAP_DESKTOP_RELEASES_API_URL = 'https://api.github.com/repos/juanc
 /** Base of the per-tag download folder that holds the installers and the electron-updater feed (`latest*.yml`). */
 export const QAAP_DESKTOP_RELEASE_DOWNLOAD_BASE_URL = 'https://github.com/juancristobalgd1/qaap/releases/download';
 
+/** Installer for Macs with an Intel chip. */
+export const QAAP_DESKTOP_MAC_INTEL_INSTALLER = 'Qaap-mac-x64.dmg';
+
 /** Installers every published desktop release carries, under fixed names. See `doc/qaap-desktop-release.md`. */
 export const QAAP_DESKTOP_INSTALLERS: readonly string[] = [
     'Qaap-mac-arm64.dmg',
-    'Qaap-mac-x64.dmg',
+    QAAP_DESKTOP_MAC_INTEL_INSTALLER,
     'Qaap-win-x64.exe',
     'Qaap-linux-x86_64.AppImage',
     'Qaap-linux-x86_64.deb',

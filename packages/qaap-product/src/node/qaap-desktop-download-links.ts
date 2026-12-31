@@ -5,13 +5,15 @@
 
 import { injectable } from '@theia/core/shared/inversify';
 import {
-    pickLatestCompleteDesktopReleaseTag, QAAP_DESKTOP_INSTALLERS, QAAP_DESKTOP_RELEASE_DOWNLOAD_BASE_URL, QAAP_DESKTOP_RELEASES_API_URL, QaapDesktopReleaseInfo
+    pickLatestCompleteDesktopReleaseTag, QAAP_DESKTOP_INSTALLERS, QAAP_DESKTOP_MAC_INTEL_INSTALLER, QAAP_DESKTOP_RELEASE_DOWNLOAD_BASE_URL,
+    QAAP_DESKTOP_RELEASES_API_URL, QaapDesktopReleaseInfo
 } from '../common/qaap-desktop-releases';
 
 /** Desktop platforms with an installer link. Mirrors the browser detection in `landing/qaap-desktop-download.js`. */
 export type QaapDesktopDownloadLinkPlatform = 'mac' | 'windows' | 'linux';
 
-export type QaapDesktopDownloadLinks = Partial<Record<QaapDesktopDownloadLinkPlatform, string>>;
+/** `macIntel` has no variable of its own: it accompanies a `mac` link into Qaap's own releases. */
+export type QaapDesktopDownloadLinks = Partial<Record<QaapDesktopDownloadLinkPlatform | 'macIntel', string>>;
 
 /** Environment variable that holds the installer URL of each platform. Unset means no invitation for it. */
 export const QAAP_DESKTOP_DOWNLOAD_ENV: Readonly<Record<QaapDesktopDownloadLinkPlatform, string>> = {
@@ -95,6 +97,10 @@ export class QaapDesktopDownloadLinksService {
         if (this.latestTag) {
             for (const platform of platforms) {
                 links[platform] = `${QAAP_DESKTOP_RELEASE_DOWNLOAD_BASE_URL}/${this.latestTag}/${ownReleaseInstaller(links[platform]!)}`;
+            }
+            // Only for a known release: it is complete, so it has the Intel installer too.
+            if (platforms.includes('mac')) {
+                links.macIntel = `${QAAP_DESKTOP_RELEASE_DOWNLOAD_BASE_URL}/${this.latestTag}/${QAAP_DESKTOP_MAC_INTEL_INSTALLER}`;
             }
         }
         return links;
