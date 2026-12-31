@@ -8,6 +8,7 @@ import { Container } from '@theia/core/shared/inversify';
 import { FileSystemProvider } from '@theia/filesystem/lib/common/files';
 import { EnvironmentUtils } from '@theia/core/lib/node/environment-utils';
 import { WebsocketFrontendConnectionService } from '@theia/core/lib/node/messaging/websocket-frontend-connection-service';
+import { FileDownloadEndpoint } from '@theia/filesystem/lib/node/download/file-download-endpoint';
 import { NodeFileUploadService } from '@theia/filesystem/lib/node/upload/node-file-upload-service';
 import { WorkspaceServer } from '@theia/workspace/lib/common';
 import { DefaultWorkspaceServer } from '@theia/workspace/lib/node/default-workspace-server';
@@ -54,6 +55,7 @@ describe('QaapDevicesPluginEnablement', () => {
      * the stand-ins are never resolved here.
      */
     function bindUpstreamRebindTargets(container: Container): void {
+        container.bind(FileDownloadEndpoint).toConstantValue({} as FileDownloadEndpoint);
         container.bind(NodeFileUploadService).toConstantValue({} as NodeFileUploadService);
         container.bind(EnvironmentUtils).toConstantValue({} as EnvironmentUtils);
         container.bind(WebsocketFrontendConnectionService).toConstantValue({} as WebsocketFrontendConnectionService);
