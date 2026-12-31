@@ -42,6 +42,40 @@ blue-green handoff): that is not part of this check.
 The Work Hub keeps an event stream open all the time, and the first version of this change never reached its limit because
 of it: that is what step 9 checks on a real page.
 
+## Scenarios the review found missing (point 6)
+
+Each one needs its own check; none is covered by steps 1 to 9.
+
+| # | Do | Expect |
+|---|---|---|
+| 10 | Blue-green handover: deploy while a kept backend is serving, with the new control plane taking the traffic over | Not testable on staging, which has no blue-green handover. Test it with two control planes on one host before enabling in production. |
+| 11 | Deploy an image B that changes a file of the channel (for example a protocol field): the same as step 2, with B | `action=created` at once: a changed fingerprint is never kept. |
+| 12 | A PR autofix waiting for CI on a tenant (unattended), limit shortened with `QAAP_TENANT_KEEP_SERVING_MAX_MS` and `QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS` | Overdue backend is refreshed although the loop is unattended; with no turn running. |
+| 13 | A mute backend: a build B where `/qaap/api/busy` hangs (fault switch) | Three refresh checks say `unanswered`, the fourth refreshes it; a user visit recreates it at once. |
+| 14 | Docker errors during a refresh: remove the image of B for one run | One tenant backs off (5 min, doubling); the other tenants still refresh; after the cooldown one trial runs. |
+| 15 | A sandboxed turn across the deploy: a task whose sandbox runs image A when B is served | The turn finishes on A; the sandbox is replaced only when no task runs; a new sandbox after that runs B. |
+| 16 | A public preview open across the deploy | Preview keeps answering until the backend is replaced; then it reloads with the page. |
+| 17 | Two tabs of the same user, one kept | The second tab reaches the kept backend; "Update now" from one tab is seen by the other. |
+| 18 | `docker kill` of a kept backend (restart policy on failure) and a control-plane restart | The backend comes back on A; `staleImageSince` survives the restart; the refresher then replaces it. |
+| 19 | Five tenants kept at once | Memory and disk stay within the limits below; refreshes run one at a time. |
+| 20 | A turn of 13 h on an overdue backend | It is cut at the absolute cap (12 h) and the log says how many turns were cut; the turn resumes (auto-resume, up to two). |
+
+## Numeric criteria (proposal, to be confirmed by the owner)
+
+To turn it on (all of these, over two deploys in a row):
+- reconnect to a kept backend: time to first answer p95 under 1 s (cold start is 10 to 19 s);
+- no 5xx in the browser network panel after a reconnect; no tab reloads by itself before step 6;
+- every turn that a replacement cut is resumed (two at most); no turn lost;
+- with five tenants kept: free disk above 6 GB on the host before each step, and the host memory under 80 %;
+- 24 h with keep-serving on: the number of backend containers returns to the number of active tenants (no leak).
+
+To turn it off (any one):
+- more than 1 % of requests answer 5xx during the kept window;
+- a turn is lost without being resumed;
+- a backend is kept for more than 12 h;
+- the circuit stays open for more than 30 min;
+- free disk below 6 GB or host memory above 90 %.
+
 ## After
 
 `check restore` removes the flags (only the ones it added), deploys the image production runs now, with clean tenants, and

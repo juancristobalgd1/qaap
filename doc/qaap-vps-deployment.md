@@ -352,6 +352,13 @@ image (`org.opencontainers.image.revision`) and redeploys that image by digest t
 `./scripts/qaap-vps-rollback.sh`. A rollback does not stop the next push to master from
 deploying again: revert or fix the bad commit on master.
 
+**A rollback does not reach the backends that kept serving.** `qaap-vps-rollback.sh` redeploys the retained image, but a
+kept backend is recreated only when its image is older than the serving one, and a rollback never keeps the withdrawn
+build (the check is forward only). A revert that is published as a **new** image is newer than the faulty one, so the
+faulty backends would keep serving it. Therefore a revert that undoes a fix to code running inside the tenant backend
+needs a line at the end of `packages/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt` in the same pull
+request, like any release that must replace every backend. A rollback to a retained image needs nothing extra.
+
 ### Lost the laptop SSH key (Hetzner Console)
 
 The Cloud Agent cannot SSH to the VPS. If you are not on the machine that holds
