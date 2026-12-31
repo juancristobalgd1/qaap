@@ -378,41 +378,58 @@ describe('QaapTenantBackendImageRefresher', () => {
         expect(logs.some(line => line.includes('backend refresh bob refreshed'))).to.equal(true);
     });
 
-    it('backs a tenant off after two failures on the same image', async () => {
+    it('backs a failed tenant off for a growing wait that ends, instead of giving up (point 2)', async () => {
+        process.env.QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS = String(72 * HOUR);
         staleTenant('alice');
         docker.outcomes.set('alice', 'failed');
-        await run();
-        await run();
+        await run(NOW);                 // failure 1: waits 5 min
+        await run(NOW + MINUTE);        // still waiting
+        expect(docker.refreshed).to.have.length(1);
+        await run(NOW + 6 * MINUTE);    // failure 2: waits 10 min
         expect(docker.refreshed).to.have.length(2);
-        await run();
-        expect(docker.refreshed).to.have.length(2);
+        await run(NOW + 24 * HOUR);     // long after: tried again, not given up
+        expect(docker.refreshed).to.have.length(3);
+        docker.outcomes.delete('alice');
+        await run(NOW + 25 * HOUR);
+        expect(docker.refreshed).to.have.length(4);
         expect(logs.some(line => line.includes('backend refresh alice skipped backoff'))).to.equal(true);
     });
 
-    it('retries a backed-off tenant once the serving image changes', async () => {
+    it('retries a backed-off tenant at once once the serving image changes (point 2)', async () => {
         staleTenant('alice');
         docker.outcomes.set('alice', 'failed');
-        await run();
-        await run();
+        await run(NOW);
+        await run(NOW + MINUTE);
+        expect(docker.refreshed).to.have.length(1);
         docker.outcomes.delete('alice');
         docker.imageId = 'sha256:v2';
-        await run();
-        expect(docker.refreshed).to.have.length(3);
+        await run(NOW + MINUTE);
+        expect(docker.refreshed).to.have.length(2);
     });
 
-    it('opens the circuit after three consecutive failures and refreshes nothing until restart', async () => {
+    it('opens the circuit when three different tenants fail in a row, then one trial after a cooldown (point 2)', async () => {
+        process.env.QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS = String(72 * HOUR);
         staleTenant('a', 'running', HOUR);
         staleTenant('b', 'running', 2 * HOUR);
         staleTenant('c', 'running', 3 * HOUR);
         staleTenant('d', 'running', 4 * HOUR);
-        for (const login of ['a', 'b', 'c', 'd']) {
+        for (const login of ['a', 'b', 'c']) {
             docker.outcomes.set(login, 'failed');
         }
-        await run();
+        await run(NOW);
         expect(docker.refreshed).to.deep.equal(['a', 'b', 'c']);
         expect(logs.some(line => line.includes('backend refresh run aborted: circuit open'))).to.equal(true);
-        await run();
+        await run(NOW + MINUTE);
         expect(docker.refreshed).to.have.length(3);
+        // The failures are over: after the cooldown one trial runs, and its success closes the circuit.
+        for (const login of ['a', 'b', 'c']) {
+            docker.outcomes.delete(login);
+        }
+        await run(NOW + 2 * HOUR);
+        expect(docker.refreshed.length).to.be.greaterThan(3);
+        expect(logs.some(line => line.includes('half-open'))).to.equal(true);
+        await run(NOW + 2 * HOUR + MINUTE);
+        expect(docker.refreshed).to.include('d');
     });
 
     it('resets the consecutive failure count on a success, so the circuit stays closed', async () => {

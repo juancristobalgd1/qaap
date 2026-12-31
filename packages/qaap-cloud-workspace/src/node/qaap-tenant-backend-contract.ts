@@ -118,8 +118,19 @@ export namespace QaapTenantBackendContract {
      * (`QAAP_TENANT_BACKEND_REFRESH`), which is what replaces a kept backend once its user is quiet.
      */
     export function isKeepServingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+        // Point 2: with the reaper switched off nothing refreshes a kept backend, so keeping one would never end.
+        const reaper = env.QAAP_TENANT_REAPER_ENABLED?.trim() ?? '';
+        if (reaper !== '' && !/^(1|true|yes)$/i.test(reaper)) {
+            if (!reaperOffWarned) {
+                reaperOffWarned = true;
+                console.warn('[qaap-tenant] QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY is ignored: QAAP_TENANT_REAPER_ENABLED is off, so no backend would be refreshed');
+            }
+            return false;
+        }
         return isOn(env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY) && isOn(env.QAAP_TENANT_BACKEND_REFRESH) && keepServingMaxMs(env) > 0;
     }
+
+    let reaperOffWarned = false;
 
     /** `QAAP_TENANT_KEEP_SERVING_MAX_MS`: how long a backend may serve a stale image (2 h). `0` keeps none. */
     export function keepServingMaxMs(env: NodeJS.ProcessEnv = process.env): number {

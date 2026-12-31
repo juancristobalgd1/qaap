@@ -404,6 +404,12 @@ describe('QaapDockerOrchestrator keep-serving with the durable runtime store', (
 
 describe('QaapTenantBackendContract', () => {
 
+    it('is off when the reaper is switched off, because then nothing refreshes a kept backend (point 2)', () => {
+        const env = { QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY: '1', QAAP_TENANT_BACKEND_REFRESH: '1', QAAP_TENANT_REAPER_ENABLED: '0' } as NodeJS.ProcessEnv;
+        expect(QaapTenantBackendContract.isKeepServingEnabled(env)).to.equal(false);
+        expect(QaapTenantBackendContract.isKeepServingEnabled({ ...env, QAAP_TENANT_REAPER_ENABLED: '1' } as NodeJS.ProcessEnv)).to.equal(true);
+    });
+
     it('includes the file where a release asks to replace every backend', () => {
         const file = QaapTenantBackendContract.locate('@theia/qaap-cloud-workspace/resources/qaap-recreate-tenant-backends.txt');
         expect(fs.readFileSync(file!, 'utf8')).to.contain('add ONE line');
