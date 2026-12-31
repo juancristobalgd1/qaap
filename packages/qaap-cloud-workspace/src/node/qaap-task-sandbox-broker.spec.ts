@@ -558,6 +558,8 @@ describe('QaapTaskSandboxBroker (control plane)', () => {
     let hostRoot: string;
     let docker: FakeDocker;
     let broker: QaapTaskSandboxBroker;
+    /** What the tenant backend answers to the busy probe (point 4: an older sandbox is replaced only once its task ended). */
+    let busyAnswer: { busy: boolean; runningTasks: number } | undefined = { busy: false, runningTasks: 0 };
 
     const placementFor = (tenant: string): QaapTaskSandboxPlacement => ({
         docker: docker as unknown as QaapTaskSandboxPlacement['docker'],
@@ -597,6 +599,7 @@ describe('QaapTaskSandboxBroker (control plane)', () => {
             getTenantBackendAssertionSecret: () => SECRET,
             getTenantBackendConnectionToken: () => undefined,
             listTenantBackendTargets: () => [],
+            probeTenantBackendBusy: async () => busyAnswer,
             listTaskSandboxContainers: async () => [...docker.containers.entries()]
                 .filter(([, container]) => container.labels['com.qaap.task-sandbox.broker'] === 'true')
                 .map(([name, container]) => ({ tenantLogin: container.labels['com.qaap.tenant-login'], name, running: container.running })),
@@ -720,6 +723,25 @@ describe('QaapTaskSandboxBroker (control plane)', () => {
         const recreated = await restarted.create('alice', args);
         expect(recreated.created).to.equal(true);
         expect(recreated.token).to.not.equal(sandbox.token);
+    });
+
+    it('does not reuse a running sandbox of an older image while its tenant task runs, and replaces it once the task ended (point 4)', async () => {
+        const args = { root: '/tmp/qaap-worktrees/alice/repo-1' };
+        const sandbox = await broker.create('alice', args);
+        docker.containers.get(sandbox.name)!.image = 'qaap-theia:old';
+        busyAnswer = { busy: true, runningTasks: 1 };
+        let refused: unknown;
+        try {
+            await broker.create('alice', args);
+        } catch (error) {
+            refused = error;
+        }
+        expect(String(refused)).to.match(/older image/);
+        expect(docker.containers.get(sandbox.name)!.image).to.equal('qaap-theia:old');
+        busyAnswer = { busy: false, runningTasks: 0 };
+        const replaced = await broker.create('alice', args);
+        expect(replaced.created).to.equal(true);
+        expect(docker.containers.get(replaced.name)!.image).to.equal('qaap-theia:test');
     });
 
     it('hands the sandbox the backend address on the tenant network, never the egress one', async () => {

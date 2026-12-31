@@ -416,23 +416,34 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
     ): Promise<QaapTaskSandboxBrokerSandbox> {
         const docker = placement.docker;
         const name = this.containerName(tenant, root);
+        const image = requestedImage && await this.imagePresent(docker, requestedImage) ? requestedImage : placement.image;
         const existing = await this.inspect(docker, name);
         if (existing) {
             if (!this.ownedBy(existing, tenant)) {
                 throw new Error(`Sandbox ${name} is not owned by this tenant.`);
             }
             const existingToken = this.tokens.get(name);
-            if (existing.State?.Running && !existing.State.Paused && existingToken && this.runtimeMatches(existing, placement)) {
+            const reusable = !!existing.State?.Running && !existing.State.Paused && !!existingToken && this.runtimeMatches(existing, placement);
+            // Point 4: a running sandbox of an older image is replaced only once no task of the tenant runs in it.
+            // A backend that does not answer counts as running (unknown), so the caller retries later.
+            const olderImage = reusable && !!existing.Config?.Image && existing.Config.Image !== image;
+            if (reusable && !olderImage) {
                 this.runtimeMetrics?.recordTaskSandboxStart('reused', 0);
-                return this.describe(name, root, existingToken, existing.Config?.Image ?? placement.image, placement, 0, false, existing, 'reused');
+                return this.describe(name, root, existingToken!, existing.Config?.Image ?? placement.image, placement, 0, false, existing, 'reused');
             }
-            // Stopped, paused, or created before this control plane started (its token is gone): recreate.
+            if (olderImage) {
+                const status = await this.orchestrator?.probeTenantBackendBusy(tenant).catch(() => undefined);
+                if (!status || status.busy) {
+                    throw new Error(`Sandbox ${name} still runs an older image while its tenant task runs; it is replaced once the task has ended. Try again then.`);
+                }
+                console.info(`[qaap-task-sandbox] replacing ${name}: it runs an older image and no task of ${tenant} is running`);
+            }
+            // Stopped, paused, or created before this control plane started (its token is gone), or replaced above: recreate.
             await docker.getContainer(name).remove({ force: true });
             this.tokens.delete(name);
         }
         await this.enforceLimit(docker, tenant);
         const toolchain = await this.ensureToolchain(placement);
-        const image = requestedImage && await this.imagePresent(docker, requestedImage) ? requestedImage : placement.image;
         if (requestedImage && image !== requestedImage) {
             const refused = this.startBackgroundPull(docker, requestedImage, tenant);
             console.warn(`[qaap-task-sandbox] devcontainer image ${requestedImage} not present; `
