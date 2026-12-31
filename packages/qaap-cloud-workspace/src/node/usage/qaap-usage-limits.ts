@@ -305,7 +305,7 @@ export class QaapUsageLimitsService {
         const shape = typeof body === 'object' && body !== null && !Array.isArray(body)
             ? Object.fromEntries(Object.entries(body as Record<string, unknown>).map(([key, value]) => [key, value === null ? 'null' : typeof value]))
             : typeof body;
-        console.debug('[qaap-usage] Claude usage response shape (keys and types only):', JSON.stringify(shape));
+        console.debug('[qaap-usage] Claude usage response shape (keys and types only; staging B marker):', JSON.stringify(shape));
     }
 
     protected static appVersion(): string {
