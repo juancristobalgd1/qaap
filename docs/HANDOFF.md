@@ -1,5 +1,15 @@
 # Handoff
 
+## 2026-12-31 — Mantener backends tras el deploy, al día con master (rama `perf/10wh-r9-keep-serving`)
+
+**Hecho:** la rama `perf/10wh-r6-keep-serving-after-deploy` está fusionada con `origin/master` (bb683e5eb2, Theia 1.74). El único conflicto textual, `createOrValidateTenantBackend`, se resolvió con el orden de master: la decisión de mantener va antes del relay y del contenedor, y un backend mantenido devuelve su destino sin tocar ninguna de las dos fases. Con el flag apagado, el orquestador crea el contenedor sin etiqueta de especificación y un backend que no responde cuenta cero turnos, como en master. Línea nueva en `qaap-recreate-tenant-backends.txt` por el fix de rutas de archivos (916fa0fdde).
+
+**Validado:** `tsc -b` de qaap-cloud-workspace, qaap-shared-core y qaap-work-hub; `npm test` de los tres (7 729, 3 930 y 2 101 en verde); lint de los ficheros cambiados sin errores; drift (0 nuevos); grafo de paquetes; `qaap-tenant-contract-check` y sus 16 tests; `qaap-staging-update.test.sh` (0 fallos).
+
+**No verificado:** los recorridos de staging (`qaap-staging-keep-serving-check.sh`, dos deploys seguidos con un usuario conectado), los specs `examples/playwright`, y cualquier build de navegador o imagen.
+
+**Pendiente:** con el flag apagado, el Reload del frontend espera hasta 3 s al estado antes de recargar, y «Actualizar ahora» vuelve a leer el estado; ambos cambian respecto a master y no están detrás del flag. Decidir si se aceptan o se gatean.
+
 ## 2026-12-30 — Dirección corta de los proyectos (rama `feat/short-project-url`)
 
 **Hecho:** la barra del navegador muestra `/#/{owner}/{repo}` en vez de `/#/workspace/repos/users/{login}/{owner}/{repo}`. Las carpetas del disco no cambian. Los enlaces largos siguen abriendo y pasan solos al formato corto. Worktrees de tareas, subcarpetas y rutas del escritorio conservan la ruta completa. Conversión en `qaap-workspace-url-path.ts` (qaap-adapters) y `QaapWorkspaceService`.
