@@ -57,6 +57,7 @@ const EXEMPT_FILES = {
     'packages/qaap-cloud-workspace/src/node/qaap-whop-billing.ts': { reason: 'verifies the payment provider' },
     'packages/qaap-remote-electron/src/electron-node/qaap-known-hosts.ts': { reason: 'SSH known hosts of the desktop app' },
     'packages/qaap-shared-core/src/node/qaap-github-inbox-endpoint.ts': { reason: 'verifies GitHub' },
+    'packages/qaap-cloud-workspace/src/node/qaap-tenant-backend-contract.ts': { reason: 'the switch and the list themselves; the broker only reads the switch' },
 };
 
 /** Signed requests of the orchestrator (exempt above): each path constant must be known here. */
@@ -156,11 +157,6 @@ function check(root, options = {}) {
             }
         }
     }
-    for (const file of Object.keys(exemptFiles)) {
-        if (!usedExemptions.has(file)) {
-            problems.push(`${file} no longer needs its exemption in scripts/qaap-tenant-contract-check.js`);
-        }
-    }
     // Point 3 of the keep-serving review: a listed file's value imports are part of the protocol as well (a change in a
     // dependency changes what the listed file does). Followed transitively through packages/qaap-*; type-only imports
     // are not. Every reached file must be listed, or exempt with a reason; an exempt file is not followed.
@@ -198,6 +194,11 @@ function check(root, options = {}) {
     for (const entry of baseline) {
         if (!usedBaseline.has(entry)) {
             problems.push(`${entry} is in the baseline but is no longer imported by the list: remove it from ${BASELINE}`);
+        }
+    }
+    for (const file of Object.keys(exemptFiles)) {
+        if (!usedExemptions.has(file)) {
+            problems.push(`${file} no longer needs its exemption in scripts/qaap-tenant-contract-check.js`);
         }
     }
     for (const header of Object.keys(otherHeaders)) {

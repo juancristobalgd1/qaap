@@ -86,6 +86,14 @@ test('follows an import of an import, and a package import of another qaap packa
     assert.match(found.join('\n'), /packages\/qaap-shared-core\/src\/common\/deep\.ts is imported by/);
 });
 
+test('an exemption that only a value import of a listed file uses is not reported as unneeded', () => {
+    const files = {
+        [`${NODE}/listed.ts`]: 'import { previewIdentity } from \'./qaap-preview-identity\';\nexport const H = \'x-qaap-signed\'; QaapTenantBusyProbe.verify(x);\n',
+        [`${NODE}/qaap-preview-identity.ts`]: 'export const previewIdentity = 1;\n',
+    };
+    assert.deepStrictEqual(problems(files, { exemptFiles: { [`${NODE}/qaap-preview-identity.ts`]: { reason: 'test' } }, otherHeaders: {} }), []);
+});
+
 test('fails when a listed file was renamed', () => {
     const found = problems({ [`${NODE}/listed.ts`]: undefined });
     assert.match(found.join('\n'), /listed\.ts is in CONTRACT_FILES but does not exist/);
