@@ -1,5 +1,24 @@
 # Handoff
 
+## 2026-12-31 — Revisión independiente de keep-serving: seis puntos (rama `perf/10wh-r9-keep-serving`)
+
+**Hecho (cada punto con su test, escrito antes del cambio y fallando con el código anterior):**
+1. Tiempo límite real (`6fd0804d1b`): un backend vencido (más de 2 h) deja de estar protegido por `unattended` sin turno, por no responder tres veces seguidas, o por un turno sin fin hasta `QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS` (12 h por defecto). Pasado el tope se reemplaza aunque `/busy` diga otra cosa, y el log cuenta los turnos cortados. La descarga abierta protege hasta el mismo tope.
+2. Errores de Docker (`4ae5fa95a2`): el backoff por tenant espera 5 min, doblando hasta 1 h, y no se rinde. El circuito se abre solo si fallan tres tenants distintos seguidos, y se cierra tras 30 min con un ensayo. `QAAP_TENANT_REAPER_ENABLED=0` apaga el keep-serving con un aviso.
+3. Contrato (`d385b67c55`): el check sigue los imports de valor de los ficheros listados. Se añaden los cuatro que pidió la revisión. Las demás dependencias van a `scripts/qaap-tenant-contract-baseline.txt` (507 entradas).
+4. Sandbox de imagen anterior (`0206111d52`): el broker no reutiliza una sandbox corriendo con otra imagen mientras haya tarea; la reemplaza solo si el backend responde que no hay turnos.
+5. «Actualizar ahora» con backend mudo (`4a31949126`): también con el flag apagado, se pregunta. Es la única diferencia con master que no depende del flag.
+6. Documentación (`73a2540742`): regla de rollback y plan de rehearsal con escenarios 10 a 20 y criterios numéricos (propuestas).
+
+**Decisiones tomadas aquí, pendientes de confirmar por el dueño:**
+- La línea de reemplazo para el rollback NO se añadió: publicar una línea ahora forzaría el corte de todos los usuarios en el deploy de esta rama. La regla va en `doc/qaap-vps-deployment.md`.
+- La lista del fingerprint no cubre 507 dependencias. Cubrirlas hace que casi cualquier cambio en el backend recree todos los backends; no lo decidí.
+- El test del refresher «refreshes under an open page only once the limit is used up, and never under other work» fijaba el límite de keep en 12 h. Con la regla nueva, 12 h es también el tope absoluto por defecto, así que ese test ahora fija el tope en 24 h para seguir probando «otro trabajo protege». Es un cambio de test por cambio de regla, no una relajación.
+
+**Validado:** suite completa de qaap-cloud-workspace (7737 passing, 2 pending, exit 0); lint de los ficheros tocados (exit 0); contrato (exit 0) y sus 20 tests; drift (0 nuevos); grafo de paquetes (exit 0); test de shell de staging (exit 0). Paridad con master en el orquestador con el flag apagado: 52 pasos, 2 diferencias, ambas del punto 5.
+
+**No verificado:** la reanudación automática de un turno cortado por el tope (solo por lectura del código y de los specs de restart-resume); el blue-green; Docker real; la ronda de staging; el cierre transitivo de las 507 dependencias. Los paquetes shared-core y work-hub no se tocaron en esta ronda.
+
 ## 2026-12-31 — Mantener backends tras el deploy, al día con master (rama `perf/10wh-r9-keep-serving`)
 
 **Hecho:** la rama `perf/10wh-r6-keep-serving-after-deploy` está fusionada con `origin/master` (bb683e5eb2, Theia 1.74). El único conflicto textual, `createOrValidateTenantBackend`, se resolvió con el orden de master: la decisión de mantener va antes del relay y del contenedor, y un backend mantenido devuelve su destino sin tocar ninguna de las dos fases. Con el flag apagado, el orquestador crea el contenedor sin etiqueta de especificación y un backend que no responde cuenta cero turnos, como en master. La línea de `qaap-recreate-tenant-backends.txt` que se había añadido por el fix de rutas de archivos (916fa0fdde) se quitó por decisión del dueño: ese fix ya está en producción en todos los backends, así que ningún backend mantenido puede tener las reglas viejas. La regla general está en `doc/qaap-vps-deployment.md`.
