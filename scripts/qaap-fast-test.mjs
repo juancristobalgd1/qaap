@@ -28,6 +28,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectChangedFiles } from './qaap-compile.mjs';
 import { readPackageMochaRequires } from './qaap-parallel-mocha.mjs';
+import { SPEC_NODE_FLAGS } from './qaap-run-mocha.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SPEC_RE = /\.[^/\\]*spec\.tsx?$/;
@@ -130,6 +131,7 @@ export function runSpecs(rootDir, pkgDir, specs, mochaArgs, live) {
     const requires = readPackageMochaRequires(pkgDir).flatMap(request => ['--require', request]);
     return new Promise(resolve => {
         const child = spawn(process.execPath, [
+            ...SPEC_NODE_FLAGS,
             path.join(rootDir, 'node_modules', 'mocha', 'bin', 'mocha.js'),
             '--config', path.join(rootDir, 'configs', 'mocharc.yml'),
             '--require', path.join(ROOT, 'scripts', 'qaap-fast-test-hook.cjs'),
