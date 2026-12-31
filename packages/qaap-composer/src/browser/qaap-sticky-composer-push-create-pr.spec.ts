@@ -203,6 +203,26 @@ describe('qaap-sticky-composer-push-create-pr', () => {
             expect(publish(github, { linkedPullRequest: { ...linkedPullRequest, state: 'merged' } }, pushed(1))).to.equal('Create PR');
         });
 
+        it('offers the user\'s own commits to the pull request the task opened by itself', async () => {
+            const withTaskPr = { ...summary, taskPullRequest: { number: 21, state: 'open', owner: 'o', repo: 'r', branch: 'qaap/task/conv-1' } } as unknown as QaapAgentConversationSummaryDTO;
+            const originalAnswer = globalThis.fetch;
+            globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+                if (!String(input).endsWith('/task-pull-request/commits')) {
+                    return originalAnswer(input, init);
+                }
+                requests.push({ url: String(input), init });
+                return new Response(JSON.stringify(init?.method === 'POST' ? { url: 'https://github.com/o/r/pull/21', number: 21, owner: 'o', repo: 'r', branch: 'b' } : { pending: true }));
+            }) as typeof fetch;
+            const ctx = createCtx();
+            await streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, withTaskPr);
+            const action = streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, withTaskPr, false);
+            expect(action?.label).to.equal('Push to #21');
+            expect(streaming.resolveComposerPushCreatePrHandlerExtracted(ctx, github, withTaskPr, true)).to.equal(undefined);
+            await action!.run();
+            expect(requests.filter(request => request.init?.method === 'POST').map(request => request.url)).to.deep.equal(['/qaap/api/agent-conversations/conv-1/task-pull-request/commits']);
+            expect(ctx.composerPushCreatePrStateByConversationId.has('conv-1')).to.equal(false);
+        });
+
         it('reads the branch state again after publishing', async () => {
             const ctx = createCtx();
             ctx.composerPushCreatePrStateByConversationId.set('conv-1', clean);

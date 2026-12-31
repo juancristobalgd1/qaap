@@ -60,6 +60,31 @@ export class QaapGitTreeMerger {
         return this.mergeWithIndex(cwd, base, ours, theirs);
     }
 
+    /** `tree` with `files` as `source` has them (absent when it has not). Only a throwaway index is written. */
+    async withFilesOf(cwd: string, tree: string, source: string, files: readonly string[]): Promise<string> {
+        const indexFile = await this.scratchIndexPath(cwd);
+        const env: NodeJS.ProcessEnv = { ...process.env, GIT_INDEX_FILE: indexFile };
+        const git = async (args: string[], input?: string): Promise<string> => {
+            const result = await this.run(cwd, args, env, undefined, input);
+            if (result.status !== 0) {
+                throw new Error(`git ${args.find(arg => !arg.startsWith('-')) ?? ''} failed: ${(result.stderr || result.stdout).trim().slice(0, 300)}`);
+            }
+            return result.stdout;
+        };
+        try {
+            await git(['read-tree', tree]);
+            const entries = (await git(['--literal-pathspecs', 'ls-tree', '-r', '-z', '--full-tree', source, '--', ...files])).split('\0')
+                .map(entry => /^(\d+) \w+ ([0-9a-f]+)\t([\s\S]+)$/.exec(entry)).filter((entry): entry is RegExpExecArray => !!entry);
+            await git(['update-index', '-z', '--index-info'], [
+                ...files.map(file => `0 ${'0'.repeat(40)}\t${file}\0`),
+                ...entries.map(entry => `${entry[1]} ${entry[2]}\t${entry[3]}\0`),
+            ].join(''));
+            return (await git(['write-tree'])).trim();
+        } finally {
+            this.removeQuietly(indexFile);
+        }
+    }
+
     /** True when `merge-tree` accepts `--merge-base` (git >= 2.40). The answer is probed once and cached. */
     protected async supportsMergeBase(cwd: string): Promise<boolean> {
         if (this.mergeBaseSupport === undefined) {

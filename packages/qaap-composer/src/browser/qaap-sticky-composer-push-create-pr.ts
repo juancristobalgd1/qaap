@@ -17,6 +17,8 @@ export interface StickyComposerPushCreatePrState {
     readonly canCreatePr: boolean;
     /** Set once the branch was pushed: the commits GitHub does not have yet. */
     readonly pushed?: QaapGitPrReadiness['pushed'];
+    /** The task opened its pull request by itself and the user committed work it does not have. */
+    readonly taskCommitsPending?: boolean;
     /** When this state was read (`Date.now()`); older than {@link STICKY_COMPOSER_PUSH_CREATE_PR_TTL_MS} is read again. */
     readonly readAt?: number;
 }
