@@ -102,6 +102,15 @@
         },
         "models": {
           "description": "Oficiální modely Anthropic, které se mají používat"
+        },
+        "compaction": {
+          "default": "Řiďte se globálním nastavením komprimace na straně serveru chatu.",
+          "description": "Přepsání nativní komprimace na straně serveru poskytovatele pro modely Anthropic. Hodnota „default“ se řídí globálním nastavením chatu ({0}). Je-li tato funkce účinně povolena, použije se rozhraní API Anthropic Beta Messages, aby poskytovatel mohl shrnout starší příspěvky, jakmile konverzace překročí stanovený limit.",
+          "disabled": "Nikdy nepožadujte kompakci na straně serveru u modelů Anthropic.",
+          "enabled": "U modelů Anthropic vždy požadujte kompaktaci na straně serveru."
+        },
+        "compactionTokenThreshold": {
+          "description": "Přepíše globální prahovou hodnotu počtu vstupních tokenů pro komprimaci na straně serveru u modelů Anthropic. Pokud není nastaveno, platí globální nastavení nebo výchozí hodnota poskytovatele. Pokud je nastaveno, musí být hodnota alespoň 50 000 tokenů."
         }
       },
       "chat": {
@@ -273,13 +282,11 @@
           "starting": "Spouštění delegování...",
           "status": {
             "canceled": "zrušeno",
-            "error": "chyba",
             "generating": "generování...",
             "starting": "spouštění..."
           }
         },
         "deleteChangeSet": "Odstranit sadu změn",
-        "deleteChat": "Smazat chat",
         "editRequest": "Upravit",
         "edited": "upraveno",
         "editedTooltipHint": "Tato varianta výzvy byla upravena. Můžete ji resetovat v zobrazení Konfigurace AI.",
@@ -375,7 +382,20 @@
         "unselectAllInCategory": "Zrušit výběr všeho v této kategorii",
         "variablesDescription": "Dynamické proměnné, které poskytují kontextové informace",
         "variantTooltip": "Varianta výzvy: {0}",
-        "yourMessage": "Vaše zpráva"
+        "yourMessage": "Vaše zpráva",
+        "agentDefaultModel": "výchozí nastavení agenta",
+        "allowedResourceUrls": "Externí zdroje (obrázky, styly, média atd.), na které odkazují odpovědi AI chatu, jsou ve výchozím nastavení blokovány a nahrazeny zástupným symbolem, dokud nejsou výslovně povoleny. Zdroje, jejichž URL začíná jednou z nakonfigurovaných předpon, se zobrazují přímo, aniž by byly blokovány. Uveďte úplný původ s koncovou lomítkou (např. „https://example.com/“), abyste předešli nechtěným shodám. Přidávejte pouze zdroje, kterým plně důvěřujete.",
+        "compaction-part-renderer": {
+          "compactionMarker": "Zkrácená konverzace"
+        },
+        "delegatedSession": "Delegované",
+        "modelBadgeTooltip": "Jazykový model použitý pro tuto odpověď: {0}",
+        "modelUnavailable": "nedostupné",
+        "sessionModel": "Vzor pro tento chat",
+        "sessionModelDefault": "Vzor pro tento chat ({0})",
+        "sessionModelUnavailable": "Model pro tento chat není k dispozici ({0}); požadavky používají výchozí nastavení agenta",
+        "tokenUsageTooltipCompactions": "Zkráceno {0} x",
+        "tokenUsageTooltipCumulative": "Souhrn: {0}"
       },
       "claude-code": {
         "agentDescription": "Kódovací agent společnosti Anthropic",
@@ -466,7 +486,6 @@
         "openFileTooltip": "Kliknutím otevřete soubor v editoru",
         "optionsCount": "{0} možnosti",
         "partial": "Částečné",
-        "pattern": "Vzor",
         "plan": "Režim plánu",
         "project": "projekt",
         "projectRoot": "kořen projektu",
@@ -867,6 +886,12 @@
           "currentRelativeFilePath": "Relativní cesta k aktuálně otevřenému souboru.",
           "currentSelectedText": "Obyčejný text, který je aktuálně vybrán v otevřeném souboru. To nezahrnuje informace o tom, odkud obsah pochází. Vezměte prosím na vědomí, že většina agentů bude fungovat lépe s relativní cestou k souboru (relativní k aktuálnímu pracovnímu prostoru).",
           "dotRelativePath": "Krátký odkaz na relativní cestu k aktuálně otevřenému souboru („currentRelativeFilePath“)."
+        },
+        "serverSideCompaction": {
+          "description": "Ve výchozím nastavení povolit nativní komprimaci na straně serveru poskytovatele pro chatové požadavky. Je-li tato funkce zapnutá, modely, které ji podporují, mohou automaticky shrnout starší příspěvky, jakmile konverzace překročí jejich vlastní prahovou hodnotu, což umožní, aby dlouhé relace pokračovaly i po překročení kontextového limitu. Každý poskytovatel nabízí vlastní přepsání a jednotlivé chatové relace mohou toto nastavení přepsat ve svých nastaveních relace. Modely bez této podpory ji ignorují."
+        },
+        "serverSideCompactionTokenThreshold": {
+          "description": "Výchozí prahová hodnota počtu vstupních tokenů, při jejímž dosažení by se měla spustit nativní komprimace na straně serveru poskytovatele. Poskytovatelé a jednotlivé chatové relace mohou tuto hodnotu přepsat. Pokud není nastavena, zvolí poskytovatel svou výchozí prahovou hodnotu. Je-li nastavena, musí být hodnota alespoň 50 000 tokenů."
         }
       },
       "editor": {
@@ -911,7 +936,6 @@
         "request-card": {
           "promptVariant": "Varianta výzvy",
           "request": "Žádost",
-          "response": "Odpověď",
           "timestamp": "Časové razítko",
           "title": "Žádost"
         },
@@ -1063,7 +1087,6 @@
             "edit": "Výchozí režim"
           }
         },
-        "deleteChat": "Smazat chat",
         "enableAI": {
           "mdDescription": "Toto nastavení vám umožňuje přístup k nejnovějším funkcím AI.            \n            Je důležité si uvědomit, že tyto funkce mohou generovat            kontinuální požadavky na jazykové modely (LLM), ke kterým poskytujete přístup. To může znamenat náklady, které            musíte pečlivě sledovat. Povolením této možnosti potvrzujete, že jste si těchto rizik vědomi.            \n            **Upozornění! Níže uvedená nastavení v této sekci se projeví až\n            po povolení hlavního nastavení funkce. Po povolení funkce je třeba nakonfigurovat alespoň jednoho            poskytovatele LLM níže. Viz také [dokumentace](https://theia-ide.org/docs/user_ai/)**."
         },
@@ -1176,7 +1199,6 @@
         "tooltip": {
           "lastActivity": "Poslední aktivita",
           "lastMessage": "Poslední zpráva",
-          "messages": "Zprávy",
           "multipleExchanges": "{0} burzy",
           "oneExchange": "1 výměna",
           "unread": "Nepřečtené"
@@ -1184,6 +1206,24 @@
         "variableConfiguration": {
           "selectVariable": "Vyberte proměnnou.",
           "usedByAgents": "Používá se agenty"
+        },
+        "allowAllMode": {
+          "stripTooltip": "V této relaci se volání nástrojů AI spouštějí bez potvrzení. Povolte je pouze v prostředích, kterým důvěřujete.",
+          "stripTooltipFooter": "Nastavuje se pomocí --session-preference. Restartujte bez tohoto parametru, abyste obnovili uložená nastavení.",
+          "title": "Režim „Allow-All“ v Theia AI"
+        },
+        "childInteractionNeeded": "Vyžaduje vaši pozornost delegovaná relace",
+        "collapseSession": "Sbalit{0}",
+        "expandSession": "Rozbalit „{0}“",
+        "requiresApproval": "Vyžaduje váš souhlas",
+        "sessionOverride": {
+          "defaultToolConfirmation": "Výchozí potvrzení nástroje: {0}",
+          "toolConfirmation": "Přepsání potvrzení pro jednotlivé nástroje: {0}",
+          "toolConfirmationGeneric": "Nastavení přepsání potvrzení pro jednotlivé nástroje"
+        },
+        "toolConfirmationOverrides": {
+          "stripTooltip": "Pro tuto relaci je prostřednictvím parametrů příkazového řádku automaticky schválen jeden nebo více nástrojů umělé inteligence.",
+          "title": "Přepsání potvrzení nástroje AI"
         }
       },
       "llamaFile": {
@@ -1239,8 +1279,7 @@
             "title": "Proměnné prostředí"
           },
           "headers": {
-            "mdDescription": "Volitelné doplňkové hlavičky zahrnuté v každém požadavku na server.",
-            "title": "Záhlaví"
+            "mdDescription": "Volitelné doplňkové hlavičky zahrnuté v každém požadavku na server."
           },
           "mdDescription": "Nakonfigurujte servery MCP buď lokálně pomocí příkazu, argumentů a volitelně proměnných prostředí, nebo vzdáleně pomocí URL serveru, ověřovacího tokenu a volitelně názvu ověřovací hlavičky. Navíc je možné nakonfigurovat automatické spuštění (výchozí nastavení je true). Každý server je identifikován jedinečným klíčem, například „brave-search“ nebo „filesystem“. Chcete-li spustit server, použijte příkaz „MCP: Start MCP Server“, který vám umožní vybrat požadovaný server. Chcete-li server zastavit, použijte příkaz „MCP: Stop MCP Server“. Upozorňujeme, že automatické spuštění se projeví až po restartu, proto je nutné server poprvé spustit ručně.\nPříklad konfigurace:\n```{\n  \"brave-search\": {\n    \"command\": \"npx\",\n    \"args\": [\n      \"-y\",\n      \"@modelcontextprotocol/server-brave-search\"\n    ],\n    „env“: {\n      „BRAVE_API_KEY“: „VÁŠ_API_KLÍČ“\n    },\n  },\n  „filesystem“: {\n    „command“: „npx“,\n    \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/Users/YOUR_USERNAME/Desktop\"],\n    \"env\": {\n      \"CUSTOM_ENV_VAR\": \"custom-value\"\n    },\n    \"autostart\": false\n  },\n  \"jira\": {\n    \"serverUrl\": \"YOUR_JIRA_MCP_SERVER_URL\",\n    \"serverAuthToken\": \"YOUR_JIRA_MCP_SERVER_TOKEN\"\n  }\n}\n```",
           "serverAuthToken": {
@@ -1271,7 +1310,6 @@
       "mcpConfiguration": {
         "autostart": "Automatické spuštění",
         "connectServer": "Připojit",
-        "connectingServer": "Připojování...",
         "copiedAllList": "Zkopíroval všechny nástroje do schránky (seznam všech nástrojů)",
         "copiedAllSingle": "Zkopírováno všechny nástroje do schránky (jediný fragment příkazového řádku se všemi nástroji)",
         "copiedForPromptTemplate": "Zkopíroval všechny nástroje do schránky pro šablonu výzvy (jediný fragment výzvy se všemi nástroji)",
@@ -1302,11 +1340,9 @@
           "saveChanges": "Uložit změny",
           "serverName": "Název serveru",
           "serverNamePlaceholder": "Např. my-mcp-server",
-          "serverType": "Typ serveru",
           "serverUrlPlaceholder": "Např. https://mcp.example.com",
           "serverUrlRequired": "Pro vzdálené servery je vyžadována adresa URL serveru."
         },
-        "headers": "Záhlaví",
         "saveServerError": "Nepodařilo se uložit konfiguraci serveru MCP: {0}",
         "serverAuthToken": "Autorizační token",
         "serverAuthTokenHeader": "Název záhlaví Auth",
@@ -1357,7 +1393,16 @@
           "description": "Oficiální modely OpenAI, které se mají používat"
         },
         "useResponseApi": {
-          "mdDescription": "Pro oficiální modely OpenAI použijte novější OpenAI Response API namísto Chat Completion API.Toto nastavení se vztahuje pouze na oficiální modely OpenAI – vlastní poskytovatelé musí toto nastavení konfigurovat individuálně. Upozorňujeme, že pro API odpovědí musí definice volání nástrojů splňovat [přísnou definici schématu](https://platform.openai.com/docs/guides/function-calling#strict-mode) Open AI. Převod nekompatibilních schémat se provádí s maximálním úsilím, ale chyby jsou stále možné."
+          "mdDescription": "Pro oficiální modely OpenAI používejte novější rozhraní OpenAI Response API namísto rozhraní Chat Completion API. Toto nastavení se vztahuje pouze na oficiální modely OpenAI – vlastní poskytovatelé musí toto nastavení konfigurovat individuálně."
+        },
+        "compaction": {
+          "default": "Řiďte se globálním nastavením komprimace na straně serveru chatu.",
+          "description": "Přepsání nativní komprimace na straně serveru poskytovatele pro oficiální modely OpenAI. To se vztahuje pouze na rozhraní API OpenAI Response; rozhraní API Chat Completions to ignoruje. Hodnota „default“ se řídí globálním nastavením chatu ({0}). Je-li tato funkce účinně povolena, je rozhraní API Response požádáno o shrnutí starších příspěvků, jakmile konverzace překročí prahovou hodnotu poskytovatele.",
+          "disabled": "Nikdy nepožadujte kompakci na straně serveru u oficiálních modelů OpenAI.",
+          "enabled": "U oficiálních modelů OpenAI vždy požadujte kompaktaci na straně serveru."
+        },
+        "compactionTokenThreshold": {
+          "description": "Přepíše globální prahovou hodnotu počtu tokenů pro kompakci na straně serveru u oficiálních modelů OpenAI. Pokud není nastaveno, platí globální nastavení nebo výchozí hodnota poskytovatele. Pokud je nastaveno, musí být hodnota alespoň 50 000 tokenů."
         }
       },
       "promptTemplates": {
@@ -1407,6 +1452,10 @@
       },
       "session-settings-dialog": {
         "advancedSettings": "Pokročilá nastavení (JSON)",
+        "compactionHeader": "Kompaktizace na straně serveru",
+        "compactionLabel": "Zhutnění:",
+        "compactionNote": "Přepíše globální nastavení kompaktizace a nastavení kompaktizace pro jednotlivé poskytovatele pro tuto relaci. Platí pouze pro poskytovatele, kteří podporují kompaktizaci na straně serveru.",
+        "compactionTokenThreshold": "Prahová hodnota tokenů:",
         "confirmationTimeout": "Časový limit potvrzení",
         "confirmationTimeoutNote": "Po uplynutí zadané doby automaticky zamítnout potvrzení nástrojů. Přepíše globální nastavení pro tuto relaci.",
         "enableConfirmationTimeout": "Časový limit pro potvrzení povolení",
@@ -1540,7 +1589,15 @@
       "scroll-unlock": "Odemknout posouvání",
       "session-settings": "Nastavit parametry relace",
       "showChats": "Zobrazit chaty...",
-      "summarize-current-session": "Shrnout aktuální relaci"
+      "summarize-current-session": "Shrnout aktuální relaci",
+      "blockedResource": {
+        "allow": "Povolit tento blokovaný obsah",
+        "aria": "Blokované externí zdroje: {0}",
+        "inlineContent": "(vnořený externí obsah)",
+        "label": "Externí zdroj zablokován:",
+        "resourcesToAllow": "{0} zdroje budou povoleny"
+      },
+      "openSession": "Otevřít chatovou relaci"
     },
     "ai-claude-code": {
       "open-config": "Otevřít konfiguraci Claude Code",
@@ -1600,7 +1657,13 @@
       "userInteractionPreparingSteps": "Příprava: {0} (kroky {1})",
       "userInteractionPreparingTitle": "Příprava: {0}",
       "userInteractionStepLabel": "Krok {0} z {1}",
-      "userInteractionWorkingCopy": "Pracovní kopie"
+      "userInteractionWorkingCopy": "Pracovní kopie",
+      "newChat": "Nový chat",
+      "noSessions": "Zatím žádné chatové relace.",
+      "perspective": {
+        "aiFirst": "AI First"
+      },
+      "sessionsView": "AI Sessions"
     },
     "ai-mcp": {
       "blockedServersLabel": "Servery MCP (blokováno automatické spuštění)"
@@ -1723,6 +1786,7 @@
         "visual": "Zobrazit vizuální náhled karty."
       },
       "highlightModifiedTabs": "Ovládá, zda se na upravených (znečištěných) záložkách editoru vykreslí horní okraj.",
+      "jumpListName": "Poslední pracovní prostory",
       "keybinding": {
         "duplicateModifierError": "Nelze analyzovat klávesovou zkratku {0} Duplicitní modifikátory",
         "metaError": "Nelze analyzovat klávesovou zkratku {0} meta je pouze pro OSX",
@@ -1743,6 +1807,11 @@
         "clipboardWarnFirefox": "API schránky není k dispozici. Lze jej povolit pomocí předvolby „{0}“ na stránce „{1}“. Poté znovu načtěte Theia. Upozorňujeme, že to umožní FireFoxu plný přístup ke schránce systému."
       },
       "pasteWarn": "Použijte příkaz nebo klávesovou zkratku pro vložení v prohlížeči.",
+      "perspective": {
+        "resetPerspective": "Obnovit perspektivu (experimentální)",
+        "selectPerspective": "Vyberte perspektivu",
+        "switchPerspective": "Přepnout perspektivu (experimentální)"
+      },
       "quitMessage": "Jakékoli neuložené změny nebudou uloženy.",
       "resetWorkbenchLayout": "Obnovit rozložení pracovního prostředí",
       "searchbox": {
@@ -1961,6 +2030,11 @@
     },
     "markers": {
       "clearAll": "Vymazat vše",
+      "copyAsText": "Kopírovat jako text",
+      "export": "Exportovat",
+      "exportProblems": "Problémy s exportem",
+      "exportSuccess": "Problémy byly úspěšně exportovány.",
+      "jsonFiles": "JSON Files",
       "noProblems": "V pracovním prostoru zatím nebyly zjištěny žádné problémy.",
       "tabbarDecorationsEnabled": "Zobrazit dekorátory problémů (diagnostické značky) na lištách karet."
     },
@@ -2055,6 +2129,7 @@
       "autoReveal": "Automatické odhalení",
       "clipboardWarn": "Přístup ke schránce je odepřen. Zkontrolujte oprávnění svého prohlížeče.",
       "clipboardWarnFirefox": "API schránky není k dispozici. Lze jej povolit pomocí předvolby „{0}“ na stránce „{1}“. Poté znovu načtěte Theia. Upozorňujeme, že to umožní FireFoxu plný přístup ke schránce systému.",
+      "nothingToPaste": "Schránka neobsahuje soubory z pracovního prostoru, které by bylo možné sem vložit.",
       "openWithSystemEditor": "Otevřít v systémovém editoru",
       "refresh": "Obnovit v Průzkumníku",
       "reveal": "Zobrazit v Průzkumníku",
@@ -2116,7 +2191,19 @@
     "preferences": {
       "ai-features": "Funkce AI",
       "hostedPlugin": "Hostovaný plugin",
-      "toolbar": "Nástrojová lišta"
+      "toolbar": "Nástrojová lišta",
+      "sessionOverride": {
+        "suffix": "Přepsáno relací",
+        "suffixTooltip": "Toto nastavení má hodnotu pro danou relaci nastavenou pomocí --session-preference. Jeho úprava zde vymaže přepsání nastavení pro zbytek této relace."
+      },
+      "sessionPreferences": {
+        "statusBar": "Předvolby relace ({0})",
+        "tooltipBody": "Byly předány pomocí parametru --session-preference a existují pouze v paměti. Kliknutím na název nastavení se k němu přesunete v zobrazení Nastavení.",
+        "tooltipChangeNote": "Úprava kterékoli z těchto položek vymaže její přepsání pro aktuální relaci. Chcete-li od dalšího spuštění používat uložené hodnoty, restartujte aplikaci bez argumentů --session-preference.",
+        "tooltipHeader": "Tato nastavení jsou pro tuto relaci přepsána",
+        "valueOff": "vypnuto",
+        "valueOn": "je"
+      }
     },
     "preview": {
       "openByDefault": "Ve výchozím nastavení otevřete náhled namísto editoru."
@@ -2421,6 +2508,44 @@
       },
       "workspaceFolderAdded": "Byl vytvořen pracovní prostor s více kořeny. Chcete uložit konfiguraci pracovního prostoru jako soubor?",
       "workspaceFolderAddedTitle": "Složka přidaná do pracovního prostoru"
+    },
+    "ai-tool-sketchpad": {
+      "addItemProperty": "Přidat vlastnost položky",
+      "addParameter": "Přidat parametr",
+      "addProperty": "Přidat vlastnost",
+      "addTool": "Přidat nástroj",
+      "askAtRuntimeHint": "Když LLM tento nástroj vyvolá, otevře se okno pro rychlý zadání, ve kterém budete požádáni o zadání návratové hodnoty.",
+      "askReturnPlaceholder": "Zadejte návratovou hodnotu pro toto volání nástroje...",
+      "askReturnPrompt": "Nástroj „{0}“ byl spuštěn s následujícími parametry: {1}",
+      "confirmDelete": "Opravdu chcete odstranit nástroj „{0}“?",
+      "descriptionPlaceholder": "Popište, k čemu tento nástroj slouží...",
+      "itemType": "Typ položky:",
+      "label": "Nástroj AI Sketchpad",
+      "nParameters": "{0} parametry",
+      "nameDuplicate": "Nástroj s tímto názvem již existuje.",
+      "nameEmpty": "Název nástroje nesmí být prázdný.",
+      "nameInvalid": "Název nástroje smí obsahovat pouze písmena, číslice, podtržítka a pomlčky (1–128 znaků).",
+      "noItemProperties": "Nebyly definovány žádné vlastnosti položek.",
+      "noParameters": "Nebyly definovány žádné parametry.",
+      "noTools": "Zatím žádné nástroje.",
+      "oneParameter": "1 parametr",
+      "parameters": "Parametry",
+      "required": "Povinné",
+      "returnMode": "Režim návratu",
+      "returnModeAskAtRuntime": "Zeptejte se při spuštění",
+      "returnModeAskShort": "Zeptejte se při spuštění",
+      "returnModeStatic": "Statická návratová hodnota",
+      "returnModeStaticShort": "Statické",
+      "selectTool": "Vyberte nástroj, který chcete upravit, nebo přidejte nový a začněte kreslit.",
+      "staticReturn": "Statická návratová hodnota",
+      "staticReturnHint": "Tato statická hodnota se vrací při každém volání nástroje, bez ohledu na vstupní argumenty.",
+      "staticReturnPlaceholder": "Hodnota vrácená při spuštění tohoto nástroje (např. řetězec JSON)",
+      "toolName": "Název nástroje",
+      "toolNamePlaceholder": "např. getWeather",
+      "untitledTool": "Nástroj bez názvu"
+    },
+    "telemetry": {
+      "filters": "Omezte vzory témat doručované do jednotlivých přijímačů telemetrických dat. Chybějící položky povolují všechny zájmy přijímače; prázdná pole přijímač deaktivují."
     }
   },
   "vsx.disabling": "Deaktivace",

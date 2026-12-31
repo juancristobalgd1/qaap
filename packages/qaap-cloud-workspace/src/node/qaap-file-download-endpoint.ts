@@ -7,7 +7,7 @@ import * as path from 'path';
 import { json } from 'body-parser';
 import URI from '@theia/core/lib/common/uri';
 import { FileUri } from '@theia/core/lib/common/file-uri';
-import { Application, NextFunction, Request, Response } from '@theia/core/shared/express';
+import { Application, NextFunction, Request, RequestHandler, Response } from '@theia/core/shared/express';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { FileDownloadEndpoint } from '@theia/filesystem/lib/node/download/file-download-endpoint';
 import { QaapGithubAuthGuard } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
@@ -15,8 +15,8 @@ import { isRealPathUnder } from '@theia/qaap-shared-core/lib/node/qaap-realpath-
 import { QaapPluginCodeRoots } from './qaap-plugin-code-roots';
 
 /**
- * Requires a session and path ownership on the upstream file routes (`/files`, `/files/download`, `/file`),
- * which perform neither.
+ * Requires path ownership on the upstream file routes (`/files`, `/files/download`, `/file`), which only validate
+ * the connection (see `QaapHttpConnectionValidator`).
  *
  * The guards are registered on the same Express paths right before the upstream routes, so route matching
  * (case, trailing slash, HEAD) cannot differ between the check and the handler. Skip-auth (desktop, local dev)
@@ -31,27 +31,13 @@ export class QaapFileDownloadEndpoint extends FileDownloadEndpoint {
     protected readonly auth: QaapGithubAuthGuard;
 
     override configure(app: Application): void {
+        const validate: RequestHandler = (req, res, next) => this.connectionValidator.validateRequest(req, res, next);
         // The multi-file download lists its files in the JSON body, so parse it before checking them.
-        app.use(FileDownloadEndpoint.PATH, (req, res, next) => this.requireSession(req, res, next), json(),
+        app.use(FileDownloadEndpoint.PATH, validate, json(),
             (req, res, next) => this.guardDownload(req, res, next));
-        app.get(QaapFileDownloadEndpoint.SINGLE_FILE_PATH, (req, res, next) => this.requireSession(req, res, next),
+        app.get(QaapFileDownloadEndpoint.SINGLE_FILE_PATH, validate,
             (req, res, next) => this.guardSingleFile(req, res, next));
         super.configure(app);
-    }
-
-    protected requireSession(req: Request, res: Response, next: NextFunction): void {
-        const context = this.auth.authenticate(req);
-        if (context.kind === 'unauthorized') {
-            res.status(401).json({ error: 'Not signed in' });
-            return;
-        }
-        // Desktop windows load from `file://`, so only cookie-authenticated callers get the cross-site check.
-        const fetchSite = req.headers['sec-fetch-site'];
-        if (context.kind === 'authenticated' && fetchSite !== undefined && fetchSite !== 'same-origin' && fetchSite !== 'none') {
-            res.status(403).json({ error: 'Forbidden' });
-            return;
-        }
-        next();
     }
 
     /** Covers `/files?uri=…`, `PUT /files {uris}`, and `/files/download?id=…` (an unguessable id, so a session is enough). */

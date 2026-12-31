@@ -102,9 +102,23 @@ export const AI_CHAT_NEW_CHAT_WINDOW_COMMAND = Command.toDefaultLocalizedCommand
     label: 'New Chat'
 });
 
+/** Lands on the chat overview: focuses the active session when it is empty, otherwise starts a new one. */
+export const AI_CHAT_HOME = Command.toLocalizedCommand({
+    id: 'ai-chat-ui.home',
+    iconClass: codicon('home'),
+    category: ChatCommands.CHAT_CATEGORY,
+    label: 'Home'
+}, 'theia/ai-chat-ui/home', ChatCommands.CHAT_CATEGORY_KEY);
+
 export const AI_CHAT_SHOW_CHATS_COMMAND = Command.toLocalizedCommand({
     id: 'ai-chat-ui.show-chats',
     iconClass: codicon('history'),
     category: ChatCommands.CHAT_CATEGORY,
     label: 'Show Chats...'
 }, 'theia/ai-chat-ui/showChats');
+
+export const AI_CHAT_OPEN_SESSION = Command.toLocalizedCommand({
+    id: 'ai-chat-ui.open-session',
+    category: ChatCommands.CHAT_CATEGORY,
+    label: 'Open Chat Session'
+}, 'theia/ai-chat-ui/openSession', ChatCommands.CHAT_CATEGORY_KEY);

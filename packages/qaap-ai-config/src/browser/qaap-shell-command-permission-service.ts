@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
 // *****************************************************************************
 
-import { injectable } from '@theia/core/shared/inversify';
+import { PreferenceService } from '@theia/core/lib/common/preferences/preference-service';
+import { inject, injectable } from '@theia/core/shared/inversify';
 import {
     CommandCheckResult,
     ShellCommandPermissionService,
@@ -21,6 +22,9 @@ const LONG_RUNNING_COMMAND_PATTERNS: RegExp[] = [
 /** When enabled, long-running install/build/test commands always require shell confirmation. */
 @injectable()
 export class QaapShellCommandPermissionService extends ShellCommandPermissionService {
+
+    @inject(PreferenceService)
+    protected readonly preferenceService: PreferenceService;
 
     protected override requiresExtraShellConfirmation(command: string): CommandCheckResult | undefined {
         if (this.shouldConfirmLongTerminal(command)) {

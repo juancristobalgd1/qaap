@@ -165,7 +165,6 @@ const VENDOR_SHIMS = {
         .map(language => `hljs.registerLanguage('${language}', require('highlight.js/lib/languages/${language}'));`).join('\n')
         + '\nmodule.exports = hljs;',
 };
-const VENDOR_SHIM_RESOLVE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const requireFromBrowserBuild = createRequire(import.meta.url);
 
 /** Matches `@theia/bundle-plugin`'s `exposeModulePlugin` suffix for JS files intercepted earlier in the plugin chain. */
@@ -272,10 +271,11 @@ const vendorShimPlugin = {
         build.onResolve({ filter: /^(date-fns(\/locale)?|highlight\.js)$/ }, args => {
             const importer = path.basename(args.importer, '.js');
             const key = `${importer}|${args.path}`;
-            return VENDOR_SHIMS[key] ? { path: key, namespace: VENDOR_SHIM_NAMESPACE } : undefined;
+            // Resolve the vendor from the importing package: npm may install it there instead of hoisting it.
+            return VENDOR_SHIMS[key] ? { path: key, namespace: VENDOR_SHIM_NAMESPACE, pluginData: args.resolveDir } : undefined;
         });
         build.onLoad({ filter: /.*/, namespace: VENDOR_SHIM_NAMESPACE }, args => ({
-            contents: VENDOR_SHIMS[args.path], loader: 'js', resolveDir: VENDOR_SHIM_RESOLVE_DIR,
+            contents: VENDOR_SHIMS[args.path], loader: 'js', resolveDir: args.pluginData,
         }));
     },
 };

@@ -14,11 +14,13 @@ import { Container, ContainerModule } from '@theia/core/shared/inversify';
 import { ILogger } from '@theia/core/lib/common/logger';
 import { MockLogger } from '@theia/core/lib/common/test/mock-logger';
 import { FileUri } from '@theia/core/lib/common/file-uri';
+import { BrowserConnectionTokenBackendContribution, HttpConnectionValidator } from '@theia/core/lib/node/hosting/browser-connection-token';
 import downloadModule from '@theia/filesystem/lib/node/download/file-download-backend-module';
 import { FileDownloadEndpoint } from '@theia/filesystem/lib/node/download/file-download-endpoint';
 import { QaapGithubAuthGuard, type QaapGithubAuthContext } from '@theia/qaap-shared-core/lib/node/qaap-github-auth-guard';
 import { QaapGithubSessionStore } from '@theia/qaap-shared-core/lib/node/qaap-github-session-store';
 import { QaapFileDownloadEndpoint } from './qaap-file-download-endpoint';
+import { QaapHttpConnectionValidator } from './qaap-http-connection-validator';
 import { QaapNodeFileUploadService } from './qaap-node-file-upload-service';
 
 /** The real ownership rules; only the identity comes from a header. */
@@ -61,9 +63,18 @@ describe('Qaap file routes', () => {
             bind(QaapGithubSessionStore).toConstantValue({} as QaapGithubSessionStore);
             bind(QaapGithubAuthGuard).to(TestAuthGuard).inSingletonScope();
             bind(TestUploadService).toSelf().inSingletonScope();
+            // Stands in for Theia's token cookie check, which only the local single-user mode uses.
+            bind(BrowserConnectionTokenBackendContribution).toConstantValue({
+                validateRequest: (req: express.Request, res: express.Response, next: express.NextFunction) =>
+                    req.headers['x-test-token'] ? next() : res.sendStatus(403)
+            } as unknown as BrowserConnectionTokenBackendContribution);
             if (guarded) {
+                bind(HttpConnectionValidator).to(QaapHttpConnectionValidator).inSingletonScope();
                 bind(QaapFileDownloadEndpoint).toSelf().inSingletonScope();
                 rebind(FileDownloadEndpoint).toService(QaapFileDownloadEndpoint);
+            } else {
+                const open: HttpConnectionValidator = { validateRequest: (_req, _res, next) => next() };
+                bind(HttpConnectionValidator).toConstantValue(open);
             }
         }));
         return result;
@@ -117,7 +128,7 @@ describe('Qaap file routes', () => {
     });
 
     after(async () => {
-        await new Promise(resolve => server.close(resolve));
+        await new Promise(resolve => server ? server.close(resolve) : resolve(undefined));
         for (const [key, value] of savedEnv) {
             if (value === undefined) {
                 delete process.env[key];
@@ -181,9 +192,11 @@ describe('Qaap file routes', () => {
         }
     });
 
-    it('keeps the local single-user mode unrestricted', async () => {
-        expect(await (await request(single(secret), 'skip')).text()).to.equal('secret');
-        expect((await request(prepare(secret), 'skip')).status).to.equal(200);
+    it('keeps the connection check of Theia, and no path limits, in the local single-user mode', async () => {
+        const local = { headers: { 'x-test-token': '1' } };
+        expect(await (await request(single(secret), 'skip', local)).text()).to.equal('secret');
+        expect((await request(prepare(secret), 'skip', local)).status).to.equal(200);
+        expect((await request(single(secret), 'skip')).status).to.equal(403);
     });
 
     it('does not store an upload before checking the session', async () => {

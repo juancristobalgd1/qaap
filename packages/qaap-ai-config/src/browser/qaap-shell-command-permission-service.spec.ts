@@ -28,6 +28,9 @@ describe('QaapShellCommandPermissionService', () => {
                 return defaultValue;
             },
         } as PreferenceService;
+        // The allow and deny lists are read through the trust-aware AI configuration.
+        const internals = service as unknown as { aiConfigurationService: unknown; preferenceService: PreferenceService };
+        internals.aiConfigurationService = internals.preferenceService;
         (service as unknown as { shellCommandAnalyzer: DefaultShellCommandAnalyzer }).shellCommandAnalyzer = new DefaultShellCommandAnalyzer();
         return service;
     }
