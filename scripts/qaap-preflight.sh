@@ -320,6 +320,7 @@ run_step "guards: CI apt installer regression" bash scripts/qaap-ci-apt-install.
 run_step "guards: tenant image seed regression" bash scripts/qaap-vps-tenant-image.test.sh
 run_step "guards: VPS rollback regression" bash scripts/qaap-vps-rollback.test.sh
 run_step "guards: endpoint ownership check" node scripts/qaap-endpoint-ownership-check.js
+run_step "guards: tenant backend contract" node scripts/qaap-tenant-contract-check.js
 run_step "drift: ts-nocheck ratchet" npm run -s qaap:ts-nocheck-check
 run_step "drift: specs own their jsdom" node scripts/qaap-spec-jsdom-check.js
 linux_only_step "drift: beta release gate decisions" bash scripts/qaap-launch-gate.test.sh

@@ -56,7 +56,7 @@ class FakeMessages {
 
 /** Stands in for the tenant update service (no network, no reload). */
 class FakeTenantUpdate {
-    readonly updateCalls: number[] = [];
+    readonly updateCalls: unknown[] = [];
 
     constructor(
         readonly readResult: { updatePending: boolean; runningTasks: number } | 'throw',
@@ -70,8 +70,8 @@ class FakeTenantUpdate {
         return this.readResult;
     }
 
-    async updateNow(runningTasks: number): Promise<string> {
-        this.updateCalls.push(runningTasks);
+    async updateNow(known?: unknown): Promise<string> {
+        this.updateCalls.push(known);
         return this.outcome;
     }
 }
@@ -171,7 +171,7 @@ describe('QaapWorkHubSurfaceRedirectContribution', () => {
             expect(tenantUpdate.updateCalls).to.deep.equal([]);
         });
 
-        it('runs the update flow with the running task count when the user picks "Update now"', async () => {
+        it('runs the update flow, which reads the running turns again, when the user picks "Update now"', async () => {
             const registry = new FakeCommandRegistry();
             const tenantUpdate = new FakeTenantUpdate({ updatePending: true, runningTasks: 2 });
             const messages = new FakeMessages('Update now');
@@ -180,7 +180,7 @@ describe('QaapWorkHubSurfaceRedirectContribution', () => {
             await handlerOf(registry, checkForUpdatesId).execute?.();
             await settle();
 
-            expect(tenantUpdate.updateCalls).to.deep.equal([2]);
+            expect(tenantUpdate.updateCalls).to.deep.equal([undefined]);
             expect(messages.errors).to.deep.equal([]);
         });
 

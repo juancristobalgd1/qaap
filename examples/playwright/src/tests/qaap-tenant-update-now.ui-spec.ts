@@ -19,7 +19,7 @@ const MOBILE_VIEWPORT = { width: 375, height: 812 };
 const DESKTOP_VIEWPORT = { width: 1200, height: 953 };
 /** The only fixed wait of this spec: the simulated latency of the apply request. */
 const APPLY_DELAY_MS = 1_000;
-const RECONFIRM_TURNS_TEXT = 'This will stop 2 running agent turn(s). Update anyway?';
+const RECONFIRM_TURNS_TEXT = 'This will stop 2 running agent turn(s) and close open terminals and previews. Update anyway?';
 /**
  * Screenshots kept outside `test-results/` (Playwright empties that folder at start and the CI archives it
  * only on failure). `qaap-mobile-playwright.yml` uploads this folder on every run.

@@ -75,6 +75,8 @@ module.exports = {
     rules: QAAP_RULES,
     /** @type {import('eslint').Linter.Config[]} */
     flatConfig: [
+        // Sample Next/Vite fixture apps copied into temp workspaces by Qaap Playwright tests.
+        { ignores: ['examples/playwright/src/tests/resources/qaap-*/**'] },
         { files: ['packages/qaap-*/**/*.{ts,tsx,js,jsx,mjs,cjs}'], rules: QAAP_RULES },
         { files: ['packages/qaap-*/**/*.{spec,espec,slow-spec}.{js,ts,tsx}'], rules: Object.fromEntries(OFF_IN_SPECS.map(rule => [rule, 'off'])) },
         { files: ['packages/qaap-*/**/electron-main/**'], rules: { '@theia/named-logger-check': 'off' } }

@@ -8,11 +8,14 @@ import {
     QaapTenantUpdateClient,
     type QaapTenantBackendUpdate,
 } from '@theia/qaap-shared-core/lib/browser/qaap-tenant-update-client';
+import { QAAP_FORCED_RELOAD_EVENT } from '@theia/qaap-shared-core/lib/browser/qaap-resumable-ws-connection-source';
 import { QaapTenantUpdateConfirmDialog } from './qaap-tenant-update-confirm-dialog';
 
 /** How long "Updating…" waits for the recreated backend to stop reporting a pending update before it reloads anyway. */
 export const QAAP_TENANT_UPDATE_RECOVERY_TIMEOUT_MS = 60_000;
 const RECOVERY_STEP_MS = 1_000;
+/** How long a person who pressed a button waits for the runtime status. */
+export const QAAP_TENANT_UPDATE_STATUS_TIMEOUT_MS = 3_000;
 
 /**
  * How a "Update now" request ended:
@@ -57,16 +60,35 @@ export class QaapTenantUpdateService {
         return this.client.fetchBackendUpdate();
     }
 
-    /** Concurrent calls share the run already in progress, so the backend is recreated once. */
-    updateNow(runningTasks: number): Promise<QaapTenantUpdateOutcome> {
-        this.inFlight ??= this.runUpdate(runningTasks).finally(() => {
+    /** The runtime status for somebody who is waiting: rejects after {@link QAAP_TENANT_UPDATE_STATUS_TIMEOUT_MS}. */
+    readBackendUpdateSoon(): Promise<QaapTenantBackendUpdate | undefined> {
+        return Promise.race([
+            this.client.fetchBackendUpdate(),
+            this.timers.delay(QAAP_TENANT_UPDATE_STATUS_TIMEOUT_MS).then(() => Promise.reject(new Error('Runtime status took too long.'))),
+        ]);
+    }
+
+    /**
+     * Concurrent calls share the run already in progress, so the backend is recreated once.
+     *
+     * @param update the runtime status, only when it was read just now. Otherwise it is read here: a turn may have started
+     * since a control was drawn.
+     */
+    updateNow(update?: QaapTenantBackendUpdate): Promise<QaapTenantUpdateOutcome> {
+        this.inFlight ??= this.runUpdate(update).finally(() => {
             this.inFlight = undefined;
         });
         return this.inFlight;
     }
 
-    protected async runUpdate(runningTasks: number): Promise<QaapTenantUpdateOutcome> {
-        if (runningTasks > 0 && !await this.confirmDialog.confirm(runningTasks)) {
+    protected async runUpdate(known: QaapTenantBackendUpdate | undefined): Promise<QaapTenantUpdateOutcome> {
+        const update = known ?? await this.readBackendUpdateSoon().catch(() => undefined);
+        if (update && !update.updatePending) {
+            return 'nothing';
+        }
+        // Not knowing is not the same as knowing there is none.
+        const runningTasks = update && !update.runningTasksUnknown ? update.runningTasks : undefined;
+        if (runningTasks !== 0 && !await this.confirmDialog.confirm(runningTasks)) {
             return 'cancelled';
         }
         this.onDidStartApplyingEmitter.fire();
@@ -86,6 +108,8 @@ export class QaapTenantUpdateService {
 
     /** Protected so specs can observe the reload instead of performing it. */
     protected reloadPage(): void {
+        // This page's backend is gone: unsaved text is kept first, and the browser does not ask to stay on a dead page.
+        window.dispatchEvent(new window.Event(QAAP_FORCED_RELOAD_EVENT));
         globalThis.location.reload();
     }
 

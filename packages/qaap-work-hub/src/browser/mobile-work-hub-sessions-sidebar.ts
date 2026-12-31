@@ -844,7 +844,7 @@ export class MobileWorkHubSessionsSidebar {
         });
         let outcome: QaapTenantUpdateOutcome;
         try {
-            outcome = await this.tenantUpdate.updateNow(this.backendUpdate.runningTasks);
+            outcome = await this.tenantUpdate.updateNow();
         } finally {
             started.dispose();
         }

@@ -113,6 +113,11 @@ export class QaapBuildFreshnessContribution implements FrontendApplicationContri
         }
     }
 
+    /** What the "Reload" button does. */
+    protected async reload(): Promise<void> {
+        window.location.reload();
+    }
+
     /** Non-blocking: the user reloads when ready (never automatically, a turn may be running). */
     protected offerReload(build: string, afterChunkFailure = false): void {
         MobileSnackbar.show(
@@ -130,7 +135,7 @@ export class QaapBuildFreshnessContribution implements FrontendApplicationContri
             {
                 duration: TOAST_DURATION_MS,
                 actionLabel: nls.localize('qaap/mobileProjects/newBuildReload', 'Reload'),
-                onAction: () => window.location.reload(),
+                onAction: () => { void this.reload(); },
             },
         );
     }

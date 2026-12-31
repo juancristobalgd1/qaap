@@ -273,6 +273,13 @@ x-theia: &theia-service
       QAAP_TENANT_BACKEND_REFRESH_CONCURRENCY: ${QAAP_TENANT_BACKEND_REFRESH_CONCURRENCY:-1}
       QAAP_TENANT_BACKEND_REFRESH_QUIET_MS: ${QAAP_TENANT_BACKEND_REFRESH_QUIET_MS:-1800000}
       QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS: ${QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS:-86400000}
+      # After a deploy, keep routing connected users to their running backend instead of recreating it while they wait
+      # (needs the refresh above, which replaces it once they are quiet). 0 recreates at once. The limit is in ms.
+      QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY: ${QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY:-0}
+      QAAP_TENANT_KEEP_SERVING_MAX_MS: ${QAAP_TENANT_KEEP_SERVING_MAX_MS:-7200000}
+      # The absolute cap of a kept backend (turns, open downloads, a silent /busy): replaced past it, whatever /busy says.
+      # Below the keep limit it is raised to that limit. Empty or not a number means the default.
+      QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS: ${QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS:-43200000}
       # Bytes per tenant container (backend + its agents, verification builds, dev servers and /tmp
       # tmpfs). 3 GiB fits 3 agents + 1 verification pass; Node sizes the tenant backend heap to half
       # of it on its own. Changing it recreates idle tenant backends (busy ones once their turns end).
