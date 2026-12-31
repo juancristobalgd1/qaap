@@ -16,7 +16,6 @@ examples/api-samples/src/browser/menu/sample-menu-contribution.ts
 examples/api-samples/src/browser/monaco-editor-preferences/monaco-editor-preference-extractor.ts
 examples/api-samples/src/browser/output/sample-output-channel-with-severity.ts
 examples/api-samples/src/browser/style/branding.css
-examples/api-samples/src/node/sample-mcp-test-contribution.ts
 examples/api-samples/src/node/sample-mock-open-vsx-server.ts
 examples/browser-only/package.json
 examples/browser-only/tsconfig.json

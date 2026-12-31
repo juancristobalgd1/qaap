@@ -102,6 +102,15 @@
         },
         "models": {
           "description": "Official Anthropic models to use"
+        },
+        "compaction": {
+          "default": "Follow the global chat server-side compaction setting.",
+          "description": "Override provider-native server-side compaction for Anthropic models. \"default\" follows the global chat setting ({0}). When effectively enabled, the Anthropic Beta Messages API is used so the provider can summarize older turns once the conversation grows past its threshold.",
+          "disabled": "Never request server-side compaction for Anthropic models.",
+          "enabled": "Always request server-side compaction for Anthropic models."
+        },
+        "compactionTokenThreshold": {
+          "description": "Override the global input-token threshold for server-side compaction for Anthropic models. When unset, the global setting or provider default applies. If set, the value must be at least 50,000 tokens."
         }
       },
       "chat": {
@@ -273,13 +282,11 @@
           "starting": "Starting delegation...",
           "status": {
             "canceled": "canceled",
-            "error": "error",
             "generating": "generating...",
             "starting": "starting..."
           }
         },
         "deleteChangeSet": "Delete Change Set",
-        "deleteChat": "Delete Chat",
         "editRequest": "Edit",
         "edited": "edited",
         "editedTooltipHint": "This prompt variant has been edited. You can reset it in the AI Configuration view.",
@@ -375,7 +382,20 @@
         "unselectAllInCategory": "Unselect all in this category",
         "variablesDescription": "Dynamic variables that provide context information",
         "variantTooltip": "Prompt variant: {0}",
-        "yourMessage": "Your message"
+        "yourMessage": "Your message",
+        "agentDefaultModel": "agent default",
+        "allowedResourceUrls": "External resources (images, stylesheets, media, etc.) referenced in AI chat responses are blocked by default and replaced with a placeholder until explicitly allowed. Resources whose URL starts with one of the configured prefixes are rendered directly without being blocked. Include the full origin with a trailing slash (e.g. \"https://example.com/\") to avoid unintended matches. Only add sources you fully trust.",
+        "compaction-part-renderer": {
+          "compactionMarker": "Conversation compacted"
+        },
+        "delegatedSession": "Delegated",
+        "modelBadgeTooltip": "Language model used for this response: {0}",
+        "modelUnavailable": "unavailable",
+        "sessionModel": "Model for this chat",
+        "sessionModelDefault": "Model for this chat ({0})",
+        "sessionModelUnavailable": "Model for this chat is unavailable ({0}); requests use the agent default",
+        "tokenUsageTooltipCompactions": "Compacted {0}x",
+        "tokenUsageTooltipCumulative": "Cumulative: {0}"
       },
       "claude-code": {
         "agentDescription": "Anthropic's coding agent",
@@ -466,7 +486,6 @@
         "openFileTooltip": "Click to open file in editor",
         "optionsCount": "{0} options",
         "partial": "Partial",
-        "pattern": "Pattern",
         "plan": "Plan mode",
         "project": "project",
         "projectRoot": "project root",
@@ -867,6 +886,12 @@
           "currentRelativeFilePath": "The relative path of the                 currently opened file.",
           "currentSelectedText": "The plain text that is currently selected in the                 opened file. This excludes the information where the content is coming from. Please note that most agents will work better with a relative file path                 (relative to the current workspace).",
           "dotRelativePath": "Short reference to the relative path of the                 currently opened file ('currentRelativeFilePath')."
+        },
+        "serverSideCompaction": {
+          "description": "Enable provider-native server-side compaction by default for chat requests. When on, models that support it may automatically summarize older turns once the conversation grows past their own threshold, letting long sessions continue past the context limit. Each provider offers its own override, and individual chat sessions can override this in their session settings. Models without support ignore it."
+        },
+        "serverSideCompactionTokenThreshold": {
+          "description": "Default input-token threshold at which provider-native server-side compaction should run. Providers and individual chat sessions can override this value. When unset, the provider chooses its default threshold. If set, the value must be at least 50,000 tokens."
         }
       },
       "editor": {
@@ -911,7 +936,6 @@
         "request-card": {
           "promptVariant": "Prompt Variant",
           "request": "Request",
-          "response": "Response",
           "timestamp": "Timestamp",
           "title": "Request"
         },
@@ -1063,7 +1087,6 @@
             "edit": "Default Mode"
           }
         },
-        "deleteChat": "Delete Chat",
         "enableAI": {
           "mdDescription": "This setting allows you to access the AI capabilities of Theia IDE.            \n            Please be aware that AI features may generate            continuous requests to the language models (LLMs) you provide access to. This might incur costs that you            need to monitor closely. By enabling this option, you acknowledge these risks.            \n            **Please note! The settings below in this section will only take effect\n            once the main feature setting is enabled. After enabling the feature, you need to configure at least one            LLM provider below. Also see [the documentation](https://theia-ide.org/docs/user_ai/)**."
         },
@@ -1176,7 +1199,6 @@
         "tooltip": {
           "lastActivity": "Last activity",
           "lastMessage": "Last message",
-          "messages": "Messages",
           "multipleExchanges": "{0} exchanges",
           "oneExchange": "1 exchange",
           "unread": "Unread"
@@ -1184,6 +1206,24 @@
         "variableConfiguration": {
           "selectVariable": "Please select a Variable.",
           "usedByAgents": "Used by Agents"
+        },
+        "allowAllMode": {
+          "stripTooltip": "AI tool calls run without confirmation in this session. Only enable in environments you trust.",
+          "stripTooltipFooter": "Set via --session-preference. Restart without the flag to restore your saved settings.",
+          "title": "Theia AI Allow-All Mode"
+        },
+        "childInteractionNeeded": "A delegated session needs your attention",
+        "collapseSession": "Collapse {0}",
+        "expandSession": "Expand {0}",
+        "requiresApproval": "Requires your approval",
+        "sessionOverride": {
+          "defaultToolConfirmation": "Default tool confirmation: {0}",
+          "toolConfirmation": "Per-tool confirmation overrides: {0}",
+          "toolConfirmationGeneric": "Per-tool confirmation overrides set"
+        },
+        "toolConfirmationOverrides": {
+          "stripTooltip": "One or more AI tools are auto-approved for this session via command-line flags.",
+          "title": "AI Tool Confirmation Overrides"
         }
       },
       "llamaFile": {
@@ -1239,8 +1279,7 @@
             "title": "Environment variables"
           },
           "headers": {
-            "mdDescription": "Optional additional headers included with each request to the server.",
-            "title": "Headers"
+            "mdDescription": "Optional additional headers included with each request to the server."
           },
           "mdDescription": "Configure MCP servers either local with command, arguments and optionally environment variables, or remote with server URL, authentication token and optionally an authentication header name. Additionally it is possible to configure autostart (true by default). Each server is identified by a unique key, such as \"brave-search\" or \"filesystem\". To start a server, use the \"MCP: Start MCP Server\" command, which enables you to select the desired server. To stop a server, use the \"MCP: Stop MCP Server\" command. Please note that autostart will only take effect after a restart, you need to start a server manually for the first time.\nExample configuration:\n```{\n  \"brave-search\": {\n    \"command\": \"npx\",\n    \"args\": [\n      \"-y\",\n      \"@modelcontextprotocol/server-brave-search\"\n    ],\n    \"env\": {\n      \"BRAVE_API_KEY\": \"YOUR_API_KEY\"\n    },\n  },\n  \"filesystem\": {\n    \"command\": \"npx\",\n    \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/Users/YOUR_USERNAME/Desktop\"],\n    \"env\": {\n      \"CUSTOM_ENV_VAR\": \"custom-value\"\n    },\n    \"autostart\": false\n  },\n  \"jira\": {\n    \"serverUrl\": \"YOUR_JIRA_MCP_SERVER_URL\",\n    \"serverAuthToken\": \"YOUR_JIRA_MCP_SERVER_TOKEN\"\n  }\n}\n```",
           "serverAuthToken": {
@@ -1271,7 +1310,6 @@
       "mcpConfiguration": {
         "autostart": "Autostart",
         "connectServer": "Connect",
-        "connectingServer": "Connecting...",
         "copiedAllList": "Copied all tools to clipboard (list of all tools)",
         "copiedAllSingle": "Copied all tools to clipboard (single prompt fragment with                                     all tools)",
         "copiedForPromptTemplate": "Copied all tools to clipboard for prompt template                                     (single prompt fragment with all tools)",
@@ -1302,11 +1340,9 @@
           "saveChanges": "Save Changes",
           "serverName": "Server Name",
           "serverNamePlaceholder": "e.g., my-mcp-server",
-          "serverType": "Server Type",
           "serverUrlPlaceholder": "e.g., https://mcp.example.com",
           "serverUrlRequired": "Server URL is required for remote servers"
         },
-        "headers": "Headers",
         "saveServerError": "Failed to save MCP server configuration: {0}",
         "serverAuthToken": "Auth Token",
         "serverAuthTokenHeader": "Auth Header Name",
@@ -1357,7 +1393,16 @@
           "description": "Official OpenAI models to use"
         },
         "useResponseApi": {
-          "mdDescription": "Use the newer OpenAI Response API instead of the Chat Completion API for official OpenAI models.This setting only applies to official OpenAI models - custom providers must configure this individually.Note that for the response API, tool call definitions must satisfy Open AI's [strict schema definition](https://platform.openai.com/docs/guides/function-calling#strict-mode).Best effort is made to convert non-conformant schemas, but errors are still possible."
+          "mdDescription": "Use the newer OpenAI Response API instead of the Chat Completion API for official OpenAI models. This setting only applies to official OpenAI models - custom providers must configure this individually."
+        },
+        "compaction": {
+          "default": "Follow the global chat server-side compaction setting.",
+          "description": "Override provider-native server-side compaction for official OpenAI models. This applies to the OpenAI Response API only; the Chat Completions API ignores it. \"default\" follows the global chat setting ({0}). When effectively enabled, the Response API is asked to summarize older turns once the conversation grows past the provider's threshold.",
+          "disabled": "Never request server-side compaction for official OpenAI models.",
+          "enabled": "Always request server-side compaction for official OpenAI models."
+        },
+        "compactionTokenThreshold": {
+          "description": "Override the global input-token threshold for server-side compaction for official OpenAI models. When unset, the global setting or provider default applies. If set, the value must be at least 50,000 tokens."
         }
       },
       "promptTemplates": {
@@ -1407,6 +1452,10 @@
       },
       "session-settings-dialog": {
         "advancedSettings": "Advanced Settings (JSON)",
+        "compactionHeader": "Server-Side Compaction",
+        "compactionLabel": "Compaction:",
+        "compactionNote": "Overrides the global and per-provider compaction setting for this session. Applies only to providers that support server-side compaction.",
+        "compactionTokenThreshold": "Token threshold:",
         "confirmationTimeout": "Confirmation Timeout",
         "confirmationTimeoutNote": "Automatically deny tool confirmations after the specified time. Overrides the global preference for this session.",
         "enableConfirmationTimeout": "Enable confirmation timeout",
@@ -1540,7 +1589,15 @@
       "scroll-unlock": "Unlock Scroll",
       "session-settings": "Set Session Settings",
       "showChats": "Show Chats...",
-      "summarize-current-session": "Summarize Current Session"
+      "summarize-current-session": "Summarize Current Session",
+      "blockedResource": {
+        "allow": "Allow this blocked content",
+        "aria": "Blocked external resources: {0}",
+        "inlineContent": "(inline external content)",
+        "label": "External resource blocked:",
+        "resourcesToAllow": "{0} resources will be enabled"
+      },
+      "openSession": "Open Chat Session"
     },
     "ai-claude-code": {
       "open-config": "Open Claude Code Configuration",
@@ -1600,7 +1657,13 @@
       "userInteractionPreparingSteps": "Preparing: {0} ({1} steps)",
       "userInteractionPreparingTitle": "Preparing: {0}",
       "userInteractionStepLabel": "Step {0} of {1}",
-      "userInteractionWorkingCopy": "Working Copy"
+      "userInteractionWorkingCopy": "Working Copy",
+      "newChat": "New Chat",
+      "noSessions": "No chat sessions yet.",
+      "perspective": {
+        "aiFirst": "AI First"
+      },
+      "sessionsView": "AI Sessions"
     },
     "ai-mcp": {
       "blockedServersLabel": "MCP Servers (autostart blocked)"
@@ -1723,6 +1786,7 @@
         "visual": "Display a visual preview of the tab."
       },
       "highlightModifiedTabs": "Controls whether a top border is drawn on modified (dirty) editor tabs or not.",
+      "jumpListName": "Recent Workspaces",
       "keybinding": {
         "duplicateModifierError": "Can't parse keybinding {0} Duplicate modifiers",
         "metaError": "Can't parse keybinding {0} meta is for OSX only",
@@ -1743,6 +1807,11 @@
         "clipboardWarnFirefox": "Clipboard API is not available. It can be enabled by '{0}' preference on '{1}' page. Then reload Theia. Note, it will allow FireFox getting full access to the system clipboard."
       },
       "pasteWarn": "Please use the browser's paste command or shortcut.",
+      "perspective": {
+        "resetPerspective": "Reset Perspective (Experimental)",
+        "selectPerspective": "Select a perspective",
+        "switchPerspective": "Switch Perspective (Experimental)"
+      },
       "quitMessage": "Any unsaved changes will not be saved.",
       "resetWorkbenchLayout": "Reset Workbench Layout",
       "searchbox": {
@@ -1961,6 +2030,11 @@
     },
     "markers": {
       "clearAll": "Clear All",
+      "copyAsText": "Copy as Text",
+      "export": "Export",
+      "exportProblems": "Export Problems",
+      "exportSuccess": "Problems exported successfully.",
+      "jsonFiles": "JSON Files",
       "noProblems": "No problems have been detected in the workspace so far.",
       "tabbarDecorationsEnabled": "Show problem decorators (diagnostic markers) in the tab bars."
     },
@@ -2055,6 +2129,7 @@
       "autoReveal": "Auto Reveal",
       "clipboardWarn": "Access to the clipboard is denied. Check your browser's permission.",
       "clipboardWarnFirefox": "Clipboard API is not available. It can be enabled by '{0}' preference on '{1}' page. Then reload Theia. Note, it will allow FireFox getting full access to the system clipboard.",
+      "nothingToPaste": "The clipboard does not contain workspace files that can be pasted here.",
       "openWithSystemEditor": "Open With System Editor",
       "refresh": "Refresh in Explorer",
       "reveal": "Reveal in Explorer",
@@ -2116,7 +2191,19 @@
     "preferences": {
       "ai-features": "AI Features",
       "hostedPlugin": "Hosted Plugin",
-      "toolbar": "Toolbar"
+      "toolbar": "Toolbar",
+      "sessionOverride": {
+        "suffix": "Overridden by session",
+        "suffixTooltip": "This preference has a session value set via --session-preference. Editing it here clears the session override for the rest of this session."
+      },
+      "sessionPreferences": {
+        "statusBar": "Session Preferences ({0})",
+        "tooltipBody": "They were passed in via --session-preference and only live in memory. Click a setting name to jump to it in the Settings view.",
+        "tooltipChangeNote": "Editing any of these clears its session override for this run. To use the saved values from the next launch on, restart without the --session-preference arguments.",
+        "tooltipHeader": "These settings are overridden for this session",
+        "valueOff": "off",
+        "valueOn": "on"
+      }
     },
     "preview": {
       "openByDefault": "Open the preview instead of the editor by default."
@@ -2421,6 +2508,44 @@
       },
       "workspaceFolderAdded": "A workspace with multiple roots was created. Do you want to save your workspace configuration as a file?",
       "workspaceFolderAddedTitle": "Folder added to Workspace"
+    },
+    "ai-tool-sketchpad": {
+      "addItemProperty": "Add Item Property",
+      "addParameter": "Add Parameter",
+      "addProperty": "Add Property",
+      "addTool": "Add Tool",
+      "askAtRuntimeHint": "When the LLM calls this tool, a quick input will open asking you to provide the return value.",
+      "askReturnPlaceholder": "Enter the return value for this tool call...",
+      "askReturnPrompt": "Tool \"{0}\" was called with: {1}",
+      "confirmDelete": "Are you sure you want to delete the tool \"{0}\"?",
+      "descriptionPlaceholder": "Describe what the tool does...",
+      "itemType": "Item Type:",
+      "label": "AI Tool Sketchpad",
+      "nParameters": "{0} parameters",
+      "nameDuplicate": "A tool with this name already exists.",
+      "nameEmpty": "Tool name must not be empty.",
+      "nameInvalid": "Tool name may only contain letters, digits, underscores and hyphens (1-128 characters).",
+      "noItemProperties": "No item properties defined.",
+      "noParameters": "No parameters defined.",
+      "noTools": "No tools yet.",
+      "oneParameter": "1 parameter",
+      "parameters": "Parameters",
+      "required": "Required",
+      "returnMode": "Return Mode",
+      "returnModeAskAtRuntime": "Ask At Runtime",
+      "returnModeAskShort": "Ask at runtime",
+      "returnModeStatic": "Static Return Value",
+      "returnModeStaticShort": "Static",
+      "selectTool": "Select a tool to edit, or add a new one to start sketching.",
+      "staticReturn": "Static Return Value",
+      "staticReturnHint": "This static value is returned every time the tool is called, regardless of the input arguments.",
+      "staticReturnPlaceholder": "The value returned when this tool is invoked (e.g. JSON string)",
+      "toolName": "Tool Name",
+      "toolNamePlaceholder": "e.g. getWeather",
+      "untitledTool": "Untitled tool"
+    },
+    "telemetry": {
+      "filters": "Restrict the topic patterns delivered to each telemetry sink. Missing entries allow all sink interests; empty arrays disable a sink."
     }
   },
   "vsx.disabling": "Disabling",

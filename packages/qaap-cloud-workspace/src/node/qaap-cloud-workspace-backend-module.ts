@@ -14,6 +14,7 @@ import { bindRootContributionProvider } from '@theia/core';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { MessagingListenerContribution } from '@theia/core/lib/node/messaging/messaging-listeners';
 import { WsRequestValidatorContribution } from '@theia/core/lib/node/ws-request-validators';
+import { HttpConnectionValidator } from '@theia/core/lib/node/hosting/browser-connection-token';
 import { FileDownloadEndpoint } from '@theia/filesystem/lib/node/download/file-download-endpoint';
 import { NodeFileUploadService } from '@theia/filesystem/lib/node/upload/node-file-upload-service';
 import { WorkspaceServer } from '@theia/workspace/lib/common';
@@ -31,6 +32,7 @@ import {
     normalizeIsolationPath,
 } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
 import { QaapFileDownloadEndpoint } from './qaap-file-download-endpoint';
+import { QaapHttpConnectionValidator } from './qaap-http-connection-validator';
 import { QaapNodeFileUploadService } from './qaap-node-file-upload-service';
 import { QaapAgentApprovalEndpoint } from './qaap-agent-approval-endpoint';
 import { QaapAgentApprovalStore } from './qaap-agent-approval-store';
@@ -275,6 +277,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     // Placeholder resolution for the OpenAI-compatible manager (see qaap-openai-manager-binding.ts).
     bindQaapSecretPlaceholderResolver(bind);
     bind(ConnectionContainerModule).toConstantValue(qaapOpenAiConnectionModule);
+    // Session check of the HTTP file routes; Theia's own check compares a per-backend cookie (see the class).
+    bind(QaapHttpConnectionValidator).toSelf().inSingletonScope();
+    rebind(HttpConnectionValidator).toService(QaapHttpConnectionValidator);
     // Confine HTTP file uploads to the caller's workspace (auth + ownership); the upstream
     // NodeFileUploadService is unauthenticated and lets absolute paths through its traversal check.
     bind(QaapNodeFileUploadService).toSelf().inSingletonScope();

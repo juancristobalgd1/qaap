@@ -102,6 +102,15 @@
         },
         "models": {
           "description": "Modelli ufficiali Anthropic da utilizzare"
+        },
+        "compaction": {
+          "default": "Seguire l'impostazione di compattazione globale della chat lato server.",
+          "description": "Sovrascrivere la compattazione lato server nativa del provider per i modelli Anthropic. L’impostazione “default” segue l’impostazione globale della chat ({0}). Quando è effettivamente abilitata, viene utilizzata l’API Anthropic Beta Messages in modo che il provider possa riassumere i turni più vecchi una volta che la conversazione supera la soglia prestabilita.",
+          "disabled": "Non richiedere mai la compattazione lato server per i modelli Anthropic.",
+          "enabled": "Richiedere sempre la compattazione lato server per i modelli Anthropic."
+        },
+        "compactionTokenThreshold": {
+          "description": "Sovrascrive la soglia globale dei token di input per la compattazione lato server dei modelli Anthropic. Se non impostata, si applica l’impostazione globale o quella predefinita del provider. Se impostata, il valore deve essere pari ad almeno 50.000 token."
         }
       },
       "chat": {
@@ -273,13 +282,11 @@
           "starting": "Avvio della delega...",
           "status": {
             "canceled": "annullato",
-            "error": "errore",
             "generating": "generazione in corso...",
             "starting": "avvio..."
           }
         },
         "deleteChangeSet": "Elimina set di modifiche",
-        "deleteChat": "Elimina chat",
         "editRequest": "Modifica",
         "edited": "modificato",
         "editedTooltipHint": "Questa variante di prompt è stata modificata. È possibile reimpostarla nella vista Configurazione AI.",
@@ -375,7 +382,20 @@
         "unselectAllInCategory": "Deseleziona tutto in questa categoria",
         "variablesDescription": "Variabili dinamiche che forniscono informazioni sul contesto",
         "variantTooltip": "Variante del prompt: {0}",
-        "yourMessage": "Il tuo messaggio"
+        "yourMessage": "Il tuo messaggio",
+        "agentDefaultModel": "impostazione predefinita dell'agente",
+        "allowedResourceUrls": "Le risorse esterne (immagini, fogli di stile, file multimediali, ecc.) a cui si fa riferimento nelle risposte della chat AI sono bloccate per impostazione predefinita e sostituite con un segnaposto fino a quando non vengono esplicitamente autorizzate. Le risorse il cui URL inizia con uno dei prefissi configurati vengono visualizzate direttamente senza essere bloccate. Includere l’origine completa con una barra finale (ad es. \"https://example.com/\") per evitare corrispondenze indesiderate. Aggiungere solo fonti di cui ci si fida completamente.",
+        "compaction-part-renderer": {
+          "compactionMarker": "Conversazione sintetizzata"
+        },
+        "delegatedSession": "Delegato",
+        "modelBadgeTooltip": "Modello linguistico utilizzato per questa risposta: {0}",
+        "modelUnavailable": "non disponibile",
+        "sessionModel": "Modello per questa chat",
+        "sessionModelDefault": "Modello per questa chat ({0})",
+        "sessionModelUnavailable": "Il modello per questa chat non è disponibile ({0}); le richieste utilizzano l'impostazione predefinita dell'agente",
+        "tokenUsageTooltipCompactions": "{0}e compatto x",
+        "tokenUsageTooltipCumulative": "Cumulativo: {0}"
       },
       "claude-code": {
         "agentDescription": "Agente di codifica di Anthropic",
@@ -466,7 +486,6 @@
         "openFileTooltip": "Clicca per aprire il file nell'editor",
         "optionsCount": "{0} opzioni",
         "partial": "Parziale",
-        "pattern": "Modello",
         "plan": "Modalità piano",
         "project": "progetto",
         "projectRoot": "radice del progetto",
@@ -867,6 +886,12 @@
           "currentRelativeFilePath": "Il percorso relativo del file attualmente aperto.",
           "currentSelectedText": "Il testo semplice attualmente selezionato nel file aperto. Sono escluse le informazioni relative alla provenienza del contenuto. Si noti che la maggior parte degli agenti funziona meglio con un percorso file relativo (relativo all'area di lavoro corrente).",
           "dotRelativePath": "Breve riferimento al percorso relativo del file attualmente aperto (\"currentRelativeFilePath\")."
+        },
+        "serverSideCompaction": {
+          "description": "Abilita per impostazione predefinita la compattazione lato server nativa del provider per le richieste di chat. Quando è attiva, i modelli che la supportano possono riassumere automaticamente i turni più vecchi una volta che la conversazione supera la propria soglia, consentendo alle sessioni lunghe di continuare oltre il limite di contesto. Ogni provider offre la propria opzione di esclusione, e le singole sessioni di chat possono sovrascrivere questa impostazione nelle proprie impostazioni di sessione. I modelli che non supportano questa funzionalità la ignorano."
+        },
+        "serverSideCompactionTokenThreshold": {
+          "description": "Soglia predefinita dei token di input alla quale dovrebbe essere eseguita la compattazione lato server nativa del provider. I provider e le singole sessioni di chat possono sovrascrivere questo valore. Se non impostato, il provider sceglie la propria soglia predefinita. Se impostato, il valore deve essere almeno pari a 50.000 token."
         }
       },
       "editor": {
@@ -911,7 +936,6 @@
         "request-card": {
           "promptVariant": "Variante del prompt",
           "request": "Richiesta",
-          "response": "Risposta",
           "timestamp": "Timestamp",
           "title": "Richiesta"
         },
@@ -1063,7 +1087,6 @@
             "edit": "Modalità predefinita"
           }
         },
-        "deleteChat": "Elimina chat",
         "enableAI": {
           "mdDescription": "Questa impostazione consente di accedere alle più recenti funzionalità di intelligenza artificiale.            \n            È importante essere consapevoli che queste funzionalità potrebbero generare            richieste continue ai modelli linguistici (LLM) a cui si fornisce l'accesso. Ciò potrebbe comportare costi che è necessario            monitorare attentamente. Abilitando questa opzione, l'utente riconosce tali rischi.            \n            **Attenzione! Le impostazioni riportate di seguito in questa sezione avranno effetto solo\n            una volta abilitata l'impostazione della funzione principale. Dopo aver abilitato la funzione, è necessario configurare almeno un            fornitore LLM di seguito. Vedere anche [la documentazione](https://theia-ide.org/docs/user_ai/)**."
         },
@@ -1176,7 +1199,6 @@
         "tooltip": {
           "lastActivity": "Ultima attività",
           "lastMessage": "Ultimo messaggio",
-          "messages": "Messaggi",
           "multipleExchanges": "{0} scambi",
           "oneExchange": "1 scambio",
           "unread": "Non letto"
@@ -1184,6 +1206,24 @@
         "variableConfiguration": {
           "selectVariable": "Selezionare una variabile.",
           "usedByAgents": "Utilizzato dagli agenti"
+        },
+        "allowAllMode": {
+          "stripTooltip": "In questa sessione, le chiamate agli strumenti di intelligenza artificiale vengono eseguite senza conferma. Abilitarle solo in ambienti di cui ci si fida.",
+          "stripTooltipFooter": "Impostabile tramite --session-preference. Riavviare senza il flag per ripristinare le impostazioni salvate.",
+          "title": "Modalità \"Consenti tutto\" di Theia AI"
+        },
+        "childInteractionNeeded": "Una sessione delegata richiede la tua attenzione",
+        "collapseSession": "Comprimi{0}",
+        "expandSession": "Espandi \"{0}\"",
+        "requiresApproval": "Richiede la tua approvazione",
+        "sessionOverride": {
+          "defaultToolConfirmation": "Conferma predefinita dello strumento: {0}",
+          "toolConfirmation": "Sovrascritture delle conferme per singolo strumento: {0}",
+          "toolConfirmationGeneric": "Impostazioni di sovrascrittura delle conferme per singolo strumento"
+        },
+        "toolConfirmationOverrides": {
+          "stripTooltip": "Uno o più strumenti di intelligenza artificiale vengono approvati automaticamente per questa sessione tramite opzioni della riga di comando.",
+          "title": "Sovrascritture delle conferme dello strumento di IA"
         }
       },
       "llamaFile": {
@@ -1239,8 +1279,7 @@
             "title": "Variabili di ambiente"
           },
           "headers": {
-            "mdDescription": "Intestazioni aggiuntive opzionali incluse in ogni richiesta al server.",
-            "title": "Intestazioni"
+            "mdDescription": "Intestazioni aggiuntive opzionali incluse in ogni richiesta al server."
           },
           "mdDescription": "Configurare i server MCP in locale con comandi, argomenti e, facoltativamente, variabili di ambiente, oppure in remoto con URL del server, token di autenticazione e, facoltativamente, un nome di intestazione di autenticazione. Inoltre, è possibile configurare l'avvio automatico (vero per impostazione predefinita). Ogni server è identificato da una chiave univoca, come \"brave-search\" o \"filesystem\". Per avviare un server, utilizzare il comando \"MCP: Start MCP Server\", che consente di selezionare il server desiderato. Per arrestare un server, utilizzare il comando \"MCP: Stop MCP Server\". Si noti che l'avvio automatico avrà effetto solo dopo un riavvio, è necessario avviare manualmente un server per la prima volta.\nEsempio di configurazione:\n```{\n  \"brave-search\": {\n    \"command\": \"npx\",\n    \"args\": [\n      \"-y\",\n      \"@modelcontextprotocol/server-brave-search\"\n    ],\n    \"env\": {\n      \"BRAVE_API_KEY\": \"YOUR_API_KEY\"\n    },\n  },\n  \"filesystem\": {\n    \"command\": \"npx\",\n    \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/Users/YOUR_USERNAME/Desktop\"],\n    \"env\": {\n      \"CUSTOM_ENV_VAR\": \"custom-value\"\n    },\n    \"autostart\": false\n  },\n  \"jira\": {\n    \"serverUrl\": \"YOUR_JIRA_MCP_SERVER_URL\",\n    \"serverAuthToken\": \"YOUR_JIRA_MCP_SERVER_TOKEN\"\n  }\n}\n```",
           "serverAuthToken": {
@@ -1271,7 +1310,6 @@
       "mcpConfiguration": {
         "autostart": "Avvio automatico",
         "connectServer": "Connetti",
-        "connectingServer": "Connessione in corso...",
         "copiedAllList": "Copiate tutti gli strumenti negli appunti (elenco di tutti gli strumenti)",
         "copiedAllSingle": "Copiate tutti gli strumenti negli appunti (frammento di prompt singolo con tutti gli strumenti)",
         "copiedForPromptTemplate": "Copia tutti gli strumenti negli appunti per il modello di prompt                                     (singolo frammento di prompt con tutti gli strumenti)",
@@ -1302,11 +1340,9 @@
           "saveChanges": "Salva modifiche",
           "serverName": "Nome server",
           "serverNamePlaceholder": "Ad esempio, my-mcp-server",
-          "serverType": "Tipo di server",
           "serverUrlPlaceholder": "Ad esempio, https://mcp.example.com",
           "serverUrlRequired": "L'URL del server è necessario per i server remoti."
         },
-        "headers": "Intestazioni",
         "saveServerError": "Impossibile salvare la configurazione del server MCP: {0}",
         "serverAuthToken": "Token di autenticazione",
         "serverAuthTokenHeader": "Nome intestazione autenticazione",
@@ -1357,7 +1393,16 @@
           "description": "Modelli ufficiali OpenAI da utilizzare"
         },
         "useResponseApi": {
-          "mdDescription": "Utilizzare la nuova API OpenAI Response invece dell'API Chat Completion per i modelli OpenAI ufficiali.Questa impostazione si applica solo ai modelli OpenAI ufficiali: i provider personalizzati devono configurarla individualmente. Si noti che per l'API di risposta, le definizioni delle chiamate agli strumenti devono soddisfare la [rigorosa definizione dello schema](https://platform.openai.com/docs/guides/function-calling#strict-mode) di Open AI. Si fa il possibile per convertire gli schemi non conformi, ma sono comunque possibili errori."
+          "mdDescription": "Utilizzare la più recente API OpenAI Response al posto dell’API Chat Completion per i modelli ufficiali di OpenAI. Questa impostazione si applica solo ai modelli ufficiali di OpenAI; i provider personalizzati devono configurarla individualmente."
+        },
+        "compaction": {
+          "default": "Seguire l'impostazione di compattazione globale della chat lato server.",
+          "description": "Sovrascrivere la compattazione lato server nativa del provider per i modelli ufficiali di OpenAI. Ciò si applica solo all’API OpenAI Response; l’API Chat Completions la ignora. L’impostazione “default” segue l’impostazione globale della chat ({0}). Quando è effettivamente abilitata, all’API Response viene richiesto di riassumere i turni più vecchi una volta che la conversazione supera la soglia del provider.",
+          "disabled": "Non richiedere mai la compattazione lato server per i modelli ufficiali di OpenAI.",
+          "enabled": "Richiedere sempre la compattazione lato server per i modelli ufficiali di OpenAI."
+        },
+        "compactionTokenThreshold": {
+          "description": "Sovrascrive la soglia globale dei token di input per la compattazione lato server dei modelli ufficiali OpenAI. Se non impostata, si applica l’impostazione globale o quella predefinita del provider. Se impostata, il valore deve essere di almeno 50.000 token."
         }
       },
       "promptTemplates": {
@@ -1407,6 +1452,10 @@
       },
       "session-settings-dialog": {
         "advancedSettings": "Impostazioni avanzate (JSON)",
+        "compactionHeader": "Compattazione lato server",
+        "compactionLabel": "Compattazione:",
+        "compactionNote": "Sovrascrive l'impostazione di compattazione globale e specifica per ogni provider per questa sessione. Si applica solo ai provider che supportano la compattazione lato server.",
+        "compactionTokenThreshold": "Soglia dei token:",
         "confirmationTimeout": "Timeout di conferma",
         "confirmationTimeoutNote": "Rifiuta automaticamente le conferme degli strumenti dopo il tempo specificato. Ignora l'impostazione globale per questa sessione.",
         "enableConfirmationTimeout": "Abilita timeout di conferma",
@@ -1540,7 +1589,15 @@
       "scroll-unlock": "Sblocca scorrimento",
       "session-settings": "Impostazioni di sessione",
       "showChats": "Mostra chat...",
-      "summarize-current-session": "Riassumi sessione corrente"
+      "summarize-current-session": "Riassumi sessione corrente",
+      "blockedResource": {
+        "allow": "Consenti questo contenuto bloccato",
+        "aria": "Risorse esterne bloccate: {0}",
+        "inlineContent": "(contenuto esterno incorporato)",
+        "label": "Risorsa esterna bloccata:",
+        "resourcesToAllow": "{0} le risorse saranno abilitate"
+      },
+      "openSession": "Apri sessione di chat"
     },
     "ai-claude-code": {
       "open-config": "Configurazione Open Claude Code",
@@ -1600,7 +1657,13 @@
       "userInteractionPreparingSteps": "Preparazione: {0} (passaggi per {1})",
       "userInteractionPreparingTitle": "Preparazione: {0}",
       "userInteractionStepLabel": "Passaggio {0} di {1}",
-      "userInteractionWorkingCopy": "Copia di lavoro"
+      "userInteractionWorkingCopy": "Copia di lavoro",
+      "newChat": "Nuova chat",
+      "noSessions": "Non ci sono ancora sessioni di chat.",
+      "perspective": {
+        "aiFirst": "AI First"
+      },
+      "sessionsView": "Sessioni AI"
     },
     "ai-mcp": {
       "blockedServersLabel": "Server MCP (avvio automatico bloccato)"
@@ -1723,6 +1786,7 @@
         "visual": "Visualizza un'anteprima visiva della scheda."
       },
       "highlightModifiedTabs": "Controlla se il bordo superiore viene disegnato o meno sulle schede dell'editor modificate (sporche).",
+      "jumpListName": "Aree di lavoro recenti",
       "keybinding": {
         "duplicateModifierError": "Impossibile analizzare l'associazione dei tasti {0} Modificatori duplicati",
         "metaError": "Impossibile analizzare il keybinding {0} meta è solo per OSX",
@@ -1743,6 +1807,11 @@
         "clipboardWarnFirefox": "L'API degli appunti non è disponibile. Può essere abilitata tramite la preferenza \"{0}\" nella pagina \"{1}\". Quindi ricaricare Theia. Si noti che ciò consentirà a FireFox di ottenere l'accesso completo agli appunti di sistema."
       },
       "pasteWarn": "Utilizza il comando Incolla o la scorciatoia del browser.",
+      "perspective": {
+        "resetPerspective": "Ripristina prospettiva (sperimentale)",
+        "selectPerspective": "Seleziona una prospettiva",
+        "switchPerspective": "Cambia prospettiva (sperimentale)"
+      },
       "quitMessage": "Le modifiche non salvate non verranno salvate.",
       "resetWorkbenchLayout": "Reimposta layout Workbench",
       "searchbox": {
@@ -1961,6 +2030,11 @@
     },
     "markers": {
       "clearAll": "Cancella tutto",
+      "copyAsText": "Copia come testo",
+      "export": "Esporta",
+      "exportProblems": "Problemi di esportazione",
+      "exportSuccess": "I problemi sono stati esportati con successo.",
+      "jsonFiles": "File JSON",
       "noProblems": "Finora non sono stati rilevati problemi nell'area di lavoro.",
       "tabbarDecorationsEnabled": "Mostra i decoratori di problema (indicatori diagnostici) nelle barre delle schede."
     },
@@ -2055,6 +2129,7 @@
       "autoReveal": "Rivelazione automatica",
       "clipboardWarn": "L'accesso agli appunti è negato. Controlla le autorizzazioni del tuo browser.",
       "clipboardWarnFirefox": "L'API degli appunti non è disponibile. Può essere abilitata tramite la preferenza \"{0}\" nella pagina \"{1}\". Quindi ricaricare Theia. Si noti che ciò consentirà a FireFox di ottenere l'accesso completo agli appunti di sistema.",
+      "nothingToPaste": "Gli appunti non contengono file dell'area di lavoro che possano essere incollati qui.",
       "openWithSystemEditor": "Apri con Editor di sistema",
       "refresh": "Aggiorna in Explorer",
       "reveal": "Mostra in Esplora risorse",
@@ -2116,7 +2191,19 @@
     "preferences": {
       "ai-features": "Funzionalità AI",
       "hostedPlugin": "Plugin ospitato",
-      "toolbar": "Barra degli strumenti"
+      "toolbar": "Barra degli strumenti",
+      "sessionOverride": {
+        "suffix": "Sovrascritto dalla sessione",
+        "suffixTooltip": "Questa preferenza ha un valore di sessione impostato tramite --session-preference. Modificandola qui si cancella la sovrascrittura della sessione per il resto della sessione corrente."
+      },
+      "sessionPreferences": {
+        "statusBar": "Preferenze di sessione ({0})",
+        "tooltipBody": "Sono stati passati tramite l'opzione --session-preference e risiedono esclusivamente in memoria. Clicca sul nome di un'impostazione per passare direttamente alla relativa voce nella vista Impostazioni.",
+        "tooltipChangeNote": "La modifica di uno qualsiasi di questi valori cancella la sua impostazione di sessione per l'esecuzione corrente. Per utilizzare i valori salvati a partire dal prossimo avvio, riavviare senza gli argomenti --session-preference.",
+        "tooltipHeader": "Queste impostazioni vengono ignorate per questa sessione",
+        "valueOff": "off",
+        "valueOn": "on"
+      }
     },
     "preview": {
       "openByDefault": "Apri l'anteprima invece dell'editor per impostazione predefinita."
@@ -2421,6 +2508,44 @@
       },
       "workspaceFolderAdded": "È stato creato uno spazio di lavoro con più radici. Vuoi salvare la configurazione dello spazio di lavoro come file?",
       "workspaceFolderAddedTitle": "Cartella aggiunta all'area di lavoro"
+    },
+    "ai-tool-sketchpad": {
+      "addItemProperty": "Aggiungi proprietà elemento",
+      "addParameter": "Aggiungi parametro",
+      "addProperty": "Aggiungi proprietà",
+      "addTool": "Aggiungi strumento",
+      "askAtRuntimeHint": "Quando l’LLM richiama questo strumento, si aprirà una finestra di input rapido in cui verrà richiesto di fornire il valore di ritorno.",
+      "askReturnPlaceholder": "Inserisci il valore di ritorno per questa chiamata allo strumento...",
+      "askReturnPrompt": "Lo strumento «{0}» è stato richiamato con: {1}",
+      "confirmDelete": "Sei sicuro di voler eliminare lo strumento «{0}»?",
+      "descriptionPlaceholder": "Descrivi la funzione dello strumento...",
+      "itemType": "Tipo di elemento:",
+      "label": "Strumento IA Sketchpad",
+      "nParameters": "{0} parametri",
+      "nameDuplicate": "Esiste già uno strumento con questo nome.",
+      "nameEmpty": "Il nome dello strumento non deve essere vuoto.",
+      "nameInvalid": "Il nome dello strumento può contenere solo lettere, cifre, trattini bassi e trattini (da 1 a 128 caratteri).",
+      "noItemProperties": "Non sono state definite proprietà degli elementi.",
+      "noParameters": "Nessun parametro definito.",
+      "noTools": "Non ci sono ancora strumenti.",
+      "oneParameter": "1 parametro",
+      "parameters": "Parametri",
+      "required": "Obbligatorio",
+      "returnMode": "Modalità di ritorno",
+      "returnModeAskAtRuntime": "Chiedi durante l'esecuzione",
+      "returnModeAskShort": "Chiedi durante l'esecuzione",
+      "returnModeStatic": "Valore di ritorno statico",
+      "returnModeStaticShort": "Statico",
+      "selectTool": "Seleziona uno strumento da modificare oppure aggiungine uno nuovo per iniziare a disegnare.",
+      "staticReturn": "Valore di ritorno statico",
+      "staticReturnHint": "Questo valore statico viene restituito ogni volta che lo strumento viene richiamato, indipendentemente dagli argomenti di input.",
+      "staticReturnPlaceholder": "Il valore restituito quando viene richiamato questo strumento (ad es. stringa JSON)",
+      "toolName": "Nome dello strumento",
+      "toolNamePlaceholder": "ad es. getWeather",
+      "untitledTool": "Strumento senza titolo"
+    },
+    "telemetry": {
+      "filters": "Limitare i modelli di argomento inviati a ciascun sink di telemetria. Le voci mancanti consentono tutti gli interessi del sink; gli array vuoti disabilitano un sink."
     }
   },
   "vsx.disabling": "Disabilitazione",

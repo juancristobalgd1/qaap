@@ -1,6 +1,6 @@
 {
     "name": "@theia/core",
-    "version": "1.73.0",
+    "version": "1.74.0",
     "description": "Theia core utilities",
     "dependencies": {},
     "scripts": {

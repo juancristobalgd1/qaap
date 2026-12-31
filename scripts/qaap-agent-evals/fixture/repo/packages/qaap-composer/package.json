@@ -1,9 +1,9 @@
 {
     "name": "@theia/qaap-composer",
-    "version": "1.73.0",
+    "version": "1.74.0",
     "description": "Qaap: prompt composer UI",
     "dependencies": {
-        "@theia/qaap-shared-core": "1.73.0"
+        "@theia/qaap-shared-core": "1.74.0"
     },
     "scripts": {
         "compile": "theiaext compile",

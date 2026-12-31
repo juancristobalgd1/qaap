@@ -26,18 +26,6 @@ export class QaapNodeFileUploadService extends NodeFileUploadService {
     @inject(QaapGithubAuthGuard)
     protected readonly auth: QaapGithubAuthGuard;
 
-    override async configure(app: express.Application): Promise<void> {
-        // Before the upstream route: its `multer` step stores the body on disk before `handleFileUpload` runs.
-        app.post(await this.getHttpFileUploadPath(), (request, response, next) => {
-            if (this.auth.authenticate(request).kind === 'unauthorized') {
-                response.status(401).json({ error: 'Not signed in' });
-                return;
-            }
-            next();
-        });
-        return super.configure(app);
-    }
-
     protected override async handleFileUpload(request: express.Request, response: express.Response): Promise<void> {
         const fields = request.body;
         if (!request.file || typeof fields !== 'object' || typeof fields.uri !== 'string') {

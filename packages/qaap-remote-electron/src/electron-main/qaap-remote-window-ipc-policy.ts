@@ -13,7 +13,7 @@ import {
     CHANNEL_MAXIMIZE, CHANNEL_MINIMIZE, CHANNEL_OPEN_DEVTOOLS_FOR_WINDOW, CHANNEL_OPEN_POPUP, CHANNEL_OPEN_WITH_SYSTEM_APP,
     CHANNEL_READ_CLIPBOARD, CHANNEL_RESTART, CHANNEL_SET_BACKGROUND_COLOR, CHANNEL_SET_MENU, CHANNEL_SET_MENU_BAR_VISIBLE,
     CHANNEL_SET_THEME, CHANNEL_SET_TITLE_STYLE, CHANNEL_SET_ZOOM_LEVEL, CHANNEL_SHOW_ITEM_IN_FOLDER, CHANNEL_TOGGLE_DEVTOOLS,
-    CHANNEL_TOGGLE_FULL_SCREEN, CHANNEL_UNMAXIMIZE, CHANNEL_WC_METADATA, CHANNEL_WRITE_CLIPBOARD, InternalMenuDto, MenuRole
+    CHANNEL_TOGGLE_FULL_SCREEN, CHANNEL_UNMAXIMIZE, CHANNEL_UPDATE_RECENT_WORKSPACES, CHANNEL_WC_METADATA, CHANNEL_WRITE_CLIPBOARD, InternalMenuDto, MenuRole
 } from '@theia/core/lib/electron-common/electron-api';
 import { CHANNEL_SHOW_OPEN, CHANNEL_SHOW_SAVE } from '@theia/filesystem/lib/electron-common/electron-api';
 
@@ -90,6 +90,7 @@ const isFiniteNumber = (value: unknown): value is number => typeof value === 'nu
  * - `ReadClipboard`: whatever the user copied last (a password, a token) is not for the server. Pasting with the keyboard or the
  *   Edit menu still works: the browser pastes into the focused field without this call.
  * - `ShowItemInFolder`: the paths of an SSH window are the server's, not this computer's.
+ * - `UpdateRecentWorkspaces`: fills this computer's Windows jump list; the folders of an SSH window are the server's.
  * - `OpenDevtoolsForWindow`: names ANOTHER window.
  * - `Restart` / `SetTitleStyle`: restarting the whole app and changing a setting that is stored for every window.
  * - `ShowOpenDialog` / `ShowSaveDialog` (file system): a native dialog of THIS computer; an SSH window browses the server's files with its own dialog.
@@ -124,6 +125,7 @@ export const QAAP_REMOTE_WINDOW_IPC_RULES: ReadonlyMap<string, QaapRemoteWindowI
     [CHANNEL_OPEN_DEVTOOLS_FOR_WINDOW, deny()],
     [CHANNEL_RESTART, deny()],
     [CHANNEL_SET_TITLE_STYLE, deny()],
+    [CHANNEL_UPDATE_RECENT_WORKSPACES, deny()],
     [CHANNEL_SHOW_OPEN, deny([])],
     [CHANNEL_SHOW_SAVE, deny()],
     [CHANNEL_OPEN_WITH_SYSTEM_APP, { kind: 'system-app' }],

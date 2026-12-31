@@ -303,7 +303,7 @@ function buildSessionTooltip(
     const exchangeLabel = count === 1
         ? nls.localize('theia/ai/ide/tooltip/oneExchange', '1 exchange')
         : nls.localize('theia/ai/ide/tooltip/multipleExchanges', '{0} exchanges', count);
-    addDlEntry(dl, nls.localize('theia/ai/ide/tooltip/messages', 'Messages'), exchangeLabel);
+    addDlEntry(dl, nls.localizeByDefault('Messages'), exchangeLabel);
 
     const date = session.lastInteraction ?? new Date(metadata.saveDate);
     addDlEntry(dl, nls.localize('theia/ai/ide/tooltip/lastActivity', 'Last activity'), date.toLocaleString());

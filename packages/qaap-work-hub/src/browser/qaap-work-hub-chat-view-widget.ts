@@ -9,6 +9,7 @@ import { AIVariableService, FrontendLanguageModelRegistry, PromptService } from 
 import { SkillService } from '@theia/ai-core/lib/browser/skill-service';
 import { ChatAgentService } from '@theia/ai-chat/lib/common/chat-agent-service';
 import { AI_SHOW_SETTINGS_COMMAND } from '@theia/ai-core/lib/browser';
+import { ChatBannerWidget } from '@theia/ai-chat-ui/lib/browser/chat-banner-widget';
 import { ChatViewTreeWidget } from '@theia/ai-chat-ui/lib/browser/chat-tree-view/chat-view-tree-widget';
 import { AIChatInputWidget } from '@theia/ai-chat-ui/lib/browser/chat-input-widget';
 import { ChatViewWidget } from '@theia/ai-chat-ui/lib/browser/chat-view-widget';
@@ -210,15 +211,17 @@ export class QaapWorkHubChatViewWidget extends ChatViewWidget {
         treeWidget: ChatViewTreeWidget,
         @inject(AIChatInputWidget)
         inputWidget: AIChatInputWidget,
+        @inject(ChatBannerWidget)
+        bannerWidget: ChatBannerWidget,
     ) {
-        super(treeWidget, inputWidget);
+        super(treeWidget, inputWidget, bannerWidget);
         this.node.classList.add('qaap-work-hub-chat-view-widget');
         this.node.tabIndex = -1;
     }
 
     @postConstruct()
     protected override init(): void {
-        this.toDispose.pushAll([this.treeWidget, this.inputWidget]);
+        this.toDispose.pushAll([this.treeWidget, this.inputWidget, this.bannerWidget]);
         this.chatSession = this.chatService.createSession();
         // Handlers before model assignment: async Monaco / React updates must not
         // hit undefined onQuery/onUnpin while the shell input is still wiring up.

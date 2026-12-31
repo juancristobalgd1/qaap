@@ -102,6 +102,15 @@
         },
         "models": {
           "description": "Kullanılacak resmi Anthropic modelleri"
+        },
+        "compaction": {
+          "default": "Genel sohbet sunucu tarafı sıkıştırma ayarını takip edin.",
+          "description": "Anthropic modelleri için sağlayıcının kendi sunucu tarafı sıkıştırma işlevini geçersiz kılın. \"default\" seçeneği, genel sohbet ayarını ({0}) takip eder. Etkin bir şekilde etkinleştirildiğinde, Anthropic Beta Mesajları API'si kullanılır; böylece, sohbet eşiği aşıldığında sağlayıcı eski turları özetleyebilir.",
+          "disabled": "Anthropic modelleri için asla sunucu tarafında sıkıştırma talebinde bulunmayın.",
+          "enabled": "Anthropic modelleri için her zaman sunucu tarafında sıkıştırma talep edin."
+        },
+        "compactionTokenThreshold": {
+          "description": "Anthropic modelleri için sunucu tarafı sıkıştırmada genel giriş belirteci eşiğini geçersiz kılın. Ayarlanmadığında, genel ayar veya sağlayıcı varsayılanı geçerlidir. Ayarlanırsa, değer en az 50.000 belirteç olmalıdır."
         }
       },
       "chat": {
@@ -273,13 +282,11 @@
           "starting": "Delegasyon başlatılıyor...",
           "status": {
             "canceled": "iptal edildi",
-            "error": "hata",
             "generating": "oluşturuluyor...",
             "starting": "başlıyor..."
           }
         },
         "deleteChangeSet": "Değişiklik Setini Sil",
-        "deleteChat": "Sohbeti Sil",
         "editRequest": "Düzenle",
         "edited": "düzenlendi",
         "editedTooltipHint": "Bu komut istemi varyantı düzenlenmiştir. AI Yapılandırma görünümünde sıfırlayabilirsiniz.",
@@ -375,7 +382,20 @@
         "unselectAllInCategory": "Bu kategorideki tüm seçimleri kaldır",
         "variablesDescription": "Bağlam bilgisi sağlayan dinamik değişkenler",
         "variantTooltip": "Komut istemi varyantı: {0}",
-        "yourMessage": "Mesajınız"
+        "yourMessage": "Mesajınız",
+        "agentDefaultModel": "ajan varsayılan",
+        "allowedResourceUrls": "AI sohbet yanıtlarında atıfta bulunulan harici kaynaklar (görseller, stil sayfaları, medya vb.) varsayılan olarak engellenir ve açıkça izin verilene kadar bir yer tutucu ile değiştirilir. URL'si yapılandırılmış öneklerden biriyle başlayan kaynaklar engellenmeden doğrudan görüntülenir. İstenmeyen eşleşmeleri önlemek için kaynağın sonuna bir eğik çizgi ekleyerek tam kaynağı belirtin (örn. \"https://example.com/\"). Yalnızca tamamen güvendiğiniz kaynakları ekleyin.",
+        "compaction-part-renderer": {
+          "compactionMarker": "Konuşma özetlendi"
+        },
+        "delegatedSession": "Delege edilmiş",
+        "modelBadgeTooltip": "Bu yanıt için kullanılan dil modeli: {0}",
+        "modelUnavailable": "kullanılamıyor",
+        "sessionModel": "Bu sohbet için model",
+        "sessionModelDefault": "Bu sohbet için model ({0})",
+        "sessionModelUnavailable": "Bu sohbet için model mevcut değildir ({0}); istekler, ajan varsayılanını kullanır",
+        "tokenUsageTooltipCompactions": "Sıkıştırılmış {0} x",
+        "tokenUsageTooltipCumulative": "Toplu güncelleme: {0}"
       },
       "claude-code": {
         "agentDescription": "Anthropic'in kodlama ajanı",
@@ -466,7 +486,6 @@
         "openFileTooltip": "Dosyayı düzenleyicide açmak için tıklayın",
         "optionsCount": "{0} seçenekler",
         "partial": "Kısmi",
-        "pattern": "Desen",
         "plan": "Plan modu",
         "project": "proje",
         "projectRoot": "proje kökü",
@@ -867,6 +886,12 @@
           "currentRelativeFilePath": "Şu anda açık olan dosyanın göreceli yolu.",
           "currentSelectedText": "Açık dosyada şu anda seçili olan düz metin. Bu, içeriğin nereden geldiği bilgisini hariç tutar. Çoğu aracının göreceli dosya yolu (mevcut çalışma alanına göre) ile daha iyi çalıştığını lütfen unutmayın.",
           "dotRelativePath": "Şu anda açık olan dosyanın göreceli yoluna kısa bir referans ('currentRelativeFilePath')."
+        },
+        "serverSideCompaction": {
+          "description": "Sohbet istekleri için varsayılan olarak sağlayıcıya özgü sunucu tarafı sıkıştırmayı etkinleştirin. Bu özellik etkin olduğunda, bunu destekleyen modeller, sohbet kendi eşik değerini aştığında eski turları otomatik olarak özetleyebilir ve böylece uzun oturumların bağlam sınırını aşarak devam etmesine olanak tanır. Her sağlayıcı kendi geçersiz kılma seçeneğini sunar ve tek tek sohbet oturumları, oturum ayarlarından bu seçeneği geçersiz kılabilir. Bu özelliği desteklemeyen modeller ise bunu yok sayar."
+        },
+        "serverSideCompactionTokenThreshold": {
+          "description": "Sağlayıcıya özgü sunucu tarafı sıkıştırma işleminin çalışması gereken varsayılan girdi belirteci eşiği. Sağlayıcılar ve tek tek sohbet oturumları bu değeri geçersiz kılabilir. Ayarlanmadığında, sağlayıcı kendi varsayılan eşiğini seçer. Ayarlanmışsa, değer en az 50.000 belirteç olmalıdır."
         }
       },
       "editor": {
@@ -911,7 +936,6 @@
         "request-card": {
           "promptVariant": "Komut İstemi Varyantı",
           "request": "Talep",
-          "response": "Yanıt",
           "timestamp": "Zaman damgası",
           "title": "Talep"
         },
@@ -1063,7 +1087,6 @@
             "edit": "Varsayılan Mod"
           }
         },
-        "deleteChat": "Sohbeti Sil",
         "enableAI": {
           "mdDescription": "Bu ayar, en son AI özelliklerine erişmenizi sağlar.            \n            Bu özelliklerin, erişim sağladığınız dil modellerine (LLM'ler) sürekli istekler gönderebileceğini bilmeniz önemlidir. Bu, yakından izlemeniz gereken maliyetlere neden olabilir. Bu seçeneği etkinleştirerek, bu riskleri kabul etmiş olursunuz.            \n            **Lütfen dikkat! Bu bölümdeki aşağıdaki ayarlar,\n            ana özellik ayarı etkinleştirildikten sonra geçerli olacaktır. Özelliği etkinleştirdikten sonra, aşağıda en az bir LLM sağlayıcısı yapılandırmanız gerekir. Ayrıca [belgelere](https://theia-ide.org/docs/user_ai/) bakın**."
         },
@@ -1176,7 +1199,6 @@
         "tooltip": {
           "lastActivity": "Son etkinlik",
           "lastMessage": "Son mesaj",
-          "messages": "Mesajlar",
           "multipleExchanges": "{0} değişimler",
           "oneExchange": "1 değişim",
           "unread": "Okunmamış"
@@ -1184,6 +1206,24 @@
         "variableConfiguration": {
           "selectVariable": "Lütfen bir Değişken seçin.",
           "usedByAgents": "Ajanlar tarafından kullanılır."
+        },
+        "allowAllMode": {
+          "stripTooltip": "Bu oturumda AI araç çağrıları onay gerektirmeden çalışır. Yalnızca güvendiğiniz ortamlarda etkinleştirin.",
+          "stripTooltipFooter": "--session-preference seçeneği ile ayarlanır. Kaydedilen ayarları geri yüklemek için bu bayrağı kullanmadan yeniden başlatın.",
+          "title": "Theia AI Her Şeye İzin Ver Modu"
+        },
+        "childInteractionNeeded": "Bir delege oturumu dikkatinizi gerektiriyor",
+        "collapseSession": "{0}'i daralt",
+        "expandSession": "{0}'i genişlet",
+        "requiresApproval": "Onayınız gereklidir",
+        "sessionOverride": {
+          "defaultToolConfirmation": "Varsayılan araç onayı: {0}",
+          "toolConfirmation": "Araç başına onay geçersiz kılmaları: {0}",
+          "toolConfirmationGeneric": "Araç başına onay geçersiz kılma ayarları"
+        },
+        "toolConfirmationOverrides": {
+          "stripTooltip": "Bu oturum için bir veya daha fazla AI aracı, komut satırı bayrakları aracılığıyla otomatik olarak onaylanmıştır.",
+          "title": "AI Aracı Onay Geçersiz Kılmaları"
         }
       },
       "llamaFile": {
@@ -1239,8 +1279,7 @@
             "title": "Ortam değişkenleri"
           },
           "headers": {
-            "mdDescription": "Sunucuya yapılan her istekte bulunan isteğe bağlı ek başlıklar.",
-            "title": "Başlıklar"
+            "mdDescription": "Sunucuya yapılan her istekte bulunan isteğe bağlı ek başlıklar."
           },
           "mdDescription": "MCP sunucularını komut, argümanlar ve isteğe bağlı olarak ortam değişkenleri ile yerel olarak veya sunucu URL'si, kimlik doğrulama jetonu ve isteğe bağlı olarak kimlik doğrulama başlık adı ile uzaktan yapılandırın. Ayrıca, otomatik başlatmayı yapılandırmak da mümkündür (varsayılan olarak doğrudur). Her sunucu, \"brave-search\" veya \"filesystem\" gibi benzersiz bir anahtarla tanımlanır. Bir sunucuyu başlatmak için, istediğiniz sunucuyu seçmenizi sağlayan \"MCP: Start MCP Server\" komutunu kullanın. Bir sunucuyu durdurmak için \"MCP: Stop MCP Server\" komutunu kullanın. Otomatik başlatma özelliğinin yalnızca yeniden başlatma sonrasında etkili olacağını ve ilk kez bir sunucuyu manuel olarak başlatmanız gerektiğini lütfen unutmayın.\nÖrnek yapılandırma:\n```{\n  \"brave-search\": {\n    \"command\": \"npx\",\n    \"args\": [\n      \"-y\",\n      \"@modelcontextprotocol/server-brave-search\"\n    ],\n    \"env\": {\n      \"BRAVE_API_KEY\": \"YOUR_API_KEY\"\n    },\n  },\n  \"filesystem\": {\n    \"command\": \"npx\",\n    \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/Users/YOUR_USERNAME/Desktop\"],\n    \"env\": {\n      \"CUSTOM_ENV_VAR\": \"custom-value\"\n    },\n    \"autostart\": false\n  },\n  \"jira\": {\n    \"serverUrl\": \"YOUR_JIRA_MCP_SERVER_URL\",\n    \"serverAuthToken\": \"YOUR_JIRA_MCP_SERVER_TOKEN\"\n  }\n}\n```",
           "serverAuthToken": {
@@ -1271,7 +1310,6 @@
       "mcpConfiguration": {
         "autostart": "Otomatik başlatma",
         "connectServer": "Bağlan",
-        "connectingServer": "Bağlanılıyor...",
         "copiedAllList": "Tüm araçları panoya kopyalandı (tüm araçların listesi)",
         "copiedAllSingle": "Tüm araçları panoya kopyaladı (tüm araçları içeren tek komut istemi parçası)",
         "copiedForPromptTemplate": "Tüm araçları komut istemi şablonu için panoya kopyaladı                                     (tüm araçları içeren tek komut istemi parçası)",
@@ -1302,11 +1340,9 @@
           "saveChanges": "Değişiklikleri Kaydet",
           "serverName": "Sunucu Adı",
           "serverNamePlaceholder": "Örneğin, my-mcp-server",
-          "serverType": "Sunucu Türü",
           "serverUrlPlaceholder": "Örneğin, https://mcp.example.com",
           "serverUrlRequired": "Uzak sunucular için sunucu URL'si gereklidir."
         },
-        "headers": "Başlıklar",
         "saveServerError": "MCP sunucu yapılandırması kaydedilemedi: {0}",
         "serverAuthToken": "Kimlik Doğrulama Jetonu",
         "serverAuthTokenHeader": "Kimlik Doğrulama Başlığı Adı",
@@ -1357,7 +1393,16 @@
           "description": "Kullanılacak resmi OpenAI modelleri"
         },
         "useResponseApi": {
-          "mdDescription": "Resmi OpenAI modelleri için Chat Completion API yerine daha yeni OpenAI Response API'yi kullanın.Bu ayar yalnızca resmi OpenAI modelleri için geçerlidir - özel sağlayıcılar bunu ayrı ayrı yapılandırmalıdır. Yanıt API'si için araç çağırma tanımlarının Open AI'nın [katı şema tanımına](https://platform.openai.com/docs/guides/function-calling#strict-mode) uyması gerektiğini unutmayın. Uygun olmayan şemaları dönüştürmek için elimizden gelenin en iyisi yapılır, ancak yine de hatalar olabilir."
+          "mdDescription": "Resmi OpenAI modelleri için Chat Completion API yerine daha yeni olan OpenAI Response API'sini kullanın. Bu ayar yalnızca resmi OpenAI modelleri için geçerlidir; özel sağlayıcılar bunu ayrı ayrı yapılandırmalıdır."
+        },
+        "compaction": {
+          "default": "Genel sohbet sunucu tarafı sıkıştırma ayarını takip edin.",
+          "description": "Resmi OpenAI modelleri için sağlayıcıya özgü sunucu tarafı sıkıştırma işlemini geçersiz kılın. Bu, yalnızca OpenAI Response API'si için geçerlidir; Chat Completions API'si bunu dikkate almaz. \"default\" seçeneği, genel sohbet ayarını ({0}) takip eder. Etkin bir şekilde etkinleştirildiğinde, konuşma sağlayıcının eşiğini aştığında Response API'sinden eski turları özetlemesi istenir.",
+          "disabled": "Resmi OpenAI modelleri için asla sunucu tarafında sıkıştırma talebinde bulunmayın.",
+          "enabled": "Resmi OpenAI modelleri için her zaman sunucu tarafında sıkıştırma talep edin."
+        },
+        "compactionTokenThreshold": {
+          "description": "Resmi OpenAI modelleri için sunucu tarafı sıkıştırma işlemine ilişkin genel giriş belirteci eşiğini geçersiz kılın. Ayar yapılmadığında, genel ayar veya sağlayıcının varsayılan ayarı geçerlidir. Ayar yapıldığında, değer en az 50.000 belirteç olmalıdır."
         }
       },
       "promptTemplates": {
@@ -1407,6 +1452,10 @@
       },
       "session-settings-dialog": {
         "advancedSettings": "Gelişmiş Ayarlar (JSON)",
+        "compactionHeader": "Sunucu Tarafında Sıkıştırma",
+        "compactionLabel": "Sıkıştırma:",
+        "compactionNote": "Bu oturum için genel ve sağlayıcı başına sıkıştırma ayarını geçersiz kılar. Yalnızca sunucu tarafında sıkıştırmayı destekleyen sağlayıcılara uygulanır.",
+        "compactionTokenThreshold": "Token eşiği:",
         "confirmationTimeout": "Onay Zaman Aşımı",
         "confirmationTimeoutNote": "Belirtilen süreden sonra araç onaylarını otomatik olarak reddet. Bu oturum için genel tercihi geçersiz kılar.",
         "enableConfirmationTimeout": "Onay zaman aşımını etkinleştir",
@@ -1540,7 +1589,15 @@
       "scroll-unlock": "Kilit Açma Kaydırma",
       "session-settings": "Oturum Ayarlarını Yap",
       "showChats": "Sohbetleri göster...",
-      "summarize-current-session": "Mevcut Oturumu Özetle"
+      "summarize-current-session": "Mevcut Oturumu Özetle",
+      "blockedResource": {
+        "allow": "Engellenen bu içeriğe izin ver",
+        "aria": "Engellenen harici kaynaklar: {0}",
+        "inlineContent": "(satır içi harici içerik)",
+        "label": "Harici kaynak engellendi:",
+        "resourcesToAllow": "{0} kaynaklar etkinleştirilecektir"
+      },
+      "openSession": "Sohbet Oturumu Aç"
     },
     "ai-claude-code": {
       "open-config": "Claude Kod Yapılandırmasını Aç",
@@ -1600,7 +1657,13 @@
       "userInteractionPreparingSteps": "Hazırlık: {0} ({1} adımları)",
       "userInteractionPreparingTitle": "Hazırlık: {0}",
       "userInteractionStepLabel": "{1}'un {0}. adımı",
-      "userInteractionWorkingCopy": "Çalışma Kopyası"
+      "userInteractionWorkingCopy": "Çalışma Kopyası",
+      "newChat": "Yeni Sohbet",
+      "noSessions": "Henüz sohbet oturumu yok.",
+      "perspective": {
+        "aiFirst": "AI First"
+      },
+      "sessionsView": "AI Oturumları"
     },
     "ai-mcp": {
       "blockedServersLabel": "MCP Sunucuları (otomatik başlatma engellenmiş)"
@@ -1723,6 +1786,7 @@
         "visual": "Sekmenin görsel önizlemesini görüntüleyin."
       },
       "highlightModifiedTabs": "Değiştirilmiş (kirli) düzenleyici sekmelerine üst kenarlık çizilip çizilmeyeceğini kontrol eder.",
+      "jumpListName": "Son Çalışma Alanları",
       "keybinding": {
         "duplicateModifierError": "{0}'da tuş ataması yapılamıyor Yinelenen değiştiriciler",
         "metaError": "{0} meta anahtar bağlamasını yalnızca OSX için ayrıştıramıyor",
@@ -1743,6 +1807,11 @@
         "clipboardWarnFirefox": "Pano API'si kullanılamaz. \"{1}\" (Gelişmiş) sayfasında \"{0}\" (Pano API'sini etkinleştir) tercihi ile etkinleştirilebilir. Ardından Theia'yı yeniden yükleyin. Bu, FireFox'un sistem panosuna tam erişim izni verecektir."
       },
       "pasteWarn": "Lütfen tarayıcının yapıştır komutunu veya kısayolunu kullanın.",
+      "perspective": {
+        "resetPerspective": "Perspektifi Sıfırla (Deneysel)",
+        "selectPerspective": "Bir perspektif seçin",
+        "switchPerspective": "Perspektif Değiştir (Deneysel)"
+      },
       "quitMessage": "Kaydedilmemiş değişiklikler kaydedilmeyecektir.",
       "resetWorkbenchLayout": "Çalışma Alanı Düzenini Sıfırla",
       "searchbox": {
@@ -1961,6 +2030,11 @@
     },
     "markers": {
       "clearAll": "Tümünü Temizle",
+      "copyAsText": "Metin Olarak Kopyala",
+      "export": "Dışa aktar",
+      "exportProblems": "Dışa Aktarma Sorunları",
+      "exportSuccess": "Sorunlar başarıyla dışa aktarıldı.",
+      "jsonFiles": "JSON Dosyaları",
       "noProblems": "Şu ana kadar çalışma alanında herhangi bir sorun tespit edilmemiştir.",
       "tabbarDecorationsEnabled": "Sekme çubuklarında sorun dekoratörlerini (tanı işaretçileri) göster."
     },
@@ -2055,6 +2129,7 @@
       "autoReveal": "Otomatik Göster",
       "clipboardWarn": "Pano erişimi reddedildi. Tarayıcınızın izinlerini kontrol edin.",
       "clipboardWarnFirefox": "Pano API'si kullanılamaz. \"{1}\" (Gelişmiş) sayfasında \"{0}\" (Pano API'sini etkinleştir) tercihi ile etkinleştirilebilir. Ardından Theia'yı yeniden yükleyin. Bu, FireFox'un sistem panosuna tam erişim izni verecektir.",
+      "nothingToPaste": "Pano, buraya yapıştırılabilecek çalışma alanı dosyalarını içermemektedir.",
       "openWithSystemEditor": "Sistem Düzenleyicisi ile Aç",
       "refresh": "Explorer'da yenile",
       "reveal": "Explorer'da göster",
@@ -2116,7 +2191,19 @@
     "preferences": {
       "ai-features": "AI Özellikleri",
       "hostedPlugin": "Barındırılan Eklenti",
-      "toolbar": "Araç çubuğu"
+      "toolbar": "Araç çubuğu",
+      "sessionOverride": {
+        "suffix": "Oturum tarafından geçersiz kılınır",
+        "suffixTooltip": "Bu tercihin, --session-preference komutuyla ayarlanan bir oturum değeri vardır. Burada düzenleme yapıldığında, bu oturumun geri kalanı için oturum geçersiz kılma ayarı silinir."
+      },
+      "sessionPreferences": {
+        "statusBar": "Oturum Tercihleri ({0})",
+        "tooltipBody": "Bu ayarlar --session-preference seçeneği ile aktarılmıştır ve yalnızca bellekte tutulur. Bir ayar adını tıklayarak Ayarlar görünümünde o ayara gidebilirsiniz.",
+        "tooltipChangeNote": "Bunlardan herhangi birini düzenlemek, bu çalıştırma için oturum geçersiz kılma ayarını siler. Bir sonraki başlatmadan itibaren kaydedilen değerleri kullanmak için, --session-preference argümanları olmadan yeniden başlatın.",
+        "tooltipHeader": "Bu ayarlar bu oturum için geçersiz kılınmıştır",
+        "valueOff": "kapalı",
+        "valueOn": "on"
+      }
     },
     "preview": {
       "openByDefault": "Varsayılan olarak düzenleyici yerine önizlemeyi açın."
@@ -2421,6 +2508,44 @@
       },
       "workspaceFolderAdded": "Birden fazla kök içeren bir çalışma alanı oluşturuldu. Çalışma alanı yapılandırmanızı bir dosya olarak kaydetmek ister misiniz?",
       "workspaceFolderAddedTitle": "Çalışma Alanına Eklenen Klasör"
+    },
+    "ai-tool-sketchpad": {
+      "addItemProperty": "Öğe Özelliği Ekle",
+      "addParameter": "Parametre Ekle",
+      "addProperty": "Özellik Ekle",
+      "addTool": "Araç Ekle",
+      "askAtRuntimeHint": "LLM bu aracı çağırdığında, dönüş değerini girmenizi isteyen hızlı bir giriş penceresi açılacaktır.",
+      "askReturnPlaceholder": "Bu araç çağrısı için dönüş değerini girin...",
+      "askReturnPrompt": "\"{0}\" aracı şu komutla çağrıldı: {1}",
+      "confirmDelete": "\"{0}\" aracını silmek istediğinizden emin misiniz?",
+      "descriptionPlaceholder": "Aracın ne işe yaradığını açıklayın...",
+      "itemType": "Öğe Türü:",
+      "label": "AI Tool Sketchpad",
+      "nParameters": "{0} parametreler",
+      "nameDuplicate": "Bu isimde bir araç zaten mevcuttur.",
+      "nameEmpty": "Araç adı boş bırakılmamalıdır.",
+      "nameInvalid": "Araç adı yalnızca harfler, rakamlar, alt çizgi ve tire işaretleri içerebilir (1-128 karakter).",
+      "noItemProperties": "Tanımlanmış öğe özelliği yoktur.",
+      "noParameters": "Tanımlanmış parametre yok.",
+      "noTools": "Henüz araç yok.",
+      "oneParameter": "1 parametre",
+      "parameters": "Parametreler",
+      "required": "Gerekli",
+      "returnMode": "Geri Dönüş Modu",
+      "returnModeAskAtRuntime": "Çalışma Zamanında Sor",
+      "returnModeAskShort": "Çalışma zamanında sor",
+      "returnModeStatic": "Statik Dönüş Değeri",
+      "returnModeStaticShort": "Statik",
+      "selectTool": "Düzenlemek için bir araç seçin veya çizime başlamak için yeni bir araç ekleyin.",
+      "staticReturn": "Statik Dönüş Değeri",
+      "staticReturnHint": "Bu statik değer, girdi argümanlarından bağımsız olarak araç her çağrıldığında döndürülür.",
+      "staticReturnPlaceholder": "Bu araç çağrıldığında döndürülen değer (örn. JSON dizesi)",
+      "toolName": "Araç Adı",
+      "toolNamePlaceholder": "Örneğin: getWeather",
+      "untitledTool": "İsimsiz araç"
+    },
+    "telemetry": {
+      "filters": "Her bir telemetri alıcısına gönderilen konu kalıplarını sınırlayın. Girişlerin eksik bırakılması, alıcının tüm ilgi alanlarına izin verir; boş diziler ise bir alıcıyı devre dışı bırakır."
     }
   },
   "vsx.disabling": "Devre dışı bırakma",

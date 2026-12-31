@@ -102,6 +102,15 @@
         },
         "models": {
           "description": "Modelos oficiais da Anthropic a serem usados"
+        },
+        "compaction": {
+          "default": "Siga a configuração global de compactação do lado do servidor do chat.",
+          "description": "Substituir a compactação nativa do provedor no lado do servidor para modelos da Anthropic. “padrão” segue a configuração global do chat ({0}). Quando efetivamente ativada, a API de Mensagens da Anthropic Beta é utilizada para que o provedor possa resumir as trocas de mensagens mais antigas assim que a conversa ultrapassar seu limite.",
+          "disabled": "Nunca solicite compactação no lado do servidor para modelos da Anthropic.",
+          "enabled": "Sempre solicite a compactação no lado do servidor para modelos da Anthropic."
+        },
+        "compactionTokenThreshold": {
+          "description": "Substitua o limite global de tokens de entrada para a compactação no lado do servidor para modelos da Anthropic. Quando não definido, aplica-se a configuração global ou o padrão do provedor. Se definido, o valor deve ser de pelo menos 50.000 tokens."
         }
       },
       "chat": {
@@ -273,13 +282,11 @@
           "starting": "Iniciando delegação...",
           "status": {
             "canceled": "cancelado",
-            "error": "erro",
             "generating": "Gerando...",
             "starting": "Iniciando..."
           }
         },
         "deleteChangeSet": "Excluir conjunto de alterações",
-        "deleteChat": "Excluir bate-papo",
         "editRequest": "Editar",
         "edited": "editado",
         "editedTooltipHint": "Esta variante de prompt foi editada. Você pode redefini-la na visualização Configuração de IA.",
@@ -375,7 +382,20 @@
         "unselectAllInCategory": "Desmarcar tudo nesta categoria",
         "variablesDescription": "Variáveis dinâmicas que fornecem informações de contexto",
         "variantTooltip": "Variante do prompt: {0}",
-        "yourMessage": "Sua mensagem"
+        "yourMessage": "Sua mensagem",
+        "agentDefaultModel": "padrão do agente",
+        "allowedResourceUrls": "Recursos externos (imagens, folhas de estilo, mídia etc.) mencionados nas respostas do chat de IA são bloqueados por padrão e substituídos por um espaço reservado até que sejam explicitamente permitidos. Recursos cuja URL comece com um dos prefixos configurados são exibidos diretamente, sem serem bloqueados. Inclua a origem completa com uma barra no final (por exemplo, “https://example.com/”) para evitar correspondências indesejadas. Adicione apenas fontes nas quais você confia plenamente.",
+        "compaction-part-renderer": {
+          "compactionMarker": "Conversa resumida"
+        },
+        "delegatedSession": "Delegado",
+        "modelBadgeTooltip": "Modelo de linguagem utilizado para esta resposta: {0}",
+        "modelUnavailable": "indisponível",
+        "sessionModel": "Modelo para este chat",
+        "sessionModelDefault": "Modelo para este chat ({0})",
+        "sessionModelUnavailable": "O modelo para este chat não está disponível ({0}); as solicitações utilizam o padrão do agente",
+        "tokenUsageTooltipCompactions": "{0}o compactado x",
+        "tokenUsageTooltipCumulative": "Atualização cumulativa: {0}"
       },
       "claude-code": {
         "agentDescription": "Agente de codificação da Anthropic",
@@ -466,7 +486,6 @@
         "openFileTooltip": "Clique para abrir o arquivo no editor",
         "optionsCount": "{0} opções",
         "partial": "Parcial",
-        "pattern": "Padrão",
         "plan": "Modo plano",
         "project": "projeto",
         "projectRoot": "raiz do projeto",
@@ -867,6 +886,12 @@
           "currentRelativeFilePath": "O caminho relativo do arquivo atualmente aberto.",
           "currentSelectedText": "O texto simples que está selecionado no arquivo aberto. Isso exclui as informações sobre a origem do conteúdo. Observe que a maioria dos agentes funcionará melhor com um caminho de arquivo relativo (em relação ao espaço de trabalho atual).",
           "dotRelativePath": "Referência curta ao caminho relativo do arquivo atualmente aberto (“currentRelativeFilePath”)."
+        },
+        "serverSideCompaction": {
+          "description": "Ativar por padrão a compactação do lado do servidor nativa do provedor para solicitações de bate-papo. Quando ativada, os modelos compatíveis podem resumir automaticamente as trocas mais antigas assim que a conversa ultrapassar seu próprio limite, permitindo que sessões longas continuem além do limite de contexto. Cada provedor oferece sua própria configuração de substituição, e sessões individuais de bate-papo podem substituir essa configuração em suas próprias configurações de sessão. Modelos sem suporte ignoram essa configuração."
+        },
+        "serverSideCompactionTokenThreshold": {
+          "description": "Limite padrão de tokens de entrada a partir do qual a compactação nativa do provedor no lado do servidor deve ser executada. Os provedores e as sessões de bate-papo individuais podem substituir esse valor. Quando não definido, o provedor escolhe seu limite padrão. Se definido, o valor deve ser de pelo menos 50.000 tokens."
         }
       },
       "editor": {
@@ -911,7 +936,6 @@
         "request-card": {
           "promptVariant": "Variante do prompt",
           "request": "Solicitação",
-          "response": "Resposta",
           "timestamp": "Carimbo de data/hora",
           "title": "Solicitação"
         },
@@ -1063,7 +1087,6 @@
             "edit": "Modo padrão"
           }
         },
-        "deleteChat": "Excluir bate-papo",
         "enableAI": {
           "mdDescription": "Esta configuração permite que você acesse os recursos de IA mais recentes.            \n            É importante estar ciente de que esses recursos podem gerar            solicitações contínuas aos modelos de linguagem (LLMs) aos quais você fornece acesso. Isso pode acarretar custos que você            precisa monitorar de perto. Ao ativar esta opção, você reconhece esses riscos.            \n            **Atenção! As configurações abaixo nesta seção só terão efeito\n            depois que a configuração do recurso principal for ativada. Depois de ativar o recurso, você precisa configurar pelo menos um            provedor LLM abaixo. Consulte também [a documentação](https://theia-ide.org/docs/user_ai/)**."
         },
@@ -1176,7 +1199,6 @@
         "tooltip": {
           "lastActivity": "Última atividade",
           "lastMessage": "Última mensagem",
-          "messages": "Mensagens",
           "multipleExchanges": "{0} trocas",
           "oneExchange": "1 troca",
           "unread": "Não lido"
@@ -1184,6 +1206,24 @@
         "variableConfiguration": {
           "selectVariable": "Selecione uma variável.",
           "usedByAgents": "Usado por agentes"
+        },
+        "allowAllMode": {
+          "stripTooltip": "As chamadas à ferramenta de IA são executadas sem confirmação nesta sessão. Habilite-as apenas em ambientes em que você confia.",
+          "stripTooltipFooter": "Configure por meio da opção --session-preference. Reinicie sem essa opção para restaurar suas configurações salvas.",
+          "title": "Modo “Permitir tudo” do Theia AI"
+        },
+        "childInteractionNeeded": "Uma sessão delegada requer sua atenção",
+        "collapseSession": "Recolher{0}",
+        "expandSession": "Expandir “{0}”",
+        "requiresApproval": "Requer sua aprovação",
+        "sessionOverride": {
+          "defaultToolConfirmation": "Confirmação padrão da ferramenta: {0}",
+          "toolConfirmation": "Substituições de confirmação por ferramenta: {0}",
+          "toolConfirmationGeneric": "Substituições de confirmação definidas por ferramenta"
+        },
+        "toolConfirmationOverrides": {
+          "stripTooltip": "Uma ou mais ferramentas de IA são aprovadas automaticamente para esta sessão por meio de opções de linha de comando.",
+          "title": "Substituições de confirmação da ferramenta de IA"
         }
       },
       "llamaFile": {
@@ -1239,8 +1279,7 @@
             "title": "Variáveis de ambiente"
           },
           "headers": {
-            "mdDescription": "Cabeçalhos adicionais opcionais incluídos em cada solicitação ao servidor.",
-            "title": "Cabeçalhos"
+            "mdDescription": "Cabeçalhos adicionais opcionais incluídos em cada solicitação ao servidor."
           },
           "mdDescription": "Configure servidores MCP localmente com comando, argumentos e, opcionalmente, variáveis de ambiente, ou remotamente com URL do servidor, token de autenticação e, opcionalmente, um nome de cabeçalho de autenticação. Além disso, é possível configurar o autostart (verdadeiro por padrão). Cada servidor é identificado por uma chave exclusiva, como “brave-search” ou “filesystem”. Para iniciar um servidor, use o comando “MCP: Start MCP Server”, que permite selecionar o servidor desejado. Para parar um servidor, use o comando “MCP: Stop MCP Server”. Observe que a inicialização automática só terá efeito após uma reinicialização; você precisa iniciar um servidor manualmente pela primeira vez.\nExemplo de configuração:\n```{\n  \"brave-search\": {\n    \"command\": \"npx\",\n    \"args\": [\n      \"-y\",\n      \"@modelcontextprotocol/server-brave-search\"\n    ],\n    \"env\": {\n      \"BRAVE_API_KEY\": \"YOUR_API_KEY\"\n    },\n  },\n  \"filesystem\": {\n    \"command\": \"npx\",\n    \"args\": [\"-y\", \"@modelcontextprotocol/server-filesystem\", \"/Users/YOUR_USERNAME/Desktop\"],\n    \"env\": {\n      \"CUSTOM_ENV_VAR\": \"custom-value\"\n    },\n    \"autostart\": false\n  },\n  \"jira\": {\n    \"serverUrl\": \"YOUR_JIRA_MCP_SERVER_URL\",\n    \"serverAuthToken\": \"YOUR_JIRA_MCP_SERVER_TOKEN\"\n  }\n}\n```",
           "serverAuthToken": {
@@ -1271,7 +1310,6 @@
       "mcpConfiguration": {
         "autostart": "Inicialização automática",
         "connectServer": "Conectar",
-        "connectingServer": "Conectando...",
         "copiedAllList": "Copiei todas as ferramentas para a área de transferência (lista de todas as ferramentas)",
         "copiedAllSingle": "Copiei todas as ferramentas para a área de transferência (fragmento de prompt único com todas as ferramentas)",
         "copiedForPromptTemplate": "Copiei todas as ferramentas para a área de transferência para o modelo de prompt (fragmento de prompt único com todas as ferramentas)",
@@ -1302,11 +1340,9 @@
           "saveChanges": "Salvar alterações",
           "serverName": "Nome do servidor",
           "serverNamePlaceholder": "Por exemplo, my-mcp-server",
-          "serverType": "Tipo de servidor",
           "serverUrlPlaceholder": "Por exemplo, https://mcp.example.com",
           "serverUrlRequired": "A URL do servidor é necessária para servidores remotos."
         },
-        "headers": "Cabeçalhos",
         "saveServerError": "Falha ao salvar a configuração do servidor MCP: {0}",
         "serverAuthToken": "Token de autenticação",
         "serverAuthTokenHeader": "Nome do cabeçalho de autenticação",
@@ -1357,7 +1393,16 @@
           "description": "Modelos oficiais da OpenAI a serem usados"
         },
         "useResponseApi": {
-          "mdDescription": "Use a API de resposta OpenAI mais recente em vez da API de conclusão de bate-papo para modelos OpenAI oficiais.Essa configuração se aplica apenas aos modelos oficiais da OpenAI — provedores personalizados devem configurá-la individualmente. Observe que, para a API de resposta, as definições de chamada de ferramenta devem satisfazer a [definição de esquema rigorosa] da Open AI (https://platform.openai.com/docs/guides/function-calling#strict-mode). São feitos todos os esforços para converter esquemas não conformes, mas ainda assim podem ocorrer erros."
+          "mdDescription": "Use a API OpenAI Response mais recente em vez da API Chat Completion para modelos oficiais da OpenAI. Essa configuração se aplica apenas a modelos oficiais da OpenAI — provedores personalizados devem configurá-la individualmente."
+        },
+        "compaction": {
+          "default": "Siga a configuração global de compactação do lado do servidor do chat.",
+          "description": "Substitua a compactação nativa do provedor no lado do servidor para modelos oficiais da OpenAI. Isso se aplica apenas à API de Resposta da OpenAI; a API de Completamento de Conversas ignora essa configuração. “padrão” segue a configuração global de chat ({0}). Quando efetivamente ativada, a API de Resposta é solicitada a resumir as trocas de mensagens mais antigas assim que a conversa ultrapassar o limite definido pelo provedor.",
+          "disabled": "Nunca solicite compactação do lado do servidor para modelos oficiais da OpenAI.",
+          "enabled": "Sempre solicite a compactação no lado do servidor para modelos oficiais da OpenAI."
+        },
+        "compactionTokenThreshold": {
+          "description": "Substitua o limite global de tokens de entrada para a compactação no lado do servidor para modelos oficiais da OpenAI. Quando não definido, aplica-se a configuração global ou o padrão do provedor. Se definido, o valor deve ser de pelo menos 50.000 tokens."
         }
       },
       "promptTemplates": {
@@ -1407,6 +1452,10 @@
       },
       "session-settings-dialog": {
         "advancedSettings": "Configurações avançadas (JSON)",
+        "compactionHeader": "Compactação no lado do servidor",
+        "compactionLabel": "Compactação:",
+        "compactionNote": "Substitui a configuração de compactação global e por provedor para esta sessão. Aplica-se apenas a provedores que suportam compactação no lado do servidor.",
+        "compactionTokenThreshold": "Limite de tokens:",
         "confirmationTimeout": "Tempo limite de confirmação",
         "confirmationTimeoutNote": "Recusa automaticamente as confirmações da ferramenta após o tempo especificado. Substitui a preferência global para esta sessão.",
         "enableConfirmationTimeout": "Ativar tempo limite de confirmação",
@@ -1540,7 +1589,15 @@
       "scroll-unlock": "Desbloquear rolagem",
       "session-settings": "Definir configurações da sessão",
       "showChats": "Mostrar bate-papos...",
-      "summarize-current-session": "Resumir sessão atual"
+      "summarize-current-session": "Resumir sessão atual",
+      "blockedResource": {
+        "allow": "Permitir este conteúdo bloqueado",
+        "aria": "Recursos externos bloqueados: {0}",
+        "inlineContent": "(conteúdo externo incorporado)",
+        "label": "Recurso externo bloqueado:",
+        "resourcesToAllow": "{0} os recursos serão ativados"
+      },
+      "openSession": "Abrir sessão de bate-papo"
     },
     "ai-claude-code": {
       "open-config": "Abrir a configuração do Claude Code",
@@ -1600,7 +1657,13 @@
       "userInteractionPreparingSteps": "Preparação: {0} (etapas do {1})",
       "userInteractionPreparingTitle": "Preparação: {0}",
       "userInteractionStepLabel": "Passo {0} de {1}",
-      "userInteractionWorkingCopy": "Cópia de Trabalho"
+      "userInteractionWorkingCopy": "Cópia de Trabalho",
+      "newChat": "Novo bate-papo",
+      "noSessions": "Ainda não há sessões de bate-papo.",
+      "perspective": {
+        "aiFirst": "AI First"
+      },
+      "sessionsView": "Sessões de IA"
     },
     "ai-mcp": {
       "blockedServersLabel": "Servidores MCP (inicialização automática bloqueada)"
@@ -1723,6 +1786,7 @@
         "visual": "Exiba uma pré-visualização visual da guia."
       },
       "highlightModifiedTabs": "Controla se uma borda superior é desenhada nas guias do editor modificadas (sujas) ou não.",
+      "jumpListName": "Espaços de trabalho recentes",
       "keybinding": {
         "duplicateModifierError": "Não é possível analisar a combinação de teclas {0} Modificadores duplicados",
         "metaError": "Não é possível analisar a combinação de teclas {0} meta é apenas para OSX",
@@ -1743,6 +1807,11 @@
         "clipboardWarnFirefox": "A API da área de transferência não está disponível. Ela pode ser ativada pela preferência “{0}” na página “{1}”. Em seguida, recarregue o Theia. Observe que isso permitirá que o FireFox tenha acesso total à área de transferência do sistema."
       },
       "pasteWarn": "Use o comando colar ou o atalho do navegador.",
+      "perspective": {
+        "resetPerspective": "Redefinir Perspectiva (Experimental)",
+        "selectPerspective": "Selecione uma perspectiva",
+        "switchPerspective": "Alternar Perspectiva (Experimental)"
+      },
       "quitMessage": "Quaisquer alterações não salvas não serão salvas.",
       "resetWorkbenchLayout": "Redefinir layout da área de trabalho",
       "searchbox": {
@@ -1961,6 +2030,11 @@
     },
     "markers": {
       "clearAll": "Limpar tudo",
+      "copyAsText": "Copiar como texto",
+      "export": "Exportar",
+      "exportProblems": "Problemas de exportação",
+      "exportSuccess": "Os problemas foram exportados com sucesso.",
+      "jsonFiles": "Arquivos JSON",
       "noProblems": "Até o momento, não foram detectados problemas na área de trabalho.",
       "tabbarDecorationsEnabled": "Mostrar decoradores de problema (marcadores de diagnóstico) nas barras de guias."
     },
@@ -2055,6 +2129,7 @@
       "autoReveal": "Revelação automática",
       "clipboardWarn": "O acesso à área de transferência foi negado. Verifique as permissões do seu navegador.",
       "clipboardWarnFirefox": "A API da área de transferência não está disponível. Ela pode ser ativada pela preferência “{0}” na página “{1}”. Em seguida, recarregue o Theia. Observe que isso permitirá que o FireFox tenha acesso total à área de transferência do sistema.",
+      "nothingToPaste": "A área de transferência não contém arquivos da área de trabalho que possam ser colados aqui.",
       "openWithSystemEditor": "Abrir com o Editor do Sistema",
       "refresh": "Atualizar no Explorer",
       "reveal": "Revelar no Explorer",
@@ -2116,7 +2191,19 @@
     "preferences": {
       "ai-features": "Recursos de IA",
       "hostedPlugin": "Plug-in hospedado",
-      "toolbar": "Barra de ferramentas"
+      "toolbar": "Barra de ferramentas",
+      "sessionOverride": {
+        "suffix": "Substituído pela sessão",
+        "suffixTooltip": "Essa preferência possui um valor de sessão definido por meio de --session-preference. Editá-la aqui apaga a substituição de sessão para o restante desta sessão."
+      },
+      "sessionPreferences": {
+        "statusBar": "Preferências da sessão ({0})",
+        "tooltipBody": "Elas foram passadas por meio da opção --session-preference e permanecem apenas na memória. Clique no nome de uma configuração para acessá-la na visualização “Configurações”.",
+        "tooltipChangeNote": "A edição de qualquer um desses itens limpa sua substituição de sessão para esta execução. Para usar os valores salvos a partir da próxima inicialização, reinicie sem os argumentos --session-preference.",
+        "tooltipHeader": "Essas configurações são substituídas para esta sessão",
+        "valueOff": "desligado",
+        "valueOn": "está"
+      }
     },
     "preview": {
       "openByDefault": "Abra a visualização em vez do editor por padrão."
@@ -2421,6 +2508,44 @@
       },
       "workspaceFolderAdded": "Foi criado um espaço de trabalho com várias raízes. Deseja salvar a configuração do seu espaço de trabalho como um arquivo?",
       "workspaceFolderAddedTitle": "Pasta adicionada ao espaço de trabalho"
+    },
+    "ai-tool-sketchpad": {
+      "addItemProperty": "Adicionar propriedade do item",
+      "addParameter": "Adicionar parâmetro",
+      "addProperty": "Adicionar propriedade",
+      "addTool": "Adicionar ferramenta",
+      "askAtRuntimeHint": "Quando o LLM chamar essa ferramenta, uma janela de entrada rápida será aberta, solicitando que você forneça o valor de retorno.",
+      "askReturnPlaceholder": "Insira o valor de retorno para esta chamada da ferramenta...",
+      "askReturnPrompt": "A ferramenta “{0}” foi chamada com: {1}",
+      "confirmDelete": "Tem certeza de que deseja excluir a ferramenta “{0}”?",
+      "descriptionPlaceholder": "Descreva o que a ferramenta faz...",
+      "itemType": "Tipo de item:",
+      "label": "AI Tool Sketchpad",
+      "nParameters": "{0} parâmetros",
+      "nameDuplicate": "Já existe uma ferramenta com esse nome.",
+      "nameEmpty": "O nome da ferramenta não deve estar vazio.",
+      "nameInvalid": "O nome da ferramenta só pode conter letras, dígitos, sublinhados e hífens (1 a 128 caracteres).",
+      "noItemProperties": "Nenhuma propriedade de item definida.",
+      "noParameters": "Nenhum parâmetro definido.",
+      "noTools": "Ainda não há ferramentas.",
+      "oneParameter": "1 parâmetro",
+      "parameters": "Parâmetros",
+      "required": "Obrigatório",
+      "returnMode": "Modo de retorno",
+      "returnModeAskAtRuntime": "Perguntar em tempo de execução",
+      "returnModeAskShort": "Consultar em tempo de execução",
+      "returnModeStatic": "Valor de retorno estático",
+      "returnModeStaticShort": "Estático",
+      "selectTool": "Selecione uma ferramenta para editar ou adicione uma nova para começar a esboçar.",
+      "staticReturn": "Valor de retorno estático",
+      "staticReturnHint": "Esse valor estático é retornado sempre que a ferramenta é chamada, independentemente dos argumentos de entrada.",
+      "staticReturnPlaceholder": "O valor retornado quando esta ferramenta é chamada (por exemplo, string JSON)",
+      "toolName": "Nome da ferramenta",
+      "toolNamePlaceholder": "por exemplo, getWeather",
+      "untitledTool": "Ferramenta sem título"
+    },
+    "telemetry": {
+      "filters": "Restrinja os padrões de tópicos enviados a cada coletor de telemetria. Entradas ausentes permitem todos os interesses do coletor; matrizes vazias desativam um coletor."
     }
   },
   "vsx.disabling": "Desativar",
