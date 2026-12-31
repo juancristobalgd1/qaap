@@ -45,7 +45,7 @@ import { computeTenantBackendUpdateStatus } from './qaap-tenant-backend-update';
 import { QaapTenantRuntimeMetrics } from './qaap-tenant-runtime-metrics';
 import { isQaapRunscConfigured, QAAP_RUNSC_BACKEND_READY_TIMEOUT_MS, QAAP_RUNSC_PIDS_FACTOR, QAAP_RUNSC_RUNTIME_NAME, QAAP_TENANT_AGENT_ACCESS_ENV, QAAP_TENANT_AGENT_ACCESS_GROUP, QAAP_TENANT_AGENT_GID, qaapRunscDaemonProblem, qaapTenantCgroupParent, resolveQaapTenantRuntime, type QaapDockerRuntimeInfo, type QaapTenantRuntime } from './qaap-tenant-runtime';
 import { QaapTenantBackendChannel, type QaapTenantBackendHealthAnswer } from './qaap-tenant-backend-channel';
-import { QaapTenantBackendContract, QAAP_TENANT_BACKEND_SPEC_LABEL } from './qaap-tenant-backend-contract';
+import { QaapTenantBackendContract, QAAP_TENANT_BACKEND_SPEC_LABEL, type QaapStaleImageLevel } from './qaap-tenant-backend-contract';
 import { QaapTenantBackendWakeTimeline } from './qaap-tenant-backend-wake-timeline';
 import { QAAP_TENANT_EGRESS_SQUID_DIR, QaapTenantEgressAllowlist } from './qaap-tenant-egress-allowlist';
 import { canonicalQaapTenantLogin, QaapTenantRuntimeStore } from './qaap-tenant-runtime-store';
@@ -77,6 +77,8 @@ const TENANT_EGRESS_PROXY_NANO_CPUS = 1e9;
 const RUNSC_DAEMON_RECHECK_MS = 60_000;
 /** How long a runtime migration waits for running turns (`QAAP_TENANT_RUNTIME_MIGRATION_GRACE_MS`). */
 const RUNTIME_MIGRATION_GRACE_MS = 30 * 60_000;
+/** Refresh checks in a row that get no answer from an overdue backend before it counts as not busy (point 1). */
+const UNANSWERED_CHECKS_BEFORE_UNKNOWN = 3;
 const QAAP_TENANT_EGRESS_UPLINK = 'qaap-tenant-egress-uplink';
 const DEFAULT_IMAGE = process.env.QAAP_DOCKER_IMAGE?.trim() || 'node:20-bookworm';
 const WORKSPACE_MOUNT = '/workspace';
@@ -326,6 +328,8 @@ export class QaapDockerOrchestrator {
     protected readonly verifiedRunscNodeAt = new Map<string, number>();
     /** When a tenant was first seen running under the wrong runtime, for the migration deadline. */
     protected readonly runtimeMigrationSeenAt = new Map<string, number>();
+    /** Refresh checks in a row without an answer, per tenant (point 1); reset by any answer. */
+    protected readonly unansweredChecks = new Map<string, number>();
     protected dockerNodeConfigs: readonly QaapDockerNodeConfig[] | undefined;
     protected readonly dockerNodeClients = new Map<string, QaapDockerNodeClient>();
     /** Canonical host-side repository roots for containers validated during this backend lifetime. */
@@ -719,15 +723,30 @@ export class QaapDockerOrchestrator {
                 // A stopped backend is never started by a background refresh: nobody asked for it.
                 return { outcome: 'current', wasPaused, phases };
             }
+            // Point 1 of the keep-serving review: past the keep limit a backend is held by running turns and open downloads
+            // only up to the absolute cap, and by an unanswering /busy only for three checks in a row; an unattended loop
+            // (waiting for CI) holds it only while it is not overdue. Past the cap nothing holds it, and the turns are cut.
+            const level = this.staleImageLevelOf(tenant);
             if (!wasPaused) {
                 // A frozen backend cannot answer and cannot run a turn, so it is not probed.
-                const status = await this.probeTenantBackendBusy(tenant);
+                const status = await this.probeTenantBackendBusy(tenant).catch(() => undefined);
                 lap('busy');
-                if (!status) {
-                    return { outcome: 'unanswered', wasPaused, phases };
-                }
-                if (status.busy || status.unattended) {
-                    return { outcome: 'busy', wasPaused, phases };
+                if (level === 'capped') {
+                    if (status?.busy) {
+                        console.warn(`[qaap-docker] Replacing tenant backend ${tenant}: it served an older image past the absolute cap; `
+                            + `cutting ${status.runningTasks} agent turn(s).`);
+                    }
+                } else if (!status) {
+                    if (level === 'none' || this.countUnansweredCheck(key) <= UNANSWERED_CHECKS_BEFORE_UNKNOWN) {
+                        return { outcome: 'unanswered', wasPaused, phases };
+                    }
+                    console.warn(`[qaap-docker] Tenant backend ${tenant} did not answer ${UNANSWERED_CHECKS_BEFORE_UNKNOWN + 1} checks: `
+                        + 'counted as not busy while it serves an older image.');
+                } else {
+                    this.unansweredChecks.delete(key);
+                    if (status.busy || (status.unattended && level === 'none')) {
+                        return { outcome: 'busy', wasPaused, phases };
+                    }
                 }
             }
             // Re-checked synchronously before registering: a user visit may have started an ensure while we probed.
@@ -736,8 +755,9 @@ export class QaapDockerOrchestrator {
             }
             // The cached target points at the container about to be removed; forget it, as "Update now" does.
             this.invalidateTenantBackendTarget(tenant);
+            // Past the absolute cap the turns are cut on purpose (point 1); before it, the recreation still defers to them.
             const operation = (): Promise<QaapTenantBackendTarget> => this.createOrValidateTenantBackend(
-                tenant, this.tenantRootForLogin(tenant), { interruptRunningTurns: false },
+                tenant, this.tenantRootForLogin(tenant), { interruptRunningTurns: level === 'capped' },
             );
             const promise = this.boundTenantEnsure(this.shareTenantEnsureOperation(`backend:${key}`, operation), `backend refresh for ${tenant}`);
             this.tenantBackendEnsurePromises.set(key, promise);
@@ -2137,7 +2157,8 @@ export class QaapDockerOrchestrator {
                 if (options.interruptRunningTurns) {
                     console.warn(`[qaap-docker] Recreating stale tenant backend ${name} for ${ownerLogin} on user request `
                         + `(interrupting ${busy?.runningTasks ?? 0} agent turn(s)).`);
-                } else if (runningTarget && busy?.busy && !this.tenantRuntimeMigrationIsOverdue(inspect, ownerLogin)) {
+                } else if (runningTarget && busy?.busy && !this.tenantRuntimeMigrationIsOverdue(inspect, ownerLogin)
+                    && this.staleImageLevelOf(ownerLogin) !== 'capped') {
                     console.warn(`[qaap-docker] Deferring recreation of stale tenant backend ${name} for ${ownerLogin}: `
                         + `${busy.runningTasks} agent turn(s) running.`);
                     this.deferredTenantBackendRecreations.add(ownerLogin.trim().toLowerCase());
@@ -2149,6 +2170,9 @@ export class QaapDockerOrchestrator {
                 }
                 if (!options.interruptRunningTurns) {
                     console.warn(`[qaap-docker] Recreating stale tenant backend ${name} for ${ownerLogin}.`);
+                }
+                if (busy?.busy && this.staleImageLevelOf(ownerLogin) === 'capped') {
+                    console.warn(`[qaap-docker] Stale tenant backend ${name} is past the absolute cap: cutting ${busy.runningTasks} agent turn(s).`);
                 }
                 // Remove relay and stale backend sequentially before launching the parallel
                 // replacement so the new relay never races with `removeTenantBackendIngressRelay`.
@@ -2713,6 +2737,18 @@ export class QaapDockerOrchestrator {
     protected tenantRuntimeIsStale(inspect: Dockerode.ContainerInspectInfo, ownerLogin: string | undefined): boolean {
         const runtime = (inspect as Dockerode.ContainerInspectInfo & { HostConfig?: { Runtime?: string } }).HostConfig?.Runtime;
         return (runtime === QAAP_RUNSC_RUNTIME_NAME) !== (this.getTenantRuntime(ownerLogin) === 'runsc');
+    }
+
+    /** How far the tenant's backend has served an older image (point 1): `none`, `overdue` or `capped`. */
+    protected staleImageLevelOf(ownerLogin: string, now = Date.now()): QaapStaleImageLevel {
+        return QaapTenantBackendContract.staleImageLevel(this.runtimeStore?.get(ownerLogin)?.staleImageSince, now);
+    }
+
+    /** Counts one refresh check that got no answer, and returns the count in a row (reset by any answer). */
+    protected countUnansweredCheck(key: string): number {
+        const count = (this.unansweredChecks.get(key) ?? 0) + 1;
+        this.unansweredChecks.set(key, count);
+        return count;
     }
 
     /** True once a tenant has been under the wrong runtime for longer than the grace period. */

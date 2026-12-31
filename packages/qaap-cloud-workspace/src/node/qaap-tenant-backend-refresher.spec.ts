@@ -22,6 +22,7 @@ const ENV_KEYS = [
     'QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS',
     'QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY',
     'QAAP_TENANT_KEEP_SERVING_MAX_MS',
+    'QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS',
 ] as const;
 
 /** Docker, the orchestrator's refresh and the pause, replaced by recording fakes. */
@@ -213,6 +214,8 @@ describe('QaapTenantBackendImageRefresher', () => {
         it('refreshes under an open page only once the limit is used up, and never under other work', async () => {
             process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY = '1';
             process.env.QAAP_TENANT_KEEP_SERVING_MAX_MS = String(12 * HOUR);
+            // Point 1: other work holds an overdue backend up to the absolute cap, so the cap is above the ages used here.
+            process.env.QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS = String(24 * HOUR);
             for (const [login, age] of [['recent', 11 * HOUR], ['overdue', 13 * HOUR], ['working', 13 * HOUR]] as const) {
                 staleTenant(login, 'running', MINUTE);
                 patch(login, since(age));
@@ -443,6 +446,19 @@ describe('QaapTenantBackendImageRefresher', () => {
         await run();
         expect(docker.refreshed).to.have.length(5);
         expect(logs.some(line => line.includes('circuit open'))).to.equal(false);
+    });
+
+    it('an open download protects an overdue backend only until the absolute cap (point 1)', async () => {
+        process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY = '1';
+        staleTenant('alice', 'running', HOUR);
+        const since = (age: number): Partial<QaapTenantRuntimeRecord> => ({ staleImageSince: new Date(NOW - age).toISOString() });
+        tenant('alice', HOUR, since(3 * HOUR));
+        activity.protectedTenants.add('alice');
+        await run();
+        expect(docker.refreshed).to.deep.equal([]);
+        tenant('alice', HOUR, since(13 * HOUR));
+        await run();
+        expect(docker.refreshed).to.deep.equal(['alice']);
     });
 
     it('stays silent when nothing is stale, even for protected tenants on the current image', async () => {

@@ -147,6 +147,56 @@ describe('QaapDockerOrchestrator keeps serving after a deploy', () => {
         expect(orchestrator.fakeStore.record?.staleImageSince).to.equal(undefined);
     });
 
+    describe('the time limit is a real limit (point 1 of the review)', () => {
+        const stale = (age: number): void => {
+            orchestrator.fakeStore.setState(OWNER, 'active', { staleImageSince: new Date(Date.now() - age).toISOString() });
+        };
+        const refreshOutcome = async (): Promise<string> => (await orchestrator.refreshStaleTenantBackendInBackground(OWNER)).outcome;
+
+        beforeEach(async () => {
+            deploy('v2');
+            await expectKept();
+        });
+
+        it('a turn running within the absolute cap protects an overdue backend', async () => {
+            stale(3 * HOUR);
+            orchestrator.busy = { busy: true, runningTasks: 1 };
+            expect(await refreshOutcome()).to.equal('busy');
+            expect(docker.created).to.deep.equal(['qaap:v1']);
+        });
+
+        it('an unattended backend with no running turn is not protected once overdue', async () => {
+            stale(3 * HOUR);
+            orchestrator.busy = { busy: false, runningTasks: 0, unattended: true };
+            expect(await refreshOutcome()).to.equal('refreshed');
+        });
+
+        it('a backend that does not answer is protected for three checks in a row, then counts as not busy', async () => {
+            stale(3 * HOUR);
+            orchestrator.busy = undefined;
+            for (let check = 1; check <= 3; check += 1) {
+                expect(await refreshOutcome(), `check ${check}`).to.equal('unanswered');
+            }
+            expect(await refreshOutcome()).to.equal('refreshed');
+        });
+
+        it('a turn still running past the absolute cap is cut: the backend is replaced whatever /busy says', async () => {
+            stale(13 * HOUR);
+            orchestrator.busy = { busy: true, runningTasks: 2 };
+            expect(await refreshOutcome()).to.equal('refreshed');
+            expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
+        });
+
+        it('a user visit does not wait for a turn past the absolute cap either', async () => {
+            stale(13 * HOUR);
+            orchestrator.busy = { busy: true, runningTasks: 1 };
+            // A new control plane, so the visit is validated against the serving image again (the target is cached otherwise).
+            deploy('v3');
+            await reconnect();
+            expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v3']);
+        });
+    });
+
     const recreatedAtOnce: Array<[string, () => void]> = [
         ['the switch is off', () => { delete process.env.QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY; }],
         ['the refresher is off', () => { delete process.env.QAAP_TENANT_BACKEND_REFRESH; }],

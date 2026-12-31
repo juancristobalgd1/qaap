@@ -10,7 +10,7 @@ import {
     type QaapTenantBackendRefreshResult,
 } from './qaap-docker-orchestrator';
 import { QaapTenantActivityTracker } from './qaap-tenant-activity-tracker';
-import { QaapTenantBackendContract } from './qaap-tenant-backend-contract';
+import { QaapTenantBackendContract, type QaapStaleImageLevel } from './qaap-tenant-backend-contract';
 import { QaapTenantRuntimeStore, type QaapTenantRuntimeRecord } from './qaap-tenant-runtime-store';
 
 /** A tenant backend must have been quiet at least this long before it is refreshed (30 min). */
@@ -213,14 +213,15 @@ export class QaapTenantBackendImageRefresher {
                 continue;
             }
             const idleMs = now - lastActivityMs;
-            const overdue = this.isOverdue(record, now);
+            const level = this.staleLevel(record, now);
+            const overdue = level !== 'none';
             const quietEnough = idleMs >= quietMs || (container.paused === true && QaapTenantBackendContract.isKeepServingEnabled());
             if (!overdue && (!quietEnough || idleMs > activeWithinMs)) {
                 continue;
             }
             const destroyAt = Date.parse(record.destroyAfter ?? '');
             const failure = this.failures.get(login);
-            const skipReason = this.isHeld(login, overdue, now) ? 'protected'
+            const skipReason = this.isHeld(login, level, now) ? 'protected'
                 : Number.isFinite(destroyAt) && destroyAt - now < quietMs ? 'expiring'
                     : failure && failure.image === image && now < failure.retryAt ? 'backoff'
                         : undefined;
@@ -229,13 +230,19 @@ export class QaapTenantBackendImageRefresher {
         return result.sort((a, b) => b.lastActivityMs - a.lastActivityMs);
     }
 
-    protected isOverdue(record: QaapTenantRuntimeRecord, now = Date.now()): boolean {
-        return QaapTenantBackendContract.isKeepServingEnabled() && QaapTenantBackendContract.isOverdue(record.staleImageSince, now);
+    protected staleLevel(record: QaapTenantRuntimeRecord, now = Date.now()): QaapStaleImageLevel {
+        return QaapTenantBackendContract.staleImageLevel(record.staleImageSince, now);
     }
 
-    /** An open page holds its backend, except one that has served an older image for too long. */
-    protected isHeld(login: string, overdue: boolean, now = Date.now()): boolean {
-        return this.activity.isProtected(login, now) && !(overdue && this.activity.hasOnlyOpenConnections(login, now));
+    /**
+     * Activity holds a backend, except a backend past the keep limit that only has open pages, and any backend past
+     * the absolute cap (point 1): a turn or a download cannot hold it for ever.
+     */
+    protected isHeld(login: string, level: QaapStaleImageLevel, now = Date.now()): boolean {
+        if (level === 'capped') {
+            return false;
+        }
+        return this.activity.isProtected(login, now) && !(level === 'overdue' && this.activity.hasOnlyOpenConnections(login, now));
     }
 
     /** One worker of the pool: takes candidates from the shared queue until it is empty or the circuit opens. */
@@ -247,7 +254,7 @@ export class QaapTenantBackendImageRefresher {
 
     protected async refreshOne(candidate: RefreshCandidate, image: string, counters: RefreshRunCounters): Promise<void> {
         const login = candidate.tenantLogin;
-        if (this.isHeld(login, this.isOverdue(candidate.record))) {
+        if (this.isHeld(login, this.staleLevel(candidate.record))) {
             counters.skipped += 1;
             this.logSkipped(login, 'protected');
             return;

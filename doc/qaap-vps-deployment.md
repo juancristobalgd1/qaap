@@ -88,7 +88,8 @@ activity; the next request (normally the `GET /` that loads the page) starts the
 | `QAAP_TENANT_BACKEND_REFRESH_QUIET_MS` | `1800000` (30 min) | A tenant must have had no activity for this long before its backend is refreshed. |
 | `QAAP_TENANT_BACKEND_REFRESH_ACTIVE_WITHIN_MS` | `86400000` (24 h) | A tenant idle for longer than this is not refreshed. A tenant whose record is due to be destroyed within the quiet window is skipped as well. |
 | `QAAP_TENANT_KEEP_SERVING_AFTER_DEPLOY` | `0` (off) | Set to `1`, together with `QAAP_TENANT_BACKEND_REFRESH=1`, to keep connected users on their running backend after a deploy. See "Tenant backends after a deploy". |
-| `QAAP_TENANT_KEEP_SERVING_MAX_MS` | `7200000` (2 h) | How long a backend may serve an older image, counted from the first deploy it missed. `0` keeps none. |
+| `QAAP_TENANT_KEEP_SERVING_MAX_MS` | `7200000` (2 h) | How long a backend may serve an older image, counted from the first deploy it missed. `0` keeps none. Past it, running turns, open downloads and an unanswering `/busy` still hold the backend (see the absolute cap). |
+| `QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS` | `43200000` (12 h) | The absolute cap, counted the same way. Past it the backend is replaced whatever `/busy` says: a turn still running is cut, and the log says how many. Turns cut this way follow the restart auto-resume (two per human turn). |
 | `QAAP_TENANT_BACKEND_READY_TIMEOUT_MS` | `30000` | How long a wake waits for the tenant backend's `/qaap/api/health`. |
 
 The production `docker-compose.yml` passes an explicit environment list to the `theia` service.

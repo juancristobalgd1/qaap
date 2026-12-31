@@ -12,6 +12,10 @@ import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-packa
 export const QAAP_TENANT_BACKEND_SPEC_LABEL = 'com.qaap.tenant-backend-spec';
 
 const DEFAULT_KEEP_SERVING_MAX_MS = 2 * 60 * 60 * 1000;
+const DEFAULT_ABSOLUTE_CAP_MS = 12 * 60 * 60 * 1000;
+
+/** See {@link QaapTenantBackendContract.staleImageLevel}. */
+export type QaapStaleImageLevel = 'none' | 'overdue' | 'capped';
 
 /**
  * Files that define the channel between the control plane and a tenant backend: signatures, headers, routes and messages.
@@ -136,6 +140,36 @@ export namespace QaapTenantBackendContract {
     export function keepServingMaxMs(env: NodeJS.ProcessEnv = process.env): number {
         const raw = env.QAAP_TENANT_KEEP_SERVING_MAX_MS?.trim() ?? '';
         return /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : DEFAULT_KEEP_SERVING_MAX_MS;
+    }
+
+    /**
+     * `QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS` (default 12 h, documented in doc/qaap-vps-deployment.md): from the first
+     * deploy a backend missed, the longest a turn, an open download or an unanswering backend may hold it. Past it the
+     * backend is replaced whatever its /busy answer says (point 1 of the keep-serving review).
+     */
+    export function absoluteCapMs(env: NodeJS.ProcessEnv = process.env): number {
+        const raw = env.QAAP_TENANT_KEEP_SERVING_ABSOLUTE_MS?.trim() ?? '';
+        return /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : DEFAULT_ABSOLUTE_CAP_MS;
+    }
+
+    /**
+     * How far a backend that serves an older image has gone: `none` (keep it, as before), `overdue` (past the keep
+     * limit: running turns and open downloads still hold it, an unattended loop no longer does) or `capped` (past the
+     * absolute cap: nothing holds it). Always `none` with keep-serving off.
+     */
+    export function staleImageLevel(staleImageSince: string | undefined, now = Date.now(), env: NodeJS.ProcessEnv = process.env): QaapStaleImageLevel {
+        if (!staleImageSince || !isKeepServingEnabled(env)) {
+            return 'none';
+        }
+        const age = now - Date.parse(staleImageSince);
+        if (!Number.isFinite(age)) {
+            return 'none';
+        }
+        // A date in the future (the clock went back) says nothing about the age: treat it as used up.
+        if (age < -60_000 || age >= absoluteCapMs(env)) {
+            return 'capped';
+        }
+        return age >= keepServingMaxMs(env) ? 'overdue' : 'none';
     }
 
     /** True once a backend first kept at `staleImageSince` has used up {@link keepServingMaxMs}. */
