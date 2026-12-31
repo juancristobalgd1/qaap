@@ -14,6 +14,7 @@ import { bindRootContributionProvider } from '@theia/core';
 import { BackendApplicationContribution } from '@theia/core/lib/node';
 import { MessagingListenerContribution } from '@theia/core/lib/node/messaging/messaging-listeners';
 import { WsRequestValidatorContribution } from '@theia/core/lib/node/ws-request-validators';
+import { FileDownloadEndpoint } from '@theia/filesystem/lib/node/download/file-download-endpoint';
 import { NodeFileUploadService } from '@theia/filesystem/lib/node/upload/node-file-upload-service';
 import { WorkspaceServer } from '@theia/workspace/lib/common';
 import { DefaultWorkspaceServer } from '@theia/workspace/lib/node/default-workspace-server';
@@ -29,6 +30,7 @@ import {
     QAAP_ANONYMOUS_USER_LOGIN,
     normalizeIsolationPath,
 } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
+import { QaapFileDownloadEndpoint } from './qaap-file-download-endpoint';
 import { QaapNodeFileUploadService } from './qaap-node-file-upload-service';
 import { QaapAgentApprovalEndpoint } from './qaap-agent-approval-endpoint';
 import { QaapAgentApprovalStore } from './qaap-agent-approval-store';
@@ -277,6 +279,9 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     // NodeFileUploadService is unauthenticated and lets absolute paths through its traversal check.
     bind(QaapNodeFileUploadService).toSelf().inSingletonScope();
     rebind(NodeFileUploadService).toService(QaapNodeFileUploadService);
+    // The same for the HTTP file download routes.
+    bind(QaapFileDownloadEndpoint).toSelf().inSingletonScope();
+    rebind(FileDownloadEndpoint).toService(QaapFileDownloadEndpoint);
     // Terminals merge the full process.env into user shells; drop backend-only secrets from every merge.
     rebind(EnvironmentUtils).to(QaapBackendEnvironmentUtils).inSingletonScope();
     bind(QaapWebsocketAuthRegistry).toSelf().inSingletonScope();
