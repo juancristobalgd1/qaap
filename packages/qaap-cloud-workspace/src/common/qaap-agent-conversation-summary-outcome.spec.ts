@@ -59,4 +59,30 @@ describe('conversation summary of a settled turn', () => {
         expect(preview('Only this.', ['', 'Only this.', ' '])).to.equal('Only this.');
         expect(preview('Something else.', ['Looking.', 'All done.'])).to.equal('Something else.');
     });
+
+    it('preserves excerpt normalization, UTF-16 limits, and unusual code units', () => {
+        const preview = (content: string): string | undefined => toConversationSummary({
+            id: 'c', cwd: '/w', agentId: 'claude', title: 't', status: 'idle', createdAt: 1, updatedAt: 1,
+            messages: [{ id: 'a', role: 'agent', content, createdAt: 1 }],
+        }).lastMessagePreview;
+        const expected = (text: string): string => {
+            const clean = text.replace(/\s+/g, ' ').trim();
+            return clean.length > 160 ? `${clean.slice(0, 157)}…` : clean;
+        };
+        const cases = [
+            '',
+            '  short\tpreview\n ',
+            'x'.repeat(160),
+            'x'.repeat(161),
+            `  ${'x'.repeat(156)}😀tail  `,
+            `  ${'x'.repeat(156)}\uD800tail  `,
+            `  ${'x'.repeat(156)}\uDC00tail  `,
+            `\t${'α😀\uD800\uDC00'.repeat(100)}\r\nend\u0000  `,
+            `\u0000\uFEFF${'controls\u0001'.repeat(40)}\u0000`,
+            'start' + ' gigantic '.repeat(250_000) + 'end',
+        ];
+        for (const content of cases) {
+            expect(preview(content), `content length ${content.length}`).to.equal(expected(content));
+        }
+    });
 });
