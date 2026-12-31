@@ -5,12 +5,12 @@
 
 import * as path from 'path';
 import * as fs from 'fs';
-import { injectable } from '@theia/core/shared/inversify';
+import { inject, injectable } from '@theia/core/shared/inversify';
 import * as express from '@theia/core/shared/express';
 import { BackendApplicationServer, BackendApplicationPath } from '@theia/core/lib/node';
 import { findQaapPackageFile } from '@theia/qaap-shared-core/lib/node/qaap-package-file';
 import { parseQaapPreviewHostLabel, resolveQaapPreviewBaseDomainForRequest } from '@theia/qaap-shared-core/lib/node/qaap-preview-host';
-import { QAAP_DESKTOP_DOWNLOAD_LINKS_PATH, resolveQaapDesktopDownloadLinks } from './qaap-desktop-download-links';
+import { QAAP_DESKTOP_DOWNLOAD_LINKS_PATH, QaapDesktopDownloadLinksService } from './qaap-desktop-download-links';
 
 /**
  * esbuild emits content-addressed frontend chunks as `chunk-<hash>.(js|css)`, optionally followed
@@ -99,6 +99,9 @@ export function resolveQaapProductStaticDir(name: string): string | undefined {
 @injectable()
 export class QaapFrontendStaticServer implements BackendApplicationServer {
 
+    @inject(QaapDesktopDownloadLinksService)
+    protected readonly desktopDownloadLinks: QaapDesktopDownloadLinksService;
+
     configure(app: express.Application): void {
         // Do not advertise the Express stack to every response.
         app.disable('x-powered-by');
@@ -107,10 +110,10 @@ export class QaapFrontendStaticServer implements BackendApplicationServer {
             res.setHeader('Cache-Control', 'public, max-age=86400');
             res.redirect(302, '/media/qaap-logo.svg');
         });
-        // Installer links for the landing page's desktop invitation; env-driven, never cached.
-        app.get(QAAP_DESKTOP_DOWNLOAD_LINKS_PATH, (_req: express.Request, res: express.Response) => {
+        // Installer links for the landing page's desktop invitation: the newest release of each configured installer.
+        app.get(QAAP_DESKTOP_DOWNLOAD_LINKS_PATH, async (_req: express.Request, res: express.Response) => {
             res.setHeader('Cache-Control', 'no-cache');
-            res.json(resolveQaapDesktopDownloadLinks(process.env));
+            res.json(await this.desktopDownloadLinks.getLinks());
         });
         const legalDir = resolveQaapLegalPagesDir();
         app.use('/legal', express.static(legalDir, {

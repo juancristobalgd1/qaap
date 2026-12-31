@@ -15,6 +15,7 @@ import {
 import { QaapBackendStartupLogFilterContribution } from './qaap-backend-startup-log-filter';
 import { QaapLocalizationContribution } from './qaap-localization-contribution';
 import { QaapFrontendStaticServer } from './qaap-immutable-chunk-cache-contribution';
+import { QaapDesktopDownloadLinksService } from './qaap-desktop-download-links';
 import { QaapBrotliStaticContribution } from './qaap-brotli-static-contribution';
 import { SocketWriteBuffer } from '@theia/core/lib/common/messaging/socket-write-buffer';
 import { QaapSocketWriteBuffer } from '../common/qaap-socket-write-buffer';
@@ -39,6 +40,7 @@ export default new ContainerModule((bind, _unbind, isBound, rebind) => {
     bind(BackendApplicationContribution).toService(QaapTerminalEnvironmentContribution);
     // Owns frontend static serving (the generated server.js default yields when this is bound):
     // adds immutable caching for hashed esbuild chunks.
+    bind(QaapDesktopDownloadLinksService).toSelf().inSingletonScope();
     bind(QaapFrontendStaticServer).toSelf().inSingletonScope();
     bind(BackendApplicationServer).toService(QaapFrontendStaticServer);
     // Serves the pre-generated `.br` companions of frontend JS / CSS ahead of upstream's `.gz`.
