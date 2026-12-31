@@ -28,16 +28,19 @@ The desktop app (`examples/electron`) is packaged with electron-builder and publ
 | Windows x64 (NSIS) | `Qaap-win-x64.exe` |
 | Linux | `Qaap-linux-x86_64.AppImage`, `Qaap-linux-x86_64.deb` |
 
-Más `*.blockmap` y `latest*.yml` (feed de electron-updater). Las releases son pre-release, así que
-`/releases/latest/download/...` **no las resuelve hasta que una release se marque como "latest"** (ver pendiente).
-Mientras tanto, enlaza por tag: `https://github.com/juancristobalgd1/qaap/releases/download/desktop-vX.Y.Z/<artefacto>`.
+Más `*.blockmap` y `latest*.yml` (feed de electron-updater). Las releases son pre-release, así que GitHub **no
+resuelve** `/releases/latest/download/...` hasta que una se marque como "latest" (ver pendiente). La landing no depende de eso:
+`QaapDesktopDownloadLinksService` busca la release `desktop-vX.Y.Z` más alta con los 5 instaladores y mueve a ella cualquier
+enlace configurado que apunte a las releases de este repositorio, sea cual sea su versión. No hay que tocar nada al publicar:
+la web se pone al día en unos 15 minutos. Un enlace a otro sitio se sirve tal cual; si GitHub no responde, se usa la última
+versión conocida o, tras un arranque, el enlace configurado (por eso conviene que sea uno por tag que exista).
 
-Variables del VPS (landing de descargas) una vez haya una release "latest":
+Variables del VPS (landing de descargas); sin ellas el botón no sale:
 
 ```
-QAAP_DESKTOP_DOWNLOAD_URL_MAC=https://github.com/juancristobalgd1/qaap/releases/latest/download/Qaap-mac-arm64.dmg
-QAAP_DESKTOP_DOWNLOAD_URL_WIN=https://github.com/juancristobalgd1/qaap/releases/latest/download/Qaap-win-x64.exe
-QAAP_DESKTOP_DOWNLOAD_URL_LINUX=https://github.com/juancristobalgd1/qaap/releases/latest/download/Qaap-linux-x86_64.AppImage
+QAAP_DESKTOP_DOWNLOAD_URL_MAC=https://github.com/juancristobalgd1/qaap/releases/download/desktop-v0.1.115/Qaap-mac-arm64.dmg
+QAAP_DESKTOP_DOWNLOAD_URL_WIN=https://github.com/juancristobalgd1/qaap/releases/download/desktop-v0.1.115/Qaap-win-x64.exe
+QAAP_DESKTOP_DOWNLOAD_URL_LINUX=https://github.com/juancristobalgd1/qaap/releases/download/desktop-v0.1.115/Qaap-linux-x86_64.AppImage
 ```
 
 (`Qaap-mac-x64.dmg` y `.deb` existen pero la landing solo admite una URL por plataforma.)

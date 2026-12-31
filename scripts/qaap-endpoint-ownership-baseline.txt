@@ -88,7 +88,8 @@ packages/qaap-product/src/node/qaap-immutable-chunk-cache-contribution.ts :: GET
 
 packages/qaap-product/src/node/qaap-immutable-chunk-cache-contribution.ts :: GET QAAP_DESKTOP_DOWNLOAD_LINKS_PATH
 # Public landing page: the desktop-installer links are read before sign-in. Read-only JSON of the
-# operator's QAAP_DESKTOP_DOWNLOAD_URL_* values (https only, no credentials); no user or tenant data.
+# operator's QAAP_DESKTOP_DOWNLOAD_URL_* values (https only, no credentials), moved to the newest public GitHub
+# release; the GitHub lookup is a fixed URL cached for all visitors. No user or tenant data.
 
 packages/qaap-cloud-workspace/src/node/user-mcp/qaap-user-mcp-agent-endpoint.ts :: GET `${QAAP_AGENT_USER_MCP_API_PATH}${QAAP_AGENT_USER_MCP_ROUTES.tools}`
 packages/qaap-cloud-workspace/src/node/user-mcp/qaap-user-mcp-agent-endpoint.ts :: POST `${QAAP_AGENT_USER_MCP_API_PATH}${QAAP_AGENT_USER_MCP_ROUTES.call}`

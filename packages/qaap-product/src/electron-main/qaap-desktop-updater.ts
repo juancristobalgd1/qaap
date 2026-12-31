@@ -9,13 +9,11 @@ import { app, Notification, shell } from 'electron';
 import type { QaapDesktopUpdateStatus } from '@theia/qaap-adapters/lib/common/qaap-desktop-settings-protocol';
 import { inject, injectable } from '@theia/core/shared/inversify';
 import { ElectronMainApplicationContribution } from '@theia/core/lib/electron-main/electron-main-application';
+import { pickLatestDesktopReleaseTag, QAAP_DESKTOP_RELEASE_DOWNLOAD_BASE_URL, QAAP_DESKTOP_RELEASES_API_URL } from '../common/qaap-desktop-releases';
 import {
     decideQaapDesktopUpdateMode,
     decideQaapUpdateRestart,
     describeQaapDesktopUpdateStatus,
-    pickLatestDesktopReleaseTag,
-    QAAP_DESKTOP_RELEASE_DOWNLOAD_BASE_URL,
-    QAAP_DESKTOP_RELEASES_API_URL,
     QAAP_DESKTOP_RELEASES_URL,
     QAAP_DESKTOP_UPDATE_FIRST_CHECK_DELAY_MS,
     QAAP_DESKTOP_UPDATE_INTERVAL_MS,
