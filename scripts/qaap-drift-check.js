@@ -88,6 +88,8 @@ const base = resolveDiffBase();
 
 /** @type {RegExp[]} Paths allowed to differ from upstream (seams + explicit QAAP tooling). */
 const ALLOWED = [
+    // Qaap's own browser tests: Playwright only collects them from this folder. The `qaap-` prefix keeps upstream's out.
+    /^examples\/playwright\/src\/tests\/qaap-[a-z0-9-]+\.test\.ts$/,
     /^packages\/qaap-/,
     /^scripts\/qaap-/,
     // Qaap launch operations (rules, live state, flaky quarantine list); docs only, no product code.
