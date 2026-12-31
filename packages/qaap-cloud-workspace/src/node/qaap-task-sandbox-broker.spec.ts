@@ -745,47 +745,47 @@ describe('QaapTaskSandboxBroker (control plane)', () => {
         };
     }
 
-    it('with keep-serving on, does not reuse a running sandbox of an older image while its tenant task runs, and replaces it once the task ended (point 4)', async () => {
+    it('with keep-serving on, reuses a running sandbox of an older image while its tenant backend is busy (point 4)', async () => {
         const restore = keepServing(true);
         try {
             const args = { root: '/tmp/qaap-worktrees/alice/repo-1' };
             const sandbox = await broker.create('alice', args);
             docker.containers.get(sandbox.name)!.image = 'qaap-theia:old';
             busyAnswer = { busy: true, runningTasks: 1 };
-            let refused: unknown;
-            try {
-                await broker.create('alice', args);
-            } catch (error) {
-                refused = error;
-            }
-            expect(String(refused)).to.match(/older image/);
+            const again = await broker.create('alice', args);
+            expect(again).to.include({ name: sandbox.name, token: sandbox.token, created: false });
             expect(docker.containers.get(sandbox.name)!.image).to.equal('qaap-theia:old');
-            busyAnswer = { busy: false, runningTasks: 0 };
-            const replaced = await broker.create('alice', args);
-            expect(replaced.created).to.equal(true);
-            expect(docker.containers.get(replaced.name)!.image).to.equal('qaap-theia:test');
         } finally {
             restore();
             busyAnswer = { busy: false, runningTasks: 0 };
         }
     });
 
-    it('with keep-serving on, a mute tenant backend fails the create three times in a row, then the older sandbox is replaced (point 4)', async () => {
+    it('with keep-serving on, reuses a running sandbox of an older image while its tenant backend does not answer (point 4)', async () => {
         const restore = keepServing(true);
         try {
             const args = { root: '/tmp/qaap-worktrees/alice/repo-1' };
             const sandbox = await broker.create('alice', args);
             docker.containers.get(sandbox.name)!.image = 'qaap-theia:old';
             busyAnswer = undefined;
-            for (let check = 1; check <= 3; check += 1) {
-                let refused: unknown;
-                try {
-                    await broker.create('alice', args);
-                } catch (error) {
-                    refused = error;
-                }
-                expect(String(refused), `check ${check}`).to.match(new RegExp(`check ${check} of 3`));
+            for (let attempt = 1; attempt <= 5; attempt += 1) {
+                const again = await broker.create('alice', args);
+                expect(again, `attempt ${attempt}`).to.include({ name: sandbox.name, created: false });
             }
+            expect(docker.containers.get(sandbox.name)!.image).to.equal('qaap-theia:old');
+        } finally {
+            restore();
+            busyAnswer = { busy: false, runningTasks: 0 };
+        }
+    });
+
+    it('with keep-serving on, replaces a running sandbox of an older image once its tenant backend is idle (point 4)', async () => {
+        const restore = keepServing(true);
+        try {
+            const args = { root: '/tmp/qaap-worktrees/alice/repo-1' };
+            const sandbox = await broker.create('alice', args);
+            docker.containers.get(sandbox.name)!.image = 'qaap-theia:old';
+            busyAnswer = { busy: false, runningTasks: 0 };
             const replaced = await broker.create('alice', args);
             expect(replaced.created).to.equal(true);
             expect(docker.containers.get(replaced.name)!.image).to.equal('qaap-theia:test');

@@ -130,9 +130,6 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
     protected readonly linkHealth = new Map<string, LinkHealth>();
     /** Per-sandbox exec tokens. Never written into the container's Env (see runSandbox). */
     protected readonly tokens = new Map<string, string>();
-    /** Checks in a row of an older sandbox whose tenant backend did not answer, per sandbox name (keep-serving only). */
-    protected readonly unansweredChecks = new Map<string, number>();
-    protected readonly maxUnansweredChecks = 3;
     protected readonly tenantLocks = new Map<string, Promise<unknown>>();
     protected readonly tenantPulls = new Map<string, TenantPulls>();
     protected readonly spares = new Map<string, SpareSandbox>();
@@ -423,29 +420,18 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
     }
 
     /**
-     * Replaces an older sandbox only when its tenant backend says no task runs. A busy answer fails the create, and any
-     * answer resets the count. A backend that does not answer fails the create for the first three checks in a row
-     * (the caller retries); the fourth check counts it as not busy and the sandbox is replaced. Nothing else is removed.
+     * True only when the tenant backend answers that no turn runs. A busy backend, or one that does not answer, keeps the
+     * sandbox (point 4): one log line says why, and the sandbox is replaced at a later create, once the backend is idle.
      */
-    protected async waitForOlderSandbox(tenant: string, name: string): Promise<void> {
+    protected async tenantHasNoTurns(tenant: string, name: string): Promise<boolean> {
         const status = await this.orchestrator?.probeTenantBackendBusy(tenant).catch(() => undefined);
-        if (status?.busy) {
-            this.unansweredChecks.delete(name);
-            throw new Error(`Sandbox ${name} runs an older image while a task of ${tenant} runs; it is replaced once the task has ended. Try again then.`);
+        if (status && !status.busy) {
+            console.info(`[qaap-task-sandbox] replacing ${name}: it runs an older image and no task of ${tenant} runs`);
+            return true;
         }
-        if (!status) {
-            const checks = (this.unansweredChecks.get(name) ?? 0) + 1;
-            this.unansweredChecks.set(name, checks);
-            if (checks <= this.maxUnansweredChecks) {
-                throw new Error(`Sandbox ${name} runs an older image and the tenant backend did not answer (check ${checks} of ${this.maxUnansweredChecks}). `
-                    + `Try again; after ${this.maxUnansweredChecks} unanswered checks it is replaced.`);
-            }
-            console.warn(`[qaap-task-sandbox] the tenant backend of ${tenant} did not answer ${this.maxUnansweredChecks} checks: `
-                + `replacing ${name}, which runs an older image`);
-        } else {
-            console.info(`[qaap-task-sandbox] replacing ${name}: it runs an older image and no task of ${tenant} is running`);
-        }
-        this.unansweredChecks.delete(name);
+        console.warn(`[qaap-task-sandbox] reusing ${name} for ${tenant} although it runs an older image: `
+            + `its tenant backend ${status ? 'has turns running' : 'does not answer'}; it is replaced once the backend is idle`);
+        return false;
     }
 
     protected async createLocked(
@@ -461,14 +447,16 @@ export class QaapTaskSandboxBroker implements BackendApplicationContribution {
             }
             const existingToken = this.tokens.get(name);
             if (existing.State?.Running && !existing.State.Paused && existingToken && this.runtimeMatches(existing, placement)) {
-                // Keep-serving only (point 4 of the review): a running sandbox of an older image is replaced once no task of
-                // its tenant runs in it. Until then this create fails with a retryable error (see waitForOlderSandbox).
+                // Keep-serving only (point 4 of the review). A running sandbox of an older image is replaced only when its
+                // tenant backend answers that no turn runs. Otherwise it is reused, and a task never fails for this reason.
+                // Reusing it is safe because the sandbox speaks the broker's exec protocol, and both that protocol and the
+                // broker protocol are in the contract list: a change to either already replaces every tenant backend, and
+                // the sandbox's toolchain image only changes which tools a task finds.
                 const older = QaapTenantBackendContract.isKeepServingEnabled() && await this.isOlderSandboxImage(docker, existing, requestedImage, placement);
-                if (!older) {
+                if (!older || !(await this.tenantHasNoTurns(tenant, name))) {
                     this.runtimeMetrics?.recordTaskSandboxStart('reused', 0);
                     return this.describe(name, root, existingToken, existing.Config?.Image ?? placement.image, placement, 0, false, existing, 'reused');
                 }
-                await this.waitForOlderSandbox(tenant, name);
             }
             // Stopped, paused, or created before this control plane started (its token is gone), or replaced above: recreate.
             await docker.getContainer(name).remove({ force: true });
