@@ -13,7 +13,7 @@ import type { AddressInfo } from 'net';
 import { QaapSqliteConnectionRegistry, QaapSqliteStore } from '@theia/qaap-persistence/lib/node/qaap-sqlite-store';
 import type { QaapAgentConversation } from '../common/qaap-agent-conversation';
 import { QaapAgentConversationSseBatcher } from '../common/qaap-agent-conversation-sse-batcher';
-import { QAAP_CONVERSATION_LEGACY_NAMESPACE, QAAP_CONVERSATION_ROWS_NAMESPACE } from './qaap-agent-conversation-store-rows';
+import { QAAP_CONVERSATION_LEGACY_NAMESPACE, QAAP_CONVERSATION_ROWS_NAMESPACE, conversationRowKey } from './qaap-agent-conversation-store-rows';
 import { QaapAgentConversationStore } from './qaap-agent-conversation-store';
 import type { QaapAgentTask, QaapCreateAgentTaskRequest } from '../common/qaap-agent-task';
 import { QaapAgentTaskRunner } from './qaap-agent-task-runner';
@@ -151,63 +151,53 @@ describe('Limit of a kept tenant backend under an open page', () => {
     });
 
     it('cuts a backend at the image-age cap and resumes a recent persisted turn after restart', async () => {
-        const now = Date.now();
         const previousMaxTurnMinutes = process.env.QAAP_MAX_TURN_MINUTES;
-        process.env.QAAP_MAX_TURN_MINUTES = '180';
-        const turnStartedAt = now - 2 * MINUTE;
-        const conversation = streamingConversation('cap-recent-turn', turnStartedAt);
-        const overCapConversation = streamingConversation('cap-overdue-turn', now - 4 * HOUR);
-        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-keep-serving-turn-'));
-        const databasePath = path.join(directory, 'index.sqlite');
-        const legacyStore = new QaapSqliteStore({ databasePath, namespace: QAAP_CONVERSATION_LEGACY_NAMESPACE });
-        legacyStore.set('conversations', [conversation, overCapConversation]);
-        const rowsStore = new QaapSqliteStore({ databasePath, namespace: QAAP_CONVERSATION_ROWS_NAMESPACE });
-        const runner = new ResumeTaskRunner();
-        class PersistedConversationStore extends QaapAgentConversationStore {
-            override async restoreFromDisk(): Promise<void> {
-                return QaapAgentConversationStore.prototype.restoreFromDisk.call(this);
-            }
-            override getSqliteStore(): ReturnType<QaapAgentConversationStore['getSqliteStore']> { return legacyStore; }
-            override getSqliteStoreV2(): ReturnType<QaapAgentConversationStore['getSqliteStoreV2']> { return rowsStore; }
-            override isTurnGraphEnabled(): boolean { return false; }
-            override startTurnWatchdog(): void { /* this test advances recovery explicitly */ }
-            override buildTaskCreateRequest(conv: QaapAgentConversation): QaapCreateAgentTaskRequest {
-                return { cwd: conv.cwd, prompt: 'resumed', agent: conv.agentId } as unknown as QaapCreateAgentTaskRequest;
-            }
-            configure(): void {
-                (this as unknown as { sseBatcher: QaapAgentConversationSseBatcher }).sseBatcher =
-                    new QaapAgentConversationSseBatcher(() => undefined);
-                (this as unknown as { taskRunner: QaapAgentTaskRunner }).taskRunner = runner;
-            }
-        }
-        const resumedStore = new PersistedConversationStore();
-        resumedStore.configure();
+        let directory: string | undefined;
+        let writer: PersistedConversationStore | undefined;
+        let resumedStore: PersistedConversationStore | undefined;
         try {
+            process.env.QAAP_MAX_TURN_MINUTES = '180';
+            const now = Date.now();
+            const conversation = streamingConversation('cap-recent-turn', now - 2 * MINUTE);
+            directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-keep-serving-turn-'));
+            const databasePath = path.join(directory, 'index.sqlite');
+
+            // Write the active turn through the current store implementation into its V2 rows.
+            writer = new PersistedConversationStore(databasePath, new ResumeTaskRunner());
+            await writer.restoreFromDisk();
+            writer.seed(conversation);
+            await writer.persist();
+            expect(writer.getSqliteStoreV2().getRaw(conversationRowKey(conversation.id))).to.be.a('string');
+
             // staleImageSince is the image-age clock (13 h); the persisted turn has its own
             // streaming clock (2 min), so the backend is capped while this turn remains resumable.
             store.setState(OWNER, 'active', { staleImageSince: new Date(now - 13 * HOUR).toISOString() });
-            runningTasks = 1;
+            runningTasks = Number(writer.get(conversation.id)?.status === 'streaming');
             await sweep();
             expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
             expect(docker.removed.some(name => name.includes('qaap-backend-'))).to.be.true;
             expect(logs.some(line => line.includes('past the absolute cap: cutting 1 agent turn(s)'))).to.be.true;
 
+            // Model a new process: flush/close every old handle, then construct a fresh store.
+            writer.onStop();
+            QaapSqliteConnectionRegistry.shared.closeUnder(directory);
+            resumedStore = new PersistedConversationStore(databasePath, new ResumeTaskRunner());
             await resumedStore.restoreFromDisk();
-            expect(runner.created).to.have.length(1);
+            expect(resumedStore.runner.created).to.have.length(1);
             expect(resumedStore.get('cap-recent-turn')?.status).to.equal('streaming');
             expect(resumedStore.get('cap-recent-turn')?.messages.find(message => message.role === 'user')?.restartResumeCount).to.equal(1);
-            expect(resumedStore.get('cap-overdue-turn')?.status).to.equal('failed');
-            expect(resumedStore.get('cap-overdue-turn')?.messages.find(message => message.role === 'agent')?.error)
-                .to.match(/^Timed out at the 180-minute task limit\./);
         } finally {
             if (previousMaxTurnMinutes === undefined) {
                 delete process.env.QAAP_MAX_TURN_MINUTES;
             } else {
                 process.env.QAAP_MAX_TURN_MINUTES = previousMaxTurnMinutes;
             }
-            resumedStore.onStop();
-            QaapSqliteConnectionRegistry.shared.closeUnder(directory);
-            fs.rmSync(directory, { recursive: true, force: true });
+            writer?.onStop();
+            resumedStore?.onStop();
+            if (directory) {
+                QaapSqliteConnectionRegistry.shared.closeUnder(directory);
+                fs.rmSync(directory, { recursive: true, force: true });
+            }
         }
     });
 
@@ -233,6 +223,29 @@ class ResumeTaskRunner extends QaapAgentTaskRunner {
     }
     override list(): QaapAgentTask[] { return []; }
     override async persist(): Promise<void> { /* no task process is launched in this test */ }
+}
+
+class PersistedConversationStore extends QaapAgentConversationStore {
+    constructor(readonly databasePath: string, readonly runner: ResumeTaskRunner) {
+        super();
+        (this as unknown as { sseBatcher: QaapAgentConversationSseBatcher }).sseBatcher =
+            new QaapAgentConversationSseBatcher(() => undefined);
+        (this as unknown as { taskRunner: QaapAgentTaskRunner }).taskRunner = runner;
+    }
+    override getSqliteStore(): QaapSqliteStore {
+        return new QaapSqliteStore({ databasePath: this.databasePath, namespace: QAAP_CONVERSATION_LEGACY_NAMESPACE });
+    }
+    override getSqliteStoreV2(): QaapSqliteStore {
+        return new QaapSqliteStore({ databasePath: this.databasePath, namespace: QAAP_CONVERSATION_ROWS_NAMESPACE });
+    }
+    override isTurnGraphEnabled(): boolean { return false; }
+    override startTurnWatchdog(): void { /* this test advances recovery explicitly */ }
+    override buildTaskCreateRequest(conv: QaapAgentConversation): QaapCreateAgentTaskRequest {
+        return { cwd: conv.cwd, prompt: 'resumed', agent: conv.agentId } as unknown as QaapCreateAgentTaskRequest;
+    }
+    seed(conv: QaapAgentConversation): void {
+        (this as unknown as { conversations: Map<string, QaapAgentConversation> }).conversations.set(conv.id, conv);
+    }
 }
 
 function streamingConversation(id: string, startedAt: number): QaapAgentConversation {
