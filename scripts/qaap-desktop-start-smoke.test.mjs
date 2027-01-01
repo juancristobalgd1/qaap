@@ -1,8 +1,9 @@
 // Tests of scripts/qaap-desktop-start-smoke.mjs: its pure parts, and the whole check against a fake app.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import { after, describe, it } from 'node:test';
 import {
     appArguments,
@@ -67,6 +68,18 @@ describe('qaap-desktop-start-smoke: pure parts', () => {
         assert.deepEqual(tree, { command: 'taskkill', args: ['/pid', '4242', '/T', '/F'] });
         assert.equal(byFolder.command, 'powershell');
         assert.match(byFolder.args[2], /\[WildcardPattern\]::Escape\('C:\\Temp\\it''s'\)/);
+    });
+
+    it('excludes the PowerShell query itself and the smoke process from the Windows folder kill', () => {
+        const [, byFolder] = windowsKillCommands(4242, 'C:\\Temp\\run', 777);
+        assert.match(byFolder.args[2], /\$_\.ProcessId -ne \$PID -and \$_\.ProcessId -ne 777 -and/);
+    });
+
+    it('does not taskkill or match an undefined pid when the app never started', () => {
+        const commands = windowsKillCommands(undefined, 'C:\\Temp\\run', 777);
+        assert.equal(commands.length, 1);
+        assert.equal(commands[0].command, 'powershell');
+        assert.equal(appProcessIds('  100     1 Qaap --user-data-dir=/tmp/run-a\n', undefined, '/tmp/run-b', 999).length, 0);
     });
 
     it('starts the app with its own DevTools port and user-data folder, and --no-sandbox only when asked', () => {
@@ -157,6 +170,30 @@ describe('qaap-desktop-start-smoke: the check against a fake app', () => {
         const result = await runSmoke({ executable, timeoutMs: 30000, spawnSyncFn: () => ({}) });
         assert.equal(result.passed, false);
         assert.match(result.reason, /exited early \(code 3/);
+    });
+
+    it('starts an executable given relative to the caller\'s working directory, not the temporary folder', async () => {
+        const executable = await fakeApp('ok');
+        const relativePath = relative(process.cwd(), executable);
+        assert.equal(isAbsolute(relativePath), false, 'the test needs a relative path');
+        const result = await runSmoke({ executable: relativePath, timeoutMs: 30000, spawnSyncFn: () => ({}) });
+        assert.equal(result.passed, true, result.reason);
+    });
+
+    it('reports a missing executable as a failure with the reason, and deletes its temporary folder', async () => {
+        const missing = join(tmpdir(), `qaap-smoke-missing-${process.pid}`, 'Qaap');
+        const result = await runSmoke({ executable: missing, timeoutMs: 30000, spawnSyncFn: () => ({}) });
+        assert.equal(result.passed, false);
+        assert.match(result.reason, /could not be started/);
+        assert.match(result.reason, /ENOENT/);
+        assert.equal(existsSync(result.tempDir), false, `${result.tempDir} was left behind`);
+    });
+
+    it('reports a missing relative executable as a failure too', async () => {
+        const result = await runSmoke({ executable: join('no-such-folder', 'Qaap'), timeoutMs: 30000, spawnSyncFn: () => ({}) });
+        assert.equal(result.passed, false);
+        assert.match(result.reason, /could not be started/);
+        assert.equal(existsSync(result.tempDir), false, `${result.tempDir} was left behind`);
     });
 
     it('fails on the timeout when the backend page does not answer 200', async () => {

@@ -13,7 +13,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const STARTUP_FAILURE = 'Failed to start the backend';
@@ -64,7 +64,11 @@ export function appProcessIds(psOutput, rootPid, marker, ownPid = process.pid) {
             rows.push({ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] });
         }
     }
-    const ids = new Set([rootPid, ...rows.filter(row => row.command.includes(marker)).map(row => row.pid)]);
+    const ids = new Set(rows.filter(row => row.command.includes(marker)).map(row => row.pid));
+    // No root when the app never started (its pid is then undefined).
+    if (isProcessId(rootPid)) {
+        ids.add(rootPid);
+    }
     ids.delete(ownPid);
     // Everything below any of them, including the children of a re-parented backend.
     const queue = [...ids];
@@ -80,19 +84,29 @@ export function appProcessIds(psOutput, rootPid, marker, ownPid = process.pid) {
     return [...ids];
 }
 
+/** Whether a value is a usable process id (an app that never started has none). */
+function isProcessId(pid) {
+    return Number.isInteger(pid) && pid > 0;
+}
+
 /**
- * The commands that kill the app on Windows: the root's tree with `taskkill /T`, then every process whose command line
- * names the run's user-data folder (a backend re-parented by then is not in the tree any more).
+ * The commands that kill the app on Windows: the root's tree with `taskkill /T` (only when the app started), then every
+ * process whose command line names the run's user-data folder (a backend re-parented by then is not in the tree any
+ * more). The PowerShell query's own command line names the folder too, so the query excludes its own process (`$PID`)
+ * and the smoke's process (`ownPid`) explicitly.
  */
-export function windowsKillCommands(rootPid, marker) {
+export function windowsKillCommands(rootPid, marker, ownPid = process.pid) {
     const quoted = marker.replace(/'/g, "''");
-    return [
-        { command: 'taskkill', args: ['/pid', String(rootPid), '/T', '/F'] },
-        {
-            command: 'powershell',
-            args: ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ('*' + [WildcardPattern]::Escape('${quoted}') + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`]
-        }
-    ];
+    const commands = [];
+    if (isProcessId(rootPid)) {
+        commands.push({ command: 'taskkill', args: ['/pid', String(rootPid), '/T', '/F'] });
+    }
+    const excluded = isProcessId(ownPid) ? ` -and $_.ProcessId -ne ${ownPid}` : '';
+    commands.push({
+        command: 'powershell',
+        args: ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID${excluded} -and $_.CommandLine -like ('*' + [WildcardPattern]::Escape('${quoted}') + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`]
+    });
+    return commands;
 }
 
 /** The arguments of the app: a DevTools port on the loopback interface and a user-data folder of its own. */
@@ -224,9 +238,11 @@ async function removeFolder(folder) {
 }
 
 /**
- * Runs the smoke check. Resolves to `{ passed, reason, url, output }`. Nothing is left running or on disk afterwards.
+ * Runs the smoke check. Resolves to `{ passed, reason, url, output, tempDir }`. Nothing is left running or on disk afterwards.
+ * A relative `executable` is resolved against the caller's working directory, not the app's temporary folder.
  */
 export async function runSmoke({ executable, timeoutMs = DEFAULT_TIMEOUT_MS, noSandbox = false, platform = process.platform, spawnFn = spawn, spawnSyncFn = spawnSync } = {}) {
+    const appPath = resolvePath(executable);
     const tempDir = await mkdtemp(join(tmpdir(), 'qaap-start-smoke-'));
     const home = join(tempDir, 'home');
     const userDataDir = join(tempDir, 'user-data');
@@ -235,7 +251,8 @@ export async function runSmoke({ executable, timeoutMs = DEFAULT_TIMEOUT_MS, noS
     const cdpPort = await freePort();
     let output = '';
     let exit;
-    const child = spawnFn(executable, appArguments({ cdpPort, userDataDir, noSandbox }), {
+    let spawnError;
+    const child = spawnFn(appPath, appArguments({ cdpPort, userDataDir, noSandbox }), {
         cwd: tempDir,
         env: isolatedEnvironment(process.env, home),
         detached: platform !== 'win32',
@@ -250,11 +267,19 @@ export async function runSmoke({ executable, timeoutMs = DEFAULT_TIMEOUT_MS, noS
     child.on('exit', (code, signal) => {
         exit = { code, signal };
     });
-    log(`started ${executable} (DevTools port ${cdpPort}, temporary folder ${tempDir})`);
+    // A failed spawn (missing file, no permission) is reported as a failure; without a listener it would throw.
+    child.on('error', error => {
+        spawnError = error;
+    });
+    log(`started ${appPath} (DevTools port ${cdpPort}, temporary folder ${tempDir})`);
     const deadline = Date.now() + timeoutMs;
     let result;
     try {
         for (;;) {
+            if (spawnError) {
+                result = { passed: false, reason: `the app could not be started: ${spawnError.message}` };
+                break;
+            }
             if (reportsStartupFailure(output)) {
                 result = { passed: false, reason: `the app reports "${STARTUP_FAILURE}"` };
                 break;
@@ -295,7 +320,7 @@ export async function runSmoke({ executable, timeoutMs = DEFAULT_TIMEOUT_MS, noS
             log(`could not delete ${tempDir}`);
         }
     }
-    return { ...result, output };
+    return { ...result, output, tempDir };
 }
 
 async function main() {
