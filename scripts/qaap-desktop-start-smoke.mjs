@@ -9,7 +9,7 @@
 // whole process tree and deletes its temporary folder, which holds the HOME, APPDATA and user-data directories.
 //
 // The app's own window is opened on this machine: run it where a window may appear (CI runners, the release Mac).
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -51,14 +51,48 @@ export function lastLines(text, count = 40) {
 }
 
 /**
- * How to kill the app and everything it started. On POSIX the app runs in its own process group (`detached`), so the
- * group is signalled; on Windows `taskkill /T` walks the tree.
+ * The processes to kill on POSIX, read from `ps -axww -o pid=,ppid=,command=`: the app's root process, everything below
+ * it, and every process whose command line names the run's user-data folder. The backend of the app runs in a process
+ * group of its own and is re-parented when the main process dies, so neither the group nor the parent link finds it
+ * alone; the folder name is unique to this run.
  */
-export function treeKillPlan(pid, platform) {
-    if (platform === 'win32') {
-        return { kind: 'taskkill', command: 'taskkill', args: ['/pid', String(pid), '/T', '/F'] };
+export function appProcessIds(psOutput, rootPid, marker, ownPid = process.pid) {
+    const rows = [];
+    for (const line of psOutput.split(/\r?\n/)) {
+        const match = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+        if (match) {
+            rows.push({ pid: Number(match[1]), ppid: Number(match[2]), command: match[3] });
+        }
     }
-    return { kind: 'group', target: -pid, signal: 'SIGKILL' };
+    const ids = new Set([rootPid, ...rows.filter(row => row.command.includes(marker)).map(row => row.pid)]);
+    ids.delete(ownPid);
+    // Everything below any of them, including the children of a re-parented backend.
+    const queue = [...ids];
+    while (queue.length > 0) {
+        const parent = queue.shift();
+        for (const row of rows) {
+            if (row.ppid === parent && row.pid !== ownPid && !ids.has(row.pid)) {
+                ids.add(row.pid);
+                queue.push(row.pid);
+            }
+        }
+    }
+    return [...ids];
+}
+
+/**
+ * The commands that kill the app on Windows: the root's tree with `taskkill /T`, then every process whose command line
+ * names the run's user-data folder (a backend re-parented by then is not in the tree any more).
+ */
+export function windowsKillCommands(rootPid, marker) {
+    const quoted = marker.replace(/'/g, "''");
+    return [
+        { command: 'taskkill', args: ['/pid', String(rootPid), '/T', '/F'] },
+        {
+            command: 'powershell',
+            args: ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ('*' + [WildcardPattern]::Escape('${quoted}') + '*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`]
+        }
+    ];
 }
 
 /** The arguments of the app: a DevTools port on the loopback interface and a user-data folder of its own. */
@@ -145,17 +179,36 @@ async function fetchStatus(url) {
     }
 }
 
-function killTree(child, platform, spawnSync) {
-    const plan = treeKillPlan(child.pid, platform);
+function listProcesses() {
     try {
-        if (plan.kind === 'taskkill') {
-            spawnSync(plan.command, plan.args, { stdio: 'ignore' });
-        } else {
-            process.kill(plan.target, plan.signal);
-        }
+        return execFileSync('ps', ['-axww', '-o', 'pid=,ppid=,command='], { encoding: 'utf8' });
     } catch {
-        // The group is already gone.
+        return '';
     }
+}
+
+/** Kills the app and every process it started, then waits until none of them names the run's folder any more. */
+async function killAppProcesses({ child, marker, platform, spawnSyncFn }) {
+    if (platform === 'win32') {
+        for (const { command, args } of windowsKillCommands(child.pid, marker)) {
+            spawnSyncFn(command, args, { stdio: 'ignore', windowsHide: true });
+        }
+    } else {
+        for (const pid of appProcessIds(listProcesses(), child.pid, marker)) {
+            try {
+                process.kill(pid, 'SIGKILL');
+            } catch {
+                // Already gone.
+            }
+        }
+    }
+    for (let attempt = 0; attempt < 20; attempt++) {
+        if (!listProcesses().includes(marker)) {
+            return true;
+        }
+        await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    return false;
 }
 
 async function removeFolder(folder) {
@@ -231,15 +284,11 @@ export async function runSmoke({ executable, timeoutMs = DEFAULT_TIMEOUT_MS, noS
             await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
         }
     } finally {
-        if (!exit) {
-            killTree(child, platform, spawnSyncFn);
-            await new Promise(resolve => {
-                const timer = setTimeout(resolve, 5_000);
-                child.once('exit', () => {
-                    clearTimeout(timer);
-                    resolve();
-                });
-            });
+        const killed = await killAppProcesses({ child, marker: userDataDir, platform, spawnSyncFn });
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        if (!killed) {
+            log(`some processes of the app are still running (folder ${userDataDir})`);
         }
         const removed = await removeFolder(tempDir);
         if (!removed) {

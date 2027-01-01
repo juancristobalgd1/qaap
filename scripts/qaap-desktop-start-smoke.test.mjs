@@ -1,11 +1,12 @@
 // Tests of scripts/qaap-desktop-start-smoke.mjs: its pure parts, and the whole check against a fake app.
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import {
     appArguments,
+    appProcessIds,
     backendPortOf,
     findMainWindowUrl,
     isolatedEnvironment,
@@ -13,7 +14,7 @@ import {
     parseArguments,
     reportsStartupFailure,
     runSmoke,
-    treeKillPlan,
+    windowsKillCommands,
 } from './qaap-desktop-start-smoke.mjs';
 
 const folders = [];
@@ -48,10 +49,24 @@ describe('qaap-desktop-start-smoke: pure parts', () => {
         assert.equal(lastLines(''), '');
     });
 
-    it('kills the whole process group on POSIX and the tree with taskkill on Windows', () => {
-        assert.deepEqual(treeKillPlan(4242, 'darwin'), { kind: 'group', target: -4242, signal: 'SIGKILL' });
-        assert.deepEqual(treeKillPlan(4242, 'linux'), { kind: 'group', target: -4242, signal: 'SIGKILL' });
-        assert.deepEqual(treeKillPlan(4242, 'win32'), { kind: 'taskkill', command: 'taskkill', args: ['/pid', '4242', '/T', '/F'] });
+    it('finds the app processes by their parent links and by the run\'s folder, also a re-parented backend', () => {
+        const ps = [
+            '  100     1 /Applications/Qaap.app/Contents/MacOS/Qaap --user-data-dir=/tmp/run-a/user-data',
+            '  101   100 Qaap Helper --type=gpu --user-data-dir=/tmp/run-a/user-data',
+            '  102   101 sub-helper',
+            '  200     1 Qaap Helper backend/main.js --user-data-dir=/tmp/run-a/user-data',
+            '  201   200 ipc-bootstrap',
+            '  300     1 unrelated --user-data-dir=/tmp/run-b/user-data',
+            '  999   100 this-script --user-data-dir=/tmp/run-a/user-data',
+        ].join('\n');
+        assert.deepEqual(appProcessIds(ps, 100, '/tmp/run-a/user-data', 999).sort((a, b) => a - b), [100, 101, 102, 200, 201]);
+    });
+
+    it('kills the run\'s tree with taskkill and then every process with the run\'s folder on Windows', () => {
+        const [tree, byFolder] = windowsKillCommands(4242, "C:\\Temp\\it's");
+        assert.deepEqual(tree, { command: 'taskkill', args: ['/pid', '4242', '/T', '/F'] });
+        assert.equal(byFolder.command, 'powershell');
+        assert.match(byFolder.args[2], /\[WildcardPattern\]::Escape\('C:\\Temp\\it''s'\)/);
     });
 
     it('starts the app with its own DevTools port and user-data folder, and --no-sandbox only when asked', () => {
@@ -86,6 +101,8 @@ async function fakeApp(mode) {
     const script = join(folder, 'fake-app.mjs');
     await writeFile(script, `#!${process.execPath}
 import http from 'node:http';
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 const mode = ${JSON.stringify(mode)};
 const cdpArgument = process.argv.find(argument => argument.startsWith('--remote-debugging-port='));
 const cdpPort = Number(cdpArgument.split('=')[1]);
@@ -94,6 +111,13 @@ if (mode === 'exit') {
 }
 if (mode === 'startup-failure') {
     console.error('Failed to start the backend (Failed to set cookie).');
+}
+if (mode === 'orphan') {
+    // Like the app's backend: its own process group, and it outlives this process.
+    const userData = process.argv.find(argument => argument.startsWith('--user-data-dir='));
+    const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', userData], { detached: true, stdio: 'ignore' });
+    grandchild.unref();
+    writeFileSync(process.env.SMOKE_TEST_PID_FILE, String(grandchild.pid));
 }
 const backend = http.createServer((request, response) => {
     response.writeHead(mode === 'no-200' ? 500 : 200);
@@ -140,5 +164,30 @@ describe('qaap-desktop-start-smoke: the check against a fake app', () => {
         const result = await runSmoke({ executable, timeoutMs: 3000, spawnSyncFn: () => ({}) });
         assert.equal(result.passed, false);
         assert.match(result.reason, /timed out after 3000 ms/);
+    });
+
+    it('kills a process that left the app\'s process group, found by the run\'s folder', { skip: process.platform === 'win32' }, async () => {
+        const folder = await mkdtemp(join(tmpdir(), 'qaap-smoke-pid-'));
+        folders.push(folder);
+        const pidFile = join(folder, 'grandchild.pid');
+        process.env.SMOKE_TEST_PID_FILE = pidFile;
+        try {
+            const executable = await fakeApp('orphan');
+            const result = await runSmoke({ executable, timeoutMs: 30000 });
+            assert.equal(result.passed, true, result.reason);
+            const pid = Number(await readFile(pidFile, 'utf8'));
+            let alive = true;
+            for (let attempt = 0; attempt < 20 && alive; attempt++) {
+                try {
+                    process.kill(pid, 0);
+                    await new Promise(resolve => setTimeout(resolve, 250));
+                } catch {
+                    alive = false;
+                }
+            }
+            assert.equal(alive, false, `process ${pid} outlived the check`);
+        } finally {
+            delete process.env.SMOKE_TEST_PID_FILE;
+        }
     });
 });
