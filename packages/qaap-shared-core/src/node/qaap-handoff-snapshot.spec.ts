@@ -117,7 +117,7 @@ describe('qaap-handoff-snapshot helpers', () => {
 });
 
 describe('qaap-handoff-snapshot against real repositories', function (): void {
-    this.timeout(120_000);
+    this.timeout(60_000);
     let root: string;
     let bare: string;
     let local: string;
@@ -370,7 +370,8 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
         expect(git(local, 'rev-parse', `${manifest.snapshotSha}:README.md`)).to.equal(git(local, 'rev-parse', `${baseSha}:README.md`));
     });
 
-    it('batches a large omit list while preserving the exact tree, bundle contents and local state', async () => {
+    it('batches a large omit list while preserving the exact tree, bundle contents and local state', async function (): Promise<void> {
+        this.timeout(120_000);
         for (let index = 0; index < 200; index++) {
             write(local, `many/file-${String(index).padStart(3, '0')}.txt`, `base ${index}\n`);
         }
@@ -426,9 +427,9 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
     });
 
     it('keeps individual pathspec behavior for absent paths, overlaps, odd names, Unicode, metacharacters and symlinks', async () => {
-        const oddNames = ['-dash.txt', 'space name.txt', 'unicodé-雪.txt'];
+        const oddNames = ['-dash.txt', 'space name.txt', 'unicodé-雪.txt', 'meta[1].txt'];
         if (!isWindows) {
-            oddNames.push('tab\tname.txt', 'meta[1].txt', 'meta*.txt');
+            oddNames.push('tab\tname.txt', 'meta*.txt');
         }
         for (const name of oddNames) {
             write(local, `odd/${name}`, `base ${name}\n`);
@@ -450,8 +451,9 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
         fs.rmSync(path.join(local, 'src/gone.ts'));
         const omitPaths = ['odd/-dash.txt', 'odd/space name.txt', 'odd/unicodé-雪.txt', ':(literal)magic-target.txt', 'overlap',
             'overlap/child.txt', 'absent/new.txt', 'src/gone.ts'];
+        omitPaths.push('odd/meta[1].txt');
         if (!isWindows) {
-            omitPaths.push('odd/tab\tname.txt', 'odd/meta[1].txt', 'odd/meta*.txt');
+            omitPaths.push('odd/tab\tname.txt', 'odd/meta*.txt');
             fs.symlinkSync('README.md', path.join(local, 'odd/link -> readme'));
             omitPaths.push('odd/link -> readme');
         }
@@ -462,8 +464,8 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
         expect(git(local, 'show', `${manifest.snapshotSha}:odd/-dash.txt`)).to.equal('base -dash.txt');
         expect(git(local, 'show', `${manifest.snapshotSha}:odd/space name.txt`)).to.equal('base space name.txt');
         expect(git(local, 'show', `${manifest.snapshotSha}:odd/unicodé-雪.txt`)).to.equal('base unicodé-雪.txt');
+        expect(git(local, 'show', `${manifest.snapshotSha}:odd/meta[1].txt`)).to.equal('base meta[1].txt');
         if (!isWindows) {
-            expect(git(local, 'show', `${manifest.snapshotSha}:odd/meta[1].txt`)).to.equal('base meta[1].txt');
             expect(git(local, 'show', `${manifest.snapshotSha}:odd/meta*.txt`)).to.equal('base meta*.txt');
             expect(git(local, 'show', `${manifest.snapshotSha}:odd/tab\tname.txt`)).to.equal('base tab\tname.txt');
         }
