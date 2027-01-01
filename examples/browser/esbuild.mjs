@@ -5,6 +5,7 @@
 import { browserOptions, watch } from './gen-esbuild.browser.mjs';
 import { nodeOptions } from './gen-esbuild.node.mjs';
 import { exposeModulePlugin } from '@theia/bundle-plugin';
+import { createEnglishOnlyNlsMetadataPlugin } from '../../scripts/qaap-english-only-nls-plugin.mjs';
 import { createExternalOnigWasmPlugin } from '../../scripts/qaap-onig-wasm-plugin.mjs';
 import esbuild from 'esbuild';
 import { createHash } from 'node:crypto';
@@ -224,44 +225,11 @@ function isQaapLocalizationEnabled() {
     }
 }
 
-const englishOnlyNlsMetadataPlugin = {
-    name: 'qaap-english-only-nls-metadata',
-    setup(build) {
-        if (isQaapLocalizationEnabled()) {
-            return;
-        }
-        build.onLoad({ filter: /[\\/]packages[\\/]core[\\/]src[\\/]common[\\/]i18n[\\/]nls\.metadata\.json$/ }, () => ({
-            contents: '{"keys":{},"messages":{}}',
-            loader: 'json',
-        }));
-        build.onLoad({ filter: /[\\/]packages[\\/]core[\\/]lib[\\/]common[\\/]nls\.js$/ }, async args => {
-            const source = await fs.promises.readFile(args.path, 'utf8');
-            const target = 'if (nls.localization) {\n            const key = getDefaultKey(defaultValue);';
-            const normalized = source.replace(/\r\n/g, '\n');
-            if (!normalized.includes(target)) {
-                return { errors: [{ text: `[qaap] expected localizeByDefault pattern not found in ${args.path}` }] };
-            }
-            const localizationImport = normalized.match(/\bimport\s*\{\s*Localization(?:\s+as\s+([\w$]+))?\s*\}\s*from\s*['"]\.\/i18n\/localization\.js['"]/);
-            if (!localizationImport) {
-                return { errors: [{ text: `[qaap] expected ESM Localization import in ${args.path}` }] };
-            }
-            const localizationName = localizationImport[1] || 'Localization';
-            const replacement = [
-                'if (nls.localization) {',
-                '            const replacement = nls.localization.replacements?.[defaultValue];',
-                "            if (typeof replacement === 'string') {",
-                `                return ${localizationName}.format(replacement, args);`,
-                '            }',
-                '            if (!nls.localization.languagePack) {',
-                `                return ${localizationName}.format(defaultValue, args);`,
-                '            }',
-                '            const key = getDefaultKey(defaultValue);',
-            ].join('\n');
-            const contents = normalized.replace(target, replacement) + theiaExposeSuffix('@theia/core/lib/common/nls');
-            return { contents, loader: 'js', resolveDir: path.dirname(args.path) };
-        });
-    },
-};
+/**
+ * The plugin and its guard live in `scripts/qaap-english-only-nls-plugin.mjs` so that
+ * `scripts/qaap-esbuild-shims.test.mjs` can bundle the real core `nls.js` with it.
+ */
+const englishOnlyNlsMetadataPlugin = createEnglishOnlyNlsMetadataPlugin({ isLocalizationEnabled: isQaapLocalizationEnabled });
 
 const vendorShimPlugin = {
     name: 'qaap-vendor-shims',

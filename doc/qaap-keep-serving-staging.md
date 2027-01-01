@@ -58,7 +58,9 @@ Each one needs its own check; none is covered by steps 1 to 9.
 | 17 | Two tabs of the same user, one kept | The second tab reaches the kept backend; "Update now" from one tab is seen by the other. |
 | 18 | `docker kill` of a kept backend (restart policy on failure) and a control-plane restart | The backend comes back on A; `staleImageSince` survives the restart; the refresher then replaces it. |
 | 19 | Five tenants kept at once | Memory and disk stay within the limits below; refreshes run one at a time. |
-| 20 | A turn of 13 h on an overdue backend | It is cut at the absolute cap (12 h) and the log says how many turns were cut; the turn resumes (auto-resume, up to two). |
+| 20 | At the image-age cap with a fresh turn active | The first refresh after 12 h cuts reported turns and replaces A with B. A recent persisted turn resumes automatically (up to twice). A turn past 180 min does not resume. |
+
+For step 20, steps 1–3 set up the first image A, start activity, and deploy B while keeping A serving. After the default 2 h keep window, keep a request or turn active at every backend refresh sweep until the 12 h stale-image cap. Rotate turns before the default `QAAP_MAX_TURN_MINUTES=180` limit and start the final turn shortly before the cap. The backend is replaced on the first sweep after 12 h even while `/busy` is true. Check the cut-count log, then confirm B serves and a new process reads and resumes the persisted turn. A single 13 h turn is invalid because the per-turn watchdog ends it first.
 
 ## Numeric criteria (proposal, to be confirmed by the owner)
 

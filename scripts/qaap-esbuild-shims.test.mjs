@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createEnglishOnlyNlsMetadataPlugin } from './qaap-english-only-nls-plugin.mjs';
 import { createExternalOnigWasmPlugin } from './qaap-onig-wasm-plugin.mjs';
 
 const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -100,4 +101,104 @@ test('the emitted frontend chunks do not assign module.exports inside an ESM-wra
     assert.ok(outputs.length > 0, 'the metafile lists frontend chunks');
     const offenders = outputs.filter(output => esmWrappedModuleExportsPattern.test(fs.readFileSync(path.join(browserDir, output), 'utf8')));
     assert.deepEqual(offenders, []);
+});
+
+/** Core's compiled `nls.js` and the metadata it imports from `lib` (the path the browser bundle resolves). */
+const coreNlsPath = path.join(repoRoot, 'packages', 'core', 'lib', 'common', 'nls.js');
+/** The stub filter as it was before Theia 1.78: it matched only the source path, so `lib` shipped in full. */
+const sourceOnlyMetadataFilter = /[\\/]packages[\\/]core[\\/]src[\\/]common[\\/]i18n[\\/]nls\.metadata\.json$/;
+const englishOnlyGuardMessage = /\[qaap\] English-only build ships the full nls\.metadata\.json/;
+
+/** Bundles `entryText` as an ESM browser module with the English-only plugin and returns the output path. */
+// eslint-disable-next-line @theia/explicit-return-type -- JavaScript has no return type syntax; the JSDoc above documents it.
+async function bundleEnglishOnly(entryText, outDir, pluginOptions, buildOptions = {}) {
+    const entry = path.join(outDir, 'entry.mjs');
+    const outfile = path.join(outDir, 'bundle.mjs');
+    fs.writeFileSync(entry, entryText);
+    await esbuild.build({
+        entryPoints: [entry],
+        outfile,
+        bundle: true,
+        format: 'esm',
+        platform: 'browser',
+        target: 'es2022',
+        metafile: true,
+        logLevel: 'silent',
+        plugins: [createEnglishOnlyNlsMetadataPlugin(pluginOptions)],
+        ...buildOptions,
+    });
+    return outfile;
+}
+
+test('English-only NLS: localizeByDefault keeps the formatted English text, replacements win, and no metadata is bundled', async () => {
+    assert.ok(fs.existsSync(coreNlsPath), 'packages/core must be compiled first (npx tsc -b packages/core)');
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-english-nls-'));
+    try {
+        const outfile = await bundleEnglishOnly(`import { nls } from ${JSON.stringify(coreNlsPath)};
+export const plain = () => nls.localizeByDefault('Hello {0}', 'World');
+export const replaced = () => nls.localizeByDefault('Save {0}', 'file');
+export const setLocalization = value => { nls.localization = value; };
+`, outDir, { isLocalizationEnabled: () => false });
+        // The real metadata is about 3 MB; with the stub the whole bundle stays small.
+        assert.ok(fs.statSync(outfile).size < 256 * 1024, `bundle is ${fs.statSync(outfile).size} bytes`);
+
+        const mod = await import(pathToFileURL(outfile).href);
+        assert.equal(mod.plain(), 'Hello World');
+        mod.setLocalization({ replacements: { 'Save {0}': 'Guardar {0}' } });
+        assert.equal(mod.replaced(), 'Guardar file');
+        assert.equal(mod.plain(), 'Hello World');
+    } finally {
+        fs.rmSync(outDir, { recursive: true, force: true });
+    }
+});
+
+test('English-only NLS guard fails the build when the real nls.metadata.json reaches the output', async () => {
+    assert.ok(fs.existsSync(coreNlsPath), 'packages/core must be compiled first (npx tsc -b packages/core)');
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-english-nls-'));
+    try {
+        await assert.rejects(
+            bundleEnglishOnly(`import { nls } from ${JSON.stringify(coreNlsPath)};\nexport const plain = () => nls.localizeByDefault('Hello');\n`,
+                outDir, { isLocalizationEnabled: () => false, metadataFilter: sourceOnlyMetadataFilter }),
+            error => englishOnlyGuardMessage.test(error.message),
+        );
+    } finally {
+        fs.rmSync(outDir, { recursive: true, force: true });
+    }
+});
+
+test('English-only NLS guard stays quiet for a build that never loads core nls.js', async () => {
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-english-nls-'));
+    try {
+        const outfile = await bundleEnglishOnly('export const value = 1;\n', outDir,
+            { isLocalizationEnabled: () => false, metadataFilter: sourceOnlyMetadataFilter });
+        assert.ok(fs.existsSync(outfile));
+    } finally {
+        fs.rmSync(outDir, { recursive: true, force: true });
+    }
+});
+
+test('English-only NLS plugin does nothing while localization is enabled', async () => {
+    assert.ok(fs.existsSync(coreNlsPath), 'packages/core must be compiled first (npx tsc -b packages/core)');
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-english-nls-'));
+    try {
+        const outfile = await bundleEnglishOnly(`import { nls } from ${JSON.stringify(coreNlsPath)};\nexport const plain = () => nls.localizeByDefault('Hello');\n`,
+            outDir, { isLocalizationEnabled: () => true, metadataFilter: sourceOnlyMetadataFilter });
+        assert.ok(fs.statSync(outfile).size > 1024 * 1024, 'the full metadata ships when localization is enabled');
+    } finally {
+        fs.rmSync(outDir, { recursive: true, force: true });
+    }
+});
+
+test('English-only NLS guard needs metafile to see the output', async () => {
+    assert.ok(fs.existsSync(coreNlsPath), 'packages/core must be compiled first (npx tsc -b packages/core)');
+    const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-english-nls-'));
+    try {
+        await assert.rejects(
+            bundleEnglishOnly(`import { nls } from ${JSON.stringify(coreNlsPath)};\nexport const plain = () => nls.localizeByDefault('Hello');\n`,
+                outDir, { isLocalizationEnabled: () => false }, { metafile: false }),
+            error => /needs metafile: true/.test(error.message),
+        );
+    } finally {
+        fs.rmSync(outDir, { recursive: true, force: true });
+    }
 });

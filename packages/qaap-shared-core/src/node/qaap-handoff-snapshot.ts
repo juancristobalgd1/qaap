@@ -264,6 +264,10 @@ export interface QaapHandoffSnapshotCommit {
 
 const EMPTY_TREE_INPUT = '';
 
+/** Keep batched git arguments below Windows' command-line limit, including git's fixed argument overhead. */
+const OMIT_PATHSPEC_BATCH_BYTES = 16 * 1024;
+const OMIT_PATHSPEC_BATCH_COUNT = 64;
+
 /**
  * Commit the working tree of `cwd` as a child of HEAD, through throwaway indexes (the real index is never touched):
  * the tree is {@link snapshotWorktreeTree}'s, then every changed path under the deny-list or above the size cap is put
@@ -592,13 +596,11 @@ async function deriveQaapHandoffUploadWithout(git: QaapHandoffGit, cwd: string, 
     });
     try {
         await gitOk(git, cwd, ['read-tree', `${snapshotSha}^{tree}`], { env });
+        const baseEntries = await listOmittedBaseEntries(git, cwd, baseSha, omitPaths);
         const lines: string[] = [];
         for (const omitted of omitPaths) {
-            // `ls-tree -z P -- path`: "<mode> <type> <sha>\t<path>\0" when the pushed base has it.
-            const listed = await gitOk(git, cwd, ['ls-tree', '-z', baseSha, '--', omitted]);
-            const entry = listed.split('\0').find(line => line.endsWith(`\t${omitted}`));
-            const match = entry ? /^(\d+) blob ([0-9a-f]+)\t/.exec(entry) : undefined;
-            lines.push(match ? `${match[1]} ${match[2]}\t${omitted}\0` : `0 ${'0'.repeat(snapshotSha.length)}\t${omitted}\0`);
+            const entry = baseEntries.get(omitted);
+            lines.push(entry ? `${entry.mode} ${entry.sha}\t${omitted}\0` : `0 ${'0'.repeat(snapshotSha.length)}\t${omitted}\0`);
         }
         if (lines.length > 0) {
             await gitOk(git, cwd, ['update-index', '-z', '--index-info'], { env, input: lines.join('') });
@@ -614,6 +616,66 @@ async function deriveQaapHandoffUploadWithout(git: QaapHandoffGit, cwd: string, 
     } finally {
         await remove([index, `${index}.lock`]).catch(() => undefined);
     }
+}
+
+interface QaapHandoffBaseBlobEntry {
+    readonly mode: string;
+    readonly sha: string;
+}
+
+/**
+ * Read the pushed-base version for each omit path. Ordinary pathspecs are grouped into bounded commands. Pathspec
+ * syntax (magic, wildcards, escapes) stays one command per path so Git applies each pattern in its original context.
+ */
+async function listOmittedBaseEntries(git: QaapHandoffGit, cwd: string, baseSha: string,
+    omitPaths: readonly string[]): Promise<Map<string, QaapHandoffBaseBlobEntry>> {
+    const entries = new Map<string, QaapHandoffBaseBlobEntry>();
+    let batch: string[] = [];
+    let batchBytes = 0;
+    const read = async (paths: readonly string[]): Promise<void> => {
+        if (paths.length === 0) {
+            return;
+        }
+        // `ls-tree -z P -- path...`: NUL-delimited entries preserve tabs, Unicode and arbitrary path bytes.
+        const listed = await gitOk(git, cwd, ['ls-tree', '-z', baseSha, '--', ...paths]);
+        for (const line of listed.split('\0')) {
+            const separator = line.indexOf('\t');
+            if (separator < 0) {
+                continue;
+            }
+            const match = /^(\d+) blob ([0-9a-f]+)$/.exec(line.slice(0, separator));
+            if (!match) {
+                continue;
+            }
+            const file = line.slice(separator + 1);
+            for (const omitted of paths) {
+                if (file === omitted) {
+                    entries.set(omitted, { mode: match[1], sha: match[2] });
+                }
+            }
+        }
+    };
+    const flush = async (): Promise<void> => {
+        await read(batch);
+        batch = [];
+        batchBytes = 0;
+    };
+    for (const omitted of omitPaths) {
+        // Keep pathspecs whose Git syntax can alter another argument out of shared invocations.
+        if (omitted.startsWith(':') || /[*?\\[]/.test(omitted)) {
+            await flush();
+            await read([omitted]);
+            continue;
+        }
+        const bytes = Buffer.byteLength(omitted, 'utf8') + 1;
+        if (batch.length > 0 && (batch.length >= OMIT_PATHSPEC_BATCH_COUNT || batchBytes + bytes > OMIT_PATHSPEC_BATCH_BYTES)) {
+            await flush();
+        }
+        batch.push(omitted);
+        batchBytes += bytes;
+    }
+    await flush();
+    return entries;
 }
 
 /** What a move uploads: the snapshot as is, or (with omitted paths) the derived upload on the pushed base. */

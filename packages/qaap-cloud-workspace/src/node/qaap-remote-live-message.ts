@@ -168,6 +168,11 @@ function jsonBytes(value: unknown): number {
     return Buffer.byteLength(JSON.stringify(value), 'utf8');
 }
 
+/** Bytes contributed by one item inside a JSON array, including JSON's null encoding for undefined array entries. */
+function jsonArrayItemBytes(value: unknown): number {
+    return Buffer.byteLength(JSON.stringify([value]), 'utf8') - 2;
+}
+
 /** True for a trace event or segment that is a tool call (its `result` is what gets emptied first). */
 function isToolItem(item: Record<string, unknown>): boolean {
     return item.type === 'tool_call' || item.type === 'tool';
@@ -195,8 +200,18 @@ function shrinkToLimit(document: Record<string, unknown>): void {
         }
     }
     for (const field of ['traceEvents', 'segments'] as const) {
-        while (jsonBytes(document) > QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES && Array.isArray(document[field]) && (document[field] as unknown[]).length > 0) {
-            (document[field] as unknown[]).shift();
+        const list = document[field];
+        if (!Array.isArray(list)) {
+            continue;
+        }
+        let dropCount = 0;
+        while (total > QAAP_REMOTE_LIVE_MESSAGE_MAX_BYTES && dropCount < list.length) {
+            // Removing the first item also removes the following comma when another item remains.
+            total -= jsonArrayItemBytes(list[dropCount]) + (list.length - dropCount > 1 ? 1 : 0);
+            dropCount++;
+        }
+        if (dropCount > 0) {
+            document[field] = list.slice(dropCount);
         }
     }
 }
