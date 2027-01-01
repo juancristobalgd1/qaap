@@ -116,4 +116,40 @@ describe('QaapArchiveExtractor', () => {
         expect(await fs.lstat(path.join(destination, 'internal-symlink')).then(() => true, () => false)).to.equal(false);
         expect(await fs.lstat(path.join(destination, 'internal-hardlink')).then(() => true, () => false)).to.equal(false);
     });
+
+    /** Simulates a Windows host, whose native separator is `\`, so the conversion is tested on every platform. */
+    class WindowsSeparatorArchiveExtractor extends QaapArchiveExtractor {
+        protected override readonly nativeSeparator: string = '\\';
+
+        convert(nativePath: string): string {
+            return this.toContractPath(nativePath);
+        }
+    }
+
+    /** Simulates a POSIX host, whose backslash is a legal file name character. */
+    class PosixSeparatorArchiveExtractor extends QaapArchiveExtractor {
+        protected override readonly nativeSeparator: string = '/';
+
+        convert(nativePath: string): string {
+            return this.toContractPath(nativePath);
+        }
+    }
+
+    it('converts native Windows separators to the / separator of the Theia contract', async () => {
+        const windows = new WindowsSeparatorArchiveExtractor();
+        expect(windows.convert('extension\\package.json')).to.equal('extension/package.json');
+        expect(windows.convert('extension\\nested\\file.txt')).to.equal('extension/nested/file.txt');
+
+        const zip = new JSZip();
+        zip.file('extension/package.json', '{"name":"windows"}');
+        const archive = await zip.generateAsync({ type: 'nodebuffer' });
+        const files = await windows.readFiles(archive, { filter: entryPath => entryPath === 'extension/package.json' });
+        expect(files.map(file => file.path)).to.deep.equal(['extension/package.json']);
+    });
+
+    it('leaves a backslash in a POSIX file name untouched', () => {
+        const posix = new PosixSeparatorArchiveExtractor();
+        expect(posix.convert('odd\\name.txt')).to.equal('odd\\name.txt');
+        expect(posix.convert('extension/package.json')).to.equal('extension/package.json');
+    });
 });
