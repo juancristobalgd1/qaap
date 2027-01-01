@@ -1,5 +1,15 @@
 # Handoff
 
+## 2027-01-01 — Ronda 7 de QA: plugins del IDE, «Create PR» y panel Changes (rama `fix/qa-dot-r7`)
+
+**Causas demostradas:** (1) Theia 1.78: `removeFromCache` falla con los JSON importados desde ESM, así que ningún plugin de VS Code arranca (Git, TypeScript, ESLint...). Solo ocurre sin empaquetar, que es como corre producción; Playwright prueba el empaquetado. (2) «Create PR» contaba commits contra el `main` local atrasado en vez de `origin/main`.
+
+**Hecho:** ambos arreglos; el panel Changes se vacía al cambiar de tarea; el botón de publicar se relee al acabar el turno, al volver a la pestaña y cuando Changes lee otro estado. `scripts/qaap-image-plugin-host-check.js` carga un plugin en la imagen exacta antes de desplegar.
+
+**Validado en local:** suites de core, plugin-ext, plugin-ext-vscode, qaap-diff-review, qaap-composer y qaap-work-hub.
+
+**Pendiente:** probar en staging con sesión real (Source Control, cambio de tarea, «Create PR»). Dos modelos visuales gratuitos de OpenRouter fallan tras leer un PNG: solo se guarda el mensaje «This model is unavailable», no el error del proveedor, así que la causa sigue sin determinar. Retirar la entrada de drift de `dynamic-require.ts` cuando Theia lo corrija.
+
 ## 2026-12-31 — Decisiones finales: contrato en profundidad uno con hojas, sandbox que reutiliza (rama `perf/10wh-r9-keep-serving`)
 
 **Contrato (point A):** el check sigue solo los imports directos de valor de los archivos del canal (los 45 listados primero). Los 14 archivos que entraron como dependencias son hojas (`LEAVES` en `scripts/qaap-tenant-contract-check.js`): forman parte del fingerprint, pero sus propios imports no se siguen. 42 exenciones nuevas con razón corta, más las dos que ya existían (orquestador y contrato). Se eliminó `scripts/qaap-tenant-contract-baseline.txt`. Lo que el check no ve: cambios de significado dentro de un archivo listado, y dependencias a más de un import del canal.

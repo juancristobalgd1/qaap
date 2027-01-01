@@ -6,7 +6,7 @@ TEST_ROOT="$(mktemp -d -t qaap-image-test.XXXXXXXX)"
 cleanup() { case "$TEST_ROOT" in */qaap-image-test.*) rm -rf -- "$TEST_ROOT" ;; *) exit 2 ;; esac; }
 trap cleanup EXIT
 mkdir -p "$TEST_ROOT/scripts" "$TEST_ROOT/bin"
-for file in qaap-image-smoke.sh qaap-verify-launch-readiness.sh qaap-verify-auth-api-gate.sh qaap-release-config-check.js qaap-image-runtime-check.js qaap-image-agent-uid-check.js; do
+for file in qaap-image-smoke.sh qaap-verify-launch-readiness.sh qaap-verify-auth-api-gate.sh qaap-release-config-check.js qaap-image-runtime-check.js qaap-image-agent-uid-check.js qaap-image-plugin-host-check.js; do
     sed 's/\r$//' "$SOURCE/$file" > "$TEST_ROOT/scripts/$file"
 done
 cat > "$TEST_ROOT/bin/docker" <<'MOCK'

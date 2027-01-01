@@ -202,6 +202,10 @@ const ALLOWED = [
     // Generated CommonJS re-export facade: Node's ESM named-export detection needs
     // these static names for the application-package env helpers added by Qaap.
     /^packages\/core\/shared\/@theia\/application-package\/index\.cjs$/,
+    // Theia 1.78 bug: removeFromCache throws on the plain `{ exports, loaded }` cache entries that ESM
+    // JSON imports leave (upstream master still has the unguarded `mod.id.endsWith`). Retire with upstream's fix.
+    /^packages\/core\/src\/node\/dynamic-require\.ts$/,
+    /^packages\/core\/src\/node\/dynamic-require\.spec\.ts$/,
     /^packages\/mini-browser\/src\/browser\/mini-browser-content\.ts$/,
     /^packages\/monaco\/src\/browser\/monaco-frontend-module\.ts$/,
     /^packages\/monaco\/src\/browser\/monaco-quick-input-service\.ts$/,

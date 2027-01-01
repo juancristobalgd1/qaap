@@ -36,7 +36,8 @@ export function dynamicRequire<T = any>(id: string): T {
  */
 export function removeFromCache(filter: (mod: NodeJS.Module) => boolean): void {
     Object.entries(nodeRequire.cache).forEach(([key, mod]) => {
-        if (!mod || mod.id.endsWith('.node')) {
+        // Plain `{ exports, loaded }` entries (JSON imported from ESM) have no module tree to unlink.
+        if (!mod || !mod.id || !mod.children || mod.id.endsWith('.node')) {
             return;
         }
         if (filter(mod)) {

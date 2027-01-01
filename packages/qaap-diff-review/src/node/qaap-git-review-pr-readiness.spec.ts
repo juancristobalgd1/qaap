@@ -72,4 +72,41 @@ describe('QaapGitReviewEndpoint.readPrReadiness (integration, real git)', () => 
         expect(readiness?.canCreatePr).to.equal(false);
         expect(readiness?.aheadCount).to.equal(0);
     });
+
+    const commitFile = (name: string): void => {
+        fs.writeFileSync(path.join(repo, name), name);
+        git('add', '-A');
+        git('commit', '-m', name);
+    };
+
+    it('does not offer a PR on a branch from origin/main when the local main lags behind it', async () => {
+        commitFile('b.txt');
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+        git('checkout', '-b', 'feature/x', 'refs/remotes/origin/main');
+        git('update-ref', 'refs/heads/main', 'HEAD~1');
+        const readiness = await endpoint.prReadiness(repo);
+        expect(readiness?.defaultBranch).to.equal('main');
+        expect(readiness?.canCreatePr).to.equal(false);
+        expect(readiness?.aheadCount).to.equal(0);
+    });
+
+    it('offers a PR for a branch with one commit of its own on top of origin/main', async () => {
+        commitFile('b.txt');
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+        git('checkout', '-b', 'feature/x', 'refs/remotes/origin/main');
+        git('update-ref', 'refs/heads/main', 'HEAD~1');
+        commitFile('c.txt');
+        const readiness = await endpoint.prReadiness(repo);
+        expect(readiness?.canCreatePr).to.equal(true);
+        expect(readiness?.aheadCount).to.equal(1);
+    });
+
+    it('counts a local main commit that origin/main does not have yet', async () => {
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+        commitFile('b.txt');
+        git('checkout', '-b', 'feature/x');
+        const readiness = await endpoint.prReadiness(repo);
+        expect(readiness?.canCreatePr).to.equal(true);
+        expect(readiness?.aheadCount).to.equal(1);
+    });
 });

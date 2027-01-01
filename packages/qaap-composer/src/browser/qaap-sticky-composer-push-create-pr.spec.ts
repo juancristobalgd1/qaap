@@ -6,11 +6,12 @@
 import { expect } from 'chai';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
-import { QAAP_GIT_PUSH_PULL_REQUEST_API_PATH } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
+import { QAAP_GIT_PUSH_PULL_REQUEST_API_PATH, type QaapGitPrReadiness } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { useSuiteJSDOM } from '@theia/qaap-mobile-shell/lib/browser/test/qaap-jsdom-suite';
 import { MobileSnackbar } from '@theia/qaap-mobile-shell/lib/browser/mobile-snackbar';
 import {
     isStickyComposerPushCreatePrOffered,
+    isStickyComposerPushCreatePrStateStale,
     readStickyComposerPushCreatePrState,
     type StickyComposerPushCreatePrState,
 } from './qaap-sticky-composer-push-create-pr';
@@ -291,5 +292,158 @@ describe('qaap-sticky-composer-push-create-pr', () => {
             expect(ctx.composerPushCreatePrStateByConversationId.get('conv-1')!.readAt).to.be.a('number');
             expect(ctx.composerPushCreatePrRequestsInFlight.size).to.equal(0);
         });
+    });
+});
+
+describe('qaap-sticky-composer publish state freshness', () => {
+    useSuiteJSDOM();
+
+    type Ctx = MobileProjectsTranscriptStickyComposerUiContext & Record<string, unknown>;
+
+    const worktree = '/tmp/qaap-worktrees/alice/task-2';
+    const github = { id: 'repo', name: 'repo', uri: `file://${worktree}`, github: { owner: 'o', repo: 'r' } } as unknown as MobileProjectEntry;
+    const summary = { id: 'conv-1', cwd: worktree, status: 'idle' } as unknown as QaapAgentConversationSummaryDTO;
+    const tick = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+
+    let streaming: typeof import('./mobile-projects-transcript-sticky-composer-ui-streaming');
+    let originalFetch: typeof fetch;
+    let originalShow: typeof MobileSnackbar.show;
+    let reads: number;
+    let refreshes: number;
+    let gate: Promise<void> | undefined;
+    let changes: (read: number) => Record<string, unknown>;
+
+    before(() => {
+        const globals = globalThis as unknown as { DragEvent?: unknown };
+        if (!globals.DragEvent) {
+            globals.DragEvent = class DragEvent { };
+        }
+        streaming = require('./mobile-projects-transcript-sticky-composer-ui-streaming');
+    });
+
+    beforeEach(() => {
+        originalFetch = globalThis.fetch;
+        originalShow = MobileSnackbar.show;
+        (MobileSnackbar as unknown as { show: typeof MobileSnackbar.show }).show = () => undefined;
+        reads = 0;
+        refreshes = 0;
+        gate = undefined;
+        changes = () => ({ files: [], prReadiness: { canCreatePr: true, aheadCount: 1, defaultBranch: 'main' } });
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+            if (!String(input).includes('/changes?root=')) {
+                return new Response('{}', { status: 404 });
+            }
+            reads += 1;
+            const answer = changes(reads);
+            if (gate && reads === 1) {
+                await gate;
+            }
+            return new Response(JSON.stringify(answer), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }) as typeof fetch;
+    });
+
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
+        (MobileSnackbar as unknown as { show: typeof MobileSnackbar.show }).show = originalShow;
+        delete (document as unknown as { visibilityState?: string }).visibilityState;
+    });
+
+    function createCtx(): Ctx {
+        const ctx = {
+            composerPushCreatePrStateByConversationId: new Map<string, StickyComposerPushCreatePrState>(),
+            composerPushCreatePrRequestsInFlight: new Set<string>(),
+            isComposerBackgroundWorkAllowed: () => true,
+            resolveComposerWorkspaceRoot: () => worktree,
+            refreshComposerActivityStack: () => { refreshes += 1; },
+            host: {
+                transcriptComposerSummary: summary,
+                transcriptComposerProject: github,
+                transcriptLastConv: undefined,
+                projects: [github],
+                conversations: undefined,
+                transcriptPreviewRequestRunning: false,
+                transcriptPreviewRequestPending: false,
+            },
+            composerAgentWorkingSince: undefined,
+            composerAgentTurnEndedAt: undefined,
+            composerPreviewLastCheckedAt: 0,
+            composerPreviewNextProbeAt: 0,
+        } as unknown as Ctx;
+        ctx.refreshComposerPushCreatePrStateIfNeeded = (project, conversation) =>
+            streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, project, conversation);
+        return ctx;
+    }
+
+    /** Enough of the composer for one pass of the activity-stack options (the turn-end and tab-return paths). */
+    function optionsCtx(working: boolean): Ctx {
+        const ctx = createCtx();
+        Object.assign(ctx, {
+            isTranscriptStickyComposerAgentWorking: () => working,
+            resolveComposerActivityFilesForStack: () => ({ files: [] }),
+            refreshComposerActivityGitFilesIfNeeded: async () => undefined,
+            resolveComposerPreviewRuntime: () => ({ projectId: github.id, dependenciesInstalled: false, phase: 'idle', fallbackPreviewUrls: [] }),
+            syncComposerPreviewAvailability: () => undefined,
+            hasComposerFileActivity: () => false,
+            hasComposerCommittableChangesFromGit: () => false,
+            peekTranscriptComposerChangedFilesExpanded: () => false,
+            remountTranscriptStickyComposer: () => undefined,
+            verifiedComposerPreview: undefined,
+        });
+        return ctx;
+    }
+
+    it('the end of a turn reads the publish state again in the same pass', async () => {
+        const ctx = optionsCtx(false);
+        ctx.composerPushCreatePrStateByConversationId.set('conv-1', { clean: true, canCreatePr: true, readAt: Date.now() });
+        ctx.composerAgentWorkingSince = Date.now() - 5_000;
+        streaming.buildTranscriptComposerActivityOptionsExtracted(ctx, github, summary);
+        await tick();
+        expect(reads).to.equal(1);
+        expect(ctx.composerPushCreatePrStateByConversationId.get('conv-1')).to.deep.include({ clean: true, canCreatePr: true });
+    });
+
+    it('drops a read that an invalidation overtook, and reads once more', async () => {
+        const ctx = createCtx();
+        let release!: () => void;
+        gate = new Promise<void>(resolve => { release = resolve; });
+        changes = read => ({ files: [], prReadiness: { canCreatePr: read === 1, aheadCount: 1 } });
+        ctx.composerPushCreatePrStateByConversationId.set('conv-1', { clean: true, canCreatePr: true, readAt: Date.now() - 61_000 });
+        const first = streaming.refreshComposerPushCreatePrStateIfNeededExtracted(ctx, github, summary);
+        // While the first read is in flight the Changes panel reports another readiness: the state is invalidated.
+        ctx.composerPushCreatePrStateByConversationId.set('conv-1', { clean: true, canCreatePr: true, readAt: Date.now() });
+        streaming.reconcileComposerPublishReadinessExtracted(ctx, github, summary, { canCreatePr: false, aheadCount: 0 });
+        release();
+        await first;
+        expect(reads).to.equal(2);
+        expect(ctx.composerPushCreatePrStateByConversationId.get('conv-1')).to.deep.include({ canCreatePr: false });
+    });
+
+    it('reads again only when the Changes readiness differs from the composer\'s', async () => {
+        const ctx = createCtx();
+        ctx.composerPushCreatePrStateByConversationId.set('conv-1', { clean: true, canCreatePr: true, readAt: Date.now() });
+        streaming.reconcileComposerPublishReadinessExtracted(ctx, github, summary, { canCreatePr: true, aheadCount: 2 });
+        await tick();
+        expect(reads).to.equal(0);
+        streaming.reconcileComposerPublishReadinessExtracted(ctx, github, summary, { canCreatePr: false, aheadCount: 0 } as QaapGitPrReadiness);
+        await tick();
+        expect(reads).to.equal(1);
+    });
+
+    it('coming back to the tab reads the visible task\'s publish state again, and a hidden tab does not', () => {
+        const ctx = optionsCtx(false);
+        ctx.composerPushCreatePrStateByConversationId.set('conv-1', { clean: true, canCreatePr: true, readAt: Date.now() });
+        streaming.buildTranscriptComposerActivityOptionsExtracted(ctx, github, summary);
+
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        document.dispatchEvent(new window.Event('visibilitychange'));
+        expect(ctx.composerPushCreatePrStateByConversationId.has('conv-1')).to.equal(true);
+
+        const before = refreshes;
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+        document.dispatchEvent(new window.Event('visibilitychange'));
+        const shown = ctx.composerPushCreatePrStateByConversationId.get('conv-1');
+        expect(shown?.canCreatePr, 'the button stays while it is read again').to.equal(true);
+        expect(isStickyComposerPushCreatePrStateStale(shown, Date.now())).to.equal(true);
+        expect(refreshes).to.be.greaterThan(before);
     });
 });
