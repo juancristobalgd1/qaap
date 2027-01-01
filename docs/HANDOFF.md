@@ -4,7 +4,11 @@
 
 **Hecho:** `examples/ovsx-router-config.json` ya no lista el registro `mock` de Theia: su URL `${self}` solo la resuelve `@theia/api-samples`, que Qaaq no incluye, y desde la 1.78 rompía toda búsqueda con «Invalid URL». El panel derecho del IDE recupera su borde izquierdo. La cabecera del IDE mide 52 px y coloca el botón lateral y el interruptor IDE | ADE igual que la barra del ADE, en web y en escritorio.
 
-**Pendiente:** ver el resultado en staging y en la app de escritorio real (solo se simuló su clase CSS en el navegador).
+**Instalar extensiones:** la descarga redirige a `openvsx.eclipsecontent.org`, que el proxy de salida bloqueaba; se añade ese host exacto a `allowed-domains.txt`.
+
+**Validado en staging con sesión real:** búsqueda, borde y cabecera con el código desplegado. La instalación se probó con el host añadido a mano en la cuenta, porque staging no reconstruye el proxy; producción sí lo hace al desplegar.
+
+**Pendiente:** ver la cabecera en la app de escritorio real. Instalar una extensión que falla no muestra ningún aviso, solo el log del backend.
 
 ## 2027-01-01 — Ronda 7 de QA: plugins del IDE, «Create PR» y panel Changes (PR #1047, en producción)
 

@@ -90,6 +90,9 @@ plausible.io
 # Product dependencies found blocked in production (Oct 26): OpenCode model list, Open VSX AI registry
 .opencode.ai
 .open-vsx.org
+# Open VSX redirects every .vsix download here, so the IDE could find extensions but not install them (Jan 1).
+# Exact host on purpose (no leading dot).
+openvsx.eclipsecontent.org
 # Antigravity CLI (agy, Nov 15): sign-in and Google endpoints are already covered by accounts.google.com and
 # .googleapis.com (oauth2, cloudcode-pa, generativelanguage, play). The agy binary is pinned in the image, so its
 # update manifest host (*.run.app) is deliberately not listed.
