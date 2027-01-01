@@ -1,0 +1,165 @@
+/********************************************************************************
+ * Copyright (C) 2027 Theia contributors and Qaap product fork.
+ *
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-only WITH Classpath-exception-2.0
+ ********************************************************************************/
+
+/*-----------------------------------------------------------------------------
+| "Do you trust the authors of the files in this folder?" dialog geometry.
+|
+| Upstream (`@theia/workspace`) indents the description and the folder box by
+| the icon width, pads the content twice, leaves an empty 30 px title bar above
+| the question and lets the buttons overhang the text column. Here every inset
+| is one value: the title row, description, folder box and button row share the
+| same left and right edges, the space above the title equals the space below
+| the buttons, and the two buttons are equal halves of one grid row.
+|
+| Colours are not touched: the title bar keeps `statusBar` colours from the
+| dialog's own rules, the rest keeps the `editorWidget` colours.
+|-----------------------------------------------------------------------------*/
+
+.lm-Widget.dialogOverlay.workspace-trust-dialog .dialogBlock {
+    /* Left and right inset of the whole dialog content, and the height of the
+       title bar, which is also the space below the buttons. */
+    --qaap-trust-side: calc(var(--theia-ui-padding) * 4);
+    --qaap-trust-bar: calc(var(--theia-ui-padding) * 4);
+}
+
+/* Title bar: only as tall as the close glyph needs. The glyph box is centred,
+   so its top and right distances to the dialog edge are equal. */
+.lm-Widget.dialogOverlay.workspace-trust-dialog .dialogTitle {
+    flex: none;
+    height: var(--qaap-trust-bar);
+    min-height: 0;
+    padding: 0 calc((var(--qaap-trust-bar) - 14px) / 2) 0 0;
+}
+
+.lm-Widget.dialogOverlay.workspace-trust-dialog .dialogTitle i.closeButton {
+    box-sizing: border-box;
+    width: 14px;
+    height: 14px;
+    min-width: 0;
+    min-height: 0;
+    font-size: 14px;
+    line-height: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+/* The insets live on `.workspace-trust-content`, so the dialog content itself
+   has none and every child starts on the same edge. */
+.lm-Widget.dialogOverlay.workspace-trust-dialog .dialogContent {
+    padding: 0;
+}
+
+.lm-Widget.dialogOverlay.workspace-trust-dialog .workspace-trust-content {
+    box-sizing: border-box;
+    min-width: 0;
+    padding: 0 var(--qaap-trust-side);
+}
+
+.lm-Widget.dialogOverlay.workspace-trust-dialog .workspace-trust-header {
+    align-items: flex-start;
+}
+
+/* The shield sits on the first title line: same line height as the title, so
+   its centre lines up with the first line of text. `!important` matches the
+   upstream rule it replaces. */
+.lm-Widget.dialogOverlay.workspace-trust-dialog .workspace-trust-header i {
+    flex: none;
+    font-size: calc(var(--theia-ui-font-size2) * 1.3) !important;
+    line-height: var(--theia-content-line-height);
+    height: var(--theia-content-line-height);
+}
+
+.lm-Widget.dialogOverlay.workspace-trust-dialog .workspace-trust-title {
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+
+.lm-Widget.dialogOverlay.workspace-trust-dialog .workspace-trust-description,
+.lm-Widget.dialogOverlay.workspace-trust-dialog .workspace-trust-folder {
+    margin: 0;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.lm-Widget.dialogOverlay.workspace-trust-dialog .workspace-trust-folder {
+    overflow-wrap: anywhere;
+}
+
+/* Buttons: one grid row, two equal columns, stretched to one height. Upstream
+   sets `padding-bottom` with `!important`; the space below the buttons is the
+   title bar height so the dialog is vertically balanced. */
+.lm-Widget.dialogOverlay.workspace-trust-dialog .dialogControl {
+    display: grid;
+    flex: none;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: calc(var(--theia-ui-padding) * 2);
+    margin: 0;
+    min-height: 0;
+    padding-top: calc(var(--theia-ui-padding) * 3);
+    padding-left: var(--qaap-trust-side);
+    padding-right: var(--qaap-trust-side);
+    padding-bottom: var(--qaap-trust-bar) !important;
+}
+
+.lm-Widget.dialogOverlay.workspace-trust-dialog .dialogControl .theia-button {
+    box-sizing: border-box;
+    width: auto;
+    min-width: 0;
+    min-height: 32px;
+    margin: 0;
+    padding: calc(var(--theia-ui-padding) * 1.5) calc(var(--theia-ui-padding) * 2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    line-height: 1.3;
+    overflow-wrap: break-word;
+}
+
+/* Narrow and touch: the existing mobile dialog rules keep the 44 px targets;
+   here the buttons stack at full width, primary action on top, and the title
+   bar becomes the 44 px close target so the vertical insets stay equal. */
+@media (max-width: 767px), (pointer: coarse) {
+    .lm-Widget.dialogOverlay.workspace-trust-dialog .dialogBlock {
+        --qaap-trust-side: calc(var(--theia-ui-padding) * 3);
+        --qaap-trust-bar: 44px;
+    }
+
+    .lm-Widget.dialogOverlay.workspace-trust-dialog .dialogTitle {
+        padding: 0;
+        min-height: 0;
+    }
+
+    .lm-Widget.dialogOverlay.workspace-trust-dialog .dialogTitle i.closeButton {
+        width: 44px;
+        height: 44px;
+        min-width: 44px;
+        min-height: 44px;
+        font-size: var(--q-text-lg, 18px);
+    }
+
+    .lm-Widget.dialogOverlay.workspace-trust-dialog .dialogControl {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .lm-Widget.dialogOverlay.workspace-trust-dialog .dialogControl .theia-button {
+        min-height: 44px;
+        padding: 0 var(--q-space-7, 14px);
+        font-size: var(--theia-ui-font-size1);
+    }
+
+    .lm-Widget.dialogOverlay.workspace-trust-dialog .dialogControl .theia-button.main {
+        order: -1;
+    }
+}
+
+@media (pointer: coarse) {
+    .lm-Widget.dialogOverlay.workspace-trust-dialog .dialogControl .theia-button {
+        min-height: 48px;
+    }
+}
