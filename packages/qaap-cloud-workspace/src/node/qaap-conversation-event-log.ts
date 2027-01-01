@@ -96,6 +96,7 @@ export class QaapConversationEventLog {
         this.bytes += json.length;
         while (this.head < this.entries.length && (this.size > this.maxEvents || this.bytes > this.maxBytes)) {
             this.bytes -= this.entries[this.head].json.length;
+            delete this.entries[this.head];
             this.head++;
         }
         if (this.head > 1024 && this.head * 2 >= this.entries.length) {

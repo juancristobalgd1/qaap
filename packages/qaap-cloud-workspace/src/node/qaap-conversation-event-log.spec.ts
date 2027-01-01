@@ -16,6 +16,24 @@ const deleted = (id: string, cwd = '/w/a'): QaapAgentConversationEvent => ({ typ
 
 describe('QaapConversationEventLog', () => {
 
+    it('releases evicted entry references immediately and replays the retained tail in order', () => {
+        class InspectableEventLog extends QaapConversationEventLog {
+            hasEntryAt(index: number): boolean {
+                return Object.hasOwn(this.entries, index);
+            }
+        }
+
+        const log = new InspectableEventLog({ maxEvents: 2 });
+        log.append(deleted('a'));
+        log.append(deleted('b'));
+        log.append(deleted('c'));
+
+        expect(log.hasEntryAt(0)).to.equal(false);
+        expect(log.hasEntryAt(1)).to.equal(true);
+        expect(log.since(0)).to.equal(undefined);
+        expect(log.since(1)!.map(entry => entry.event.type === 'deleted' && entry.event.conversationId)).to.deep.equal(['b', 'c']);
+    });
+
     it('assigns contiguous sequence numbers and a boot epoch', () => {
         const log = new QaapConversationEventLog();
         expect(log.epoch).to.be.a('string').and.not.equal('');
@@ -40,6 +58,21 @@ describe('QaapConversationEventLog', () => {
         expect(log.since(10)).to.deep.equal([]);
         expect(log.since(11)).to.equal(undefined); // cursor from the future
         expect(log.since(2)).to.equal(undefined);
+    });
+
+    it('replays a slow reconnect while covered and reports a cut cursor after an eviction gap', () => {
+        const log = new QaapConversationEventLog({ epoch: 'boot-slow', maxEvents: 3 });
+        log.append(deleted('a'));
+        log.append(deleted('b'));
+        const slowCursor = log.seq;
+        log.append(deleted('c'));
+        log.append(deleted('d'));
+        expect(log.resume('boot-slow', slowCursor)!.map(entry => entry.event.type === 'deleted' && entry.event.conversationId)).to.deep.equal(['c', 'd']);
+
+        log.append(deleted('e'));
+        log.append(deleted('f'));
+        expect(log.resume('boot-slow', slowCursor)).to.equal(undefined);
+        expect(log.resume('boot-other', log.seq)).to.equal(undefined);
     });
 
     it('survives many wraparounds past the compaction threshold', () => {
@@ -72,6 +105,22 @@ describe('QaapConversationEventLog', () => {
         expect(log.covers(2)).to.equal(true);
         expect(log.since(2)).to.deep.equal([]);
         expect(log.covers(1)).to.equal(false);
+    });
+
+    it('releases a byte-evicted oversized event and retains the next small event', () => {
+        class InspectableEventLog extends QaapConversationEventLog {
+            hasEntryAt(index: number): boolean {
+                return Object.hasOwn(this.entries, index);
+            }
+        }
+
+        const log = new InspectableEventLog({ maxBytes: 128 });
+        log.append(deleted('large', 'x'.repeat(1024 * 1024)));
+        expect(log.hasEntryAt(0)).to.equal(false);
+        const retained = log.append(deleted('small'));
+        expect(log.size).to.equal(1);
+        expect(log.byteSize).to.equal(retained.json.length);
+        expect(log.since(1)![0]).to.equal(retained);
     });
 
     it('refuses to resume across an epoch change', () => {
