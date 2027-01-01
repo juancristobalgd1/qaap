@@ -94,7 +94,8 @@ jobs:
               scripts/qaap-preview-bench.test.mjs \
               scripts/qaap-start-browser.test.mjs \
               scripts/qaap-ovsx-router-config.test.mjs \
-              scripts/qaap-wait.test.mjs
+              scripts/qaap-wait.test.mjs \
+              scripts/qaap-electron-pins.test.js
             node --test scripts/qaap-verify-ci-unit-tests.test.mjs
             node --test scripts/qaap-promotion-workflows.test.mjs
             node scripts/qaap-endpoint-ownership-check.js

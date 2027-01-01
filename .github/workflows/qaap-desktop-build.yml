@@ -58,6 +58,17 @@ jobs:
         shell: bash
         run: bash scripts/qaap-ci-install-native-deps.sh
 
+      # GCC 11 (the ubuntu-22.04 default) cannot compile the V8 headers of Electron 45: native-keymap fails with
+      # "expected identifier before __attribute__". Clang uses the system libstdc++, so the binaries still need no
+      # newer GLIBCXX or GLIBC than stock Ubuntu 22.04 has. The runner stays ubuntu-22.04.
+      - name: Use Clang on Linux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bash scripts/qaap-ci-apt-install.sh clang-15
+          echo "CC=clang-15" >> "$GITHUB_ENV"
+          echo "CXX=clang++-15" >> "$GITHUB_ENV"
+
       - name: Cache Electron binary
         uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
@@ -118,6 +129,7 @@ jobs:
             popd
           fi
           node node_modules/electron/install.js
+          bash scripts/qaap-electron-headers.sh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # https://github.com/microsoft/vscode-ripgrep/issues/9
           PUPPETEER_SKIP_DOWNLOAD: 'true'
