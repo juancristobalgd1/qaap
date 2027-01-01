@@ -29,6 +29,7 @@ import {
 
 const isWindows = process.platform === 'win32';
 const CONV = 'conv-1';
+type HandoffGitResult = Awaited<ReturnType<typeof qaapLocalHandoffGit>>;
 
 function git(cwd: string, ...args: string[]): string {
     const result = spawnSync('git', ['-c', 'core.hooksPath=/dev/null', ...args], {
@@ -367,6 +368,118 @@ describe('qaap-handoff-snapshot against real repositories', function (): void {
         git(local, 'commit', '-q', '-m', 'huge readme');
         const { manifest } = await createQaapHandoffSnapshot(qaapLocalHandoffGit, local, CONV, { maxFileBytes: 1024, omitPaths: ['README.md'] });
         expect(git(local, 'rev-parse', `${manifest.snapshotSha}:README.md`)).to.equal(git(local, 'rev-parse', `${baseSha}:README.md`));
+    });
+
+    it('batches a large omit list while preserving the exact tree, bundle contents and local state', async function (): Promise<void> {
+        this.timeout(120_000);
+        for (let index = 0; index < 200; index++) {
+            write(local, `many/file-${String(index).padStart(3, '0')}.txt`, `base ${index}\n`);
+        }
+        git(local, 'add', '-A');
+        git(local, 'commit', '-q', '-m', 'large omit base');
+        git(local, 'push', '-q', bare, 'main');
+        git(local, 'fetch', '-q', bare, '+refs/heads/main:refs/remotes/origin/main');
+        baseSha = git(local, 'rev-parse', 'HEAD');
+        for (let index = 0; index < 200; index++) {
+            write(local, `many/file-${String(index).padStart(3, '0')}.txt`, `changed ${index}\n`);
+        }
+        const omitPaths = Array.from({ length: 200 }, (_, index) => `many/file-${String(index).padStart(3, '0')}.txt`);
+        const localHead = git(local, 'rev-parse', 'HEAD');
+        const status = git(local, 'status', '--porcelain');
+        let lsTreeCount = 0;
+        const countedGit = async (cwd: string, args: string[], options?: Parameters<typeof qaapLocalHandoffGit>[2]): Promise<HandoffGitResult> => {
+            if (args[0] === 'ls-tree') {
+                lsTreeCount++;
+                expect(args.length).to.be.lessThan(70, 'each bounded batch must fit Windows command line limits');
+                expect(Buffer.byteLength(args.join('\0'), 'utf8')).to.be.lessThan(17 * 1024);
+            }
+            return qaapLocalHandoffGit(cwd, args, options);
+        };
+
+        const { manifest, bundle } = await createQaapHandoffSnapshot(countedGit, local, CONV, { omitPaths, now: () => 1700000000000 });
+
+        expect(lsTreeCount).to.equal(4);
+        expect(manifest.skipped).to.deep.equal(omitPaths);
+        expect(git(local, 'diff-tree', '-r', '--name-only', baseSha, manifest.snapshotSha)).to.equal('');
+        expect(git(local, 'rev-list', '--objects', manifest.snapshotSha, `^${baseSha}`)).not.to.contain('many/file-');
+        expect(bundle.length).to.be.greaterThan(0);
+        expect(git(local, 'rev-parse', 'HEAD')).to.equal(localHead);
+        expect(git(local, 'status', '--porcelain')).to.equal(status);
+        expect(fs.readFileSync(path.join(local, omitPaths[0]), 'utf8')).to.equal('changed 0\n');
+    });
+
+    it('cuts omit path batches at the byte limit before the path-count limit', async () => {
+        const omitPaths = Array.from({ length: 8 }, (_, index) => `synthetic-${index}/${'é/'.repeat(699)}é`);
+        const batchSizes: number[] = [];
+        const countedGit = async (cwd: string, args: string[], options?: Parameters<typeof qaapLocalHandoffGit>[2]): Promise<HandoffGitResult> => {
+            if (args[0] === 'ls-tree') {
+                batchSizes.push(args.length - 4);
+                expect(Buffer.byteLength(args.join('\0'), 'utf8')).to.be.lessThan(17 * 1024);
+            }
+            return qaapLocalHandoffGit(cwd, args, options);
+        };
+
+        const { manifest } = await createQaapHandoffSnapshot(countedGit, local, CONV, { omitPaths, now: () => 1700000000000 });
+
+        expect(batchSizes).to.deep.equal([7, 1]);
+        expect(manifest.skipped).to.deep.equal(omitPaths);
+        expect(git(local, 'diff-tree', '-r', '--name-only', baseSha, manifest.snapshotSha)).to.equal('');
+    });
+
+    it('keeps individual pathspec behavior for absent paths, overlaps, odd names, Unicode, metacharacters and symlinks', async () => {
+        const oddNames = ['-dash.txt', 'space name.txt', 'unicodé-雪.txt', 'meta[1].txt'];
+        if (!isWindows) {
+            oddNames.push('tab\tname.txt', 'meta*.txt');
+        }
+        for (const name of oddNames) {
+            write(local, `odd/${name}`, `base ${name}\n`);
+        }
+        write(local, 'overlap/child.txt', 'base child\n');
+        write(local, 'magic-target.txt', 'base magic\n');
+        git(local, 'add', '-A');
+        git(local, 'commit', '-q', '-m', 'odd path base');
+        git(local, 'push', '-q', bare, 'main');
+        git(local, 'fetch', '-q', bare, '+refs/heads/main:refs/remotes/origin/main');
+        baseSha = git(local, 'rev-parse', 'HEAD');
+        for (const name of oddNames) {
+            write(local, `odd/${name}`, `changed ${name}\n`);
+        }
+        write(local, 'overlap/child.txt', 'changed child\n');
+        write(local, 'magic-target.txt', 'changed magic\n');
+        write(local, 'overlap/new-child.txt', 'new child\n');
+        write(local, 'renamed-destination.txt', 'replacement for deleted source\n');
+        fs.rmSync(path.join(local, 'src/gone.ts'));
+        const omitPaths = ['odd/-dash.txt', 'odd/space name.txt', 'odd/unicodé-雪.txt', ':(literal)magic-target.txt', 'overlap',
+            'overlap/child.txt', 'absent/new.txt', 'src/gone.ts'];
+        omitPaths.push('odd/meta[1].txt');
+        if (!isWindows) {
+            omitPaths.push('odd/tab\tname.txt', 'odd/meta*.txt');
+            fs.symlinkSync('README.md', path.join(local, 'odd/link -> readme'));
+            omitPaths.push('odd/link -> readme');
+        }
+        const { manifest } = await createQaapHandoffSnapshot(qaapLocalHandoffGit, local, CONV, { omitPaths, now: () => 1700000000000 });
+        expect(git(local, 'show', `${manifest.snapshotSha}:magic-target.txt`)).to.equal('changed magic');
+        expect(git(local, 'show', `${manifest.snapshotSha}:overlap/child.txt`)).to.equal('base child');
+        expect(git(local, 'show', `${manifest.snapshotSha}:overlap/new-child.txt`)).to.equal('new child');
+        expect(git(local, 'show', `${manifest.snapshotSha}:odd/-dash.txt`)).to.equal('base -dash.txt');
+        expect(git(local, 'show', `${manifest.snapshotSha}:odd/space name.txt`)).to.equal('base space name.txt');
+        expect(git(local, 'show', `${manifest.snapshotSha}:odd/unicodé-雪.txt`)).to.equal('base unicodé-雪.txt');
+        expect(git(local, 'show', `${manifest.snapshotSha}:odd/meta[1].txt`)).to.equal('base meta[1].txt');
+        if (!isWindows) {
+            expect(git(local, 'show', `${manifest.snapshotSha}:odd/meta*.txt`)).to.equal('base meta*.txt');
+            expect(git(local, 'show', `${manifest.snapshotSha}:odd/tab\tname.txt`)).to.equal('base tab\tname.txt');
+        }
+        expect(git(local, 'show', `${manifest.snapshotSha}:src/gone.ts`)).to.equal('export const gone = 1;');
+        expect(git(local, 'show', `${manifest.snapshotSha}:renamed-destination.txt`)).to.equal('replacement for deleted source');
+        expect(spawnSync('git', ['cat-file', '-e', `${manifest.snapshotSha}:odd/link -> readme`], { cwd: local }).status).not.to.equal(0);
+        expect(manifest.skipped).to.include('absent/new.txt');
+
+        const reverseOrder = [...omitPaths];
+        const childIndex = reverseOrder.indexOf('overlap/child.txt');
+        const directoryIndex = reverseOrder.indexOf('overlap');
+        [reverseOrder[childIndex], reverseOrder[directoryIndex]] = [reverseOrder[directoryIndex], reverseOrder[childIndex]];
+        const reversed = await createQaapHandoffSnapshot(qaapLocalHandoffGit, local, 'conv-reversed', { omitPaths: reverseOrder, now: () => 1700000000000 });
+        expect(git(local, 'rev-parse', `${reversed.manifest.snapshotSha}^{tree}`)).to.equal(git(local, 'rev-parse', `${manifest.snapshotSha}^{tree}`));
     });
 
     it('refuses a manifest whose owner or repository is a path component (`.` or `..`)', () => {

@@ -1288,7 +1288,19 @@ function finalTextOf(message: QaapAgentMessage): string | undefined {
 
 function excerpt(text: string): string {
     const clean = text.replace(/\s+/g, ' ').trim();
-    return clean.length > 160 ? `${clean.slice(0, 157)}…` : clean;
+    return clean.length > 160 ? `${copyUtf16String(clean, 157)}…` : clean;
+}
+
+/**
+ * Copies a short UTF-16 range into a fresh string without changing unpaired surrogates.
+ * V8 substrings can retain the full message after conversation eviction while the summary stays live.
+ */
+function copyUtf16String(text: string, length: number): string {
+    const codeUnits = new Array<number>(length);
+    for (let index = 0; index < length; index++) {
+        codeUnits[index] = text.charCodeAt(index);
+    }
+    return String.fromCharCode(...codeUnits);
 }
 
 function backgroundJobsSummaryField(
