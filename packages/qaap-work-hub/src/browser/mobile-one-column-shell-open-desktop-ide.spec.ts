@@ -41,6 +41,8 @@ interface Harness {
     readonly ctx: MobileOneColumnShellContributionContext;
     readonly opened: string[];
     readonly events: string[];
+    /** One entry per dismissal of the Work Hub right panel's view: `true` when the IDE was not in front yet. */
+    readonly dismissals: boolean[];
     /** Projects opened as this page's workspace without a reload. */
     readonly openedInPlace: string[];
     closed: number;
@@ -71,6 +73,7 @@ function harness(options: HarnessOptions = {}): Harness {
     const result: Harness = {
         opened: [],
         events: [],
+        dismissals: [],
         openedInPlace: [],
         closed: 0,
         prepared: 0,
@@ -91,6 +94,11 @@ function harness(options: HarnessOptions = {}): Harness {
             },
         },
         projectsPanel: {
+            executionSurfaceTabsUi: {
+                dismissExecutionSurfaceSidebar: (): void => {
+                    result.dismissals.push(!result.events.includes('ide'));
+                },
+            },
             hubHeaderUi: { resolveHeaderProject: (): MobileProjectEntry | undefined => options.shown },
             resolveShellProject: (): MobileProjectEntry | undefined => options.shown,
             getAgentsHubSelectedProjectId: (): string | undefined => undefined,
@@ -174,6 +182,14 @@ describe('openDesktopIdeExtracted', () => {
         expect(h.openedInPlace).to.deep.equal([`recent:file://${REPOS}/shadcn-landing-page`]);
         expect(h.opened).to.deep.equal([]);
         expect(h.pluginStarts).to.equal(1);
+    });
+
+    it('hands the docked Work Hub view back through the dismiss path before the IDE takes the surface', async () => {
+        // Hiding the panel first would record a docked Browser as closed by the user and leave its host detached.
+        const h = harness({ shown: githubProject('shadcn-landing-page'), inPlace: true });
+        await openDesktopIdeExtracted(h.ctx);
+        expect(h.dismissals).to.deep.equal([true]);
+        expect(h.events).to.include('ide');
     });
 
     it('still reloads to switch from another open workspace', async () => {

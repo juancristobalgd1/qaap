@@ -200,4 +200,54 @@ test.describe('Qaap IDE contract', () => {
         await expect(page.locator('#chat-view-widget')).toBeVisible();
         await expect(page.locator('#chat-view-widget').getByRole('textbox', { name: /Delegate a task/ })).toBeVisible();
     });
+
+    test('a view open in the agents panel does not cover the IDE when the IDE is entered, and comes back with the agents', async () => {
+        // What covers the IDE at the centre and in its header, and whether a surface drawer is open over it.
+        const coverage = (): Promise<{ centre: boolean; header: boolean; drawers: number; explorer: boolean }> => page.evaluate(() => {
+            const inDrawer = (element: Element | null): boolean => !!element && !!element.closest('.theia-mobile-execution-surface-sidebar');
+            const shown = (element: Element): boolean => {
+                const box = element.getBoundingClientRect();
+                return box.width > 0 && box.height > 0;
+            };
+            const explorer = document.querySelector('#explorer-view-container');
+            let explorerUsable = false;
+            if (explorer && shown(explorer)) {
+                const box = explorer.getBoundingClientRect();
+                const hit = document.elementFromPoint(box.x + box.width / 2, box.y + Math.min(box.height / 2, 120));
+                explorerUsable = !!hit && explorer.contains(hit) && !inDrawer(hit);
+            }
+            return {
+                centre: inDrawer(document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2)),
+                header: inDrawer(document.elementFromPoint(200, 26)),
+                drawers: [...document.querySelectorAll('.theia-mobile-execution-surface-sidebar')].filter(shown).length,
+                explorer: explorerUsable,
+            };
+        });
+        const auxPanel = (): Promise<{ tabs: string[]; activeIndex: number } | undefined> => page.evaluate(() => {
+            const stored = window.sessionStorage.getItem('qaap.workHub.auxPanel');
+            return stored ? JSON.parse(stored) as { tabs: string[]; activeIndex: number } : undefined;
+        });
+
+        await page.getByRole('tab', { name: 'ADE' }).locator('visible=true').click();
+        await page.getByRole('button', { name: 'Toggle views panel' }).locator('visible=true').first().click();
+        await page.getByRole('button', { name: 'Open Terminal', exact: true }).locator('visible=true').first().click();
+        await expect.poll(async () => (await auxPanel())?.tabs, 'the terminal view is open in the panel').toContain('terminal');
+
+        await page.getByRole('tab', { name: 'IDE' }).locator('visible=true').click();
+        await expect(page.locator('#explorer-view-container')).toBeVisible();
+        // The view is handed over asynchronously (its host mounts late): look again after it had the time to.
+        await page.waitForTimeout(3000);
+        expect(await coverage(), 'nothing covers the IDE after the switch').toEqual({ centre: false, header: false, drawers: 0, explorer: true });
+        await openFile('sum.ts');
+        await expect(editor('sum.ts')).toBeVisible();
+
+        await page.getByRole('tab', { name: 'ADE' }).locator('visible=true').click();
+        await expect.poll(async () => {
+            const panel = await auxPanel();
+            return panel ? panel.tabs[panel.activeIndex] : undefined;
+        }, 'the panel comes back on the terminal view').toBe('terminal');
+        await expect(page.locator('body.qaap-mod-work-hub-aux-panel-open')).toBeAttached();
+        await page.getByRole('tab', { name: 'IDE' }).locator('visible=true').click();
+        await expect(page.locator('#explorer-view-container')).toBeVisible();
+    });
 });
