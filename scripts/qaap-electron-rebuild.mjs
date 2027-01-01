@@ -9,7 +9,7 @@
  *
  * npm nests `cpu-features` under `ssh2` (an optional dependency), so it cannot be resolved from examples/electron.
  * `theia rebuild:electron` resolves each requested module from there and silently skips the ones it cannot find, which
- * left cpu-features built for plain Node in the installers. NODE_PATH makes the nested copy resolvable, so it is
+ * would have left cpu-features built for plain Node in the installers. NODE_PATH makes the nested copy resolvable, so it is
  * rebuilt for Electron and restored by `rebuild:browser`, which lists the same modules.
  *
  * Usage (from examples/electron): node ../../scripts/qaap-electron-rebuild.mjs --cacheRoot ../.. --modules a,b,c

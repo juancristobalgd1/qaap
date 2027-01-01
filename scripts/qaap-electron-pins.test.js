@@ -60,7 +60,7 @@ describe('qaap-electron-pins', () => {
         assert.deepEqual(findElectronPinProblems(makeRoot()), []);
     });
 
-    it('rejects the 42.8.1 installers that shipped with the Electron 45 app', () => {
+    it('rejects an installer config that still names 42.8.1 after the upgrade to Electron 45.4.1', () => {
         const problems = findElectronPinProblems(makeRoot({ builderVersion: '42.8.1' }));
         assert.equal(problems.length, 1);
         assert.match(problems[0], /electronVersion is 42\.8\.1, but examples\/electron\/package\.json pins 45\.4\.1/);

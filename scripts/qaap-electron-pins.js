@@ -10,9 +10,10 @@
  * Checks, for the repository at `root` (default: this checkout):
  * - `electronVersion` in examples/electron/electron-builder.yml, the `electron` devDependency of
  *   examples/electron/package.json, and the lockfile entries of examples/electron and node_modules/electron all name the
- *   same exact version (desktop-v0.1.116 shipped Electron 42.8.1 installers with native modules built for 45.4.1);
+ *   same exact version (after the upgrade to Electron 45.4.1 the installer config still named 42.8.1; the release of
+ *   0.1.116 was stopped before publishing);
  * - the `rebuild` scripts of examples/electron and examples/browser pass the same `--modules` list, and it includes
- *   cpu-features (the native module the installers were missing).
+ *   cpu-features (a native module the installers need).
  *
  * Usage:
  *   node scripts/qaap-electron-pins.js [root]

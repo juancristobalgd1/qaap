@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Downloads the Electron headers of examples/electron once, before `theia rebuild:electron` builds the native modules.
-# electron-rebuild builds them at the same time and each one would download and extract the same headers into the same
-# folder: one extraction then fails with "invalid PAX record" (seen in desktop-v0.1.116). With the headers in place,
-# electron-rebuild finds them and downloads nothing.
+# In a local build of desktop-v0.1.116, node-gyp crashed inside tar during a concurrent rebuild that started with an
+# empty header cache. The cause is not confirmed (five cold-cache parallel rebuilds in Docker did not reproduce it);
+# downloading once before the parallel build is preventive. With the headers in place, electron-rebuild downloads nothing.
 #
 #   bash scripts/qaap-electron-headers.sh [devdir]     (from the repository root, after npm ci)
 #
