@@ -58,11 +58,11 @@ Each one needs its own check; none is covered by steps 1 to 9.
 | 17 | Two tabs of the same user, one kept | The second tab reaches the kept backend; "Update now" from one tab is seen by the other. |
 | 18 | `docker kill` of a kept backend (restart policy on failure) and a control-plane restart | The backend comes back on A; `staleImageSince` survives the restart; the refresher then replaces it. |
 | 19 | Five tenants kept at once | Memory and disk stay within the limits below; refreshes run one at a time. |
-| 20 | At the image-age cap with a fresh turn active | The first refresh after 12 h cuts the reported turns and replaces A with B. A recent persisted turn auto-resumes (up to twice); a turn past 180 min does not. |
+| 20 | At the image-age cap with a fresh turn active | The first refresh after 12 h cuts reported turns and replaces A with B. A recent persisted turn resumes automatically (up to twice). A turn past 180 min does not resume. |
+
+For step 20, steps 1–3 set up the first image A, start activity, and deploy B while keeping A serving. After the default 2 h keep window, keep a request or turn active at every backend refresh sweep until the 12 h stale-image cap. Rotate turns before the default `QAAP_MAX_TURN_MINUTES=180` limit and start the final turn shortly before the cap. The backend is replaced on the first sweep after 12 h even while `/busy` is true. Check the cut-count log, then confirm B serves and a new process reads and resumes the persisted turn. A single 13 h turn is invalid because the per-turn watchdog ends it first.
 
 ## Numeric criteria (proposal, to be confirmed by the owner)
-
-For step 20, use steps 1–3 to keep A serving after B is deployed. After the default 2 h keep window, ensure a request or turn remains active at every backend refresh sweep until the 12 h stale-image cap; rotate turns before the default `QAAP_MAX_TURN_MINUTES=180` limit. Start the final turn shortly before the cap. The backend is replaced on the first sweep after 12 h even while `/busy` is true; check its cut-count log, then confirm B serves and a new process reads the persisted turn and resumes it. A single 13 h turn is invalid because the per-turn watchdog ends it first.
 
 To turn it on (all of these, over two deploys in a row):
 - reconnect to a kept backend: time to first answer p95 under 1 s (cold start is 10 to 19 s);

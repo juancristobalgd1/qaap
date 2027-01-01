@@ -180,6 +180,7 @@ describe('Limit of a kept tenant backend under an open page', () => {
 
             // Model a new process: flush/close every old handle, then construct a fresh store.
             writer.onStop();
+            writer = undefined;
             QaapSqliteConnectionRegistry.shared.closeUnder(directory);
             resumedStore = new PersistedConversationStore(databasePath, new ResumeTaskRunner());
             await resumedStore.restoreFromDisk();
