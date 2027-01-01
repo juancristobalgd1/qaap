@@ -64,6 +64,8 @@ grep -qi '<html' "$ARTIFACT_DIR/index.html" || { echo 'Frontend HTML missing' >&
 # needs root only to create/chown its disposable uid-boundary fixtures; the
 # probe then drops to the tenant uids with setpriv and validates the boundary.
 docker exec --user 0 -i "$CONTAINER" node < "$SCRIPT_DIR/qaap-image-runtime-check.js"
+# The IDE plugins (Git, TypeScript, ESLint...) load through the unbundled plugin host, which no CI suite runs.
+docker exec -i "$CONTAINER" node < "$SCRIPT_DIR/qaap-image-plugin-host-check.js"
 # Agent-uid boundary, in a separate throwaway container with the backend's privilege shape: root with
 # CapDrop ALL and only SETUID/SETGID (no CHOWN, DAC_OVERRIDE, FOWNER or KILL). The probe asserts those caps
 # itself, so this fails if the flags drift. Regressions it detects are documented in the probe.

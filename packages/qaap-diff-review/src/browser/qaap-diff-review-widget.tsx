@@ -157,6 +157,8 @@ export class QaapDiffReviewWidget extends ReactWidget {
     protected commitReadinessProvider: (() => EvaluateVerifyCommitReadinessInput) | undefined;
     protected commitReadinessOnCommitted: (() => void) | undefined;
     protected publishProvider: ((readiness: QaapGitPrReadiness) => QaapPublishCommittedWork | undefined) | undefined;
+    /** Told each accepted `/changes` read, so the Work Hub composer can re-read its own publish state. */
+    protected publishReadinessRead: ((readiness: QaapGitPrReadiness | undefined) => void) | undefined;
 
     protected rootUri: string | undefined;
     protected rootFsPath: string | undefined;
@@ -353,12 +355,36 @@ export class QaapDiffReviewWidget extends ReactWidget {
             this.scheduleRefresh();
             return;
         }
+        // Another task or repository: what is on screen (and its publish button) belongs to the previous one.
+        // Baseline-only changes keep the list above; the same task coming back is a new context, so it clears too.
+        const switchesTask = this.repositoryContext?.rootFsPath !== context?.rootFsPath
+            || this.repositoryContext?.conversationId !== context?.conversationId;
+        if (switchesTask) {
+            this.clearReviewedTask();
+        }
         this.repositoryContext = context;
         this.baselineFallback = false;
         this.requestedScope = undefined;
         this.agentFilesCollapsedByUser = false;
         this.agentExpandAllCapped = false;
         this.trackRepository();
+        if (switchesTask) {
+            this.update();
+        }
+    }
+
+    /** Drops what was read for the previous task; the loading state shows until the new list lands. */
+    protected clearReviewedTask(): void {
+        this.files = [];
+        this.selectedPath = undefined;
+        this.diff = undefined;
+        this.loadingDiff = false;
+        this.uncommittedTaskFileCount = undefined;
+        this.prReadiness = undefined;
+        this.branchName = undefined;
+        this.gitIdentity = undefined;
+        this.error = undefined;
+        this.loadingChanges = true;
     }
 
     /** Set after the server rejected the task baseline (400); the view then shows the repository's changes. */
@@ -406,9 +432,16 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.update();
     }
 
-    /** The Work Hub's "Create PR" / "Push to #12" for the reviewed task, or `undefined` while it has nothing to publish. */
-    setPublishProvider(provider?: (readiness: QaapGitPrReadiness) => QaapPublishCommittedWork | undefined): void {
+    /**
+     * The Work Hub's "Create PR" / "Push to #12" for the reviewed task, or `undefined` while it has nothing to publish.
+     * `onReadinessRead` is told every accepted `/changes` answer; it is dropped together with the provider.
+     */
+    setPublishProvider(
+        provider?: (readiness: QaapGitPrReadiness) => QaapPublishCommittedWork | undefined,
+        onReadinessRead?: (readiness: QaapGitPrReadiness | undefined) => void,
+    ): void {
         this.publishProvider = provider;
+        this.publishReadinessRead = provider ? onReadinessRead : undefined;
         this.update();
     }
 
@@ -643,6 +676,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
             this.branchName = body.branch;
             QaapLiveTaskBranch.publish(requestRoot, body.branch);
             this.prReadiness = body.prReadiness;
+            this.publishReadinessRead?.(body.prReadiness);
             this.gitIdentity = body.gitIdentity;
             this.error = undefined;
             this.loadingChanges = false;
@@ -674,6 +708,8 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     console.warn(`[qaap-diff-review] changes read gave up after ${Date.now() - startedAt} ms`);
                 }
                 this.error = error instanceof Error ? error.message : String(error);
+                // A failed read cannot keep offering to publish what it last saw.
+                this.prReadiness = undefined;
                 this.loadingChanges = false;
             }
         } finally {

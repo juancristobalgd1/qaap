@@ -188,9 +188,46 @@ function subscribeToPreviewNewVersion(ctx: MobileProjectsTranscriptStickyCompose
     qaapPreviewNewVersionNotices.onDidChange(() => ctx.refreshComposerActivityStack());
 }
 
+/** Contexts already listening for the tab being shown again (one listener each, as for the preview). */
+const tabVisibleSubscribers = new WeakSet<MobileProjectsTranscriptStickyComposerUiContext>();
+
+function subscribeToTabVisible(ctx: MobileProjectsTranscriptStickyComposerUiContext): void {
+    if (tabVisibleSubscribers.has(ctx) || typeof document === 'undefined') {
+        return;
+    }
+    tabVisibleSubscribers.add(ctx);
+    document.addEventListener('visibilitychange', () => {
+        const summary = ctx.host.transcriptComposerSummary;
+        if (!summary || document.visibilityState !== 'visible') {
+            return;
+        }
+        // Commits, pushes or PRs made while the tab was away: read again, keeping the button meanwhile so it does not flash.
+        const shown = ctx.composerPushCreatePrStateByConversationId.get(summary.id);
+        invalidateComposerPushCreatePrState(ctx, summary.id);
+        if (shown) {
+            ctx.composerPushCreatePrStateByConversationId.set(summary.id, { ...shown, readAt: undefined });
+        }
+        ctx.refreshComposerActivityStack();
+    });
+}
+
+/** Bumped by every invalidation: a `/changes` read started before it must not store its answer. */
+const composerPushCreatePrGenerationByConversationId = new Map<string, number>();
+
+function composerPushCreatePrGeneration(conversationId: string): number {
+    return composerPushCreatePrGenerationByConversationId.get(conversationId) ?? 0;
+}
+
+/** Forgets what was read for a conversation's publish action; a read still in flight is discarded when it lands. */
+function invalidateComposerPushCreatePrState(ctx: MobileProjectsTranscriptStickyComposerUiContext, conversationId: string): void {
+    composerPushCreatePrGenerationByConversationId.set(conversationId, composerPushCreatePrGeneration(conversationId) + 1);
+    ctx.composerPushCreatePrStateByConversationId.delete(conversationId);
+}
+
 export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
     summary: QaapAgentConversationSummaryDTO,): StickyComposerActivityStackOptions {
     subscribeToPreviewNewVersion(ctx);
+    subscribeToTabVisible(ctx);
     const conv = ctx.host.transcriptLastConv?.id === summary.id ? ctx.host.transcriptLastConv : undefined;
     const modelAfterFallback = resolveComposerModelAfterFallback(conv?.messages, ctx.host.transcriptComposerAgentModel);
     if (modelAfterFallback) {
@@ -201,7 +238,6 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
     const activityFiles = ctx.resolveComposerActivityFilesForStack(project, summary, conv);
     void ctx.refreshComposerActivityGitFilesIfNeeded(project, summary, conv, activityFiles);
     const latestProject = resolveLatestComposerProject(ctx, project);
-    void ctx.refreshComposerPushCreatePrStateIfNeeded(latestProject, summary);
     const agentWorking = ctx.isTranscriptStickyComposerAgentWorking();
     if (agentWorking) {
         ctx.composerAgentWorkingSince ??= Date.now();
@@ -213,9 +249,12 @@ export function buildTranscriptComposerActivityOptionsExtracted(ctx: MobileProje
             ctx.composerAgentTurnEndedAt = Date.now();
             ctx.composerPreviewLastCheckedAt = 0;
             ctx.composerPreviewNextProbeAt = 0;
+            // The turn may have committed or pushed: read the publish state again in this same pass.
+            invalidateComposerPushCreatePrState(ctx, summary.id);
         }
         ctx.composerAgentWorkingSince = undefined;
     }
+    void ctx.refreshComposerPushCreatePrStateIfNeeded(latestProject, summary);
     // After a cancelled or failed turn only a verification taken once it ended may offer the preview.
     const turnEndedBadly = !agentWorking && !!conv && (conv.status === 'failed' || isLastTurnCancelled(conv));
     ctx.composerPreviewFreshAfter = agentWorking
@@ -357,10 +396,33 @@ function publishCommittedWork(ctx: MobileProjectsTranscriptStickyComposerUiConte
         run: async () => {
             await push();
             // What was read before the push would keep offering it for a minute.
-            ctx.composerPushCreatePrStateByConversationId.delete(conversationId);
+            invalidateComposerPushCreatePrState(ctx, conversationId);
             ctx.refreshComposerActivityStack();
         },
     };
+}
+
+/**
+ * The Changes panel read the readiness of the task on screen. When it differs from what the composer holds (the branch
+ * moved ahead or was pushed), the composer reads it again; an identical answer does nothing, so nothing loops.
+ */
+export function reconcileComposerPublishReadinessExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
+    summary: QaapAgentConversationSummaryDTO, readiness: QaapGitPrReadiness | undefined,): void {
+    const stored = ctx.composerPushCreatePrStateByConversationId.get(summary.id);
+    if (!stored) {
+        return;
+    }
+    const differs = stored.canCreatePr !== (readiness?.canCreatePr === true)
+        || stored.pushed?.branch !== readiness?.pushed?.branch
+        || stored.pushed?.unpushedCount !== readiness?.pushed?.unpushedCount;
+    if (!differs) {
+        return;
+    }
+    invalidateComposerPushCreatePrState(ctx, summary.id);
+    void refreshComposerPushCreatePrStateIfNeededExtracted(ctx, project, summary);
+    if (ctx.host.transcriptComposerSummary?.id === summary.id) {
+        ctx.refreshComposerActivityStack();
+    }
 }
 
 /**
@@ -369,7 +431,7 @@ function publishCommittedWork(ctx: MobileProjectsTranscriptStickyComposerUiConte
  * A failed read caches a hidden state for the same minute instead of retrying on every render.
  */
 export async function refreshComposerPushCreatePrStateIfNeededExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
-    summary: QaapAgentConversationSummaryDTO,): Promise<void> {
+    summary: QaapAgentConversationSummaryDTO, rereadIfInvalidated = true,): Promise<void> {
     if (!project.github || !ctx.isComposerBackgroundWorkAllowed()) {
         return;
     }
@@ -382,6 +444,8 @@ export async function refreshComposerPushCreatePrStateIfNeededExtracted(ctx: Mob
     if (!cwd) {
         return;
     }
+    const generation = composerPushCreatePrGeneration(summary.id);
+    let discarded = false;
     ctx.composerPushCreatePrRequestsInFlight.add(summary.id);
     try {
         const response = await fetch(
@@ -395,18 +459,29 @@ export async function refreshComposerPushCreatePrStateIfNeededExtracted(ctx: Mob
         if (state.clean && taskPullRequest?.number && !isTaskPullRequestFinished(taskPullRequest)) {
             state = { ...state, taskCommitsPending: await hasPendingTaskPullRequestCommits(summary.id) };
         }
-        ctx.composerPushCreatePrStateByConversationId.set(summary.id, state);
-        if (ctx.host.transcriptComposerSummary?.id === summary.id) {
-            ctx.refreshComposerActivityStack();
-            if (state.taskCommitsPending) {
-                // The Changes panel offers it too, and read its own list before this answer.
-                ctx.host.diffReviewWidget?.update();
+        if (generation !== composerPushCreatePrGeneration(summary.id)) {
+            // Invalidated while reading (turn ended, commit, tab shown): this answer may predate it.
+            discarded = true;
+        } else {
+            ctx.composerPushCreatePrStateByConversationId.set(summary.id, state);
+            if (ctx.host.transcriptComposerSummary?.id === summary.id) {
+                ctx.refreshComposerActivityStack();
+                if (state.taskCommitsPending) {
+                    // The Changes panel offers it too, and read its own list before this answer.
+                    ctx.host.diffReviewWidget?.update();
+                }
             }
         }
     } catch {
-        ctx.composerPushCreatePrStateByConversationId.set(summary.id, { clean: false, canCreatePr: false, readAt: now });
+        if (generation === composerPushCreatePrGeneration(summary.id)) {
+            ctx.composerPushCreatePrStateByConversationId.set(summary.id, { clean: false, canCreatePr: false, readAt: now });
+        }
     } finally {
         ctx.composerPushCreatePrRequestsInFlight.delete(summary.id);
+    }
+    if (discarded && rereadIfInvalidated) {
+        // One more read, now that the request slot is free; it does not chain again.
+        await refreshComposerPushCreatePrStateIfNeededExtracted(ctx, project, summary, false);
     }
 }
 
@@ -619,7 +694,7 @@ export async function runComposerCommitActionExtracted(ctx: MobileProjectsTransc
         ctx.composerChangesResolvedByConversationId.add(summary.id);
         ctx.composerCleanTreeByConversationId.add(summary.id);
         // The branch moved (committed, maybe ahead of the default branch now): re-read Push & create PR state.
-        ctx.composerPushCreatePrStateByConversationId.delete(summary.id);
+        invalidateComposerPushCreatePrState(ctx, summary.id);
         void ctx.syncComposerGitSnapshot(project, summary)
             .then(() => ctx.refreshComposerActivityStack())
             .catch(() => undefined);

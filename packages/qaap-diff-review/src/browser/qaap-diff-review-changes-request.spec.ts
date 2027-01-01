@@ -7,8 +7,10 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
+import type { QaapGitChangedFile, QaapGitPrReadiness } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import { QaapDiffReviewChangesTimeoutError, runQaapDiffReviewChangesRequest } from './qaap-diff-review-changes-request';
-import { QaapDiffReviewWidget } from './qaap-diff-review-widget';
+import { QaapDiffReviewWidget, type QaapDiffReviewRepositoryContext } from './qaap-diff-review-widget';
+import type { QaapPublishCommittedWork } from './qaap-git-push-pull-request';
 
 disableJSDOM();
 
@@ -110,5 +112,133 @@ describe('QaapDiffReviewWidget refresh with a hung changes request', () => {
         expect(widget.error).to.equal(undefined);
         expect(widget.loadingChanges).to.equal(false);
         expect(widget.files).to.have.length(1);
+    });
+});
+
+describe('QaapDiffReviewWidget repository context switches', () => {
+
+    const changed = (path: string): QaapGitChangedFile => ({ path, status: 'M', adds: 1, dels: 0, staged: false });
+    const taskA: QaapDiffReviewRepositoryContext = { rootUri: 'file:///repos/acme', rootFsPath: '/repos/acme', isActiveWorkspace: true, baselineCommit: 'base-a', conversationId: 'conv-a' };
+    const taskB: QaapDiffReviewRepositoryContext = { rootUri: 'file:///repos/acme', rootFsPath: '/repos/acme', isActiveWorkspace: true, baselineCommit: 'base-b', conversationId: 'conv-b' };
+
+    interface ContextProbe {
+        repositoryContext: QaapDiffReviewRepositoryContext | undefined;
+        rootFsPath: string | undefined;
+        files: QaapGitChangedFile[];
+        selectedPath: string | undefined;
+        uncommittedTaskFileCount: number | undefined;
+        prReadiness: QaapGitPrReadiness | undefined;
+        loadingChanges: boolean;
+        pendingFocusPath: string | undefined;
+        publishProvider: ((readiness: QaapGitPrReadiness) => QaapPublishCommittedWork | undefined) | undefined;
+        onReviewStatsChange: ((stats: { fileCount: number; adds: number; dels: number; pending: number }) => void) | undefined;
+        baselineFallback: boolean;
+        requestedScope: unknown;
+        agentFilesCollapsedByUser: boolean;
+        agentExpandAllCapped: boolean;
+        setRepositoryContext(context: QaapDiffReviewRepositoryContext | undefined): void;
+        resolvePublish(): QaapPublishCommittedWork | undefined;
+        trackRepository(): void;
+        update(): void;
+    }
+
+    /** The widget showing task A: one changed file, committed, ready to publish. */
+    const probe = (): ContextProbe => {
+        const widget = Object.create(QaapDiffReviewWidget.prototype) as ContextProbe;
+        widget.repositoryContext = taskA;
+        widget.rootFsPath = taskA.rootFsPath;
+        widget.files = [changed('a.ts')];
+        widget.selectedPath = 'a.ts';
+        widget.uncommittedTaskFileCount = 0;
+        widget.prReadiness = { canCreatePr: true, aheadCount: 1 };
+        widget.loadingChanges = false;
+        widget.pendingFocusPath = undefined;
+        widget.publishProvider = () => ({ label: 'Create PR', run: async () => undefined });
+        widget.onReviewStatsChange = undefined;
+        widget.baselineFallback = false;
+        widget.requestedScope = undefined;
+        widget.agentFilesCollapsedByUser = false;
+        widget.agentExpandAllCapped = false;
+        widget.trackRepository = () => { /* no SCM provider in this probe */ };
+        widget.update = () => { /* no DOM in this probe */ };
+        return widget;
+    };
+
+    it('a switch to another task empties the list and the publish offer of the previous one', () => {
+        const widget = probe();
+        widget.setRepositoryContext(taskB);
+        expect(widget.files).to.deep.equal([]);
+        expect(widget.selectedPath).to.equal(undefined);
+        expect(widget.prReadiness).to.equal(undefined);
+        expect(widget.uncommittedTaskFileCount).to.equal(undefined);
+        expect(widget.loadingChanges).to.equal(true);
+        expect(widget.resolvePublish()).to.equal(undefined);
+    });
+
+    it('the same task read again with another baseline keeps its list on screen', () => {
+        const widget = probe();
+        widget.setRepositoryContext({ ...taskA, baselineCommit: 'base-a-2' });
+        expect(widget.files).to.have.length(1);
+        expect(widget.loadingChanges).to.equal(false);
+        expect(widget.prReadiness).to.deep.equal({ canCreatePr: true, aheadCount: 1 });
+    });
+
+    it('a switch publishes no review stats and keeps a focus request made before it', () => {
+        const widget = probe();
+        const stats: Array<{ fileCount: number; adds: number; dels: number; pending: number }> = [];
+        widget.onReviewStatsChange = value => stats.push(value);
+        widget.pendingFocusPath = 'src/new.ts';
+        widget.setRepositoryContext(taskB);
+        expect(stats).to.deep.equal([]);
+        expect(widget.pendingFocusPath).to.equal('src/new.ts');
+    });
+});
+
+describe('QaapDiffReviewWidget failed changes read', () => {
+    const originalFetch = globalThis.fetch;
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
+    });
+
+    it('a failed read stops offering to publish what the last good read showed', async () => {
+        globalThis.fetch = (async () => new Response('{"error":"git failed"}', { status: 500 })) as unknown as typeof fetch;
+        const widget = Object.create(QaapDiffReviewWidget.prototype) as {
+            rootFsPath: string | undefined;
+            repositoryContext: QaapDiffReviewRepositoryContext | undefined;
+            changesRequestTimeoutMs: number;
+            refreshRequestSerial: number;
+            files: QaapGitChangedFile[];
+            uncommittedTaskFileCount: number | undefined;
+            prReadiness: QaapGitPrReadiness | undefined;
+            publishProvider: () => QaapPublishCommittedWork | undefined;
+            loadingChanges: boolean;
+            error: string | undefined;
+            requestedScope: unknown;
+            baselineFallback: boolean;
+            update(): void;
+            refresh(): Promise<void>;
+            resolvePublish(): QaapPublishCommittedWork | undefined;
+        };
+        const context: QaapDiffReviewRepositoryContext = { rootUri: 'file:///repos/acme', rootFsPath: '/repos/acme', isActiveWorkspace: true, conversationId: 'conv-a' };
+        widget.rootFsPath = context.rootFsPath;
+        widget.repositoryContext = context;
+        widget.changesRequestTimeoutMs = 1_000;
+        widget.refreshRequestSerial = 0;
+        widget.files = [{ path: 'a.ts', status: 'M', adds: 1, dels: 0, staged: false }];
+        widget.uncommittedTaskFileCount = 0;
+        widget.prReadiness = { canCreatePr: true, aheadCount: 1 };
+        widget.publishProvider = () => ({ label: 'Create PR', run: async () => undefined });
+        widget.loadingChanges = false;
+        widget.error = undefined;
+        widget.requestedScope = undefined;
+        widget.baselineFallback = false;
+        widget.update = () => { /* no DOM in this probe */ };
+        expect(widget.resolvePublish()).to.not.equal(undefined);
+
+        await widget.refresh();
+
+        expect(widget.error).to.be.a('string');
+        expect(widget.prReadiness).to.equal(undefined);
+        expect(widget.resolvePublish()).to.equal(undefined);
     });
 });

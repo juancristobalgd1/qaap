@@ -469,9 +469,12 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         }
     }
 
-    /** Count of commits on HEAD not reachable from the default branch (local ref, else origin/<ref>). */
+    /**
+     * Count of commits on HEAD not reachable from the default branch. `origin/<default>` comes first: a local
+     * default branch that lags behind it would otherwise make a fresh branch look like it has its own commits.
+     */
     protected async countCommitsAhead(root: string, defaultBranch: string): Promise<number> {
-        for (const base of [defaultBranch, `origin/${defaultBranch}`]) {
+        for (const base of [`refs/remotes/origin/${defaultBranch}`, `refs/heads/${defaultBranch}`]) {
             try {
                 const out = (await this.git(root, ['rev-list', '--count', `${base}..HEAD`])).trim();
                 const count = Number.parseInt(out, 10);
