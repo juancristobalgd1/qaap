@@ -1,16 +1,8 @@
 {
   "registries": {
-    "public": "https://open-vsx.org/",
-    "mock": "${self}/mock-open-vsx/"
+    "public": "https://open-vsx.org/"
   },
   "use": [
-    "mock",
     "public"
-  ],
-  "rules": [
-    {
-      "ifRequestContains": "\\bsample-namespace\\b",
-      "use": "mock"
-    }
   ]
 }

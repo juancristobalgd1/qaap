@@ -93,6 +93,7 @@ jobs:
               scripts/qaap-mobile-bundle-guard.test.js \
               scripts/qaap-preview-bench.test.mjs \
               scripts/qaap-start-browser.test.mjs \
+              scripts/qaap-ovsx-router-config.test.mjs \
               scripts/qaap-wait.test.mjs
             node --test scripts/qaap-verify-ci-unit-tests.test.mjs
             node --test scripts/qaap-promotion-workflows.test.mjs

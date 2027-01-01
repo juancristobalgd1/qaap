@@ -1,6 +1,12 @@
 # Handoff
 
-## 2027-01-01 — Ronda 7 de QA: plugins del IDE, «Create PR» y panel Changes (rama `fix/qa-dot-r7`)
+## 2027-01-01 — IDE: búsqueda de extensiones, borde del panel derecho y cabecera (rama `fix/ide-extensions-header-border`)
+
+**Hecho:** `examples/ovsx-router-config.json` ya no lista el registro `mock` de Theia: su URL `${self}` solo la resuelve `@theia/api-samples`, que Qaaq no incluye, y desde la 1.78 rompía toda búsqueda con «Invalid URL». El panel derecho del IDE recupera su borde izquierdo. La cabecera del IDE mide 52 px y coloca el botón lateral y el interruptor IDE | ADE igual que la barra del ADE, en web y en escritorio.
+
+**Pendiente:** ver el resultado en staging y en la app de escritorio real (solo se simuló su clase CSS en el navegador).
+
+## 2027-01-01 — Ronda 7 de QA: plugins del IDE, «Create PR» y panel Changes (PR #1047, en producción)
 
 **Causas demostradas:** (1) Theia 1.78: `removeFromCache` falla con los JSON importados desde ESM, así que ningún plugin de VS Code arranca (Git, TypeScript, ESLint...). Solo ocurre sin empaquetar, que es como corre producción; Playwright prueba el empaquetado. (2) «Create PR» contaba commits contra el `main` local atrasado en vez de `origin/main`.
 
