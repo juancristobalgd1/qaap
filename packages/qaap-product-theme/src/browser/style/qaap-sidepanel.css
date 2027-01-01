@@ -547,13 +547,6 @@ body:not(.theia-mobile-mod-desktop-ide) #theia-app-shell:not(.theia-mod-mobile-o
     var(--theia-activityBar-border);
 }
 
-/* Desktop IDE: the content column drops its left border, the full-height line between the editor
-   and the right panel. The rail keeps its own left border, and the splitter (sash) keeps its drag
-   area and hover highlight. Mobile one-column keeps the border. */
-body.theia-mobile-mod-desktop-ide #theia-app-shell:not(.theia-mod-mobile-one-column) #theia-right-content-panel > .lm-Panel:not(.theia-app-activity-bar-col) {
-  border-left: none;
-}
-
 /* The rail is a direct `.lm-Panel` child too, so the rule above also reached it. A border would add 1px to
    Lumino's min-width (33px instead of 32px), so the rail's left line is a pseudo-element instead: absolutely
    positioned inside the 32px box, above the child widgets (an inset shadow sat under their backgrounds). */

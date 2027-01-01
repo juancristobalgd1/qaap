@@ -32,6 +32,12 @@ describe('tenant egress proxy deployment policy', () => {
         }
     });
 
+    it('allows searching and downloading IDE extensions, the download host without its sibling subdomains', () => {
+        const domains = allowedDomains.split(/\s+/);
+        expect(domains).to.include.members(['.open-vsx.org', 'openvsx.eclipsecontent.org']);
+        expect(domains).not.to.include('.eclipsecontent.org');
+    });
+
     it('denies unlisted domains, unsafe ports, and private destination addresses', () => {
         expect(squidConfig).to.include('acl allowed_domains dstdomain "/etc/squid/allowed-domains.txt"');
         expect(squidConfig).to.include('http_access deny !Safe_ports');

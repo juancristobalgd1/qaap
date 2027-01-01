@@ -458,3 +458,48 @@ body.theia-mobile-mod-desktop-ide #theia-top-panel>[id='theia:menubar'] {
     color: var(--theia-foreground);
   }
 }
+
+/* The IDE top bar and the Work Hub's sessions sidebar head are the same bar to the user: same height, background, and
+   place and size for the sidebar toggle and the IDE | ADE switch, so switching surfaces moves nothing.
+   Keep in sync with `.theia-mobile-work-hub-sessions-sidebar-head` and `-view-mode` (qaap-work-hub). */
+@media (min-width: 768px) {
+  #theia-top-panel {
+    box-sizing: border-box;
+    min-height: 52px;
+    padding-top: 2px;
+    align-items: center;
+    background: var(--theia-editor-background);
+  }
+
+  #theia-top-panel>#theia\:workbench-nav {
+    margin: 0 2px 0 10px;
+  }
+
+  #theia-top-panel>#theia\:workbench-nav .theia-workbench-nav-btn.theia-workbench-left-panel-toggle {
+    width: 28px;
+    min-width: 28px;
+    max-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    max-height: 28px;
+    margin: 0;
+    border-radius: 8px;
+  }
+
+  #theia-top-panel .theia-workbench-view-mode-switch .theia-qaap-segmented-bar.theia-mod-icon-only {
+    height: 28px;
+    border-radius: 8px;
+  }
+
+  #theia-top-panel .theia-workbench-view-mode-switch .theia-qaap-segmented-bar.theia-mod-icon-only>.theia-qaap-segmented-option {
+    height: 24px;
+    min-height: 24px;
+  }
+
+  #theia-top-panel .theia-workbench-view-mode-switch .theia-qaap-segmented-option .codicon,
+  #theia-top-panel .theia-workbench-view-mode-switch .theia-qaap-segmented-option .qaap-icon-message-circle {
+    width: 16px;
+    height: 16px;
+    font-size: 16px;
+  }
+}
