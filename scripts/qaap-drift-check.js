@@ -202,6 +202,9 @@ const ALLOWED = [
     // Generated CommonJS re-export facade: Node's ESM named-export detection needs
     // these static names for the application-package env helpers added by Qaap.
     /^packages\/core\/shared\/@theia\/application-package\/index\.cjs$/,
+    // Without Theia's `mock` registry: its `${self}` URL is only resolved by @theia/api-samples, which Qaap does not
+    // ship, and since Theia 1.78 an unresolved one fails every extension search with "Invalid URL".
+    /^examples\/ovsx-router-config\.json$/,
     // Theia 1.78 bug: removeFromCache throws on the plain `{ exports, loaded }` cache entries that ESM
     // JSON imports leave (upstream master still has the unguarded `mod.id.endsWith`). Retire with upstream's fix.
     /^packages\/core\/src\/node\/dynamic-require\.ts$/,

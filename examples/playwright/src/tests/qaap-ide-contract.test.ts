@@ -176,6 +176,25 @@ test.describe('Qaap IDE contract', () => {
         await expectLiveShell(3);
     });
 
+    test('the header controls stay in place when switching between the IDE and the agents', async () => {
+        const place = async (locator: Locator): Promise<number[]> => {
+            const box = (await locator.locator('visible=true').first().boundingBox())!;
+            return [box.x, box.y, box.width, box.height].map(Math.round);
+        };
+        const switchControl = page.locator('.theia-workbench-view-mode-switch');
+        const ide = [await place(page.locator('.theia-workbench-left-panel-toggle')), await place(switchControl)];
+        expect(await place(page.locator('#theia-top-panel'))).toEqual([0, 0, page.viewportSize()!.width, 52]);
+
+        await page.getByRole('tab', { name: 'ADE' }).locator('visible=true').click();
+        await expect(page.locator('.theia-mobile-work-hub-sessions-sidebar-head').locator('visible=true')).toBeVisible();
+        await expect.poll(async () => [
+            await place(page.locator('.theia-mobile-work-hub-sessions-sidebar-close')), await place(switchControl)
+        ]).toEqual(ide);
+
+        await page.getByRole('tab', { name: 'IDE' }).locator('visible=true').click();
+        await expect(page.locator('#explorer-view-container')).toBeVisible();
+    });
+
     test('the chat of the IDE opens', async () => {
         await page.locator('[id="shell-tab-chat-view-widget"]').click();
         await expect(page.locator('#chat-view-widget')).toBeVisible();
