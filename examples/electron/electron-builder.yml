@@ -15,7 +15,8 @@ asar: false
 npmRebuild: false
 nodeGypRebuild: false
 buildDependenciesFromSource: false
-electronVersion: 42.8.1
+# Must equal the `electron` devDependency of package.json and the lockfile: scripts/qaap-electron-pins.test.js checks it.
+electronVersion: 45.4.1
 
 directories:
   output: build/installers

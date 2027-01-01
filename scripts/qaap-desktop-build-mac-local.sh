@@ -120,6 +120,7 @@ if [[ "${COW_CLONED}" == 0 ]]; then
     bash scripts/qaap-npm-ci-retry.sh
 fi
 node node_modules/electron/install.js
+bash scripts/qaap-electron-headers.sh
 
 step "Compiling"
 if [[ -f scripts/qaap-ts-cache-sync.mjs ]]; then
@@ -185,10 +186,15 @@ verify() {
     [[ "$(plutil -extract CFBundleShortVersionString raw "${app}/Contents/Info.plist")" == "${VERSION}" ]] || fail "The app is not version ${VERSION}."
     [[ "$(lipo -archs "${app}/Contents/MacOS/Qaap")" == "${cpu}" ]] || fail "The app is not for ${cpu}."
     [[ "$(lipo -archs "${resources}/lib/backend/native/rg")" == "${cpu}" ]] || fail "The tools of the app are not for ${cpu}."
-    (cd / && ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS='' "${app}/Contents/MacOS/Qaap" -e "
+    # The Electron the app runs must be the one the native modules were rebuilt for (examples/electron/package.json).
+    local expected_electron loaded
+    expected_electron="$(node -p "require('./examples/electron/package.json').devDependencies.electron")"
+    loaded="$( (cd / && ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS='' "${app}/Contents/MacOS/Qaap" -e "
         for (const name of ['keytar', 'watcher', 'keymapping', 'cpufeatures', 'drivelist']) { require('${resources}/lib/backend/native/' + name + '.node'); }
         require('${resources}/lib/prebuilds/darwin-${arch}/pty.node');
-        console.log('native modules load:', process.versions.electron, process.arch);")
+        console.log('native modules load:', process.versions.electron, process.arch);") )"
+    [[ "${loaded}" == "native modules load: ${expected_electron} ${arch}" ]] \
+        || fail "The packaged app does not run Electron ${expected_electron} for ${arch}: got '${loaded}'."
     for _ in 1 2 3 4 5; do hdiutil detach "${MOUNT}" >/dev/null 2>&1 && break; sleep 2; done
     MOUNT=""
 }
