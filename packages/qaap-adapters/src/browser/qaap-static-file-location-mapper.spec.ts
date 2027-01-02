@@ -81,6 +81,32 @@ describe('QaapStaticFileLocationMapper', () => {
         expect(await mapper.map(file)).to.equal(UPSTREAM_URL);
     });
 
+    it('awaits MiniBrowserEnvironment.hostPatternPromise before delegating to super.map', async () => {
+        const mapper = new TestMapper();
+        mapper.hosted = false;
+        let ready = false;
+        let resolvePattern: ((v: string) => void) | undefined;
+        (mapper as unknown as { miniBrowserEnvironment: unknown }).miniBrowserEnvironment = {
+            hostPatternPromise: new Promise<string>(resolve => {
+                resolvePattern = value => {
+                    ready = true;
+                    resolve(value);
+                };
+            }),
+            getRandomEndpoint: () => {
+                if (!ready) {
+                    throw new Error('MiniBrowserEnvironment is not finished initializing');
+                }
+                return { getRestUrl: () => ({ resolve: () => UPSTREAM_URL }) };
+            },
+        };
+        const mapped = mapper.map(file);
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect(ready).to.equal(false);
+        resolvePattern?.('{{hostname}}');
+        expect(await mapped).to.equal(UPSTREAM_URL);
+    });
+
     it('fails instead of framing anything when the claim is refused', async () => {
         const mapper = new TestMapper();
         mapper.responses.push({ status: 403, body: { error: 'Forbidden' } });
