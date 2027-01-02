@@ -18,14 +18,17 @@ export interface QaapBulkReviewActionHost {
     executeCommand(commandId: string): Promise<unknown>;
     /** One file through the qaap git review endpoint (`/stage` or `/discard`). */
     runFileAction(action: QaapBulkReviewAction, file: string): Promise<void>;
+    /** All files in one request through the qaap git review endpoint (`/stage` or `/discard`). */
+    runBulkFileAction?(action: QaapBulkReviewAction, files: readonly string[]): Promise<void>;
     /** Asked before discarding every file without the git plugin (which asks on its own). */
     confirmDiscardAll(fileCount: number): Promise<boolean>;
 }
 
 /**
- * Runs a bulk review action through the git extension when this page runs plugins, otherwise file
- * by file through the qaap git review endpoints: phones and Work Hub pages never load the git
- * extension, and the review must not need it. Resolves `false` when nothing ran.
+ * Runs a bulk review action through the git extension when this page runs plugins, otherwise
+ * through the qaap git review endpoints (batched when the host supports it, or file by file):
+ * phones and Work Hub pages never load the git extension, and the review must not need it.
+ * Resolves `false` when nothing ran.
  */
 export async function runQaapBulkReviewAction(
     action: QaapBulkReviewAction,
@@ -42,6 +45,10 @@ export async function runQaapBulkReviewAction(
     }
     if (action === 'discard' && !await host.confirmDiscardAll(files.length)) {
         return false;
+    }
+    if (host.runBulkFileAction) {
+        await host.runBulkFileAction(action, files);
+        return true;
     }
     // One at a time: concurrent git commands would race for the index lock.
     for (const file of files) {

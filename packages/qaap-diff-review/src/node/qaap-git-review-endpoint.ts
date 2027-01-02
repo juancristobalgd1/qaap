@@ -136,7 +136,6 @@ class QaapGitBaselineConflictError extends Error {
 
 /** A push or PR workflow refused because the repository has no usable remote configured yet. */
 class QaapGitNoRemoteError extends Error { }
-
 interface QaapTaskSnapshot {
     tree?: string;
     /** When the latest snapshot started (not finished). */
@@ -493,16 +492,66 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         if (!root) {
             return;
         }
-        const file = this.sanitizeRelativePath(req.body?.file);
-        if (!file) {
-            res.status(400).json({ error: 'Missing or invalid "file" in request body.' });
+        const files = this.parseRequestFiles(req.body);
+        if (!files || await this.hasUnrequestedSymlinkParent(root, files)) {
+            res.status(400).json({ error: 'Missing or invalid "file" or "files" in request body.' });
+            return;
+        }
+        if (files.length === 0) {
+            res.json({ ok: true });
             return;
         }
         try {
-            await this.git(root, ['add', '--', file]);
+            await this.stageFiles(root, files);
             res.json({ ok: true });
         } catch (error) {
             res.status(500).json({ error: this.errorMessage(error) });
+        }
+    }
+
+    protected async stageFile(root: string, file: string): Promise<void> {
+        await this.stageFiles(root, [file]);
+    }
+
+    protected async stageFiles(root: string, files: readonly string[]): Promise<void> {
+        if (files.length === 0) {
+            return;
+        }
+        if (files.length > 1 && (await this.symlinkParents(root, files)).length > 0) {
+            // Git adds none of a run that holds a path below a symbolic link the run also adds: one path at a time, in
+            // order, stopping at the first failure, is what the per-file requests staged.
+            for (const file of files) {
+                await this.stageFiles(root, [file]);
+            }
+            return;
+        }
+        let statusMap: Map<string, { readonly indexStatus: string; readonly worktreeStatus: string; readonly oldPath?: string }> | undefined;
+        try {
+            for (const chunk of this.chunkByArgumentLength(files, file => file.length)) {
+                try {
+                    await this.git(root, ['--literal-pathspecs', 'add', '--', ...chunk]);
+                } catch (error) {
+                    if (!/did not match any files/i.test(this.errorMessage(error))) {
+                        throw error;
+                    }
+                    // Already-staged deletions (`D `) are absent from both the index and the worktree, so `git add`
+                    // reports no match even though the deletion is already staged. Skip only those and retry the rest.
+                    statusMap ??= this.parseFileStatuses(await this.git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']));
+                    const remaining = chunk.filter(candidate => {
+                        const status = statusMap!.get(candidate);
+                        return !(status?.indexStatus === 'D' && status.worktreeStatus === ' ');
+                    });
+                    if (remaining.length === chunk.length) {
+                        throw error;
+                    }
+                    if (remaining.length > 0) {
+                        await this.git(root, ['--literal-pathspecs', 'add', '--', ...remaining]);
+                    }
+                }
+            }
+        } finally {
+            this.changedFilesSnapshots.delete(root);
+            this.invalidateTaskSnapshot(root);
         }
     }
 
@@ -511,17 +560,21 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         if (!root) {
             return;
         }
-        const file = this.sanitizeRelativePath(req.body?.file);
-        if (!file) {
-            res.status(400).json({ error: 'Missing or invalid "file" in request body.' });
+        const files = this.parseRequestFiles(req.body);
+        if (!files || await this.hasUnrequestedSymlinkParent(root, files)) {
+            res.status(400).json({ error: 'Missing or invalid "file" or "files" in request body.' });
             return;
         }
         const baseCommit = await this.parseBaseCommit(root, req.body?.baseCommit, res);
         if (baseCommit === null) {
             return;
         }
+        if (files.length === 0) {
+            res.json({ ok: true });
+            return;
+        }
         try {
-            await this.discardFile(root, file, baseCommit);
+            await this.discardFiles(root, files, baseCommit);
             res.json({ ok: true });
         } catch (error) {
             res.status(500).json({ error: this.errorMessage(error) });
@@ -534,57 +587,162 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
      * it was, and removes only files the task created (not present in the baseline).
      */
     protected async discardFile(root: string, file: string, baseCommit?: string): Promise<void> {
-        if (baseCommit) {
-            await this.discardFileToBaseline(root, file, baseCommit);
+        await this.discardFiles(root, [file], baseCommit);
+    }
+
+    /**
+     * Discards one or more files in batched git operations. Without a baseline it reads status once and
+     * restores tracked files to HEAD while unstaging/removing staged additions and untracked files. With a
+     * task `baseCommit` it takes one worktree snapshot and restores every file against that baseline.
+     */
+    protected async discardFiles(root: string, files: readonly string[], baseCommit?: string): Promise<void> {
+        if (files.length === 0) {
             return;
         }
-        const status = await this.readFileStatus(root, file);
-        if (status?.indexStatus === '?') {
-            await this.removeUntrackedPath(root, file);
-        } else if (status) {
-            const paths = status.oldPath ? [file, status.oldPath] : [file];
-            try {
-                await this.git(root, ['--literal-pathspecs', 'restore', '--source=HEAD', '--staged', '--worktree', '--', ...paths]);
-            } catch {
-                // Unborn repository: a staged addition has no HEAD version to restore.
-                await this.git(root, ['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '--', ...paths]);
-                for (const candidate of paths) {
-                    await this.removeUntrackedPath(root, candidate);
+        if (files.length > 1 && (await this.symlinkParents(root, files)).length > 0) {
+            // A path below a symbolic link the request also discards: one at a time, in order, as the per-file requests did.
+            for (const file of files) {
+                await this.discardFiles(root, [file], baseCommit);
+            }
+            return;
+        }
+        if (baseCommit) {
+            await this.discardFilesToBaseline(root, files, baseCommit);
+            return;
+        }
+        const statusMap = files.length === 1
+            ? await this.readSingleFileStatusMap(root, files[0])
+            : this.parseFileStatuses(await this.git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']));
+        const headCommit = await this.readHeadCommit(root);
+        const pathStatuses: Array<{ readonly file: string; readonly status: { readonly indexStatus: string; readonly worktreeStatus: string; readonly oldPath?: string } }> = [];
+        // A path missing from the status of the whole tree is clean, except the old side of a rename: that one the
+        // per-file request read on its own (a path-limited status does not pair it), so it is read here as well.
+        const renamedSides = new Set([...statusMap.values()].flatMap(status => status.oldPath ? [status.oldPath] : []));
+        for (const file of files) {
+            const status = statusMap.get(file) ?? (renamedSides.has(file) ? await this.readFileStatus(root, file) : undefined);
+            if (status) {
+                pathStatuses.push({ file, status });
+            }
+        }
+        const isStagedAddition = (status: { readonly indexStatus: string; readonly worktreeStatus: string }): boolean =>
+            status.indexStatus === 'A' && status.worktreeStatus !== 'A' && status.worktreeStatus !== 'U';
+        // An addition whose path is a directory in HEAD is restored from HEAD like any tracked path; only a path HEAD
+        // does not hold is unstaged and removed.
+        const addedInHead = headCommit && pathStatuses.some(({ status }) => isStagedAddition(status))
+            ? await this.lsTreeEntries(root, headCommit, pathStatuses.filter(({ status }) => isStagedAddition(status)).map(({ file }) => file))
+            : new Map<string, QaapGitTreeEntry>();
+        const untracked: string[] = [];
+        const stagedAdditions: string[] = [];
+        const trackedGroups: string[][] = [];
+        for (const { file, status } of pathStatuses) {
+            if (status.indexStatus === '?') {
+                untracked.push(file);
+            } else if (isStagedAddition(status) && !addedInHead.has(file)) {
+                stagedAdditions.push(file);
+            } else {
+                trackedGroups.push(status.oldPath ? [file, status.oldPath] : [file]);
+            }
+        }
+        if (untracked.length === 0 && stagedAdditions.length === 0 && trackedGroups.length === 0) {
+            return;
+        }
+        try {
+            // Unstage newly-added files first so they become untracked, then clean untracked/new paths
+            // before restoring tracked paths (handles file<->directory replacements cleanly).
+            for (const chunk of this.chunkByArgumentLength(stagedAdditions, candidate => candidate.length)) {
+                await this.git(root, ['--literal-pathspecs', 'rm', '--cached', '-f', '--ignore-unmatch', '--quiet', '--', ...chunk]);
+            }
+            await this.removeUntrackedPaths(root, [...untracked, ...stagedAdditions]);
+            for (const chunk of this.chunkByArgumentLength(trackedGroups, group => group.reduce((sum, candidate) => sum + candidate.length + 1, 0))) {
+                const paths = chunk.flat();
+                try {
+                    await this.git(root, ['--literal-pathspecs', 'restore', '--source=HEAD', '--staged', '--worktree', '--', ...paths]);
+                } catch (error) {
+                    if (headCommit) {
+                        throw error;
+                    }
+                    // Unborn repository: staged entries have no HEAD version to restore.
+                    await this.git(root, ['--literal-pathspecs', 'rm', '--cached', '-f', '--ignore-unmatch', '--quiet', '--', ...paths]);
+                    await this.removeUntrackedPaths(root, paths);
                 }
             }
+        } finally {
+            this.changedFilesSnapshots.delete(root);
+            this.invalidateTaskSnapshot(root);
         }
     }
 
     protected async discardFileToBaseline(root: string, file: string, baseCommit: string): Promise<void> {
+        await this.discardFilesToBaseline(root, [file], baseCommit);
+    }
+
+    protected async discardFilesToBaseline(root: string, files: readonly string[], baseCommit: string): Promise<void> {
+        if (files.length === 0) {
+            return;
+        }
         // The task's own diff decides what to discard, so a change already committed by the agent still counts.
         const tree = await this.snapshotTaskTree(root, false);
         const changed = await this.diffTaskTree(root, baseCommit, tree);
-        const entry = changed.find(candidate => candidate.path === file || candidate.oldPath === file);
-        if (!entry) {
-            throw new Error('This file has no changes since the task started.');
+        const changedByPath = new Map<string, QaapGitChangedFile>();
+        for (const entry of changed) {
+            changedByPath.set(entry.path, entry);
+            if (entry.oldPath) {
+                changedByPath.set(entry.oldPath, entry);
+            }
         }
-        const paths = entry.oldPath ? [entry.path, entry.oldPath] : [entry.path];
-        for (const candidate of paths) {
+        const candidateSet = new Set<string>();
+        for (const file of files) {
+            const entry = changedByPath.get(file);
+            if (!entry) {
+                throw new Error(files.length === 1
+                    ? 'This file has no changes since the task started.'
+                    : `"${file}" has no changes since the task started.`);
+            }
+            candidateSet.add(entry.path);
+            if (entry.oldPath) {
+                candidateSet.add(entry.oldPath);
+            }
+        }
+        const candidatePaths = [...candidateSet];
+        // Check every candidate for gitlinks and baseline presence before mutating anything.
+        const [baselineEntries, currentEntries] = await Promise.all([
+            this.lsTreeEntries(root, baseCommit, candidatePaths),
+            this.lsTreeEntries(root, tree, candidatePaths),
+        ]);
+        for (const candidate of candidatePaths) {
             // A nested repository is a gitlink: removing it recursively would delete another repository.
-            const [baseline, current] = await Promise.all([
-                this.lsTreeEntry(root, baseCommit, candidate),
-                this.lsTreeEntry(root, tree, candidate),
-            ]);
-            if (baseline?.mode === GITLINK_MODE || current?.mode === GITLINK_MODE) {
+            if (baselineEntries.get(candidate)?.mode === GITLINK_MODE || currentEntries.get(candidate)?.mode === GITLINK_MODE) {
                 throw new Error(`"${candidate}" is a nested repository; discard its changes inside it.`);
             }
         }
-        try {
-            for (const candidate of paths) {
-                if (await this.existsAtCommit(root, baseCommit, candidate)) {
-                    // Worktree only: the index is left as the user had it.
-                    await this.git(root, ['--literal-pathspecs', 'restore', `--source=${baseCommit}`, '--worktree', '--', candidate]);
+        const toRestoreTrees: string[] = [];
+        const toRestoreFiles: string[] = [];
+        const toRemove: string[] = [];
+        for (const candidate of candidatePaths) {
+            const baseline = baselineEntries.get(candidate);
+            if (baseline) {
+                if (baseline.mode === TREE_MODE) {
+                    toRestoreTrees.push(candidate);
                 } else {
-                    await this.git(root, ['--literal-pathspecs', 'rm', '--cached', '--ignore-unmatch', '--quiet', '--', candidate]);
-                    await this.removeUntrackedPath(root, candidate);
+                    toRestoreFiles.push(candidate);
                 }
+            } else {
+                toRemove.push(candidate);
+            }
+        }
+        const toRestore = [...toRestoreTrees, ...toRestoreFiles];
+        try {
+            // Remove task-created files first so restoring baseline files can reclaim paths that became directories.
+            for (const chunk of this.chunkByArgumentLength(toRemove, candidate => candidate.length)) {
+                await this.git(root, ['--literal-pathspecs', 'rm', '--cached', '-f', '--ignore-unmatch', '--quiet', '--', ...chunk]);
+            }
+            await this.removeUntrackedPaths(root, toRemove);
+            // Worktree only: the index is left as the user had it.
+            for (const chunk of this.chunkByArgumentLength(toRestore, candidate => candidate.length)) {
+                await this.git(root, ['--literal-pathspecs', 'restore', `--source=${baseCommit}`, '--worktree', '--', ...chunk]);
             }
         } finally {
+            this.changedFilesSnapshots.delete(root);
             this.invalidateTaskSnapshot(root);
         }
     }
@@ -1618,7 +1776,13 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
      * agent uid in a per-tenant backend, which owns what the agent created). A nested repository is kept.
      */
     protected async removeUntrackedPath(root: string, file: string): Promise<void> {
-        await this.git(root, ['--literal-pathspecs', 'clean', '-f', '-d', '-x', '-q', '--', file]);
+        await this.removeUntrackedPaths(root, [file]);
+    }
+
+    protected async removeUntrackedPaths(root: string, files: readonly string[]): Promise<void> {
+        for (const chunk of this.chunkByArgumentLength(files, candidate => candidate.length)) {
+            await this.git(root, ['--literal-pathspecs', 'clean', '-f', '-d', '-x', '-q', '--', ...chunk]);
+        }
     }
 
     /**
@@ -1835,11 +1999,25 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         return complete ?? scoped;
     }
 
-    protected parseFileStatus(output: string, file: string): {
+    protected async readSingleFileStatusMap(root: string, file: string): Promise<Map<string, {
         readonly indexStatus: string;
         readonly worktreeStatus: string;
         readonly oldPath?: string;
-    } | undefined {
+    }>> {
+        const status = await this.readFileStatus(root, file);
+        return status ? new Map([[file, status]]) : new Map();
+    }
+
+    protected parseFileStatuses(output: string): Map<string, {
+        readonly indexStatus: string;
+        readonly worktreeStatus: string;
+        readonly oldPath?: string;
+    }> {
+        const statuses = new Map<string, {
+            readonly indexStatus: string;
+            readonly worktreeStatus: string;
+            readonly oldPath?: string;
+        }>();
         const entries = output.split('\0');
         for (let index = 0; index < entries.length; index++) {
             const entry = entries[index];
@@ -1850,11 +2028,17 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             const worktreeStatus = entry[1];
             const renamed = indexStatus === 'R' || indexStatus === 'C' || worktreeStatus === 'R' || worktreeStatus === 'C';
             const oldPath = renamed ? entries[++index] : undefined;
-            if (entry.slice(3) === file) {
-                return { indexStatus, worktreeStatus, ...(oldPath ? { oldPath } : {}) };
-            }
+            statuses.set(entry.slice(3), { indexStatus, worktreeStatus, ...(oldPath ? { oldPath } : {}) });
         }
-        return undefined;
+        return statuses;
+    }
+
+    protected parseFileStatus(output: string, file: string): {
+        readonly indexStatus: string;
+        readonly worktreeStatus: string;
+        readonly oldPath?: string;
+    } | undefined {
+        return this.parseFileStatuses(output).get(file);
     }
 
     protected async readFileDiffState(root: string, file: string): Promise<QaapGitFileDiffState | undefined> {
@@ -2342,13 +2526,89 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         return value as string[];
     }
 
-    /** Reject absolute paths and parent-directory traversal so git stays inside the repo. */
+    /** Parse single `file` or batch `files` from a stage/discard body, validating every path upfront. */
+    protected parseRequestFiles(body: unknown): string[] | undefined {
+        const record = body && typeof body === 'object' ? body as Record<string, unknown> : undefined;
+        if (!record) {
+            return undefined;
+        }
+        if (record.files !== undefined) {
+            if (record.file !== undefined || !Array.isArray(record.files)) {
+                return undefined;
+            }
+            const files: string[] = [];
+            const seen = new Set<string>();
+            for (const item of record.files) {
+                const sanitized = this.sanitizeRelativePath(item);
+                if (!sanitized) {
+                    return undefined;
+                }
+                if (!seen.has(sanitized)) {
+                    seen.add(sanitized);
+                    files.push(sanitized);
+                }
+            }
+            return files;
+        }
+        const file = this.sanitizeRelativePath(record.file);
+        return file ? [file] : undefined;
+    }
+
+    /**
+     * The symbolic links among the parent directories of `files` (a symlink leaf is not a parent). Each path is
+     * looked at with `lstat`, and a path below a link is never looked at: it is not reached through the link.
+     */
+    protected async symlinkParents(root: string, files: readonly string[]): Promise<string[]> {
+        const isLink = new Map<string, boolean>();
+        const links: string[] = [];
+        for (const file of files) {
+            const segments = file.split('/');
+            let current = '';
+            for (let index = 0; index < segments.length - 1; index++) {
+                const segment = segments[index];
+                if (!segment || segment === '.') {
+                    continue;
+                }
+                current = current ? `${current}/${segment}` : segment;
+                let link = isLink.get(current);
+                if (link === undefined) {
+                    try {
+                        link = (await fs.promises.lstat(path.join(root, current))).isSymbolicLink();
+                    } catch {
+                        // Missing or unreadable directory (e.g. deleted dir or tenant-owned); git enforces its own boundary too.
+                        link = false;
+                    }
+                    isLink.set(current, link);
+                }
+                if (link) {
+                    if (!links.includes(current)) {
+                        links.push(current);
+                    }
+                    break;
+                }
+            }
+        }
+        return links;
+    }
+
+    /** True when a parent of one of `files` is a symbolic link that the request does not name itself. */
+    protected async hasUnrequestedSymlinkParent(root: string, files: readonly string[]): Promise<boolean> {
+        const requested = new Set(files);
+        return (await this.symlinkParents(root, files)).some(link => !requested.has(link));
+    }
+
+    /** Reject absolute paths, `.git` metadata paths, and parent-directory traversal so git stays inside the repo. */
     protected sanitizeRelativePath(value: unknown): string | undefined {
-        if (typeof value !== 'string' || !value) {
+        if (typeof value !== 'string' || !value || value.includes('\0')) {
             return undefined;
         }
         const normalized = value.replace(/\\/g, '/');
-        if (path.isAbsolute(normalized) || normalized.split('/').includes('..')) {
+        if (path.isAbsolute(normalized) || path.win32.isAbsolute(normalized)) {
+            return undefined;
+        }
+        const segments = normalized.split('/');
+        if (segments.some(segment => segment === '..' || segment.toLowerCase() === '.git')
+            || segments.every(segment => segment === '' || segment === '.')) {
             return undefined;
         }
         return normalized;

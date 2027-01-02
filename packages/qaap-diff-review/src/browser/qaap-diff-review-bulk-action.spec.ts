@@ -9,9 +9,21 @@ import { QaapBulkReviewAction, QaapBulkReviewActionHost, runQaapBulkReviewAction
 class RecordingHost implements QaapBulkReviewActionHost {
     readonly commands: string[] = [];
     readonly fileActions: string[] = [];
+    readonly bulkActions: Array<{ action: QaapBulkReviewAction; files: readonly string[] }> = [];
     confirmations = 0;
+    runBulkFileAction?: (action: QaapBulkReviewAction, files: readonly string[]) => Promise<void>;
 
-    constructor(protected readonly registered: readonly string[], protected readonly confirm = true) { }
+    constructor(
+        protected readonly registered: readonly string[],
+        protected readonly confirm = true,
+        enableBulk = false,
+    ) {
+        if (enableBulk) {
+            this.runBulkFileAction = async (action: QaapBulkReviewAction, files: readonly string[]): Promise<void> => {
+                this.bulkActions.push({ action, files: [...files] });
+            };
+        }
+    }
 
     hasCommand(commandId: string): boolean {
         return this.registered.includes(commandId);
@@ -33,15 +45,37 @@ describe('runQaapBulkReviewAction', () => {
     const files = ['src/a.ts', 'README.md'];
 
     it('uses the git extension where it runs (IDE page)', async () => {
-        const host = new RecordingHost(['git.stageAll', 'git.cleanAll']);
+        const host = new RecordingHost(['git.stageAll', 'git.cleanAll'], true, true);
         expect(await runQaapBulkReviewAction('stage', files, host)).to.equal(true);
         expect(await runQaapBulkReviewAction('discard', files, host)).to.equal(true);
         expect(host.commands).to.deep.equal(['git.stageAll', 'git.cleanAll']);
         expect(host.fileActions).to.deep.equal([]);
+        expect(host.bulkActions).to.deep.equal([]);
         expect(host.confirmations).to.equal(0);
     });
 
-    it('accepts every file through the qaap endpoint without plugins (phone, Work Hub page)', async () => {
+    it('uses a single bulk request when the host provides runBulkFileAction', async () => {
+        const host = new RecordingHost([], true, true);
+        expect(await runQaapBulkReviewAction('stage', files, host)).to.equal(true);
+        expect(await runQaapBulkReviewAction('discard', files, host)).to.equal(true);
+        expect(host.commands).to.deep.equal([]);
+        expect(host.fileActions).to.deep.equal([]);
+        expect(host.confirmations).to.equal(1);
+        expect(host.bulkActions).to.deep.equal([
+            { action: 'stage', files: ['src/a.ts', 'README.md'] },
+            { action: 'discard', files: ['src/a.ts', 'README.md'] },
+        ]);
+    });
+
+    it('skips the bulk discard request when the user declines confirmation', async () => {
+        const declined = new RecordingHost([], false, true);
+        expect(await runQaapBulkReviewAction('discard', files, declined)).to.equal(false);
+        expect(declined.confirmations).to.equal(1);
+        expect(declined.bulkActions).to.deep.equal([]);
+        expect(declined.fileActions).to.deep.equal([]);
+    });
+
+    it('falls back to sequential per-file actions when runBulkFileAction is absent', async () => {
         const host = new RecordingHost([]);
         expect(await runQaapBulkReviewAction('stage', files, host)).to.equal(true);
         expect(host.commands).to.deep.equal([]);
@@ -60,8 +94,9 @@ describe('runQaapBulkReviewAction', () => {
     });
 
     it('does nothing without changed files', async () => {
-        const host = new RecordingHost([]);
+        const host = new RecordingHost([], true, true);
         expect(await runQaapBulkReviewAction('discard', [], host)).to.equal(false);
         expect(host.confirmations).to.equal(0);
+        expect(host.bulkActions).to.deep.equal([]);
     });
 });

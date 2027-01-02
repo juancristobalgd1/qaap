@@ -40,6 +40,7 @@ import { QaapAsyncConcurrencyLimiter } from '@theia/qaap-shared-core/lib/browser
 import { recordConversationGitAction } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import { buildRecordableGitCommitAction, type QaapGitCommitActionFacts } from '@theia/qaap-shared-core/lib/common/qaap-git-commit-action-record';
 import { QaapLiveTaskBranch } from '@theia/qaap-shared-core/lib/browser/qaap-live-task-branch';
+import { postQaapGitFileActions } from '@theia/qaap-shared-core/lib/browser/qaap-git-file-action-batches';
 import { QaapLiveTaskDiff } from '@theia/qaap-shared-core/lib/common/qaap-live-task-diff';
 import {
     evaluateVerifyCommitReadiness,
@@ -2314,6 +2315,17 @@ export class QaapDiffReviewWidget extends ReactWidget {
         }
     }
 
+    protected async postBulkFileAction(endpoint: string, files: readonly string[]): Promise<void> {
+        const baseCommit = this.activeBaseCommit();
+        await postQaapGitFileActions({
+            endpoint,
+            root: this.rootFsPath ?? '',
+            files,
+            renamedFrom: new Map(this.files.flatMap(file => file.oldPath ? [[file.path, file.oldPath] as [string, string]] : [])),
+            ...(baseCommit ? { baseCommit } : {}),
+        });
+    }
+
     protected readonly onAcceptAll = (): void => {
         void this.runBulkAction('stage');
     };
@@ -2334,6 +2346,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 hasCommand: commandId => !!this.commandRegistry.getCommand(commandId),
                 executeCommand: commandId => this.commands.executeCommand(commandId),
                 runFileAction: (fileAction, file) => this.postFileAction(`${QAAP_GIT_REVIEW_API_PATH}/${fileAction}`, file),
+                runBulkFileAction: (fileAction, files) => this.postBulkFileAction(`${QAAP_GIT_REVIEW_API_PATH}/${fileAction}`, files),
                 confirmDiscardAll: fileCount => this.confirmDiscardAll(fileCount),
             });
             await this.refresh();
