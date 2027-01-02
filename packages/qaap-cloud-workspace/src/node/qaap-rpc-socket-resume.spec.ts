@@ -235,6 +235,29 @@ describe('RPC socket resume after a cut', function (): void {
         expect(setup.toBackend).to.deep.equal(['hello again']);
     });
 
+    it('starts over, without the messages of the lost connection, once the grace has run out', async () => {
+        // The backend keeps a disconnected page for FRONTEND_CONNECTION_TIMEOUT (10 minutes in the browser app).
+        process.env.FRONTEND_CONNECTION_TIMEOUT = '150';
+        const setup = await setUp(QaapResumableWebSocketConnectionSource, QaapWebsocketFrontendConnectionService);
+        // A page that stays away for longer than the grace: no automatic reconnect until the test allows one.
+        const manager = (setup.page.socket as unknown as { io: { reconnection(value: boolean): void } }).io;
+        manager.reconnection(false);
+        setup.write('page', 'before');
+        await until('the first message', () => setup.toBackend.length === 1);
+        setup.cut();
+        await until('the cut', () => !setup.page.socket.connected);
+        setup.write('page', 'while down');
+        const connections = (setup.service as unknown as { connectionsByFrontend: Map<string, unknown> }).connectionsByFrontend;
+        await until('the grace to run out', () => !connections.has('page-1'));
+        manager.reconnection(true);
+        setup.page.socket.connect();
+        await setup.reconnected();
+        await until('the page to start over', () => setup.startedOver() === 1);
+        setup.write('page', 'hello again');
+        await until('the message', () => setup.toBackend.includes('hello again'));
+        expect(setup.toBackend).to.deep.equal(['before', 'hello again']);
+    });
+
     it('works with a page or a backend of the previous version', async () => {
         const oldBackend = await setUp(QaapResumableWebSocketConnectionSource, WebsocketFrontendConnectionService);
         const oldPage = await setUp(WebSocketConnectionSource, QaapWebsocketFrontendConnectionService);
