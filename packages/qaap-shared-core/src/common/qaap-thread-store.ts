@@ -382,9 +382,9 @@ export class QaapThreadStore {
             ? document.messages.map(message => message.id === patchedMessage.id ? patchedMessage : message)
             : [...document.messages, patchedMessage];
         const next: QaapAgentConversationDTO = {
+            // `updatedAt` stays the server's: stamped with the browser clock, the turn's final `idle` looks older and is dropped.
             ...document,
             messages,
-            updatedAt: Date.now(),
             ...(nextSeq === undefined ? {} : { seq: nextSeq }),
         };
         this.documents.set(conversationId, next);

@@ -9,7 +9,7 @@ import {
     isPreviewOnlySummaryChange,
     streamingSortOrderMayChange,
 } from './qaap-conversation-change';
-import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from './qaap-agent-conversation-client';
+import { conversationToSummary, type QaapAgentConversationDTO, type QaapAgentConversationSummaryDTO } from './qaap-agent-conversation-client';
 import { QaapThreadStore, sortConversationSummaries } from './qaap-thread-store';
 
 function summary(overrides: Partial<QaapAgentConversationSummaryDTO> = {}): QaapAgentConversationSummaryDTO {
@@ -107,6 +107,42 @@ describe('qaap-thread-store', () => {
             content: 'hi!',
             status: 'streaming',
         });
+    });
+
+    it('keeps the server time on wire deltas, so the final idle closes the turn', () => {
+        const store = new QaapThreadStore();
+        const document: QaapAgentConversationDTO = {
+            id: 'conv-1',
+            cwd: '/workspace/demo',
+            agentId: 'qaiq',
+            title: 'Demo',
+            status: 'streaming',
+            createdAt: 1,
+            updatedAt: 1000,
+            messages: [{
+                id: 'agent-1',
+                role: 'agent',
+                content: '',
+                createdAt: 1,
+                traceEvents: [{ type: 'assistant_text', id: 'text-1', content: 'hi', status: 'streaming' }],
+            }],
+        };
+        store.upsertSummary(conversationToSummary(document));
+        store.setDocument(document);
+        const patched = store.applyWireDelta('conv-1', 'agent-1', {
+            kind: 'patch_trace_event',
+            messageId: 'agent-1',
+            eventId: 'text-1',
+            contentAppend: '!',
+            status: 'completed',
+        })!;
+        expect(patched.updatedAt).to.equal(1000);
+        // The open transcript records the finished-looking turn before the server's own update arrives.
+        store.upsertSummary({ ...conversationToSummary(patched), status: 'settled' });
+        store.upsertSummary({ ...conversationToSummary(document), status: 'idle', updatedAt: 1001 });
+
+        expect(store.findSummaryById('conv-1')?.status).to.equal('idle');
+        expect(store.getDocument('conv-1')?.status).to.equal('idle');
     });
 
     it('notifies thread subscribers when a cached document changes', () => {
