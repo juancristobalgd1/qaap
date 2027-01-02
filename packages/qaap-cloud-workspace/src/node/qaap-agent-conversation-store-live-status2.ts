@@ -48,8 +48,10 @@ import { readProjectVerifyConfigSyncForCwd } from './qaap-agent-task-runner-util
 import { isConversationalOnlyMessage } from '../common/qaap-agent-conversational-turn';
 import {
     QAAP_CONVERSATION_HIGH_WATER_ROW_KEY,
-    conversationRowKey,
+    hasActiveConversationDelta,
     loadConversationRows,
+    markLoadedConversationDelta,
+    readConversationRowState,
     resolveQaapConversationSetting,
     startFullConversationSweep,
     syncConversationRowsWithLegacy,
@@ -357,9 +359,10 @@ export async function restoreFromDiskExtracted(ctx: QaapAgentConversationStoreCo
                 + `${sync.durationMs} ms, WAL truncated: ${sync.walTruncated ?? 'not needed'}`);
         }
         const loadStartedAt = Date.now();
-        const loaded = loadConversationRows(rows);
+        const staleDeltaKeys: string[] = [];
+        const loaded = loadConversationRows(rows, staleDeltaKeys);
         let anyChanged = false;
-        for (const { conversation: conv, hash } of loaded) {
+        for (const { conversation: conv, hash, hadDelta } of loaded) {
             // Leave a persisted 'streaming' status as-is here — sweepZombieStreamingTurns below
             // (run once every restart, after every conversation is loaded) force-stops any turn
             // that already exceeded the max duration with a proper failed/error trace. A restart
@@ -371,9 +374,13 @@ export async function restoreFromDiskExtracted(ctx: QaapAgentConversationStoreCo
             // read/spread fields structurally shared with the server QaapAgentConversation.
             const { conversation: backfilled, changed } = backfillConversationTraceEvents(conv as unknown as QaapAgentConversationDTO);
             const conversation = repairAttachmentPreambleTitle(backfilled as unknown as QaapAgentConversation);
-            // Loaded without tracking: only the rows this restore actually changed are marked dirty.
-            ctx.conversations.load(conversation.id, conversation, hash);
-            if (changed || conversation !== (backfilled as unknown as QaapAgentConversation)) {
+            const needsCompaction = Boolean(hadDelta) || changed || conversation !== (backfilled as unknown as QaapAgentConversation);
+            // Loaded without tracking: only the rows this restore actually changed (or folded from a crash delta) are marked dirty.
+            ctx.conversations.load(conversation.id, conversation, hash, needsCompaction ? { hasPersistedBase: false } : undefined);
+            if (hadDelta) {
+                markLoadedConversationDelta(ctx, conversation.id);
+            }
+            if (needsCompaction) {
                 anyChanged = true;
                 ctx.conversations.markDirty(conversation.id);
             }
@@ -397,6 +404,13 @@ export async function restoreFromDiskExtracted(ctx: QaapAgentConversationStoreCo
             : undefined;
         // Writes stay disabled until this point: earlier writes could land before the migration.
         ctx.conversationRowsReady = true;
+        if (staleDeltaKeys.length > 0) {
+            try {
+                rows.applyRawBatch([], staleDeltaKeys);
+            } catch (cleanupError) {
+                console.warn('[qaap-conversation-store] failed to clean up stale delta sidecars:', cleanupError);
+            }
+        }
         startFullConversationSweep(ctx);
         console.info(`[qaap-conversation-store] loaded ${loaded.length} conversation(s) in ${Date.now() - loadStartedAt} ms`);
         // The task runner restores its own index asynchronously and refuses `create` until it is
@@ -448,13 +462,14 @@ export async function restoreFromDiskExtracted(ctx: QaapAgentConversationStoreCo
         );
         ctx.conversations.attachColdStorage({
             maxHotEntries,
+            hasPendingDelta: id => hasActiveConversationDelta(ctx, id),
             loadRow: id => {
-                const raw = ctx.getSqliteStoreV2().getRaw(conversationRowKey(id));
-                if (raw === undefined) {
-                    return undefined;
-                }
                 try {
-                    return JSON.parse(raw) as QaapAgentConversation;
+                    const state = readConversationRowState(ctx.getSqliteStoreV2(), id);
+                    if (state?.deltaRowFound) {
+                        markLoadedConversationDelta(ctx, id);
+                    }
+                    return state?.conversation;
                 } catch (parseError) {
                     console.warn(`[qaap-conversation-store] failed to hydrate cold conversation ${id}:`, parseError);
                     return undefined;

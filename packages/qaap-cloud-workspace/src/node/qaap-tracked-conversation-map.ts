@@ -19,6 +19,8 @@ export interface QaapConversationColdStorageOptions {
     readonly maxHotEntries?: number;
     /** Returns true when a hot row must not be evicted (e.g., active streaming task or goal loop). */
     readonly isPinned?: (id: string, conversation: QaapAgentConversation) => boolean;
+    /** Returns true when the row last loaded by `loadRow` still has a `delta:<id>` sidecar to compact (its value is not on disk). */
+    readonly hasPendingDelta?: (id: string) => boolean;
 }
 
 /** Pending SQLite writes: current dirty values to upsert and ids to delete. */
@@ -71,6 +73,12 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
     protected readonly deletedIds = new Set<string>();
     protected readonly readIds = new Set<string>();
     protected readonly persistedHashes = new Map<string, string>();
+    /**
+     * Exact hot conversation snapshot matching `conv:<id>` on disk, used as the diff base for
+     * active-turn sidecar deltas (`delta:<id>`). Strictly bounded to hot entries (`markCold`,
+     * `delete`, and `clear` remove entries immediately so this map never defeats LRU eviction).
+     */
+    protected readonly persistedBases = new Map<string, QaapAgentConversation>();
     protected readonly allIds = new Set<string>();
     protected readonly coldIds = new Set<string>();
     protected readonly summariesById = new Map<string, QaapAgentConversationSummary>();
@@ -112,6 +120,11 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
     /** Number of conversations currently evicted to cold storage (summary resident only). */
     get coldSize(): number {
         return this.coldIds.size;
+    }
+
+    /** Number of hot entries currently retaining a persisted base reference (always `<= hotSize`). */
+    get persistedBaseSize(): number {
+        return this.persistedBases.size;
     }
 
     override get size(): number {
@@ -306,6 +319,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         const existedHot = super.delete(id);
         const existedCold = this.coldIds.delete(id);
         const hadPersisted = this.persistedHashes.delete(id);
+        this.persistedBases.delete(id);
         this.allIds.delete(id);
         this.summariesById.delete(id);
         this.ownerById.delete(id);
@@ -325,6 +339,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.dirtyIds.clear();
         this.readIds.clear();
         this.persistedHashes.clear();
+        this.persistedBases.clear();
         this.coldIds.clear();
         this.allIds.clear();
         this.summariesById.clear();
@@ -334,7 +349,12 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
     }
 
     /** Restores an already-persisted row without marking it dirty. */
-    load(id: string, conversation: QaapAgentConversation, persistedHash: string): void {
+    load(
+        id: string,
+        conversation: QaapAgentConversation,
+        persistedHash: string,
+        options?: { readonly hasPersistedBase?: boolean },
+    ): void {
         super.set(id, conversation);
         this.dirtyIds.delete(id);
         this.deletedIds.delete(id);
@@ -345,6 +365,11 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.summariesById.set(id, toConversationSummary(conversation));
         this.ownerById.set(id, conversation.ownerLogin);
         this.persistedHashes.set(id, persistedHash);
+        if (options?.hasPersistedBase === false) {
+            this.persistedBases.delete(id);
+        } else {
+            this.persistedBases.set(id, conversation);
+        }
     }
 
     markDirty(id: string): void {
@@ -389,10 +414,28 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         return this.persistedHashes.get(id);
     }
 
+    /**
+     * Records the fingerprint of the row just written to `conv:<id>`. With `conversation`, that object also becomes the
+     * persisted base: the hash and the base are always set as one pair, so a delta never pairs a base with another row's hash.
+     * Without it the base is unknown, so it is dropped.
+     */
     recordPersistedHash(id: string, hash: string, conversation?: QaapAgentConversation): void {
-        if (conversation !== undefined ? super.get(id) === conversation : this.has(id)) {
-            this.persistedHashes.set(id, hash);
+        if (conversation === undefined) {
+            if (this.has(id)) {
+                this.persistedHashes.set(id, hash);
+                this.persistedBases.delete(id);
+            }
+            return;
         }
+        if (super.get(id) === conversation) {
+            this.persistedHashes.set(id, hash);
+            this.persistedBases.set(id, conversation);
+        }
+    }
+
+    /** Returns the hot snapshot matching `conv:<id>` on disk, if known. */
+    persistedBase(id: string): QaapAgentConversation | undefined {
+        return this.persistedBases.get(id);
     }
 
     hasPendingWrites(): boolean {
@@ -431,6 +474,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
 
     /** Records a row as cold and keeps its head, the only metadata {@link heads} can yield without loading it. */
     protected markCold(id: string, conversation: QaapAgentConversation): void {
+        this.persistedBases.delete(id);
         this.coldIds.add(id);
         const head = toConversationHead(conversation);
         this.headsById.set(id, head);
@@ -453,6 +497,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         const loaded = this.coldStorage.loadRow(id);
         if (loaded === undefined) {
             this.coldIds.delete(id);
+            this.persistedBases.delete(id);
             this.allIds.delete(id);
             this.summariesById.delete(id);
             this.ownerById.delete(id);
@@ -462,6 +507,13 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.coldIds.delete(id);
         this.headsById.delete(id);
         super.set(id, loaded);
+        // A clean evicted row's retained hash is the fingerprint of the `conv:<id>` on disk, so `loaded` pairs with it.
+        // A folded delta sidecar makes `loaded` differ from that row: record no base, so the next write compacts.
+        if (this.persistedHashes.has(id) && !this.coldStorage.hasPendingDelta?.(id)) {
+            this.persistedBases.set(id, loaded);
+        } else {
+            this.persistedBases.delete(id);
+        }
         this.summariesById.set(id, toConversationSummary(loaded));
         this.ownerById.set(id, loaded.ownerLogin);
         this.evictColdIfOverCap();
