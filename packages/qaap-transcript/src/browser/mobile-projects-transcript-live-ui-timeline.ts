@@ -28,6 +28,7 @@ import {
 import { TRANSCRIPT_APPROVAL_CARD_CLASS } from './qaap-transcript-approval-card-ui';
 import {
     clearTranscriptPendingApprovalBar,
+    isTranscriptPendingApprovalBarMounted,
     mountTranscriptPendingApprovalBar,
     removeTranscriptPendingApprovalHosts,
     scrollTranscriptPendingApprovalIntoView,
@@ -335,7 +336,9 @@ export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTransc
         }
         const pendingId = pending?.id;
         const syncKey = ctx.buildTranscriptApprovalSyncKey(chatHost, conv, pendingId);
-        if (syncKey === ctx.lastInlineApprovalSyncKey && pendingId === ctx.lastMountedApprovalId) {
+        // A pending approval counts as mounted only while its bar is in the composer; the composer can be rebuilt or not ready yet.
+        const pendingBarMounted = pendingId !== undefined && isTranscriptPendingApprovalBarMounted(ctx.host.transcriptComposerHost);
+        if (syncKey === ctx.lastInlineApprovalSyncKey && pendingId === ctx.lastMountedApprovalId && (pendingId === undefined || pendingBarMounted)) {
             recordTranscriptRenderMetric('approval_sync_skipped');
             return;
         }
@@ -344,7 +347,7 @@ export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTransc
         if (chatHost) {
             ctx.reconcileTranscriptInlineToolApprovalCards(chatHost, conv);
         }
-        if (pendingId === ctx.lastMountedApprovalId) {
+        if (pendingId === ctx.lastMountedApprovalId && (pendingId === undefined || pendingBarMounted)) {
             return;
         }
         ctx.lastMountedApprovalId = pendingId;
@@ -395,7 +398,7 @@ export function syncTranscriptPendingApprovalExtracted(ctx: MobileProjectsTransc
                 },
             },
         );
-        if (pending) {
+        if (pending && isTranscriptPendingApprovalBarMounted(ctx.host.transcriptComposerHost)) {
             scrollTranscriptPendingApprovalIntoView(ctx.host.transcriptComposerHost);
         }
 }
