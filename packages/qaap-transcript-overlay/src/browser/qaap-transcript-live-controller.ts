@@ -222,6 +222,15 @@ export class QaapTranscriptLiveController implements Disposable {
                 return;
             }
             recordTranscriptRenderMetric('sse_summary_fingerprint_check');
+            const fingerprintChanged = this.resolveSummaryFingerprintChange(last, next);
+            if (fingerprintChanged !== undefined) {
+                this.lastTranscriptFingerprintConv = undefined;
+                this.lastTranscriptFingerprint = undefined;
+                if (fingerprintChanged) {
+                    this.deps.renderConversation(next);
+                }
+                return;
+            }
             // `last` was `next` on the previous tick — if its fingerprint is
             // still cached under the same object identity, reuse it instead
             // of rebuilding (exact `===` identity guard, not a value compare).
@@ -237,6 +246,31 @@ export class QaapTranscriptLiveController implements Disposable {
         }
     }
 
+    /**
+     * Decides without hashing the transcript whether {@link buildConversationTranscriptFingerprint}
+     * differs between `last` and `next`, when `next` comes from {@link applyConversationSummaryDelta}.
+     * That delta keeps the message, queue, checkpoint and pagination references and changes only
+     * `status` and `autoApprove` (to `false`), which are the only fingerprint inputs it can move.
+     * Returns `undefined` when a structural field differs, so the caller runs the full comparison.
+     */
+    protected resolveSummaryFingerprintChange(
+        last: QaapAgentConversationDTO,
+        next: QaapAgentConversationDTO,
+    ): boolean | undefined {
+        if (
+            next.messages !== last.messages
+            || next.checkpoints !== last.checkpoints
+            || next.pendingUserMessages !== last.pendingUserMessages
+            || next.limitResume !== last.limitResume
+            || (next.oldestLoadedIndex ?? 0) !== (last.oldestLoadedIndex ?? 0)
+            || Boolean(next.hasOlderMessages) !== Boolean(last.hasOlderMessages)
+            || Boolean(next.pendingUserMessagesPaused) !== Boolean(last.pendingUserMessagesPaused)
+        ) {
+            return undefined;
+        }
+        return next.status !== last.status || (next.autoApprove === false) !== (last.autoApprove === false);
+    }
+
     protected canSkipStreamingSummaryRenderWithoutFingerprint(
         last: QaapAgentConversationDTO,
         summary: QaapAgentConversationSummaryDTO,
@@ -244,7 +278,14 @@ export class QaapTranscriptLiveController implements Disposable {
         if (last.status !== 'streaming' || summary.status !== 'streaming') {
             return false;
         }
-        if (summary.messageCount !== last.messages.length) {
+        // Turning autoApprove off changes the fingerprint, so it must not be skipped.
+        if (summary.autoApprove === false && last.autoApprove !== false) {
+            return false;
+        }
+        // Paginated threads hold only a tail: compare with the server total, not the loaded length.
+        // Without a total the loaded span (from `oldestLoadedIndex`) is the whole history.
+        const totalMessageCount = last.totalMessageCount ?? (last.oldestLoadedIndex ?? 0) + last.messages.length;
+        if (summary.messageCount !== totalMessageCount) {
             return false;
         }
         const lastMessage = last.messages[last.messages.length - 1];

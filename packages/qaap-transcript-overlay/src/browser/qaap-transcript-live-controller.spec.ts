@@ -5,7 +5,9 @@
 
 import { expect } from 'chai';
 import { Emitter } from '@theia/core/lib/common/event';
-import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '../common/qaap-transcript-agent-types';
+import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO, QaapAgentMessageDTO } from '../common/qaap-transcript-agent-types';
+import { buildConversationTranscriptFingerprint } from '../common/qaap-transcript-incremental-update';
+import { applyConversationSummaryDelta } from '../common/qaap-transcript-sse-delta';
 import { QaapTranscriptLiveController } from './qaap-transcript-live-controller';
 import {
     enableTranscriptRenderMetrics,
@@ -442,5 +444,295 @@ describe('QaapTranscriptLiveController secretRequestPending', () => {
     it('does not refresh approvals on a summary tick that leaves the flag unchanged', () => {
         expect(refreshesFor(undefined, undefined)).to.equal(0);
         expect(refreshesFor(true, true)).to.equal(0);
+    });
+});
+
+/**
+ * Loaded messages from global index `oldestIndex`; odd indexes are agent rows with 15 trace events.
+ * `onTraceRead` fires on every read of such a row's trace, which a full fingerprint walk always does.
+ */
+function loadedMessages(count: number, oldestIndex: number, onTraceRead: () => void = () => undefined): QaapAgentMessageDTO[] {
+    return Array.from({ length: count }, (_, index) => {
+        const globalIndex = oldestIndex + index;
+        const message: QaapAgentMessageDTO = {
+            id: `msg-${globalIndex}`,
+            role: globalIndex % 2 === 1 ? 'agent' : 'user',
+            content: `Message ${globalIndex}`,
+            createdAt: 1000 + globalIndex,
+        };
+        if (message.role === 'agent') {
+            const traceEvents = Array.from({ length: 15 }, (_event, eventIndex) => ({
+                type: 'tool_call' as const,
+                id: `tc-${globalIndex}-${eventIndex}`,
+                name: 'Bash',
+                args: `{"cmd":"echo ${globalIndex}-${eventIndex}"}`,
+                status: 'completed' as const,
+                result: `ok-${globalIndex}-${eventIndex}`,
+            }));
+            Object.defineProperty(message, 'traceEvents', {
+                enumerable: true,
+                get: (): typeof traceEvents => {
+                    onTraceRead();
+                    return traceEvents;
+                },
+            });
+        }
+        return message;
+    });
+}
+
+/** A streaming thread of 400 loaded messages (600..999) out of 1000 on the server. */
+function pagedConv(onTraceRead: () => void, partial: Partial<QaapAgentConversationDTO> = {}): QaapAgentConversationDTO {
+    return conv({
+        status: 'streaming',
+        totalMessageCount: 1000,
+        oldestLoadedIndex: 600,
+        hasOlderMessages: true,
+        messages: loadedMessages(400, 600, onTraceRead),
+        ...partial,
+    });
+}
+
+class LiveControllerProbe extends QaapTranscriptLiveController {
+    resolveChange(last: QaapAgentConversationDTO, next: QaapAgentConversationDTO): boolean | undefined {
+        return this.resolveSummaryFingerprintChange(last, next);
+    }
+}
+
+interface LiveHarness {
+    readonly controller: LiveControllerProbe;
+    readonly state: { conv: QaapAgentConversationDTO; rendered: number; settled: number };
+    dispose(): void;
+}
+
+function createLiveHarness(initial: QaapAgentConversationDTO): LiveHarness {
+    const changeEmitter = new Emitter<void>();
+    const state = { conv: initial, rendered: 0, settled: 0 };
+    const controller = new LiveControllerProbe({
+        isWatching: () => true,
+        getOpenSummary: () => undefined,
+        setOpenSummary: () => undefined,
+        getLastConv: () => state.conv,
+        setLastConv: next => { if (next) { state.conv = next; } },
+        getLastSseDeltaAt: () => Date.now(),
+        setLastSseDeltaAt: () => undefined,
+        findSummaryById: () => undefined,
+        refreshConversation: async () => undefined,
+        renderConversation: () => { state.rendered += 1; },
+        onApprovalRefresh: () => undefined,
+        onStatusSettled: () => { state.settled += 1; },
+        conversationsOnDidChange: changeEmitter.event,
+    });
+    return {
+        controller,
+        state,
+        dispose: (): void => {
+            controller.dispose();
+            changeEmitter.dispose();
+        },
+    };
+}
+
+describe('QaapTranscriptLiveController summary ticks with paginated and unpaginated threads', () => {
+    beforeEach(() => {
+        (global as unknown as { window: typeof globalThis }).window = globalThis;
+        enableTranscriptRenderMetrics(true);
+        resetTranscriptRenderMetrics();
+    });
+
+    afterEach(() => {
+        resetTranscriptRenderMetrics();
+        enableTranscriptRenderMetrics(false);
+    });
+
+    it('does no transcript walk and no render on a plain streaming tick of a paginated thread', () => {
+        let walks = 0;
+        const harness = createLiveHarness(pagedConv(() => { walks += 1; }));
+        for (let tick = 1; tick <= 20; tick++) {
+            // Each SSE message render replaces the conversation object.
+            harness.state.conv = { ...harness.state.conv, updatedAt: 100 + tick };
+            harness.controller.handleSummaryUpdated(summary({ status: 'streaming', messageCount: 1000, lastMessageRole: 'agent', updatedAt: 200 + tick }));
+        }
+        expect(harness.state.rendered).to.equal(0);
+        expect(walks).to.equal(0);
+        const metrics = getTranscriptRenderMetricsSnapshot();
+        expect(metrics.sse_summary_metadata_skip).to.equal(20);
+        expect(metrics.sse_summary_fingerprint_check).to.equal(0);
+        harness.dispose();
+    });
+
+    it('keeps a paginated thread quiet when a live append or an older page moves the loaded span', () => {
+        let walks = 0;
+        const onRead = (): void => { walks += 1; };
+        const base = pagedConv(onRead);
+        const appended: QaapAgentMessageDTO = { id: 'msg-1000', role: 'user', content: 'next', createdAt: 3000 };
+
+        // The thread store bumps the total together with the append: the metadata skip applies.
+        const bumped = createLiveHarness({ ...base, messages: [...base.messages, appended], totalMessageCount: 1001 });
+        bumped.controller.handleSummaryUpdated(summary({ status: 'streaming', messageCount: 1001, lastMessageRole: 'user', updatedAt: 20 }));
+        expect(bumped.state.rendered).to.equal(0);
+        expect(getTranscriptRenderMetricsSnapshot().sse_summary_metadata_skip).to.equal(1);
+        bumped.dispose();
+
+        // A stale total fails the count check; the delta check still finds no change.
+        const stale = createLiveHarness({ ...base, messages: [...base.messages, appended] });
+        stale.controller.handleSummaryUpdated(summary({ status: 'streaming', messageCount: 1001, lastMessageRole: 'user', updatedAt: 21 }));
+        expect(stale.state.rendered).to.equal(0);
+        expect(getTranscriptRenderMetricsSnapshot().sse_summary_fingerprint_check).to.equal(1);
+        stale.dispose();
+
+        // An older page moves `oldestLoadedIndex` and keeps the total at 1000.
+        const prepended = createLiveHarness({
+            ...base,
+            messages: [...loadedMessages(200, 400, onRead), ...base.messages],
+            oldestLoadedIndex: 400,
+        });
+        prepended.controller.handleSummaryUpdated(summary({ status: 'streaming', messageCount: 1000, lastMessageRole: 'agent', updatedAt: 22 }));
+        expect(prepended.state.rendered).to.equal(0);
+        prepended.dispose();
+
+        expect(walks).to.equal(0);
+    });
+
+    it('renders or settles on each summary field change of a paginated thread', () => {
+        let walks = 0;
+        const harness = createLiveHarness(pagedConv(() => { walks += 1; }));
+        const tick = (patch: Partial<QaapAgentConversationSummaryDTO>): void => {
+            harness.controller.handleSummaryUpdated(summary({ status: 'streaming', messageCount: 1000, lastMessageRole: 'agent', updatedAt: 300, ...patch }));
+        };
+
+        tick({ title: 'Renamed', linesAdded: 3, contextUsage: { inputTokens: 10, outputTokens: 2 } });
+        expect(harness.state.rendered).to.equal(0);
+
+        tick({ autoApprove: false });
+        expect(harness.state.rendered).to.equal(1);
+        expect(harness.state.conv.autoApprove).to.equal(false);
+
+        tick({ autoApprove: false });
+        expect(harness.state.rendered).to.equal(1);
+
+        tick({ messageCount: 1001, lastMessageRole: 'user' });
+        expect(harness.state.rendered).to.equal(1);
+
+        harness.controller.handleSummaryUpdated(summary({ status: 'idle', messageCount: 1001, updatedAt: 400 }));
+        expect(harness.state.settled).to.equal(1);
+        expect(harness.state.rendered).to.equal(1);
+
+        harness.controller.handleSummaryUpdated(summary({ status: 'streaming', messageCount: 1001, lastMessageRole: 'user', updatedAt: 401 }));
+        expect(harness.state.rendered).to.equal(2);
+
+        expect(walks).to.equal(0);
+        harness.dispose();
+    });
+
+    it('keeps the unpaginated decisions: same-count and role-mismatch ticks stay quiet, autoApprove off and status changes render or settle', () => {
+        let walks = 0;
+        const harness = createLiveHarness(conv({
+            status: 'streaming',
+            messages: loadedMessages(2, 0, () => { walks += 1; }),
+        }));
+        harness.controller.handleSummaryUpdated(summary({ status: 'streaming', messageCount: 2, lastMessageRole: 'agent', updatedAt: 15 }));
+        expect(harness.state.rendered).to.equal(0);
+        expect(getTranscriptRenderMetricsSnapshot().sse_summary_metadata_skip).to.equal(1);
+
+        harness.controller.handleSummaryUpdated(summary({ status: 'streaming', messageCount: 2, lastMessageRole: 'user', updatedAt: 16 }));
+        expect(harness.state.rendered).to.equal(0);
+
+        harness.controller.handleSummaryUpdated(summary({ status: 'streaming', messageCount: 2, lastMessageRole: 'agent', autoApprove: false, updatedAt: 17 }));
+        expect(harness.state.rendered).to.equal(1);
+
+        harness.controller.handleSummaryUpdated(summary({ status: 'idle', messageCount: 2, updatedAt: 18 }));
+        expect(harness.state.settled).to.equal(1);
+        expect(walks).to.equal(0);
+        harness.dispose();
+    });
+
+    it('renders exactly when the fingerprint comparison does, for every summary field, with zero transcript walks', () => {
+        let walks = 0;
+        const onRead = (): void => { walks += 1; };
+        const fixtures: readonly { readonly label: string; readonly serverTotal: number; readonly make: () => QaapAgentConversationDTO }[] = [
+            { label: 'unpaginated streaming', serverTotal: 2, make: () => conv({ status: 'streaming', messages: loadedMessages(2, 0, onRead) }) },
+            { label: 'unpaginated idle', serverTotal: 2, make: () => conv({ status: 'idle', messages: loadedMessages(2, 0, onRead) }) },
+            { label: 'unpaginated autoApprove off', serverTotal: 2, make: () => conv({ status: 'streaming', autoApprove: false, messages: loadedMessages(2, 0, onRead) }) },
+            { label: 'paginated streaming', serverTotal: 1000, make: () => pagedConv(onRead) },
+            { label: 'paginated, append without total bump', serverTotal: 1001, make: () => pagedConv(onRead, { messages: loadedMessages(401, 600, onRead) }) },
+            { label: 'paginated without total field', serverTotal: 1000, make: () => pagedConv(onRead, { totalMessageCount: undefined }) },
+            {
+                label: 'paginated idle with queue, checkpoint and limitResume',
+                serverTotal: 1000,
+                make: () => pagedConv(onRead, {
+                    status: 'idle',
+                    autoApprove: false,
+                    pendingUserMessages: [{ id: 'p1', content: 'queued', createdAt: 60 }],
+                    pendingUserMessagesPaused: true,
+                    checkpoints: [{ id: 'cp-1', messageId: 'msg-999', label: 'turn', commit: 'abc', ref: 'refs/qaap/1', capturedAt: 50 }],
+                    limitResume: { at: 99, messageId: 'msg-999', attempt: 1 },
+                }),
+            },
+        ];
+        const mutations: readonly { readonly label: string; readonly patch: (serverTotal: number) => Partial<QaapAgentConversationSummaryDTO> }[] = [
+            { label: 'same tick', patch: () => ({}) },
+            { label: 'updatedAt and title', patch: () => ({ updatedAt: 500, title: 'Renamed' }) },
+            { label: 'autoApprove false', patch: () => ({ autoApprove: false }) },
+            { label: 'autoApprove true', patch: () => ({ autoApprove: true }) },
+            { label: 'autoApprove cleared', patch: () => ({ autoApprove: undefined }) },
+            { label: 'messageCount plus one', patch: total => ({ messageCount: total + 1 }) },
+            { label: 'messageCount minus two', patch: total => ({ messageCount: total - 2 }) },
+            { label: 'last role user', patch: () => ({ lastMessageRole: 'user' }) },
+            { label: 'last role agent', patch: () => ({ lastMessageRole: 'agent' }) },
+            { label: 'autoApprove false and count plus one', patch: total => ({ autoApprove: false, messageCount: total + 1 }) },
+            {
+                label: 'git lines and context usage',
+                patch: () => ({ linesAdded: 42, linesRemoved: 7, contextUsage: { inputTokens: 1200, outputTokens: 300 }, contextWindowSize: 200_000, contextUsageEstimated: true }),
+            },
+            { label: 'secretRequestPending', patch: () => ({ secretRequestPending: true }) },
+            { label: 'activity, preview, priority, paused', patch: () => ({ activityLabel: 'Running tests', lastMessagePreview: 'preview', priority: true, paused: true }) },
+            {
+                label: 'turnPhase and contextCompaction (not read by the delta)',
+                patch: () => ({
+                    turnPhase: { kind: 'verifying', status: 'running', attempt: 1, maxAttempts: 2, startedAt: 515 },
+                    contextCompaction: { status: 'complete', startedAt: 500, completedAt: 515, compactedMessageCount: 10, sourceMessageCount: 40 },
+                } as Partial<QaapAgentConversationSummaryDTO>),
+            },
+        ];
+
+        let renderCases = 0;
+        for (const fixture of fixtures) {
+            for (const mutation of mutations) {
+                const incoming = summary({ status: 'streaming', messageCount: fixture.serverTotal, lastMessageRole: 'agent', ...mutation.patch(fixture.serverTotal) });
+                const base = fixture.make();
+                const expectedRender = buildConversationTranscriptFingerprint(base) !== buildConversationTranscriptFingerprint(applyConversationSummaryDelta(base, incoming));
+                renderCases += expectedRender ? 1 : 0;
+
+                walks = 0;
+                const harness = createLiveHarness(base);
+                harness.controller.handleSummaryUpdated(incoming);
+                const label = `${fixture.label} + ${mutation.label}`;
+                expect(harness.state.rendered === 1, label).to.equal(expectedRender);
+                expect(walks, `${label} walks`).to.equal(0);
+                harness.dispose();
+            }
+        }
+        // The matrix must exercise real renders, not only skips.
+        expect(renderCases).to.be.greaterThan(fixtures.length);
+    });
+
+    it('falls back to the full comparison when a structural field is not shared', () => {
+        const base = pagedConv(() => undefined, {
+            checkpoints: [{ id: 'cp-1', messageId: 'msg-999', label: 'turn', commit: 'abc', ref: 'refs/qaap/1', capturedAt: 50 }],
+            pendingUserMessages: [{ id: 'p1', content: 'queued', createdAt: 60 }],
+            limitResume: { at: 99, messageId: 'msg-999', attempt: 1 },
+        });
+        const { controller, dispose } = createLiveHarness(base);
+        expect(controller.resolveChange(base, { ...base, messages: [...base.messages] })).to.equal(undefined);
+        expect(controller.resolveChange(base, { ...base, oldestLoadedIndex: 550 })).to.equal(undefined);
+        expect(controller.resolveChange(base, { ...base, hasOlderMessages: false })).to.equal(undefined);
+        expect(controller.resolveChange(base, { ...base, pendingUserMessages: [] })).to.equal(undefined);
+        expect(controller.resolveChange(base, { ...base, pendingUserMessagesPaused: true })).to.equal(undefined);
+        expect(controller.resolveChange(base, { ...base, checkpoints: [] })).to.equal(undefined);
+        expect(controller.resolveChange(base, { ...base, limitResume: { at: 101, messageId: 'msg-999', attempt: 2 } })).to.equal(undefined);
+        expect(controller.resolveChange(base, { ...base, status: 'idle' })).to.equal(true);
+        expect(controller.resolveChange(base, { ...base, updatedAt: 99 })).to.equal(false);
+        dispose();
     });
 });
