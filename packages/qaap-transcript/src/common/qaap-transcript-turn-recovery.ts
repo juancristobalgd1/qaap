@@ -63,7 +63,7 @@ export function markTranscriptConversationRetryOptimistic(
         -1,
     );
     if (lastUserIndex < 0) {
-        return { ...conv, status: 'streaming', updatedAt: now };
+        return { ...conv, status: 'streaming', updatedAt: conv.updatedAt + 1 };
     }
     const lastUser = conv.messages[lastUserIndex];
     const messages = [...conv.messages];
@@ -73,5 +73,5 @@ export function markTranscriptConversationRetryOptimistic(
         retryAttempt: (lastUser.retryAttempt ?? 1) + 1,
         undoCopyMissing: undefined,
     };
-    return { ...conv, status: 'streaming', updatedAt: now, messages };
+    return { ...conv, status: 'streaming', updatedAt: conv.updatedAt + 1, messages };
 }

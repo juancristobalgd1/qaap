@@ -420,6 +420,26 @@ describe('qaap-sticky-composer-activity-stack', () => {
             expect(dropdown!.classList.contains('theia-mod-portal')).to.equal(false);
         });
 
+        it('closes the open menu on Escape, gives the focus back, and leaves later Escapes alone', () => {
+            const host = renderStickyComposerChangesPill({
+                diffStats: { added: 1, removed: 0 },
+                onReview: () => undefined,
+                onCommitAction: () => undefined,
+                hasCommittableChanges: true,
+            });
+            document.body.append(host!);
+            const menuBtn = host!.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-commit-menu')!;
+            const dropdown = host!.querySelector<HTMLElement>('.theia-mobile-sticky-composer-commit-dropdown')!;
+            const view = host!.ownerDocument.defaultView!;
+            const pressEscape = (): boolean => document.body.dispatchEvent(new view.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+            menuBtn.click();
+            expect(pressEscape()).to.equal(false);
+            expect(dropdown.hidden).to.equal(true);
+            expect(document.activeElement).to.equal(menuBtn);
+            expect(pressEscape()).to.equal(true);
+        });
+
         it('keeps the commit menu open while the surrounding layout settles', () => {
             const host = renderStickyComposerChangesPill({
                 diffStats: { added: 1, removed: 0 },

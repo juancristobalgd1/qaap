@@ -5258,6 +5258,13 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
   touch-action: manipulation;
 }
 
+/* Beside "Create PR" the chevron has no group around it: it carries the same border and fill as the button. */
+.theia-mobile-sticky-composer-pr-split .theia-mobile-sticky-composer-commit-menu {
+  border: 1px solid color-mix(in srgb, var(--theia-foreground) 12%, transparent);
+  border-left: none;
+  background: color-mix(in srgb, var(--theia-foreground) 6%, var(--theia-editor-background));
+}
+
 .theia-mobile-sticky-composer-commit-btn:disabled,
 .theia-mobile-sticky-composer-commit-menu:disabled {
   opacity: var(--theia-mod-disabled-opacity, 0.4);

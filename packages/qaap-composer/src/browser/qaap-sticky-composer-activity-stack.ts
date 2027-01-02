@@ -797,6 +797,14 @@ function createStickyComposerSplitMenu(
         }
         closeMenu();
     };
+    const onDocumentKeyDown = (ev: KeyboardEvent): void => {
+        if (ev.key === 'Escape') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            closeMenu();
+            menuBtn.focus();
+        }
+    };
     const positionMenu = (): void => {
         if (dropdown.hidden) {
             return;
@@ -832,6 +840,7 @@ function createStickyComposerSplitMenu(
         dropdown.style.bottom = '';
         menuWrap.append(dropdown);
         document.removeEventListener('pointerdown', onDocumentPointerDown, true);
+        document.removeEventListener('keydown', onDocumentKeyDown, true);
         window.removeEventListener('scroll', onWindowScroll, true);
         window.removeEventListener('resize', positionMenu);
     };
@@ -848,6 +857,7 @@ function createStickyComposerSplitMenu(
         menuBtn.classList.add('theia-mod-open');
         menuBtn.setAttribute('aria-expanded', 'true');
         document.addEventListener('pointerdown', onDocumentPointerDown, true);
+        document.addEventListener('keydown', onDocumentKeyDown, true);
         window.addEventListener('scroll', onWindowScroll, true);
         window.addEventListener('resize', positionMenu);
     };

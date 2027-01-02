@@ -149,7 +149,8 @@ export class MobileProjectsConversationActionsUi {
             return;
         }
 
-        const optimistic = { ...summary, title, updatedAt: Date.now() };
+        const before = this.host.conversations?.findSummaryById(summary.id) ?? summary;
+        const optimistic = { ...before, title };
         this.host.conversations?.recordSnapshot(optimistic);
         this.refreshConversationLists();
         try {
@@ -163,7 +164,7 @@ export class MobileProjectsConversationActionsUi {
             }
             this.refreshConversationLists();
         } catch (error) {
-            this.host.conversations?.recordSnapshot(summary);
+            this.host.conversations?.recordSnapshot(before);
             this.refreshConversationLists();
             this.host.messageService?.error(nls.localize(
                 'qaap/mobileProjects/renameTaskFailed',
@@ -178,13 +179,14 @@ export class MobileProjectsConversationActionsUi {
         priority: boolean,
     ): Promise<void> {
         this.host.cardMenuUi.closeCardMenu();
-        const optimistic = { ...summary, priority: priority || undefined, updatedAt: Date.now() };
+        const before = this.host.conversations?.findSummaryById(summary.id) ?? summary;
+        const optimistic = { ...before, priority: priority || undefined };
         this.host.conversations?.recordSnapshot(optimistic);
         this.refreshConversationLists();
         try {
             if (summary.source === 'theia-chat') {
                 if (!this.host.conversationFlags) {
-                    this.host.conversations?.recordSnapshot(summary);
+                    this.host.conversations?.recordSnapshot(before);
                     this.refreshConversationLists();
                     return;
                 }
@@ -195,7 +197,7 @@ export class MobileProjectsConversationActionsUi {
             }
             this.refreshConversationLists();
         } catch (error) {
-            this.host.conversations?.recordSnapshot(summary);
+            this.host.conversations?.recordSnapshot(before);
             this.refreshConversationLists();
             this.host.messageService?.error(nls.localize(
                 'qaap/mobileProjects/priorityFailed',
@@ -211,21 +213,24 @@ export class MobileProjectsConversationActionsUi {
         paused: boolean,
     ): Promise<void> {
         this.host.cardMenuUi.closeCardMenu();
+        const before = this.host.conversations?.findSummaryById(summary.id) ?? summary;
+        // Only the stop of a streaming turn takes the client clock; a late server "streaming" must not reopen it.
+        const turnStops = paused && before.status === 'streaming';
         const optimistic = {
-            ...summary,
+            ...before,
             paused: paused || undefined,
-            status: paused && summary.status === 'streaming' ? 'idle' as const : summary.status,
-            updatedAt: Date.now(),
+            status: turnStops ? 'idle' as const : before.status,
+            updatedAt: turnStops ? Date.now() : before.updatedAt,
         };
         this.host.conversations?.recordSnapshot(optimistic);
         this.refreshConversationLists();
         try {
-            if (paused && summary.status === 'streaming') {
+            if (turnStops) {
                 await this.onCancelConversation(project, summary);
             }
             if (summary.source === 'theia-chat') {
                 if (!this.host.conversationFlags) {
-                    this.host.conversations?.recordSnapshot(summary);
+                    this.host.conversations?.recordSnapshot(before);
                     this.refreshConversationLists();
                     return;
                 }
@@ -237,9 +242,9 @@ export class MobileProjectsConversationActionsUi {
             this.refreshConversationLists();
         } catch (error) {
             this.host.conversations?.recordSnapshot({
-                ...summary,
+                ...before,
                 status: optimistic.status,
-                updatedAt: Date.now(),
+                updatedAt: turnStops ? Date.now() : before.updatedAt,
             });
             this.refreshConversationLists();
             this.host.messageService?.error(nls.localize(
@@ -267,16 +272,16 @@ export class MobileProjectsConversationActionsUi {
         }
         this.host.cardMenuUi.closeCardMenu();
         this.host.transcriptAutoApproveBusy = true;
+        const before = this.host.conversations?.findSummaryById(summary.id) ?? summary;
         // The switch and the approval policy are one setting: apply both optimistically so the
         // chip and list update immediately on tap, and roll back cleanly on failure.
         const previousPolicyId = summary.approvalPolicyId
             ?? (isConversationAutoApproveEnabled(summary) ? 'approve-for-me' : 'request-approval');
         const { autoApprove: patchAutoApprove, approvalPolicyId } = buildAutoApprovePatch(autoApprove);
         this.host.conversations?.recordSnapshot({
-            ...summary,
+            ...before,
             autoApprove: patchAutoApprove,
             approvalPolicyId,
-            updatedAt: Date.now(),
         });
         this.host.syncOpenTranscriptApprovalPolicy(summary.id, approvalPolicyId);
         this.refreshConversationLists();
@@ -293,7 +298,7 @@ export class MobileProjectsConversationActionsUi {
                 { kind: 'success', duration: 2200 },
             );
         } catch (error) {
-            this.host.conversations?.recordSnapshot(summary);
+            this.host.conversations?.recordSnapshot(before);
             if (previousPolicyId === 'approve-for-me' || previousPolicyId === 'request-approval') {
                 this.host.syncOpenTranscriptApprovalPolicy(summary.id, previousPolicyId);
             }
@@ -310,10 +315,10 @@ export class MobileProjectsConversationActionsUi {
 
     async onSetConversationTaskPullRequest(summary: QaapAgentConversationSummaryDTO, enabled: boolean): Promise<void> {
         this.host.cardMenuUi.closeCardMenu();
+        const before = this.host.conversations?.findSummaryById(summary.id) ?? summary;
         this.host.conversations?.recordSnapshot({
-            ...summary,
+            ...before,
             taskPullRequestEnabled: enabled,
-            updatedAt: Date.now(),
         });
         this.refreshConversationLists();
         try {
@@ -327,7 +332,7 @@ export class MobileProjectsConversationActionsUi {
                 { kind: 'success', duration: 2200 },
             );
         } catch (error) {
-            this.host.conversations?.recordSnapshot(summary);
+            this.host.conversations?.recordSnapshot(before);
             this.refreshConversationLists();
             this.host.messageService?.error(nls.localize(
                 'qaap/mobileProjects/taskPrToggleFailed',
@@ -339,10 +344,10 @@ export class MobileProjectsConversationActionsUi {
 
     async onSetConversationTaskPullRequestAutofix(summary: QaapAgentConversationSummaryDTO, enabled: boolean): Promise<void> {
         this.host.cardMenuUi.closeCardMenu();
+        const before = this.host.conversations?.findSummaryById(summary.id) ?? summary;
         this.host.conversations?.recordSnapshot({
-            ...summary,
+            ...before,
             taskPullRequestAutofix: enabled ? undefined : false,
-            updatedAt: Date.now(),
         });
         this.refreshConversationLists();
         try {
@@ -356,7 +361,7 @@ export class MobileProjectsConversationActionsUi {
                 { kind: 'success', duration: 2200 },
             );
         } catch (error) {
-            this.host.conversations?.recordSnapshot(summary);
+            this.host.conversations?.recordSnapshot(before);
             this.refreshConversationLists();
             this.host.messageService?.error(nls.localize(
                 'qaap/mobileProjects/taskPrAutofixToggleFailed',
@@ -368,14 +373,14 @@ export class MobileProjectsConversationActionsUi {
 
     async onRespondTaskPullRequestConsent(summary: QaapAgentConversationSummaryDTO, allow: boolean): Promise<void> {
         this.host.cardMenuUi.closeCardMenu();
-        const optimisticPr = allow && summary.taskPullRequest
-            ? { ...summary.taskPullRequest, state: 'open' as const, updatedAt: Date.now() }
+        const before = this.host.conversations?.findSummaryById(summary.id) ?? summary;
+        const optimisticPr = allow && before.taskPullRequest
+            ? { ...before.taskPullRequest, state: 'open' as const, updatedAt: Date.now() }
             : undefined;
         this.host.conversations?.recordSnapshot({
-            ...summary,
+            ...before,
             taskPullRequest: optimisticPr,
             ...(allow ? {} : { taskPullRequestEnabled: false }),
-            updatedAt: Date.now(),
         });
         this.refreshConversationLists();
         try {
@@ -387,7 +392,7 @@ export class MobileProjectsConversationActionsUi {
                     { kind: 'success', duration: 2200 });
             }
         } catch (error) {
-            this.host.conversations?.recordSnapshot(summary);
+            this.host.conversations?.recordSnapshot(before);
             this.refreshConversationLists();
             this.host.messageService?.error(nls.localize(
                 'qaap/mobileProjects/taskPrConsentFailed',
