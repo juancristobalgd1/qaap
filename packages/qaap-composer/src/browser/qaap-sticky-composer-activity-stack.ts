@@ -260,6 +260,7 @@ export function buildStickyComposerChangesPillFingerprint(options: StickyCompose
         options.changedFilesBulkBusy ? 1 : 0,
         options.cloudMove ? (options.cloudMove.busy ? 'cloud-busy' : options.cloudMove.disabled ? 'cloud-wait' : 'cloud') : '',
         options.pushCreatePr?.label ?? '',
+        options.pushCreatePr?.runDraft ? 'draft' : '',
         options.onCreatePullRequest ? 1 : 0,
     ].join('|');
 }
@@ -580,16 +581,33 @@ function patchChangesNextActions(group: HTMLElement, options: StickyComposerActi
     appendRunPreviewNextAction(group, options);
     const publish = options.pushCreatePr;
     if (publish) {
-        group.append(createChangesNextActionButton({
+        const button = createChangesNextActionButton({
             className: 'theia-mod-push-create-pr',
             label: publish.label,
             iconClass: 'codicon-git-pull-request',
             onClick: () => { void publish.run(); },
-        }));
+        });
+        group.append(publish.runDraft ? createPublishSplit(button, publish.runDraft) : button);
     }
     if (options.cloudMove) {
         group.append(createCloudMoveNextActionButton(options.cloudMove));
     }
+}
+
+/** "Create PR" with the draft option in a menu beside it: the button keeps the one-click default. */
+function createPublishSplit(button: HTMLElement, runDraft: () => Promise<unknown>): HTMLElement {
+    const split = document.createElement('div');
+    split.className = 'theia-mobile-sticky-composer-pr-split';
+    split.append(button, createStickyComposerSplitMenu(
+        split,
+        nls.localize('qaap/mobileProjects/pullRequestOptions', 'Pull request options'),
+        [{
+            label: nls.localize('qaap/mobileProjects/createDraftPullRequest', 'Create draft PR'),
+            onSelect: () => { void runDraft(); },
+        }],
+        false,
+    ));
+    return split;
 }
 
 function appendRunPreviewNextAction(group: HTMLElement, options: StickyComposerActivityStackOptions): void {

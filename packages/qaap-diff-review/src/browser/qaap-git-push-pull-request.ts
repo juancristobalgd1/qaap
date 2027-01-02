@@ -17,23 +17,27 @@ export interface QaapPublishCommittedWork {
     /** "Create PR", or "Push to #12". */
     readonly label: string;
     run(): Promise<unknown>;
+    /** Same as {@link run}, opening the pull request as a draft. Present only for "Create PR", never for "Push to #12". */
+    runDraft?(): Promise<unknown>;
 }
 
 /**
  * "Push & create PR": the backend pushes the current branch of `root` (sealed push, the GitHub token stays on the
  * server) and opens a pull request into the default branch, recorded on the conversation. A loading toast runs
  * while it works, then the pull request with an "Open PR" action, or the server's message. Never throws.
+ * `options.draft` opens it as a draft; without it the request is the same as before.
  */
 export function pushAndCreateQaapPullRequest(
     root: string,
     conversationId: string | undefined,
     openExternal?: (url: string) => void,
+    options: { readonly draft?: boolean } = {},
 ): Promise<QaapGitPushPullRequestResponse | undefined> {
     return publish(nls.localize('qaap/mobileProjects/pushCreatePrRunning', 'Pushing and creating the pull request…'), () => fetch(QAAP_GIT_PUSH_PULL_REQUEST_API_PATH, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ root, ...(conversationId ? { conversationId } : {}) }),
+        body: JSON.stringify({ root, ...(conversationId ? { conversationId } : {}), ...(options.draft ? { draft: true } : {}) }),
     }), openExternal);
 }
 
@@ -63,7 +67,9 @@ async function publish(
         MobileSnackbar.show(
             done ? done(result) : result.existing
                 ? nls.localize('qaap/mobileProjects/pushCreatePrExisting', 'Pushed {0}. Pull request #{1} was already open', result.branch, result.number)
-                : nls.localize('qaap/mobileProjects/pushCreatePrDone', 'Pull request #{0} opened on {1}', result.number, `${result.owner}/${result.repo}`),
+                : result.draft
+                    ? nls.localize('qaap/mobileProjects/pushCreateDraftPrDone', 'Draft pull request #{0} opened on {1}', result.number, `${result.owner}/${result.repo}`)
+                    : nls.localize('qaap/mobileProjects/pushCreatePrDone', 'Pull request #{0} opened on {1}', result.number, `${result.owner}/${result.repo}`),
             {
                 kind: 'success',
                 duration: 10000,

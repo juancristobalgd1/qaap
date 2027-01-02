@@ -5223,6 +5223,18 @@ body.qaap-theme-light .qaap-working-agents-popover-row-status.theia-mod-shimmer 
   touch-action: manipulation;
 }
 
+/* "Create PR" with its draft menu: one row, the menu attached to the button's right edge. */
+.theia-mobile-sticky-composer-pr-split {
+  display: inline-flex;
+  align-items: stretch;
+  min-width: 0;
+}
+
+.theia-mobile-sticky-composer-pr-split > .theia-mobile-sticky-composer-next-action {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
 .theia-mobile-sticky-composer-commit-menu-wrap {
   position: static;
   display: inline-flex;

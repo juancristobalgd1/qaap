@@ -224,6 +224,8 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
             return;
         }
         const requestedBody = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
+        // Only an explicit `true` opens a draft; anything else keeps the normal pull request.
+        const draft = req.body?.draft === true;
         try {
             const prepared = await this.preparePush(caller);
             // The task already has an open pull request with this very tree: nothing new to push or open.
@@ -248,7 +250,7 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
             const opened = await this.openPullRequest(caller, prepared, {
                 title,
                 body: (requestedBody || commit.body).slice(0, MAX_USER_PR_BODY_CHARS),
-                draft: false,
+                draft,
                 push: true,
             }, { reuseOpenPullRequest: true });
             const payload: QaapGitPushPullRequestResponse = {
@@ -261,6 +263,7 @@ export class QaapAgentGitEndpoint implements BackendApplicationContribution {
                 url: opened.url,
                 title: opened.title ?? title,
                 ...(opened.existing ? { existing: true } : {}),
+                ...(opened.draft ? { draft: true } : {}),
             };
             res.json(payload);
         } catch (error) {

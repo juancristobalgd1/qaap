@@ -89,6 +89,31 @@ describe('pushAndCreateQaapPullRequest', () => {
         expect(toasts[1].options.actionLabel).to.equal(undefined);
     });
 
+    it('sends draft only when asked, and announces the new pull request as a draft', async () => {
+        nextResponse = {
+            ok: true,
+            status: 200,
+            body: { ok: true, owner: 'octo', repo: 'demo', branch: 'feat/x', base: 'main', number: 12, url: 'https://github.com/octo/demo/pull/12', title: 'T', draft: true },
+        };
+        await pushAndCreateQaapPullRequest('/repos/users/alice/octo/demo', 'conv-1', () => undefined, { draft: true });
+
+        expect(JSON.parse(String(requests[0].init?.body))).to.deep.equal({ root: '/repos/users/alice/octo/demo', conversationId: 'conv-1', draft: true });
+        expect(toasts[1].options.kind).to.equal('success');
+        expect(toasts[1].message).to.equal('Draft pull request #12 opened on octo/demo');
+    });
+
+    it('sends no draft flag for a normal request, and keeps the normal announcement', async () => {
+        nextResponse = {
+            ok: true,
+            status: 200,
+            body: { ok: true, owner: 'octo', repo: 'demo', branch: 'feat/x', base: 'main', number: 12, url: 'https://github.com/octo/demo/pull/12', title: 'T' },
+        };
+        await pushAndCreateQaapPullRequest('/repos/users/alice/octo/demo', 'conv-1', () => undefined, { draft: false });
+
+        expect(JSON.parse(String(requests[0].init?.body))).to.deep.equal({ root: '/repos/users/alice/octo/demo', conversationId: 'conv-1' });
+        expect(toasts[1].message).to.equal('Pull request #12 opened on octo/demo');
+    });
+
     it('reports a network failure instead of vanishing', async () => {
         globalThis.fetch = (async () => { throw new Error('Failed to fetch'); }) as typeof fetch;
         const result = await pushAndCreateQaapPullRequest('/repos/users/alice/octo/demo', 'conv-1', () => undefined);
