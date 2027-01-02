@@ -103,33 +103,55 @@ export class QaapThreadStore {
         // delta. Keep the server's terminal state instead of leaving this store (and the Work Hub)
         // permanently on "Processing".
         const preferred = previous ? preferQaapConversationSummary(previous, summary) : summary;
+        const previousCwd = previous ? normalizeCwd(previous.cwd) : undefined;
+        const cwd = normalizeCwd(preferred.cwd);
         // Only server summaries carry the linked worktree source (read from disk); one rebuilt on the client from a
         // full conversation keeps the one already known for the same cwd.
         const next = previous?.linkedWorktreeSourceCwd && !preferred.linkedWorktreeSourceCwd
-            && normalizeCwd(previous.cwd) === normalizeCwd(preferred.cwd)
+            && previousCwd === cwd
             ? { ...preferred, linkedWorktreeSourceCwd: previous.linkedWorktreeSourceCwd }
             : preferred;
-        const cwd = normalizeCwd(next.cwd);
         const listOrderChanged = streamingSortOrderMayChange(previous, next);
-        if (!this.idsByCwd.has(cwd)) {
-            this.cwdsByCloneIdentity = undefined;
-        }
-        const ids = [...(this.idsByCwd.get(cwd) ?? [])];
-        const index = ids.indexOf(summary.id);
-        if (index >= 0) {
-            ids.splice(index, 1);
-        }
-        ids.unshift(summary.id);
-        const sorted = sortConversationSummaries(ids.map(id => {
-            if (id === summary.id) {
-                return next;
+        const existingIds = this.idsByCwd.get(cwd);
+        const staysFirstInSameCwd = previous !== undefined
+            && previousCwd === cwd
+            && next.id === summary.id
+            && existingIds !== undefined
+            && existingIds[0] === next.id
+            && (existingIds.length === 1 || this.staysBeforeSecond(next, existingIds[1]));
+        if (!staysFirstInSameCwd) {
+            if (previousCwd !== undefined && previousCwd !== cwd) {
+                const previousIds = this.idsByCwd.get(previousCwd);
+                if (previousIds) {
+                    const remaining = previousIds.filter(id => id !== summary.id);
+                    if (remaining.length === 0) {
+                        this.idsByCwd.delete(previousCwd);
+                        this.cwdsByCloneIdentity = undefined;
+                    } else if (remaining.length !== previousIds.length) {
+                        this.idsByCwd.set(previousCwd, remaining);
+                    }
+                }
             }
-            return this.summariesById.get(id)!;
-        }).filter((entry): entry is QaapAgentConversationSummaryDTO => !!entry));
-        this.idsByCwd.set(cwd, sorted.map(entry => entry.id));
-        for (const entry of sorted) {
-            this.summariesById.set(entry.id, entry);
+            if (!existingIds) {
+                this.cwdsByCloneIdentity = undefined;
+            }
+            const ids = [...(existingIds ?? [])];
+            const index = ids.indexOf(summary.id);
+            if (index >= 0) {
+                ids.splice(index, 1);
+            }
+            ids.unshift(summary.id);
+            const sorted = sortConversationSummaries(ids.map(id => {
+                if (id === summary.id) {
+                    return next;
+                }
+                return this.summariesById.get(id)!;
+            }).filter((entry): entry is QaapAgentConversationSummaryDTO => !!entry));
+            this.idsByCwd.set(cwd, sorted.map(entry => entry.id));
         }
+        // Map.set on an existing key keeps insertion order, so only `next` needs to be written (and
+        // that single write also invalidates the derived summary index).
+        this.summariesById.set(next.id, next);
         // Sync status/updatedAt to cached document so non-active conversations
         // don't show stale streaming/idle state when the user returns.
         this.syncDocumentStatusFromSummary(next.id, next);
@@ -140,6 +162,14 @@ export class QaapThreadStore {
             changedFields: computeSummaryChangedFields(previous, next),
             listOrderChanged,
         };
+    }
+
+    protected staysBeforeSecond(next: QaapAgentConversationSummaryDTO, secondId: string): boolean {
+        if (secondId === next.id) {
+            return false;
+        }
+        const second = this.summariesById.get(secondId);
+        return second !== undefined && compareConversationSummaries(next, second) <= 0;
     }
 
     /**
@@ -503,16 +533,21 @@ function appendToBucket<T>(buckets: Map<string, T[]>, key: string, value: T): vo
     }
 }
 
+function compareConversationSummaries(
+    a: QaapAgentConversationSummaryDTO,
+    b: QaapAgentConversationSummaryDTO,
+): number {
+    const aStreaming = a.status === 'streaming' ? 1 : 0;
+    const bStreaming = b.status === 'streaming' ? 1 : 0;
+    if (aStreaming !== bStreaming) {
+        return bStreaming - aStreaming;
+    }
+    return b.updatedAt - a.updatedAt;
+}
+
 export function sortConversationSummaries(
     list: readonly QaapAgentConversationSummaryDTO[],
 ): QaapAgentConversationSummaryDTO[] {
-    return [...list].sort((a, b) => {
-        const aStreaming = a.status === 'streaming' ? 1 : 0;
-        const bStreaming = b.status === 'streaming' ? 1 : 0;
-        if (aStreaming !== bStreaming) {
-            return bStreaming - aStreaming;
-        }
-        return b.updatedAt - a.updatedAt;
-    });
+    return [...list].sort(compareConversationSummaries);
 }
 
