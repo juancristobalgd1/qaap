@@ -49,6 +49,14 @@ export class MobileProjectsConversationFlags {
     /** Fires the conversation id whose flags changed. */
     readonly onDidChange: Event<string> = this.onDidChangeEmitter.event;
 
+    /** Bumped by every change of a flag, including the first load; a cached read is valid while it is unchanged. */
+    protected revisionCounter = 0;
+
+    get revision(): number {
+        this.ensureLoaded();
+        return this.revisionCounter;
+    }
+
     get(id: string): ConversationFlags {
         this.ensureLoaded();
         return this.cache.get(id) ?? {};
@@ -61,6 +69,7 @@ export class MobileProjectsConversationFlags {
             priority: patch.priority !== undefined ? patch.priority || undefined : current.priority,
             paused: patch.paused !== undefined ? patch.paused || undefined : current.paused,
         };
+        this.revisionCounter++;
         if (!next.priority && !next.paused) {
             this.cache.delete(id);
         } else {
@@ -227,6 +236,7 @@ export class MobileProjectsConversationFlags {
             return;
         }
         this.loaded = true;
+        this.revisionCounter++;
         try {
             const raw = window.localStorage?.getItem(STORAGE_KEY);
             if (!raw) {

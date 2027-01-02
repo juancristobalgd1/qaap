@@ -233,6 +233,14 @@ export class QaapThreadStore {
         return removed;
     }
 
+    /**
+     * Identity of the views derived from the summaries. Every write replaces it, so an unchanged token means no
+     * summary was written since it was read (used to validate caches of lookups over the summaries).
+     */
+    get summaryRevision(): object {
+        return this.summariesById.derived;
+    }
+
     getSummary(id: string): QaapAgentConversationSummaryDTO | undefined {
         return this.summariesById.get(id);
     }

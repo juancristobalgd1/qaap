@@ -193,6 +193,7 @@ export function ensureWorkHubSessionsSidebarExtracted(ctx: MobileProjectsSession
             tryPatchSessionList: host => ctx.tryPatchSessionsSidebarList(host),
             rememberSessionListFingerprint: host => ctx.rememberSessionsSidebarListFingerprint(host),
             shouldDeferSessionListRefresh: () => ctx.shouldDeferSessionsSidebarListRefresh(),
+            runInRefreshScope: run => ctx.host.conversationIndexUi.runInProjectLookupScope(run),
             onSessionListHostReady: host => {
                 ctx.bindSessionsSidebarInteractionGuard(host);
                 ctx.bindSessionsSidebarThreadStoreSubscriptions();

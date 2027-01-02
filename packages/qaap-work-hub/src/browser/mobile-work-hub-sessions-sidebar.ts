@@ -84,6 +84,8 @@ const QAAP_AUTOMATIONS_NAV_ICON_CLASS = 'qaap-automations-nav-icon';
 
 export interface MobileWorkHubSessionsSidebarDelegate {
     renderSessionList(host: HTMLElement): void;
+    /** Runs one list refresh synchronously inside a lookup scope (see `runInProjectLookupScope`); absent means run it as is. */
+    runInRefreshScope?<T>(run: () => T): T;
     renderPullRequestList?(host: HTMLElement): void;
     onNewChat(): void;
     onClose(): void;
@@ -1216,6 +1218,15 @@ export class MobileWorkHubSessionsSidebar {
     }
 
     refreshList(options?: { force?: boolean }): void {
+        const runInScope = this.delegate.runInRefreshScope;
+        if (runInScope) {
+            runInScope(() => this.refreshListNow(options));
+        } else {
+            this.refreshListNow(options);
+        }
+    }
+
+    protected refreshListNow(options?: { force?: boolean }): void {
         const pullRequests = this.sidebarMode === 'pullRequests';
         if (pullRequests && this.isListScrollGestureActive()) {
             // Pull request refreshes (inbox polling, search pages) are always forced and replace
