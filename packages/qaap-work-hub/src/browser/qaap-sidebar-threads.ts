@@ -29,7 +29,8 @@ export interface QaapSidebarThreads {
 
 const NONE: QaapSidebarThreads = { isNested: () => false, under: () => [], projectOf: () => undefined, listedIn: () => undefined };
 
-const collected = new WeakMap<object, QaapSidebarThreads>();
+/** The answer of one render, valid until the microtask ends and only while the summaries are unchanged. */
+const collected = new WeakMap<object, { readonly threads: QaapSidebarThreads; readonly summaries: object | undefined }>();
 
 /** The chat a conversation comes out of. */
 const originOf = (summary: Summary): string | undefined =>
@@ -66,16 +67,16 @@ const setCollapsed = (chatId: string, collapsed: boolean): void => {
  * it, and when its chat is not listed itself (archived, settled, deleted, its project removed): it must never disappear.
  */
 export function collectSidebarThreads(ctx: MobileProjectsSessionsSidebarUiContext): QaapSidebarThreads {
+    const summaries = ctx.host.conversations?.threadStore?.summaryRevision;
     const known = collected.get(ctx);
-    if (known) {
-        return known;
+    if (known && known.summaries === summaries) {
+        return known.threads;
     }
     const threads = collect(ctx);
-    if (threads !== NONE) {
-        // One render asks once per project, and the answer goes through all of them.
-        collected.set(ctx, threads);
-        queueMicrotask(() => collected.delete(ctx));
-    }
+    // One render asks once per project, and the answer goes through all of them. NONE is cached too: without
+    // any chat to nest under, `collect` scanned every summary once per project.
+    collected.set(ctx, { threads, summaries });
+    queueMicrotask(() => collected.delete(ctx));
     return threads;
 }
 

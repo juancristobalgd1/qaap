@@ -25,6 +25,15 @@ export interface ChatSessionActivityApi {
     isChatSessionWaitingForInput(session: ChatSession): boolean;
 }
 
+/** One project's lookup inside `runInProjectLookupScope`, with the inputs it was read from. */
+interface ProjectLookupEntry {
+    readonly summaries: object | undefined;
+    readonly chatSessions: readonly QaapAgentConversationSummaryDTO[] | undefined;
+    readonly cwd: string | undefined;
+    readonly flagsRevision: number | undefined;
+    readonly conversations: readonly QaapAgentConversationSummaryDTO[];
+}
+
 export interface MobileProjectsConversationIndexHost {
     chatService: ChatService | undefined;
     conversationFlags: MobileProjectsConversationFlags | undefined;
@@ -40,6 +49,9 @@ export interface MobileProjectsConversationIndexHost {
 /** Conversation list queries, ordering, flags, and legacy task-view projection. */
 export class MobileProjectsConversationIndexUi {
     constructor(protected readonly host: MobileProjectsConversationIndexHost) { }
+
+    /** Set only while `runInProjectLookupScope` runs; keyed by the project object. */
+    protected projectLookupScope: Map<MobileProjectEntry, ProjectLookupEntry> | undefined;
 
     /** Latest summary row for a conversation id (VPS or Theia-backed). */
     findSummaryById(id: string): QaapAgentConversationSummaryDTO | undefined {
@@ -120,8 +132,46 @@ export class MobileProjectsConversationIndexUi {
         return this.conversationsForProjectIncludingArchived(project).filter(summary => !summary.archived);
     }
 
+    /**
+     * Runs `run` with one lookup per project cached for its duration. Only a synchronous call is covered: the cache
+     * is dropped when `run` returns or throws, so nothing survives an await, a microtask or a timer. A nested call
+     * shares the cache of the call around it. Inside the cache, a lookup is reused while what it read is unchanged
+     * (summaries, the project's chat sessions and prepared cwd, conversation flags); a cached array is returned as
+     * a copy, so a caller may sort or splice it.
+     */
+    runInProjectLookupScope<T>(run: () => T): T {
+        if (this.projectLookupScope) {
+            return run();
+        }
+        this.projectLookupScope = new Map<MobileProjectEntry, ProjectLookupEntry>();
+        try {
+            return run();
+        } finally {
+            this.projectLookupScope = undefined;
+        }
+    }
+
     /** Same card matching as `conversationsForProject` (canonical clone identity, worktrees), archived included. */
     conversationsForProjectIncludingArchived(project: MobileProjectEntry): QaapAgentConversationSummaryDTO[] {
+        const scope = this.projectLookupScope;
+        if (!scope) {
+            return this.buildConversationsForProjectIncludingArchived(project);
+        }
+        const store = this.host.conversations?.threadStore;
+        const summaries = store?.summaryRevision;
+        const chatSessions = this.host.chatServiceSessionSummariesByProjectId.get(project.id);
+        const cwd = this.host.preparedCwdByProjectId.get(project.id) ?? this.host.projectsService.getProjectCwd(project);
+        const flagsRevision = this.host.conversationFlags?.revision;
+        const cached = scope.get(project);
+        if (cached && cached.summaries === summaries && cached.chatSessions === chatSessions && cached.cwd === cwd && cached.flagsRevision === flagsRevision) {
+            return [...cached.conversations];
+        }
+        const conversations = this.buildConversationsForProjectIncludingArchived(project);
+        scope.set(project, { summaries, chatSessions, cwd, flagsRevision, conversations });
+        return [...conversations];
+    }
+
+    protected buildConversationsForProjectIncludingArchived(project: MobileProjectEntry): QaapAgentConversationSummaryDTO[] {
         const directChatSessions = this.host.chatServiceSessionSummariesByProjectId.get(project.id) ?? [];
         if (!this.host.conversations) {
             return directChatSessions;
