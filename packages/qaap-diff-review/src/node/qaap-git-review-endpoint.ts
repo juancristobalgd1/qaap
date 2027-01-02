@@ -136,7 +136,6 @@ class QaapGitBaselineConflictError extends Error {
 
 /** A push or PR workflow refused because the repository has no usable remote configured yet. */
 class QaapGitNoRemoteError extends Error { }
-
 interface QaapTaskSnapshot {
     tree?: string;
     /** When the latest snapshot started (not finished). */
@@ -494,7 +493,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             return;
         }
         const files = this.parseRequestFiles(req.body);
-        if (!files || await this.hasSymlinkAncestor(root, files)) {
+        if (!files || await this.hasUnrequestedSymlinkParent(root, files)) {
             res.status(400).json({ error: 'Missing or invalid "file" or "files" in request body.' });
             return;
         }
@@ -516,6 +515,14 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
 
     protected async stageFiles(root: string, files: readonly string[]): Promise<void> {
         if (files.length === 0) {
+            return;
+        }
+        if (files.length > 1 && (await this.symlinkParents(root, files)).length > 0) {
+            // Git adds none of a run that holds a path below a symbolic link the run also adds: one path at a time, in
+            // order, stopping at the first failure, is what the per-file requests staged.
+            for (const file of files) {
+                await this.stageFiles(root, [file]);
+            }
             return;
         }
         let statusMap: Map<string, { readonly indexStatus: string; readonly worktreeStatus: string; readonly oldPath?: string }> | undefined;
@@ -554,7 +561,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
             return;
         }
         const files = this.parseRequestFiles(req.body);
-        if (!files || await this.hasSymlinkAncestor(root, files)) {
+        if (!files || await this.hasUnrequestedSymlinkParent(root, files)) {
             res.status(400).json({ error: 'Missing or invalid "file" or "files" in request body.' });
             return;
         }
@@ -592,6 +599,13 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         if (files.length === 0) {
             return;
         }
+        if (files.length > 1 && (await this.symlinkParents(root, files)).length > 0) {
+            // A path below a symbolic link the request also discards: one at a time, in order, as the per-file requests did.
+            for (const file of files) {
+                await this.discardFiles(root, [file], baseCommit);
+            }
+            return;
+        }
         if (baseCommit) {
             await this.discardFilesToBaseline(root, files, baseCommit);
             return;
@@ -599,31 +613,34 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
         const statusMap = files.length === 1
             ? await this.readSingleFileStatusMap(root, files[0])
             : this.parseFileStatuses(await this.git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']));
+        const headCommit = await this.readHeadCommit(root);
+        const pathStatuses: Array<{ readonly file: string; readonly status: { readonly indexStatus: string; readonly worktreeStatus: string; readonly oldPath?: string } }> = [];
+        // A path missing from the status of the whole tree is clean, except the old side of a rename: that one the
+        // per-file request read on its own (a path-limited status does not pair it), so it is read here as well.
+        const renamedSides = new Set([...statusMap.values()].flatMap(status => status.oldPath ? [status.oldPath] : []));
+        for (const file of files) {
+            const status = statusMap.get(file) ?? (renamedSides.has(file) ? await this.readFileStatus(root, file) : undefined);
+            if (status) {
+                pathStatuses.push({ file, status });
+            }
+        }
+        const isStagedAddition = (status: { readonly indexStatus: string; readonly worktreeStatus: string }): boolean =>
+            status.indexStatus === 'A' && status.worktreeStatus !== 'A' && status.worktreeStatus !== 'U';
+        // An addition whose path is a directory in HEAD is restored from HEAD like any tracked path; only a path HEAD
+        // does not hold is unstaged and removed.
+        const addedInHead = headCommit && pathStatuses.some(({ status }) => isStagedAddition(status))
+            ? await this.lsTreeEntries(root, headCommit, pathStatuses.filter(({ status }) => isStagedAddition(status)).map(({ file }) => file))
+            : new Map<string, QaapGitTreeEntry>();
         const untracked: string[] = [];
         const stagedAdditions: string[] = [];
         const trackedGroups: string[][] = [];
-        const seenTracked = new Set<string>();
-        for (const file of files) {
-            const status = statusMap.get(file);
-            if (!status) {
-                continue;
-            }
+        for (const { file, status } of pathStatuses) {
             if (status.indexStatus === '?') {
                 untracked.push(file);
-            } else if (status.indexStatus === 'A' && status.worktreeStatus !== 'A' && status.worktreeStatus !== 'U') {
+            } else if (isStagedAddition(status) && !addedInHead.has(file)) {
                 stagedAdditions.push(file);
             } else {
-                const group = status.oldPath ? [file, status.oldPath] : [file];
-                const uniqueGroup = group.filter(candidate => {
-                    if (seenTracked.has(candidate)) {
-                        return false;
-                    }
-                    seenTracked.add(candidate);
-                    return true;
-                });
-                if (uniqueGroup.length > 0) {
-                    trackedGroups.push(uniqueGroup);
-                }
+                trackedGroups.push(status.oldPath ? [file, status.oldPath] : [file]);
             }
         }
         if (untracked.length === 0 && stagedAdditions.length === 0 && trackedGroups.length === 0) {
@@ -641,7 +658,7 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                 try {
                     await this.git(root, ['--literal-pathspecs', 'restore', '--source=HEAD', '--staged', '--worktree', '--', ...paths]);
                 } catch (error) {
-                    if (await this.readHeadCommit(root)) {
+                    if (headCommit) {
                         throw error;
                     }
                     // Unborn repository: staged entries have no HEAD version to restore.
@@ -2538,11 +2555,12 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
     }
 
     /**
-     * Rejects any path that traverses through a symlink directory inside `root` (e.g. `link/outside.txt`).
-     * A symlink leaf itself (e.g. `link`) is allowed: git tracks and cleans symlinks without following them.
+     * The symbolic links among the parent directories of `files` (a symlink leaf is not a parent). Each path is
+     * looked at with `lstat`, and a path below a link is never looked at: it is not reached through the link.
      */
-    protected async hasSymlinkAncestor(root: string, files: readonly string[]): Promise<boolean> {
-        const checked = new Set<string>();
+    protected async symlinkParents(root: string, files: readonly string[]): Promise<string[]> {
+        const isLink = new Map<string, boolean>();
+        const links: string[] = [];
         for (const file of files) {
             const segments = file.split('/');
             let current = '';
@@ -2552,21 +2570,31 @@ export class QaapGitReviewEndpoint implements BackendApplicationContribution {
                     continue;
                 }
                 current = current ? `${current}/${segment}` : segment;
-                if (checked.has(current)) {
-                    continue;
-                }
-                checked.add(current);
-                try {
-                    const stat = await fs.promises.lstat(path.join(root, current));
-                    if (stat.isSymbolicLink()) {
-                        return true;
+                let link = isLink.get(current);
+                if (link === undefined) {
+                    try {
+                        link = (await fs.promises.lstat(path.join(root, current))).isSymbolicLink();
+                    } catch {
+                        // Missing or unreadable directory (e.g. deleted dir or tenant-owned); git enforces its own boundary too.
+                        link = false;
                     }
-                } catch {
-                    // Missing or unreadable directory (e.g. deleted dir or tenant-owned); git enforces its own boundary too.
+                    isLink.set(current, link);
+                }
+                if (link) {
+                    if (!links.includes(current)) {
+                        links.push(current);
+                    }
+                    break;
                 }
             }
         }
-        return false;
+        return links;
+    }
+
+    /** True when a parent of one of `files` is a symbolic link that the request does not name itself. */
+    protected async hasUnrequestedSymlinkParent(root: string, files: readonly string[]): Promise<boolean> {
+        const requested = new Set(files);
+        return (await this.symlinkParents(root, files)).some(link => !requested.has(link));
     }
 
     /** Reject absolute paths, `.git` metadata paths, and parent-directory traversal so git stays inside the repo. */

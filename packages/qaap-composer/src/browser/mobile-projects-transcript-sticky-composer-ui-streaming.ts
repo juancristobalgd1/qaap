@@ -48,6 +48,7 @@ import {
 } from './qaap-composer-preview-action';
 import type { StickyComposerChangedFileView } from '@theia/qaap-transcript/lib/browser/qaap-transcript-host-contracts';
 import { clearQaapPreviewDismissedByUser } from '@theia/qaap-shared-core/lib/browser/qaap-preview-user-dismissal';
+import { postQaapGitFileActions } from '@theia/qaap-shared-core/lib/browser/qaap-git-file-action-batches';
 import { isLastAgentTurnReviewRejected } from '@theia/qaap-shared-core/lib/common/qaap-transcript-trace-model';
 import { QaapUserFacingErrors } from '@theia/qaap-adapters/lib/common/qaap-user-facing-error';
 import { rememberComposerTaskBaseline, resolveComposerTaskBaseline } from '../common/qaap-composer-task-baseline';
@@ -60,15 +61,7 @@ export async function runComposerGitFileActionExtracted(ctx: MobileProjectsTrans
     if (!cwd || files.length === 0) {
         return;
     }
-    const response = await fetch(`${QAAP_GIT_REVIEW_API_PATH}/${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ root: cwd, files: files.map(file => file.path) }),
-    });
-    if (!response.ok) {
-        throw await QaapUserFacingErrors.fromResponse(response, `${endpoint} failed (${response.status})`);
-    }
+    await postQaapGitFileActions({ endpoint: `${QAAP_GIT_REVIEW_API_PATH}/${endpoint}`, root: cwd, files: files.map(file => file.path) });
 }
 
 export async function syncComposerGitSnapshotExtracted(ctx: MobileProjectsTranscriptStickyComposerUiContext, project: MobileProjectEntry,
