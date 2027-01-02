@@ -60,16 +60,14 @@ export async function runComposerGitFileActionExtracted(ctx: MobileProjectsTrans
     if (!cwd || files.length === 0) {
         return;
     }
-    for (const file of files) {
-        const response = await fetch(`${QAAP_GIT_REVIEW_API_PATH}/${endpoint}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ root: cwd, file: file.path }),
-        });
-        if (!response.ok) {
-            throw await QaapUserFacingErrors.fromResponse(response, `${endpoint} failed (${response.status})`);
-        }
+    const response = await fetch(`${QAAP_GIT_REVIEW_API_PATH}/${endpoint}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ root: cwd, files: files.map(file => file.path) }),
+    });
+    if (!response.ok) {
+        throw await QaapUserFacingErrors.fromResponse(response, `${endpoint} failed (${response.status})`);
     }
 }
 

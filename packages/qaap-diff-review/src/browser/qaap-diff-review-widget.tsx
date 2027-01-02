@@ -2314,6 +2314,18 @@ export class QaapDiffReviewWidget extends ReactWidget {
         }
     }
 
+    protected async postBulkFileAction(endpoint: string, files: readonly string[]): Promise<void> {
+        const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ root: this.rootFsPath, files, ...(this.activeBaseCommit() ? { baseCommit: this.activeBaseCommit() } : {}) }),
+        });
+        if (!response.ok) {
+            throw await QaapUserFacingErrors.fromResponse(response, `request failed (${response.status})`);
+        }
+    }
+
     protected readonly onAcceptAll = (): void => {
         void this.runBulkAction('stage');
     };
@@ -2334,6 +2346,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                 hasCommand: commandId => !!this.commandRegistry.getCommand(commandId),
                 executeCommand: commandId => this.commands.executeCommand(commandId),
                 runFileAction: (fileAction, file) => this.postFileAction(`${QAAP_GIT_REVIEW_API_PATH}/${fileAction}`, file),
+                runBulkFileAction: (fileAction, files) => this.postBulkFileAction(`${QAAP_GIT_REVIEW_API_PATH}/${fileAction}`, files),
                 confirmDiscardAll: fileCount => this.confirmDiscardAll(fileCount),
             });
             await this.refresh();
