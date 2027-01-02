@@ -36,9 +36,7 @@ export class QaapCloudWorkspaceStore {
     protected readonly idByLookupKey = new Map<string, string>();
 
     async list(ownerLogin?: string): Promise<QaapCloudWorkspaceSummary[]> {
-        const values = this.usesCustomStorage()
-            ? Object.values(await this.readAll())
-            : this.listEntries().map(([, row]) => row);
+        const values = this.listEntries().map(([, row]) => row);
         const filtered = ownerLogin
             ? values.filter(w => w.ownerLogin === ownerLogin)
             : values;
@@ -47,14 +45,6 @@ export class QaapCloudWorkspaceStore {
     }
 
     async ensure(request: QaapCloudWorkspaceEnsureRequest, ownerLogin?: string): Promise<QaapCloudWorkspaceSummary> {
-        if (this.usesCustomStorage()) {
-            const all = await this.readAll();
-            const existing = Object.values(all).find(w => w.repoKey === request.repoKey && w.ownerLogin === ownerLogin);
-            const saved = this.buildEnsuredWorkspace(request, existing, ownerLogin);
-            all[saved.id] = saved;
-            await this.writeAll(all);
-            return saved;
-        }
         const store = this.ensureReadyStore();
         const next = store.withTransaction(() => {
             const existing = this.findEntryInTransaction(store, request.repoKey, ownerLogin)?.row;
@@ -71,14 +61,6 @@ export class QaapCloudWorkspaceStore {
         patch: Partial<Pick<QaapCloudWorkspaceSummary, 'containerRef' | 'status' | 'provider' | 'error'>>,
         ownerLogin?: string,
     ): Promise<QaapCloudWorkspaceSummary> {
-        if (this.usesCustomStorage()) {
-            const all = await this.readAll();
-            const existing = Object.values(all).find(w => w.repoKey === request.repoKey && w.ownerLogin === ownerLogin);
-            const saved = this.buildContainerWorkspace(request, patch, existing, ownerLogin);
-            all[saved.id] = saved;
-            await this.writeAll(all);
-            return saved;
-        }
         const store = this.ensureReadyStore();
         const updated = store.withTransaction(() => {
             const existing = this.findEntryInTransaction(store, request.repoKey, ownerLogin)?.row;
@@ -91,17 +73,6 @@ export class QaapCloudWorkspaceStore {
     }
 
     async updatePreviewPort(repoKey: string, port: number, ownerLogin?: string): Promise<boolean> {
-        if (this.usesCustomStorage()) {
-            const all = await this.readAll();
-            for (const [id, row] of Object.entries(all)) {
-                if (row.repoKey === repoKey && row.ownerLogin === ownerLogin) {
-                    all[id] = { ...row, previewPort: port, lastOpenedAt: new Date().toISOString() };
-                    await this.writeAll(all);
-                    return true;
-                }
-            }
-            return false;
-        }
         const store = this.ensureReadyStore();
         return store.withTransaction(() => {
             const matched = this.findEntryInTransaction(store, repoKey, ownerLogin);
@@ -205,11 +176,6 @@ export class QaapCloudWorkspaceStore {
         }
     }
 
-    protected usesCustomStorage(): boolean {
-        return this.readAll !== QaapCloudWorkspaceStore.prototype['readAll']
-            || this.writeAll !== QaapCloudWorkspaceStore.prototype['writeAll'];
-    }
-
     protected ensureReadyStore(): QaapSqliteStore {
         const store = this.getSqliteStore();
         if (!this.legacyMigrated) {
@@ -224,18 +190,6 @@ export class QaapCloudWorkspaceStore {
             }
         }
         return store;
-    }
-
-    protected async readAll(): Promise<Record<string, QaapCloudWorkspaceSummary>> {
-        try {
-            return Object.fromEntries(this.ensureReadyStore().list<QaapCloudWorkspaceSummary>());
-        } catch {
-            return {};
-        }
-    }
-
-    protected async writeAll(data: Record<string, QaapCloudWorkspaceSummary>): Promise<void> {
-        this.ensureReadyStore().replace(Object.entries(data));
     }
 
     protected getSqliteStore(): QaapSqliteStore {

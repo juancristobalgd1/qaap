@@ -22,10 +22,7 @@ import {
     safeUserIdSegment,
     usesSharedAiSettingsFallback,
 } from '@theia/qaap-adapters/lib/common/qaap-user-isolation';
-import type {
-    QaapCloudWorkspaceSummary,
-    QaapTerminalSessionRecord,
-} from '../common/qaap-cloud-api-types';
+import type { QaapTerminalSessionRecord } from '../common/qaap-cloud-api-types';
 import { QaapCloudWorkspaceStore } from './qaap-cloud-workspace-store';
 import { QaapDeployRunner } from './qaap-deploy-runner';
 import { QaapDockerOrchestrator } from './qaap-docker-orchestrator';
@@ -46,15 +43,14 @@ import { QaapSqliteConnectionRegistry } from '@theia/qaap-persistence/lib/node/q
 
 type TerminalStoreEntry = { updatedAt: string; terminals: QaapTerminalSessionRecord[]; ownerLogin?: string };
 
-class InMemoryCloudWorkspaceStore extends QaapCloudWorkspaceStore {
-    data: Record<string, QaapCloudWorkspaceSummary> = {};
+class SqliteTestCloudWorkspaceStore extends QaapCloudWorkspaceStore {
+    protected override readonly storePath: string;
+    protected override readonly sqlitePath: string;
 
-    protected override async readAll(): Promise<Record<string, QaapCloudWorkspaceSummary>> {
-        return { ...this.data };
-    }
-
-    protected override async writeAll(data: Record<string, QaapCloudWorkspaceSummary>): Promise<void> {
-        this.data = { ...data };
+    constructor(storePath: string, sqlitePath: string) {
+        super();
+        this.storePath = storePath;
+        this.sqlitePath = sqlitePath;
     }
 }
 
@@ -670,8 +666,24 @@ describe('Multi-tenancy isolation', () => {
     // ─── Cloud workspace metadata scoping ────────────────────────────
 
     describe('Cloud workspace metadata scoping', () => {
+        let tmpDir: string;
+
+        beforeEach(() => {
+            tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-tenancy-cloud-ws-'));
+        });
+
+        afterEach(() => {
+            QaapSqliteConnectionRegistry.shared.closeUnder(tmpDir);
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        });
+
+        const newStore = (): SqliteTestCloudWorkspaceStore => new SqliteTestCloudWorkspaceStore(
+            path.join(tmpDir, 'cloud-workspaces.json'),
+            path.join(tmpDir, 'cloud-workspaces.sqlite'),
+        );
+
         it('updates preview ports only on the matching owner workspace', async () => {
-            const store = new InMemoryCloudWorkspaceStore();
+            const store = newStore();
             await store.ensure({ repoKey: 'octocat/hello-world' }, userA);
             await store.ensure({ repoKey: 'octocat/hello-world' }, userB);
 
@@ -687,7 +699,7 @@ describe('Multi-tenancy isolation', () => {
         });
 
         it('refuses preview port updates when only another owner has the repoKey', async () => {
-            const store = new InMemoryCloudWorkspaceStore();
+            const store = newStore();
             await store.ensure({ repoKey: 'octocat/hello-world' }, userA);
 
             const updated = await store.updatePreviewPort('octocat/hello-world', 5173, userB);
