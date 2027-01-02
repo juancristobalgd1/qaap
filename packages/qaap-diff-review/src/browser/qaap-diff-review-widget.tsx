@@ -1596,14 +1596,30 @@ export class QaapDiffReviewWidget extends ReactWidget {
         ));
     }
 
-    /** Arrow keys, Home/End move between items; Escape and Tab close the menu. */
-    /** The split buttons wrap to the left edge of a narrow panel, where a menu aligned to their right edge is cut off. */
+    /**
+     * Keep a split-button dropdown inside the Changes panel and viewport.
+     *
+     * A narrow panel wraps a wider split button (e.g. "Commit to <branch>") near the middle of the
+     * panel: right-aligning overflows the left edge, and flipping to left-aligning overflows the
+     * right edge. Clamping the horizontal shift keeps every option readable in both cases.
+     */
     protected readonly keepMenuInsidePanel = (menu: HTMLElement | null): void => { // eslint-disable-line no-null/no-null
         const panel = menu?.closest('.qaap-agent-changes');
-        if (menu && panel && menu.getBoundingClientRect().left < panel.getBoundingClientRect().left) {
-            menu.classList.add('qaap-mod-start');
+        if (!menu || !panel) {
+            return;
+        }
+        menu.style.transform = '';
+        const shiftX = clampChangesMenuShiftX(
+            menu.getBoundingClientRect(),
+            panel.getBoundingClientRect(),
+            window.innerWidth,
+        );
+        if (shiftX !== 0) {
+            menu.style.transform = `translateX(${shiftX}px)`;
         }
     };
+
+    /** Arrow keys, Home/End move between items; Escape and Tab close the menu. */
 
     protected readonly onMenuKeyDown = (event: React.KeyboardEvent): void => {
         const items = this.menuItems();
@@ -2426,4 +2442,29 @@ function ScopeMenuItem(props: {
             </span>
         </button>
     );
+}
+
+/**
+ * Horizontal pixel shift needed to keep a Changes dropdown inside both its panel and the viewport.
+ * Returns `0` when the menu already fits within `[minLeft, maxRight]`.
+ */
+export function clampChangesMenuShiftX(
+    menuRect: Pick<DOMRectReadOnly, 'left' | 'right'>,
+    panelRect: Pick<DOMRectReadOnly, 'left' | 'right'>,
+    viewportWidth: number,
+    margin = 8,
+): number {
+    const minLeft = Math.max(margin, panelRect.left + margin);
+    const maxRight = Math.min(viewportWidth - margin, panelRect.right - margin);
+    let shiftX = 0;
+    if (menuRect.left < minLeft) {
+        shiftX = minLeft - menuRect.left;
+    }
+    if (menuRect.right + shiftX > maxRight) {
+        shiftX -= (menuRect.right + shiftX) - maxRight;
+    }
+    if (menuRect.left + shiftX < minLeft) {
+        shiftX = minLeft - menuRect.left;
+    }
+    return Math.round(shiftX);
 }

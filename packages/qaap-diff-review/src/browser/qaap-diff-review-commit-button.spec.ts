@@ -10,7 +10,7 @@ import { expect } from 'chai';
 import * as React from '@theia/core/shared/react';
 import type { QaapGitChangedFile } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import type { QaapPublishCommittedWork } from './qaap-git-push-pull-request';
-import { QaapDiffReviewWidget } from './qaap-diff-review-widget';
+import { clampChangesMenuShiftX, QaapDiffReviewWidget } from './qaap-diff-review-widget';
 
 disableJSDOM();
 
@@ -149,5 +149,42 @@ describe('QaapDiffReviewWidget.readUncommittedTaskFileCount', () => {
         expect(await probe().readUncommittedTaskFileCount('/repos/acme/web', [file('a.ts')], new AbortController().signal)).to.equal(undefined);
         globalThis.fetch = (async () => { throw new Error('offline'); }) as unknown as typeof fetch;
         expect(await probe().readUncommittedTaskFileCount('/repos/acme/web', [file('a.ts')], new AbortController().signal)).to.equal(undefined);
+    });
+});
+
+describe('clampChangesMenuShiftX', () => {
+    it('does not move a menu that already fits inside the panel and viewport', () => {
+        expect(clampChangesMenuShiftX({ left: 1043, right: 1272 }, { left: 801, right: 1280 }, 1280)).to.equal(0);
+    });
+
+    it('keeps a wrapped Commit menu inside a narrow 319 px desktop panel without overflowing right', () => {
+        const panel = { left: 961, right: 1280 };
+        const menu = { left: 911.7, right: 1141.7 };
+        const shift = clampChangesMenuShiftX(menu, panel, 1280);
+        expect(menu.left + shift).to.be.at.least(panel.left + 7);
+        expect(menu.right + shift).to.be.at.most(panel.right - 7);
+    });
+
+    it('keeps a wrapped Create PR menu inside a 390 px mobile viewport', () => {
+        const panel = { left: 0, right: 390 };
+        const menu = { left: -96.3, right: 133.7 };
+        const shift = clampChangesMenuShiftX(menu, panel, 390);
+        expect(menu.left + shift).to.be.at.least(7);
+        expect(menu.right + shift).to.be.at.most(383);
+    });
+
+    it('pulls a menu overflowing the right edge back inside the panel', () => {
+        const panel = { left: 961, right: 1280 };
+        const menu = { left: 1117.7, right: 1347.7 };
+        const shift = clampChangesMenuShiftX(menu, panel, 1280);
+        expect(menu.left + shift).to.be.at.least(panel.left + 7);
+        expect(menu.right + shift).to.be.at.most(panel.right - 7);
+    });
+
+    it('pins the left edge readable when the menu is wider than the panel', () => {
+        const panel = { left: 0, right: 200 };
+        const menu = { left: -40, right: 190 };
+        const shift = clampChangesMenuShiftX(menu, panel, 200);
+        expect(menu.left + shift).to.equal(8);
     });
 });
