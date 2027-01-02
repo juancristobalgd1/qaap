@@ -1940,3 +1940,224 @@ describe('QaapTaskPullRequestService desktop owner token', function (): void {
         expect(credentials.invalidations).to.equal(1);
     });
 });
+
+class CollectTurnsProbe extends QaapTaskPullRequestService {
+    readonly skipLogs: Array<[string, string]> = [];
+
+    collect(conv: QaapAgentConversation, afterUserMessageId: string | undefined): ReturnType<QaapTaskPullRequestService['collectNewTurns']> {
+        return this.collectNewTurns(conv, afterUserMessageId);
+    }
+
+    /** Reference implementation preserving the original reverse-scan lookup semantics. */
+    collectReference(conv: QaapAgentConversation, afterUserMessageId: string | undefined): ReturnType<QaapTaskPullRequestService['collectNewTurns']> {
+        const users = conv.messages.filter(message => message.role === 'user');
+        const startIndex = afterUserMessageId ? users.findIndex(message => message.id === afterUserMessageId) + 1 : 0;
+        const checkpoints = conv.checkpoints ?? [];
+        const all: ReturnType<QaapTaskPullRequestService['collectNewTurns']> = [];
+        let previousPost: QaapConversationCheckpoint | undefined;
+        for (let index = 0; index < users.length; index++) {
+            const user = users[index];
+            const post = [...checkpoints].reverse().find(checkpoint => checkpoint.messageId === user.id && checkpoint.kind !== 'pre-turn'
+                && !checkpoint.restoredFrom && !!checkpoint.commit);
+            const pre = [...checkpoints].reverse().find(checkpoint => checkpoint.messageId === user.id && checkpoint.kind === 'pre-turn' && !!checkpoint.commit)
+                ?? previousPost;
+            if (post && pre) {
+                all.push({ userMessage: user, pre, post, index });
+            } else if (post && index >= startIndex) {
+                this.logSkipOnce(conv.id, `turn ${user.id} has no pre-turn checkpoint`);
+            }
+            previousPost = post ?? previousPost;
+        }
+        const restores = checkpoints.filter(checkpoint => !!checkpoint.restoredFrom);
+        return all.filter((turn, position) => turn.index >= startIndex
+            && !turn.userMessage.turnVerdict?.readOnly
+            && !restores.some(restore => this.undoneBy(turn, position, all, restore)));
+    }
+
+    override logSkipOnce(conversationId: string, reason: string): void {
+        this.skipLogs.push([conversationId, reason]);
+    }
+}
+
+function makeConversation(messages: QaapAgentConversation['messages'], checkpoints?: QaapConversationCheckpoint[]): QaapAgentConversation {
+    return {
+        id: 'synthetic',
+        cwd: '/tmp/synthetic',
+        agentId: 'claude',
+        title: 'synthetic',
+        status: 'idle',
+        createdAt: 0,
+        updatedAt: 0,
+        messages,
+        ...(checkpoints ? { checkpoints } : {}),
+    };
+}
+
+describe('QaapTaskPullRequestService collectNewTurns', function (): void {
+    it('matches the reverse-scan semantics across 1,500 seeded cases (order, object identity, logs, restores, read-only, duplicates)', () => {
+        let seed = 873791;
+        const rnd = (n: number): number => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8) % n;
+        const probe = new CollectTurnsProbe();
+        let cases = 0;
+
+        for (let t = 0; t < 500; t++) {
+            const n = 1 + rnd(28);
+            const messages: QaapAgentConversation['messages'] = [];
+            for (let i = 0; i < n; i++) {
+                messages.push({
+                    id: `u${rnd(n)}`,
+                    role: rnd(4) ? 'user' : 'agent',
+                    content: `m${i}`,
+                    createdAt: i,
+                    turnVerdict: { taskState: 'completed', readOnly: rnd(5) === 0, settledAt: i },
+                });
+            }
+            const checkpoints: QaapConversationCheckpoint[] = [];
+            const m = rnd(4 * n);
+            for (let j = 0; j < m; j++) {
+                checkpoints.push({
+                    id: `c${j}`,
+                    messageId: `u${rnd(n)}`,
+                    label: `l${j}`,
+                    ref: `refs/qaap/checkpoints/synthetic/c${j}`,
+                    commit: rnd(8) ? `co${rnd(n)}` : '',
+                    capturedAt: rnd(100),
+                    ...(rnd(2) ? { kind: 'pre-turn' as const } : {}),
+                    ...(rnd(5) ? {} : { restoredFrom: `co${rnd(n)}` }),
+                });
+            }
+            const conv = makeConversation(messages, checkpoints);
+            for (const cursor of [undefined, 'unknown', `u${rnd(n)}`]) {
+                probe.skipLogs.length = 0;
+                const expected = probe.collectReference(conv, cursor);
+                const expectedLogs = [...probe.skipLogs];
+                probe.skipLogs.length = 0;
+                const actual = probe.collect(conv, cursor);
+                const actualLogs = [...probe.skipLogs];
+
+                expect(actualLogs).to.deep.equal(expectedLogs);
+                expect(actual).to.deep.equal(expected);
+                for (let i = 0; i < actual.length; i++) {
+                    expect(actual[i].userMessage).to.equal(expected[i].userMessage);
+                    expect(actual[i].pre).to.equal(expected[i].pre);
+                    expect(actual[i].post).to.equal(expected[i].post);
+                }
+                cases++;
+            }
+        }
+        expect(cases).to.equal(1500);
+    });
+
+    it('handles missing checkpoints, prototype-like message IDs, restores without commits, and read-only anchors', () => {
+        const probe = new CollectTurnsProbe();
+        const mkMsg = (id: string, createdAt: number, readOnly = false): QaapAgentConversation['messages'][number] => ({
+            id,
+            role: 'user',
+            content: id,
+            createdAt,
+            turnVerdict: { taskState: 'completed', readOnly, settledAt: createdAt },
+        });
+        const mkCp = (
+            id: string,
+            messageId: string,
+            commit: string,
+            capturedAt: number,
+            opts: Partial<Pick<QaapConversationCheckpoint, 'kind' | 'restoredFrom'>> = {},
+        ): QaapConversationCheckpoint => ({
+            id,
+            messageId,
+            label: id,
+            ref: `refs/qaap/checkpoints/synthetic/${id}`,
+            commit,
+            capturedAt,
+            ...opts,
+        });
+
+        const uProto = mkMsg('__proto__', 1);
+        const uMissing = mkMsg('constructor', 2);
+        const uReadOnly = mkMsg('toString', 3, true);
+        const uAfter = mkMsg('after', 4);
+        const uUndone = mkMsg('undone', 5);
+
+        const preProtoOld = mkCp('p0', '__proto__', 'c0', 10, { kind: 'pre-turn' });
+        const preProtoNew = mkCp('p1', '__proto__', 'c1', 11, { kind: 'pre-turn' });
+        const preProtoEmpty = mkCp('p2', '__proto__', '', 12, { kind: 'pre-turn' });
+        const postProtoOld = mkCp('q0', '__proto__', 'c2', 13);
+        const postProtoNew = mkCp('q1', '__proto__', 'c3', 14);
+        const postProtoEmpty = mkCp('q2', '__proto__', '', 15);
+        const postProtoRestore = mkCp('q3', '__proto__', 'c4', 16, { restoredFrom: 'other' });
+        const postReadOnly = mkCp('r1', 'toString', 'c5', 20);
+        const postAfter = mkCp('a1', 'after', 'c6', 30);
+        const postUndone = mkCp('d1', 'undone', 'c7', 40);
+        const undoWithoutCommit = mkCp('undo', 'undone', '', 50, { restoredFrom: 'c6' });
+
+        // First: no pre-turn on `constructor` before uProto produces a post checkpoint -> skipped log.
+        const missingOnly = makeConversation(
+            [uMissing, uProto],
+            [mkCp('m1', 'constructor', 'cm1', 1), preProtoNew, postProtoNew],
+        );
+        expect(probe.collect(missingOnly, 'constructor').map(turn => turn.userMessage)).to.deep.equal([uProto]);
+        expect(probe.skipLogs).to.deep.equal([]);
+        expect(probe.collect(missingOnly, undefined).map(turn => turn.userMessage)).to.deep.equal([uProto]);
+        expect(probe.skipLogs).to.deep.equal([['synthetic', 'turn constructor has no pre-turn checkpoint']]);
+
+        // Second: latest valid pre/post wins, prototype-like IDs work, read-only turn supplies previousPost,
+        // and a restore checkpoint with an empty commit still undoes later turns.
+        probe.skipLogs.length = 0;
+        const conv = makeConversation(
+            [uProto, uReadOnly, uAfter, uUndone],
+            [
+                preProtoOld, preProtoNew, preProtoEmpty,
+                postProtoOld, postProtoNew, postProtoEmpty, postProtoRestore,
+                postReadOnly,
+                postAfter,
+                postUndone,
+                undoWithoutCommit,
+            ],
+        );
+        const turns = probe.collect(conv, undefined);
+        expect(turns).to.have.length(2);
+        expect(turns[0].userMessage).to.equal(uProto);
+        expect(turns[0].pre).to.equal(preProtoNew);
+        expect(turns[0].post).to.equal(postProtoNew);
+        expect(turns[1].userMessage).to.equal(uAfter);
+        expect(turns[1].pre).to.equal(postReadOnly);
+        expect(turns[1].post).to.equal(postAfter);
+        expect(probe.skipLogs).to.deep.equal([]);
+    });
+
+    it('scans checkpoints linearly instead of cloning and reversing them once per turn', () => {
+        const turnCount = 200;
+        const messages: QaapAgentConversation['messages'] = [];
+        const rawCheckpoints: QaapConversationCheckpoint[] = [];
+        for (let i = 0; i < turnCount; i++) {
+            const id = `u${i}`;
+            messages.push({
+                id,
+                role: 'user',
+                content: id,
+                createdAt: i * 2,
+                turnVerdict: { taskState: 'completed', settledAt: i * 2 + 1 },
+            });
+            rawCheckpoints.push(
+                { id: `pre-${i}`, messageId: id, label: 'pre', ref: `refs/qaap/checkpoints/s/pre-${i}`, commit: `pre-${i}`, capturedAt: i * 2, kind: 'pre-turn' },
+                { id: `post-${i}`, messageId: id, label: 'post', ref: `refs/qaap/checkpoints/s/post-${i}`, commit: `post-${i}`, capturedAt: i * 2 + 1 },
+            );
+        }
+
+        let elementReads = 0;
+        const countedCheckpoints = new Proxy(rawCheckpoints, {
+            get(target, prop, receiver): unknown {
+                if (typeof prop === 'string' && /^(?:0|[1-9]\d*)$/.test(prop)) {
+                    elementReads++;
+                }
+                return Reflect.get(target, prop, receiver);
+            },
+        });
+        const probe = new CollectTurnsProbe();
+        const turns = probe.collect(makeConversation(messages, countedCheckpoints), `u${turnCount - 1}`);
+        expect(turns).to.deep.equal([]);
+        // Two linear passes (index pre/post, collect restores) instead of 2 * turnCount full scans (160,000 reads).
+        expect(elementReads).to.equal(rawCheckpoints.length * 2);
+    });
+});
