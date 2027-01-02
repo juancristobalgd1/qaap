@@ -232,31 +232,51 @@ async function runTaskLogFlush(logPath: string, state: PendingTaskLogWrite): Pro
                 }
                 ensuredTaskLogDirs.add(dir);
             }
+            if (isTaskLogDiscarded(logPath, state)) {
+                return;
+            }
             let currentBytes = trackedTaskLogBytes.get(logPath);
-            if (currentBytes === undefined) {
-                try {
-                    currentBytes = (await fsp.stat(logPath)).size;
-                } catch {
+            let appendHandle: fsp.FileHandle | undefined;
+            try {
+                if (currentBytes === undefined) {
+                    try {
+                        currentBytes = (await fsp.stat(logPath)).size;
+                    } catch {
+                        if (isTaskLogDiscarded(logPath, state)) {
+                            return;
+                        }
+                        // Open in append mode without truncating so transient stat failures
+                        // (EIO/EACCES/EMFILE/spurious ENOENT) never wipe existing log content,
+                        // while missing files are still created with STORE_FILE_MODE.
+                        appendHandle = await fsp.open(logPath, 'a', STORE_FILE_MODE);
+                        if (isTaskLogDiscarded(logPath, state)) {
+                            return;
+                        }
+                        currentBytes = (await appendHandle.stat()).size;
+                    }
+                }
+                const remainingBytes = Math.max(0, MAX_LOG_BYTES - currentBytes);
+                if (remainingBytes > 0) {
                     if (isTaskLogDiscarded(logPath, state)) {
                         return;
                     }
-                    await fsp.writeFile(logPath, '', { encoding: 'utf8', mode: STORE_FILE_MODE });
-                    currentBytes = 0;
+                    const combined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+                    const toWrite = combined.length <= remainingBytes ? combined : combined.subarray(0, remainingBytes);
+                    if (appendHandle) {
+                        await appendHandle.writeFile(toWrite);
+                    } else {
+                        await fsp.appendFile(logPath, toWrite, { mode: STORE_FILE_MODE });
+                    }
+                    if (!isTaskLogDiscarded(logPath, state)) {
+                        rememberTaskLogBytes(logPath, currentBytes + toWrite.length);
+                    }
+                } else if (!isTaskLogDiscarded(logPath, state)) {
+                    rememberTaskLogBytes(logPath, currentBytes);
                 }
-            }
-            const remainingBytes = Math.max(0, MAX_LOG_BYTES - currentBytes);
-            if (remainingBytes > 0) {
-                if (isTaskLogDiscarded(logPath, state)) {
-                    return;
+            } finally {
+                if (appendHandle) {
+                    await appendHandle.close().catch(() => undefined);
                 }
-                const combined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
-                const toWrite = combined.length <= remainingBytes ? combined : combined.subarray(0, remainingBytes);
-                await fsp.appendFile(logPath, toWrite);
-                if (!state.discarded) {
-                    rememberTaskLogBytes(logPath, currentBytes + toWrite.length);
-                }
-            } else {
-                rememberTaskLogBytes(logPath, currentBytes);
             }
         } catch {
             /* log append is best-effort */
