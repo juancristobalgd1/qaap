@@ -11,7 +11,7 @@ import { QaapThreadStore, sortConversationSummaries } from './qaap-thread-store'
 type Summary = QaapAgentConversationSummaryDTO;
 
 /** The fields the indexes are built from. An edit in place would go unnoticed, so this stops compiling if one loses `readonly`. */
-type IndexedSummary = Pick<Summary, 'id' | 'status' | 'updatedAt' | 'parentConversationId' | 'parallelBaseCwd' | 'linkedWorktreeSourceCwd'>;
+type IndexedSummary = Pick<Summary, 'id' | 'cwd' | 'status' | 'updatedAt' | 'parentConversationId' | 'parallelBaseCwd' | 'linkedWorktreeSourceCwd'>;
 type Identical<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 const INDEXED_FIELDS_ARE_READONLY: Identical<IndexedSummary, Readonly<IndexedSummary>> = true;
 
@@ -27,6 +27,14 @@ function normalizeCwd(cwd: string): string {
 class OracleStore extends QaapThreadStore {
     scanAll(): Summary[] {
         return sortConversationSummaries([...this.summariesById.values()]);
+    }
+
+    scanByCwdBasename(basename: string): Summary[] {
+        const expected = basename.toLowerCase();
+        return this.scanAll().filter(summary => {
+            const normalized = normalizeCwd(summary.cwd).toLowerCase();
+            return (normalized.split('/').pop() ?? '') === expected;
+        });
     }
 
     scanVariants(baseCwd: string): Summary[] {
@@ -146,6 +154,8 @@ describe('qaap-thread-store summary indexes', () => {
                 expectSame(store.listStreamingSummaries(), all.filter(summary => summary.status === 'streaming'), context);
                 for (const cwd of [...PROJECTS, ...WORKTREES]) {
                     expectSame(store.getVariantsForBaseCwd(cwd + '/'), store.scanVariants(cwd), context);
+                    const base = normalizeCwd(cwd).split('/').pop() ?? '';
+                    expectSame(store.listSummariesByCwdBasename(base.toUpperCase()), store.scanByCwdBasename(base), context);
                 }
                 const own = all.filter(() => random(4) === 0);
                 const expected = store.scanHelpers(own);
@@ -167,6 +177,8 @@ describe('qaap-thread-store summary indexes', () => {
             expect(store.listAllSummaries()).to.deep.equal(store.scanAll());
             for (const cwd of [...PROJECTS, ...WORKTREES]) {
                 expect(store.getVariantsForBaseCwd(cwd)).to.deep.equal(store.scanVariants(cwd));
+                const base = normalizeCwd(cwd).split('/').pop() ?? '';
+                expect(store.listSummariesByCwdBasename(base)).to.deep.equal(store.scanByCwdBasename(base));
             }
         };
         check();
@@ -185,7 +197,11 @@ describe('qaap-thread-store summary indexes', () => {
         for (let i = 0; i < 40; i++) {
             store.upsertSummary(randomSummary(random, `c${i}`));
         }
-        for (const read of [() => store.listAllSummaries(), () => store.getVariantsForBaseCwd(PROJECTS[0])]) {
+        for (const read of [
+            () => store.listAllSummaries(),
+            () => store.getVariantsForBaseCwd(PROJECTS[0]),
+            () => store.listSummariesByCwdBasename('a'),
+        ]) {
             const before = read().map(summary => summary.id);
             read().reverse().splice(0);
             expect(read().map(summary => summary.id)).to.deep.equal(before);
@@ -211,5 +227,59 @@ describe('qaap-thread-store summary indexes', () => {
             store.listDelegatedHelpersOf(store.getSummariesForCwd(cwd));
         }
         expect(reads).to.be.at.most(3 * count);
+    });
+
+    it('builds the cwd-basename index lazily once per derived generation, with O(C) cwd reads across many projects', () => {
+        const store = new QaapThreadStore();
+        let cwdReads = 0;
+        const projects = Array.from({ length: 50 }, (_, i) => `/w/repos/p${i}`);
+        const worktrees = Array.from({ length: 500 }, (_, i) => `/tmp/wt/w-${i}`);
+        const groups = [
+            ...projects.map((cwd, p) => ({
+                cwd,
+                conversations: Array.from({ length: 4 }, (_, k): Summary => {
+                    const summary: Summary = {
+                        id: `p-${p}-${k}`, cwd, agentId: 'claude', title: 't', status: 'idle',
+                        createdAt: k, updatedAt: p * 10 + k, messageCount: 1,
+                    };
+                    Object.defineProperty(summary, 'cwd', { get: () => { cwdReads++; return cwd; }, enumerable: true });
+                    return summary;
+                }),
+            })),
+            ...worktrees.map((cwd, i) => {
+                const summary: Summary = {
+                    id: `wt-${i}`, cwd, parallelBaseCwd: projects[i % projects.length],
+                    agentId: 'claude', title: 'wt', status: 'idle',
+                    createdAt: i, updatedAt: i, messageCount: 1,
+                };
+                Object.defineProperty(summary, 'cwd', { get: () => { cwdReads++; return cwd; }, enumerable: true });
+                return { cwd, conversations: [summary] };
+            }),
+        ];
+        store.applySummarySnapshot(groups);
+        // Calling listAllSummaries() must not eagerly build the basename index.
+        const totalSummaries = store.listAllSummaries().length;
+        expect(totalSummaries).to.equal(700);
+        expect(cwdReads).to.equal(0);
+
+        // Querying 300 projects (50 busy + 250 empty) reads each summary's cwd exactly once.
+        let matched = 0;
+        for (let i = 0; i < 50; i++) {
+            matched += store.listSummariesByCwdBasename(`P${i}`).length;
+        }
+        for (let i = 0; i < 250; i++) {
+            matched += store.listSummariesByCwdBasename(`empty-${i}`).length;
+        }
+        expect(matched).to.equal(200);
+        expect(cwdReads).to.equal(totalSummaries);
+
+        // Repeating the 300 queries without a mutation does zero additional cwd reads.
+        for (let i = 0; i < 50; i++) {
+            store.listSummariesByCwdBasename(`p${i}`);
+        }
+        for (let i = 0; i < 250; i++) {
+            store.listSummariesByCwdBasename(`empty-${i}`);
+        }
+        expect(cwdReads).to.equal(totalSummaries);
     });
 });
