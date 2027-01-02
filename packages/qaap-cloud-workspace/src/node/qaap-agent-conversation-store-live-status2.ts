@@ -167,7 +167,8 @@ export function applyAgUiTranscriptEventExtracted(ctx: QaapAgentConversationStor
         ctx.agUiReducerByAgentMessageId.delete(agentMessageId);
     }
     const previousReducer = ctx.agUiReducerByAgentMessageId.get(agentMessageId);
-    const previousMessage = messages.find(message => message.id === agentMessageId);
+    const messageIndex = messages.findIndex(message => message.id === agentMessageId);
+    const previousMessage: QaapAgentMessage | undefined = messages[messageIndex];
     const agentId = run?.turnAgentId
         ?? (previousMessage ? ctx.resolveAgentIdForAgentMessage(conv, previousMessage) : conv.agentId);
     const reducer = applyQaapAgUiEventToReducer(previousReducer ?? createQaapAgUiTraceReducer(agentMessageId), event);
@@ -188,7 +189,12 @@ export function applyAgUiTranscriptEventExtracted(ctx: QaapAgentConversationStor
         ...(previousMessage?.runActive ? { runActive: true } : {}),
         ...(previousMessage?.runFinishedAt !== undefined ? { runFinishedAt: previousMessage.runFinishedAt } : {}),
     };
-    messages = messages.map(message => message.id === agentMessageId ? agentMessage : message);
+    messages = messages.slice();
+    for (let index = messageIndex; index >= 0 && index < messages.length; index++) {
+        if (messages[index].id === agentMessageId) {
+            messages[index] = agentMessage;
+        }
+    }
     const next: QaapAgentConversation = {
         ...conv,
         status: 'streaming',

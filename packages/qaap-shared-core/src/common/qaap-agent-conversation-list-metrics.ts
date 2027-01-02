@@ -99,16 +99,134 @@ interface ResolvedMetricsMessage {
     readonly contentOwner: object;
 }
 
-type MetricsSegmentResolver = (message: MetricsMessage) => ResolvedMetricsMessage;
+/**
+ * What the metrics read from one message of an earlier turn, each value filled the first time a metric asks for it, and
+ * the fields that tell whether the message still is the one they were read from.
+ */
+interface EarlierMessageFacts {
+    readonly message: MetricsMessage;
+    readonly role: MetricsMessage['role'];
+    readonly content: string;
+    readonly traceEvents: MetricsMessage['traceEvents'];
+    readonly traceCount: number | undefined;
+    readonly segments: MetricsMessage['segments'];
+    readonly segmentCount: number | undefined;
+    diffStats?: DiffStats;
+    gitActionKind?: QaapSidebarGitActionKind | 'none';
+    invokesGit?: boolean;
+}
+
+interface DiffStats {
+    readonly added: number;
+    readonly removed: number;
+}
+
+/** Reads the messages of one computation by position; what is known of a message of an earlier turn is not read again. */
+class MetricsMessageReader {
+    protected readonly resolved = new Map<number, ResolvedMetricsMessage>();
+    protected readonly claimed = new Set<TraceMessageCache>();
+
+    /** @param earlier the facts of the first messages, by position; the other messages are read each time. */
+    constructor(
+        readonly messages: QaapAgentConversationListMetricsInput['messages'],
+        protected readonly earlier: readonly EarlierMessageFacts[] = [],
+    ) { }
+
+    /** Each message is turned into segments once per computation, however many metrics read it. */
+    resolve(index: number): ResolvedMetricsMessage {
+        let entry = this.resolved.get(index);
+        if (!entry) {
+            entry = resolveMetricMessage(this.messages[index], this.messages[index - 1], this.claimed);
+            this.resolved.set(index, entry);
+        }
+        return entry;
+    }
+
+    diffStats(index: number): DiffStats {
+        const facts = this.earlier[index];
+        return facts ? facts.diffStats ??= this.readDiffStats(index) : this.readDiffStats(index);
+    }
+
+    gitActionKind(index: number): QaapSidebarGitActionKind | undefined {
+        const facts = this.earlier[index];
+        const kind = facts ? facts.gitActionKind ??= this.readGitActionKind(index) : this.readGitActionKind(index);
+        return kind === 'none' ? undefined : kind;
+    }
+
+    invokesGit(index: number): boolean {
+        const facts = this.earlier[index];
+        return facts ? facts.invokesGit ??= this.readInvokesGit(index) : this.readInvokesGit(index);
+    }
+
+    protected readDiffStats(index: number): DiffStats {
+        const message = this.messages[index];
+        if (message.role !== 'agent') {
+            return NO_DIFF_STATS;
+        }
+        const { segments, contentOwner } = this.resolve(index);
+        const content = message.content?.trim();
+        const ofContent = content ? scanTextForDiffStats(contentOwner, content) : undefined;
+        const ofSegments = segments.diffStats();
+        return { added: ofSegments.added + (ofContent?.added ?? 0), removed: ofSegments.removed + (ofContent?.removed ?? 0) };
+    }
+
+    protected readGitActionKind(index: number): QaapSidebarGitActionKind | 'none' {
+        const message = this.messages[index];
+        const fromTool = this.resolve(index).segments.lastGitActionKind();
+        if (fromTool) {
+            return fromTool;
+        }
+        const marker = message.role === 'user' ? parseComposerGitActionDisplayMarker(message.content) : undefined;
+        return marker && marker.status !== 'failed' ? sidebarGitActionKindFromWorkflow(marker.action) : 'none';
+    }
+
+    protected readInvokesGit(index: number): boolean {
+        const { segments, contentOwner } = this.resolve(index);
+        const content = this.messages[index].content?.trim();
+        return !!(content && scanTextForGit(contentOwner, content)) || segments.invokesGit();
+    }
+}
+
+/** Per conversation (its first message), the facts of the messages before the running turn. Dropped when the turn settles. */
+const earlierMessageFacts = new WeakMap<MetricsMessage, EarlierMessageFacts[]>();
+
+/**
+ * The facts of the first `count` messages. Every message is compared on every call, so one that was replaced, moved,
+ * added or removed is read again; the comparison is a few field reads, which is what makes an event of a long
+ * conversation cost the same as one of a new conversation.
+ */
+function factsOfEarlierMessages(messages: QaapAgentConversationListMetricsInput['messages'], count: number): readonly EarlierMessageFacts[] {
+    if (count === 0) {
+        return [];
+    }
+    let facts = earlierMessageFacts.get(messages[0]);
+    if (!facts) {
+        facts = [];
+        earlierMessageFacts.set(messages[0], facts);
+    }
+    for (let index = 0; index < count; index++) {
+        const message = messages[index];
+        const known = facts[index];
+        if (!known || known.message !== message || known.content !== message.content || known.role !== message.role
+            || known.traceEvents !== message.traceEvents || known.traceCount !== message.traceEvents?.length
+            || known.segments !== message.segments || known.segmentCount !== message.segments?.length) {
+            facts[index] = {
+                message, role: message.role, content: message.content,
+                traceEvents: message.traceEvents, traceCount: message.traceEvents?.length,
+                segments: message.segments, segmentCount: message.segments?.length,
+            };
+        }
+    }
+    facts.length = count;
+    return facts;
+}
 
 export function conversationMessagesHaveGitOperation(
     messages: QaapAgentConversationListMetricsInput['messages'],
-    segmentsOf: MetricsSegmentResolver = message => resolveMetricMessage(message),
+    reader = new MetricsMessageReader(messages),
 ): boolean {
-    for (const message of messages) {
-        const { segments, contentOwner } = segmentsOf(message);
-        const content = message.content?.trim();
-        if ((content && scanTextForGit(contentOwner, content)) || segments.invokesGit()) {
+    for (let index = 0; index < messages.length; index++) {
+        if (reader.invokesGit(index)) {
             return true;
         }
     }
@@ -159,19 +277,12 @@ export function sidebarGitActionKindFromText(text: string): QaapSidebarGitAction
  */
 export function resolveLastSidebarGitActionKind(
     messages: QaapAgentConversationListMetricsInput['messages'],
-    segmentsOf: MetricsSegmentResolver = message => resolveMetricMessage(message),
+    reader = new MetricsMessageReader(messages),
 ): QaapSidebarGitActionKind | undefined {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
-        const message = messages[index];
-        const fromTool = segmentsOf(message).segments.lastGitActionKind();
-        if (fromTool) {
-            return fromTool;
-        }
-        if (message.role === 'user') {
-            const marker = parseComposerGitActionDisplayMarker(message.content);
-            if (marker && marker.status !== 'failed') {
-                return sidebarGitActionKindFromWorkflow(marker.action);
-            }
+        const kind = reader.gitActionKind(index);
+        if (kind) {
+            return kind;
         }
     }
     return undefined;
@@ -205,54 +316,53 @@ function conversationListMetricsFingerprint(input: QaapAgentConversationListMetr
 /**
  * Conversation list metrics, memoized per messages array. The same array with an unchanged fingerprint returns the
  * same object; a new or changed message recomputes. Callers must treat the result as read-only.
+ *
+ * @param replacesEarlierMessages the caller promises that a message up to the last user message changes only by being
+ * replaced (or by getting new lists), never inside one of its events or segments. While a turn streams those messages
+ * are then read once, not on every event.
  */
 export function buildConversationListMetrics(
     input: QaapAgentConversationListMetricsInput,
+    replacesEarlierMessages = false,
 ): QaapAgentConversationListMetrics {
     // A streaming turn changes in place (trace events, tool results): only settled conversations are cached, and
     // they are what makes a list expensive.
     if (input.status === 'streaming') {
-        return computeConversationListMetrics(input);
+        return computeConversationListMetrics(input, replacesEarlierMessages);
     }
     const fingerprint = conversationListMetricsFingerprint(input);
     const cached = conversationListMetricsCache.get(input.messages);
     if (cached?.fingerprint === fingerprint) {
         return cached.metrics;
     }
-    const metrics = computeConversationListMetrics(input);
+    if (input.messages.length > 0) {
+        earlierMessageFacts.delete(input.messages[0]);
+    }
+    const metrics = computeConversationListMetrics(input, false);
     conversationListMetricsCache.set(input.messages, { fingerprint, metrics });
     return metrics;
 }
 
 function computeConversationListMetrics(
     input: QaapAgentConversationListMetricsInput,
+    replacesEarlierMessages: boolean,
 ): QaapAgentConversationListMetrics {
-    // Each message is turned into segments once per computation, however many metrics read it.
-    const previous = new Map(input.messages.map((message, index) => [message, input.messages[index - 1]]));
-    const resolved = new Map<MetricsMessage, ResolvedMetricsMessage>();
-    const claimed = new Set<TraceMessageCache>();
-    const segmentsOf: MetricsSegmentResolver = message => {
-        let entry = resolved.get(message);
-        if (!entry) {
-            entry = resolveMetricMessage(message, previous.get(message), claimed);
-            resolved.set(message, entry);
-        }
-        return entry;
-    };
-    const turnMessages = sliceLastTurnMessages(input.messages);
-    const diff = aggregateDiffStats(input.messages, segmentsOf);
-    const lastGitActionKind = resolveLastSidebarGitActionKind(input.messages, segmentsOf);
-    const hasGitOperation = !!lastGitActionKind || conversationMessagesHaveGitOperation(input.messages, segmentsOf)
+    const { messages } = input;
+    const lastUserIndex = findLastUserIndex(messages);
+    const reader = new MetricsMessageReader(messages, replacesEarlierMessages ? factsOfEarlierMessages(messages, lastUserIndex + 1) : undefined);
+    const diff = aggregateDiffStats(reader);
+    const lastGitActionKind = resolveLastSidebarGitActionKind(messages, reader);
+    const hasGitOperation = !!lastGitActionKind || conversationMessagesHaveGitOperation(messages, reader)
         ? true
         : undefined;
     if (input.status === 'streaming') {
-        const turnProgress = resolveConversationTurnProgress(turnMessages, segmentsOf);
+        const turnProgress = resolveConversationTurnProgress(reader, lastUserIndex + 1);
         return {
             ...diff,
             hasGitOperation,
             ...(lastGitActionKind ? { lastGitActionKind } : {}),
-            turnStartedAt: findLastUserMessage(input.messages)?.createdAt,
-            activityLabel: resolveStreamingActivityLabel(turnMessages, segmentsOf),
+            turnStartedAt: messages[lastUserIndex]?.createdAt,
+            activityLabel: resolveStreamingActivityLabel(reader, lastUserIndex + 1),
             ...turnProgress,
         };
     }
@@ -577,25 +687,21 @@ export function formatToolActivityLabel(toolName: string | undefined | null, arg
     return safeToolName.replace(/_/g, ' ');
 }
 
-function sliceLastTurnMessages(
-    messages: QaapAgentConversationListMetricsInput['messages'],
-): QaapAgentConversationListMetricsInput['messages'] {
-    let lastUserIndex = -1;
+/** Position of the last user message, `-1` without one: the running turn is everything after it. */
+function findLastUserIndex(messages: QaapAgentConversationListMetricsInput['messages']): number {
     for (let i = messages.length - 1; i >= 0; i--) {
         if (messages[i].role === 'user') {
-            lastUserIndex = i;
-            break;
+            return i;
         }
     }
-    return lastUserIndex >= 0 ? messages.slice(lastUserIndex + 1) : messages;
+    return -1;
 }
 
-function findLastUserMessage(
-    messages: QaapAgentConversationListMetricsInput['messages'],
-): QaapAgentConversationListMetricsInput['messages'][number] | undefined {
-    for (let i = messages.length - 1; i >= 0; i--) {
-        if (messages[i].role === 'user') {
-            return messages[i];
+/** Position of the last agent message from `start` on, `undefined` without one. */
+function findLastAgentIndex(messages: QaapAgentConversationListMetricsInput['messages'], start: number): number | undefined {
+    for (let i = messages.length - 1; i >= start; i--) {
+        if (messages[i].role === 'agent') {
+            return i;
         }
     }
     return undefined;
@@ -605,21 +711,9 @@ function findLastUserMessage(
  * Diff stats the agent reported in its latest message that has any. Earlier messages are not summed: each
  * one reports a snapshot (often a repeated `git diff --stat`), so adding them counts the same lines again.
  */
-function aggregateDiffStats(
-    messages: QaapAgentConversationListMetricsInput['messages'],
-    segmentsOf: MetricsSegmentResolver,
-): Pick<QaapAgentConversationListMetrics, 'linesAdded' | 'linesRemoved'> {
-    for (let index = messages.length - 1; index >= 0; index--) {
-        const message = messages[index];
-        if (message.role !== 'agent') {
-            continue;
-        }
-        const { segments, contentOwner } = segmentsOf(message);
-        const content = message.content?.trim();
-        const ofContent = content ? scanTextForDiffStats(contentOwner, content) : undefined;
-        const ofSegments = segments.diffStats();
-        const added = ofSegments.added + (ofContent?.added ?? 0);
-        const removed = ofSegments.removed + (ofContent?.removed ?? 0);
+function aggregateDiffStats(reader: MetricsMessageReader): Pick<QaapAgentConversationListMetrics, 'linesAdded' | 'linesRemoved'> {
+    for (let index = reader.messages.length - 1; index >= 0; index--) {
+        const { added, removed } = reader.diffStats(index);
         if (added > 0 || removed > 0) {
             return { linesAdded: added, linesRemoved: removed };
         }
@@ -646,14 +740,14 @@ export function conversationTurnProgressRatio(current: number, total: number): n
 }
 
 function resolveConversationTurnProgress(
-    turnMessages: QaapAgentConversationListMetricsInput['messages'],
-    segmentsOf: MetricsSegmentResolver,
+    reader: MetricsMessageReader,
+    turnStart: number,
 ): Pick<QaapAgentConversationListMetrics, 'turnProgressCurrent' | 'turnProgressTotal'> | undefined {
     let total = 0;
     let finished = 0;
-    for (const message of turnMessages) {
-        if (message.role === 'agent') {
-            const { segments } = segmentsOf(message);
+    for (let index = turnStart; index < reader.messages.length; index++) {
+        if (reader.messages[index].role === 'agent') {
+            const { segments } = reader.resolve(index);
             total += segments.toolCount;
             finished += segments.finishedToolCount;
         }
@@ -662,11 +756,11 @@ function resolveConversationTurnProgress(
         const current = Math.min(total, finished + (finished < total ? 1 : 0));
         return { turnProgressCurrent: current, turnProgressTotal: total };
     }
-    const lastAgent = [...turnMessages].reverse().find(message => message.role === 'agent');
-    if (!lastAgent) {
+    const lastAgent = findLastAgentIndex(reader.messages, turnStart);
+    if (lastAgent === undefined) {
         return undefined;
     }
-    const { hasThinking, hasText } = segmentsOf(lastAgent).segments;
+    const { hasThinking, hasText } = reader.resolve(lastAgent).segments;
     let current = 1;
     if (hasText) {
         current = 3;
@@ -680,14 +774,14 @@ function resolveConversationTurnProgress(
 }
 
 function resolveStreamingActivityLabel(
-    turnMessages: QaapAgentConversationListMetricsInput['messages'],
-    segmentsOf: MetricsSegmentResolver,
+    reader: MetricsMessageReader,
+    turnStart: number,
 ): string | undefined {
-    const lastAgent = [...turnMessages].reverse().find(message => message.role === 'agent');
-    if (!lastAgent) {
+    const lastAgent = findLastAgentIndex(reader.messages, turnStart);
+    if (lastAgent === undefined) {
         return undefined;
     }
-    const { segments } = segmentsOf(lastAgent);
+    const { segments } = reader.resolve(lastAgent);
     const last = segments.last();
     if (!last) {
         return undefined;

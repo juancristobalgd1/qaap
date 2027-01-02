@@ -200,6 +200,36 @@ describe('qaap-agent-conversation-list-metrics turn cost', () => {
         expect(index.invokesGit()).to.equal(false);
     });
 
+    it('reads an earlier message again when it is replaced, removed, or its text or trace list changes', () => {
+        const events = [toolEvent('a', '2 insertions(+)')];
+        const earlier = { role: 'agent' as const, content: 'plain', createdAt: 2, traceEvents: events };
+        const first: Message = { role: 'user', content: 'go', createdAt: 1 };
+        const last: Message = { role: 'user', content: 'again', createdAt: 3 };
+        const build = (...middle: Message[]) => buildConversationListMetrics({ status: 'streaming', messages: [first, ...middle, last] }, true);
+        expect(build(earlier)).to.include({ linesAdded: 2, hasGitOperation: undefined });
+        expect(build(earlier)).to.include({ linesAdded: 2, hasGitOperation: undefined });
+        earlier.content = 'ran git status';
+        expect(build(earlier)).to.include({ linesAdded: 2, hasGitOperation: true });
+        events.push(toolEvent('b', '5 insertions(+)'));
+        expect(build(earlier).linesAdded).to.equal(7);
+        earlier.traceEvents = [toolEvent('c', '1 insertion(+)')];
+        expect(build(earlier).linesAdded).to.equal(1);
+        expect(build({ ...earlier, content: '4 insertions(+)' }).linesAdded).to.equal(5);
+        expect(build().linesAdded).to.equal(undefined);
+        expect(build(earlier).linesAdded).to.equal(1);
+    });
+
+    it('notices an earlier message changed in place unless the caller replaces its messages', () => {
+        const event: { -readonly [K in keyof ToolEvent]: ToolEvent[K] } = toolEvent('a', '2 insertions(+)');
+        const messages: Message[] = [
+            { role: 'user', content: 'go', createdAt: 1 }, { role: 'agent', content: '', createdAt: 2, traceEvents: [event] }, { role: 'user', content: 'again', createdAt: 3 },
+        ];
+        const build = () => buildConversationListMetrics({ status: 'streaming', messages }).linesAdded;
+        expect(build()).to.equal(2);
+        event.result = '3 insertions(+)';
+        expect(build()).to.equal(3);
+    });
+
     it('does not mix two messages that follow the same message object', () => {
         const user: Message = { role: 'user', content: 'go', createdAt: 1 };
         const first: Message = { role: 'agent', content: '', createdAt: 2, traceEvents: [toolEvent('a', '2 insertions(+)')] };
