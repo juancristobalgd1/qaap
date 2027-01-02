@@ -231,3 +231,43 @@ describe('toConversationSummary delegation', () => {
         expect(toConversationSummary(conversation({ status: 'idle' }))).to.not.have.property('delegation');
     });
 });
+
+describe('toConversationSummary preview excerpt', () => {
+    /** The preview as it was before the prefix read: collapse the whole text, trim, cut over 160 units. */
+    const wholeTextPreview = (text: string): string => {
+        const clean = text.replace(/\s+/g, ' ').trim();
+        return clean.length > 160 ? `${clean.slice(0, 157)}…` : clean;
+    };
+    const previewOf = (text: string): string | undefined => toConversationSummary(conversation({
+        status: 'idle',
+        messages: [
+            { id: 'u', role: 'user', content: 'question', createdAt: 1 },
+            { id: 'a', role: 'agent', content: text, createdAt: 2 },
+        ],
+    })).lastMessagePreview;
+
+    it('matches the whole-text preview at the 160/161/162 limits', () => {
+        for (let length = 158; length <= 164; length++) {
+            const text = 'w'.repeat(length);
+            expect(previewOf(text), `length ${length}`).to.equal(wholeTextPreview(text));
+        }
+    });
+
+    it('matches the whole-text preview when whitespace runs cross the 400-unit prefix', () => {
+        for (let pad = 380; pad <= 420; pad += 4) {
+            for (const text of [
+                `${'x'.repeat(161)}${' '.repeat(pad)}${'y'.repeat(50)}`,
+                `${'x'.repeat(pad)}  \n ${'y'.repeat(170)}`,
+                `${'x'.repeat(160)}${' '.repeat(pad)}z`,
+                `${'q '.repeat(pad)}${'w'.repeat(20)}`,
+            ]) {
+                expect(previewOf(text), `pad ${pad}`).to.equal(wholeTextPreview(text));
+            }
+        }
+    });
+
+    it('matches the whole-text preview for a long reply with leading and trailing whitespace', () => {
+        const text = `   ${'alpha beta\n'.repeat(500)}   `;
+        expect(previewOf(text)).to.equal(wholeTextPreview(text));
+    });
+});

@@ -1286,9 +1286,22 @@ function finalTextOf(message: QaapAgentMessage): string | undefined {
     return undefined;
 }
 
+/**
+ * The summary preview of a text: its whitespace collapsed and trimmed, cut to 157 units and an ellipsis when it is over
+ * 160 units. Only a prefix can decide that, so a long text is not collapsed whole on every streamed event.
+ */
+const EXCERPT_PREFIX_CHARS = 400;
 function excerpt(text: string): string {
-    const clean = text.replace(/\s+/g, ' ').trim();
-    return clean.length > 160 ? `${copyUtf16String(clean, 157)}…` : clean;
+    const prefix = text.length > EXCERPT_PREFIX_CHARS ? text.slice(0, EXCERPT_PREFIX_CHARS) : text;
+    const clean = prefix.replace(/\s+/g, ' ').trim();
+    if (clean.length >= 162) {
+        return `${copyUtf16String(clean, 157)}…`;
+    }
+    if (prefix.length === text.length) {
+        return clean.length > 160 ? `${copyUtf16String(clean, 157)}…` : clean;
+    }
+    const whole = text.replace(/\s+/g, ' ').trim();
+    return whole.length > 160 ? `${copyUtf16String(whole, 157)}…` : whole;
 }
 
 /**
