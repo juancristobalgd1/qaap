@@ -650,6 +650,16 @@ export function preferQaapConversationSummary(
     return next.updatedAt >= current.updatedAt ? next : current;
 }
 
+/**
+ * Optimistic `streaming` copy of a summary for a send or retry the client made before the server answered.
+ * `updatedAt` is one millisecond past the summary it starts from: with the same timestamp and message count,
+ * {@link preferQaapConversationSummary} keeps the older idle row and drops the optimistic stream.
+ * The client never writes its own clock into `updatedAt`, so server times stay authoritative.
+ */
+export function optimisticStreamingSummary(summary: QaapAgentConversationSummaryDTO): QaapAgentConversationSummaryDTO {
+    return { ...summary, status: 'streaming', updatedAt: summary.updatedAt + 1 };
+}
+
 /** Move legacy user-turn errors onto the following agent row for transcript rendering. */
 export function normalizeAgentConversationFailures(conv: QaapAgentConversationDTO): QaapAgentConversationDTO {
     if (!conv.messages.some(message => message.role === 'user' && message.error?.trim())) {

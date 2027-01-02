@@ -50,6 +50,38 @@ describe('MobileProjectsConversations live summary refresh', () => {
         expect(updated?.messageCount).to.equal(2);
     });
 
+    it('keeps the server updatedAt while a turn streams, so the server idle update closes the row', () => {
+        const conversations = new conversationsCtor();
+        const started: QaapAgentConversationSummaryDTO = { ...summary, updatedAt: Date.now() - 5000 };
+        conversations.recordSnapshot(started);
+
+        for (let seq = 1; seq <= 3; seq++) {
+            conversations.refreshSummaryFromLiveDelta({
+                type: 'message_delta',
+                conversationId: summary.id,
+                cwd: summary.cwd,
+                messageId: 'agent-1',
+                delta: { kind: 'append_content', messageId: 'agent-1', text: `chunk ${seq} ` },
+                seq,
+                prevSeq: seq - 1,
+            });
+        }
+        const streaming = conversations.findSummaryById(summary.id);
+        expect(streaming?.status).to.equal('streaming');
+        expect(streaming?.updatedAt).to.equal(started.updatedAt);
+
+        // The server's own idle write: its clock is behind the browser's, but not behind the row it closes.
+        const idle: QaapAgentConversationSummaryDTO = {
+            ...started,
+            status: 'idle',
+            updatedAt: Date.now() - 2000,
+            messageCount: 2,
+            lastMessageRole: 'agent',
+        };
+        conversations.recordSnapshot(idle);
+        expect(conversations.findSummaryById(summary.id)?.status).to.equal('idle');
+    });
+
     it('reads JSON through the file service (bufferToString helper is in scope)', async () => {
         const conversations = new conversationsCtor();
         (conversations as unknown as { fileService: unknown }).fileService = {

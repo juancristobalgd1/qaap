@@ -1,5 +1,5 @@
 import type { MobileProjectsPanelContext } from './mobile-projects-panel-context';
-import { QaapDirtyWorkspaceCancelledError } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { optimisticStreamingSummary, QaapDirtyWorkspaceCancelledError } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 // Extracted from mobile-projects-panel.ts
 
 import { nls } from '@theia/core/lib/common/nls';
@@ -275,7 +275,8 @@ export function retryOpenTranscriptStreamExtracted(ctx: MobileProjectsPanelConte
         return;
     }
     ctx.transcriptLiveUi.applyOptimisticStreamTimeoutRetry(summary);
-    ctx.conversations?.recordSnapshot({ ...summary, status: 'streaming', updatedAt: Date.now() });
+    const latest = ctx.conversations?.findSummaryById(summary.id);
+    ctx.conversations?.recordSnapshot(optimisticStreamingSummary(latest ?? summary));
     ctx.renderList();
     void ctx.transcriptLiveUi.resyncOpenTranscriptStreamAfterTimeout(project, summary);
 }

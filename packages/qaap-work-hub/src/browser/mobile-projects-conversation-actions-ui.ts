@@ -16,6 +16,7 @@ import {
     deleteConversation,
     forkConversation,
     isConversationAutoApproveEnabled,
+    optimisticStreamingSummary,
     postConversationMessage,
     renameConversation,
     respondTaskPullRequestConsent,
@@ -425,7 +426,7 @@ export class MobileProjectsConversationActionsUi {
             this.host.transcriptComposerSendRefresh?.();
             return;
         }
-        this.host.conversations?.recordSnapshot({ ...(latest ?? summary), status: 'streaming', updatedAt: Date.now() });
+        this.host.conversations?.recordSnapshot(optimisticStreamingSummary(latest ?? summary));
         this.refreshConversationLists();
         this.host.transcriptComposerSendRefresh?.();
     }
@@ -535,14 +536,17 @@ export class MobileProjectsConversationActionsUi {
         options?: QaapRetryConversationOptions,
     ): Promise<void> {
         this.host.cardMenuUi.closeCardMenu();
-        const rollbackSnapshot = { ...summary };
         const rollbackConv = this.host.transcriptLiveUi.readOpenTranscriptRollbackSnapshot(summary.id);
         const retriedTurnContent = rollbackConv
             ? [...rollbackConv.messages].reverse().find(message => message.role === 'user')?.content ?? summary.title
             : summary.title;
 
         this.host.transcriptLiveUi.applyOptimisticFailedTaskRetry(summary);
-        this.host.conversations?.recordSnapshot({ ...summary, status: 'streaming', updatedAt: Date.now() });
+        const before = this.host.conversations?.findSummaryById(summary.id) ?? summary;
+        const optimistic = optimisticStreamingSummary(before);
+        // Same time as the optimistic row: an older one would be dropped and leave the row streaming.
+        const rollbackSnapshot = { ...before, updatedAt: optimistic.updatedAt };
+        this.host.conversations?.recordSnapshot(optimistic);
         this.host.applyTaskStartedToProject(summary.cwd, retriedTurnContent, summary.id);
         this.refreshConversationLists();
 
@@ -593,9 +597,12 @@ export class MobileProjectsConversationActionsUi {
         summary: QaapAgentConversationSummaryDTO,
     ): Promise<void> {
         this.host.cardMenuUi.closeCardMenu();
-        const rollbackSnapshot = { ...summary };
         const prompt = nls.localize('qaap/mobileProjects/continuePrompt', 'Continue where you left off.');
-        this.host.conversations?.recordSnapshot({ ...summary, status: 'streaming', updatedAt: Date.now() });
+        const before = this.host.conversations?.findSummaryById(summary.id) ?? summary;
+        const optimistic = optimisticStreamingSummary(before);
+        // Same time as the optimistic row: an older one would be dropped and leave the row streaming.
+        const rollbackSnapshot = { ...before, updatedAt: optimistic.updatedAt };
+        this.host.conversations?.recordSnapshot(optimistic);
         this.host.applyTaskStartedToProject(summary.cwd, prompt, summary.id);
         this.refreshConversationLists();
         try {

@@ -9,6 +9,7 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import type { QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { QaapThreadStore } from '@theia/qaap-shared-core/lib/common/qaap-thread-store';
 import { buildAutoApprovePatch } from '../common/mobile-projects-auto-approve-patch';
 import { MobileProjectsConversationActionsUi, type MobileProjectsConversationActionsHost } from './mobile-projects-conversation-actions-ui';
 
@@ -54,7 +55,10 @@ describe('mobile-projects-conversation-actions-ui bounded payloads', () => {
         const snapshots: QaapAgentConversationSummaryDTO[] = [];
         const host = {
             cardMenuUi: { closeCardMenu: () => undefined },
-            conversations: { recordSnapshot: (s: QaapAgentConversationSummaryDTO) => snapshots.push(s) },
+            conversations: {
+                recordSnapshot: (s: QaapAgentConversationSummaryDTO) => snapshots.push(s),
+                findSummaryById: () => undefined,
+            },
             applyTaskStartedToProject: () => undefined,
             isWatchingOpenTranscript: () => false,
             renderList: () => undefined,
@@ -70,5 +74,29 @@ describe('mobile-projects-conversation-actions-ui bounded payloads', () => {
         expect(calls[0].method).to.equal('POST');
         expect(calls[0].url).to.contain('/conv-1/messages?limit=30&compact=1&trim=1');
         expect(snapshots[snapshots.length - 1]).to.deep.equal(serverSummary);
+    });
+
+    it('onContinueConversation leaves the row idle again when the send fails', async () => {
+        globalThis.fetch = (async () => new Response('{}', { status: 500 })) as typeof globalThis.fetch;
+        const store = new QaapThreadStore();
+        const summary = {
+            id: 'conv-1', cwd: '/repo', agentId: 'claude', title: 'Title',
+            status: 'idle', createdAt: 1, updatedAt: 2, messageCount: 4,
+        } as QaapAgentConversationSummaryDTO;
+        store.upsertSummary(summary);
+        const seen: string[] = [];
+        const host = {
+            cardMenuUi: { closeCardMenu: () => undefined },
+            conversations: {
+                recordSnapshot: (s: QaapAgentConversationSummaryDTO) => seen.push(store.upsertSummary(s).next.status),
+                findSummaryById: (id: string) => store.findSummaryById(id),
+            },
+            applyTaskStartedToProject: () => undefined,
+            isWatchingOpenTranscript: () => false,
+            renderList: () => undefined,
+        } as unknown as MobileProjectsConversationActionsHost;
+        await new MobileProjectsConversationActionsUi(host).onContinueConversation({ id: 'p1' } as never, summary);
+
+        expect(seen).to.deep.equal(['streaming', 'idle']);
     });
 });
