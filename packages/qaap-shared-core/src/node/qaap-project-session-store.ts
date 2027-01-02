@@ -42,6 +42,8 @@ export class QaapProjectSessionStore {
     /** `login\0repoKey` (lower-cased) of clones the user removed from the hub; see {@link markRepositoryRemoved}. */
     protected readonly removedRepositories = new Set<string>();
     protected persistTimer: NodeJS.Timeout | undefined;
+    protected readonly dirtyKeys = new Set<string>();
+    protected readonly deletedKeys = new Set<string>();
     protected loaded = false;
 
     @postConstruct()
@@ -61,7 +63,10 @@ export class QaapProjectSessionStore {
         if (this.hasRemovals(login)) {
             const removed = [...map.keys()].filter(repoKey => this.isRepositoryRemoved(login, repoKey));
             if (removed.length > 0) {
-                removed.forEach(repoKey => map.delete(repoKey));
+                removed.forEach(repoKey => {
+                    map.delete(repoKey);
+                    this.markDeleted(login, repoKey);
+                });
                 if (map.size === 0) {
                     this.byUser.delete(login);
                 }
@@ -86,6 +91,7 @@ export class QaapProjectSessionStore {
         for (const key of [...map.keys()]) {
             if (key.toLowerCase() === normalizedRepoKey || (identity && this.projectIdentity(login, key) === identity)) {
                 map.delete(key);
+                this.markDeleted(login, key);
                 deleted = true;
             }
         }
@@ -157,6 +163,7 @@ export class QaapProjectSessionStore {
             bootstrapPhase: patch.bootstrapPhase ?? existing?.bootstrapPhase,
         };
         map.set(patch.repoKey, next);
+        this.markDirty(login, patch.repoKey);
         this.schedulePersist();
         return next;
     }
@@ -220,15 +227,51 @@ export class QaapProjectSessionStore {
         this.persistTimer.unref?.();
     }
 
+    protected markDirty(login: string, repoKey: string): void {
+        const key = this.storageKey(login, repoKey);
+        this.deletedKeys.delete(key);
+        this.dirtyKeys.add(key);
+    }
+
+    protected markDeleted(login: string, repoKey: string): void {
+        const key = this.storageKey(login, repoKey);
+        this.dirtyKeys.delete(key);
+        this.deletedKeys.add(key);
+    }
+
     protected persistNow(): void {
-        const entries: Array<[string, QaapProjectSessionSummary]> = [];
-        for (const [login, repos] of this.byUser.entries()) {
-            for (const [repoKey, session] of repos) {
-                entries.push([this.storageKey(login, repoKey), session]);
+        if (this.persistTimer !== undefined) {
+            clearTimeout(this.persistTimer);
+            this.persistTimer = undefined;
+        }
+        if (this.dirtyKeys.size === 0 && this.deletedKeys.size === 0) {
+            return;
+        }
+        const upserts: Array<[string, QaapProjectSessionSummary]> = [];
+        const deletes: string[] = [...this.deletedKeys];
+        for (const key of this.dirtyKeys) {
+            const separator = key.indexOf('\0');
+            if (separator < 0) {
+                continue;
+            }
+            const login = key.slice(0, separator);
+            const repoKey = key.slice(separator + 1);
+            const session = this.byUser.get(login)?.get(repoKey);
+            if (session) {
+                upserts.push([key, session]);
+            } else {
+                deletes.push(key);
             }
         }
+        if (upserts.length === 0 && deletes.length === 0) {
+            this.dirtyKeys.clear();
+            this.deletedKeys.clear();
+            return;
+        }
         try {
-            this.getSqliteStore().replace(entries);
+            this.getSqliteStore().applyBatch(upserts, deletes);
+            this.dirtyKeys.clear();
+            this.deletedKeys.clear();
         } catch (err) {
             console.warn('[qaap] Could not persist project session store:', err);
         }
