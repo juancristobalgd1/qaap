@@ -8,7 +8,7 @@ import { injectable } from '@theia/core/shared/inversify';
 import { environment } from '@theia/core/shared/@theia/application-package/lib/environment';
 import type { Channel } from '@theia/core/lib/common/message-rpc';
 import { ConnectionManagementMessages } from '@theia/core/lib/common/messaging/connection-management';
-import { ReconnectableSocketChannel, WebsocketFrontendConnectionService } from '@theia/core/lib/node/messaging/websocket-frontend-connection-service';
+import { WebsocketFrontendConnectionService } from '@theia/core/lib/node/messaging/websocket-frontend-connection-service';
 import { QAAP_RPC_RESUME_VERSION } from '@theia/qaap-shared-core/lib/common/qaap-rpc-message-log';
 import { QaapResumableSocketChannel } from './qaap-resumable-socket-channel';
 
@@ -32,8 +32,6 @@ import { QaapResumableSocketChannel } from './qaap-resumable-socket-channel';
  */
 @injectable()
 export class QaapWebsocketFrontendConnectionService extends WebsocketFrontendConnectionService {
-
-    protected readonly currentSockets = new WeakMap<ReconnectableSocketChannel, Socket>();
 
     protected override async handleConnection(socket: Socket, channelCreatedHandler: (channel: Channel) => void): Promise<void> {
         socket.once(ConnectionManagementMessages.INITIAL_CONNECT, (frontEndId: string, version?: number) => {
@@ -88,19 +86,6 @@ export class QaapWebsocketFrontendConnectionService extends WebsocketFrontendCon
         channel.connect(socket);
         this.connectionsByFrontend.set(frontEndId, channel);
         return channel;
-    }
-
-    /** The late `disconnect` of a socket this connection already left must not take the current socket down. */
-    override handleSocketDisconnect(socket: Socket, channel: ReconnectableSocketChannel, frontEndId: string): void {
-        this.currentSockets.set(channel, socket);
-        const current = {
-            on: (event: string, listener: (reason: string) => void) => socket.on(event, (reason: string) => {
-                if (this.connectionsByFrontend.get(frontEndId) === channel && this.currentSockets.get(channel) === socket) {
-                    listener(reason);
-                }
-            })
-        };
-        super.handleSocketDisconnect(current as unknown as Socket, channel, frontEndId);
     }
 
     override markForClose(frontEndId: string): void {

@@ -7,7 +7,8 @@ import { SocketWriteBuffer } from '@theia/core/lib/common/messaging/socket-write
 import { injectable } from '@theia/core/shared/inversify';
 
 /**
- * Qaap keeps disconnected browser frontends reconnectable for ten minutes. Plugin synchronization
+ * Qaap keeps disconnected browser frontends reconnectable for `frontendConnectionTimeout` (ten minutes in the browser
+ * app, set in its package.json; the backend frees the page after that and the page starts over). Plugin synchronization
  * can legitimately exceed Theia's 100 KiB default during that window, so retain a bounded 4 MiB
  * backlog instead of surfacing repeated uncaught RPC buffer errors after a tab reload.
  *
