@@ -752,6 +752,7 @@ export class MobileProjectsStickyComposerRenderUi {
                     () => onRefresh(),
                     snapshot => snapshot.summariesById.get(conversationId)?.contextUsage,
                     conversationId,
+                    { pinDocument: false },
                 ));
                 disposables.push(conversations.threadStore.subscribe(
                     () => onRefresh(),

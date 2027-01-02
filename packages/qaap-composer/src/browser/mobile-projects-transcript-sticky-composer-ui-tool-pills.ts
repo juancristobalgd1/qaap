@@ -357,6 +357,7 @@ export async function mountTranscriptStickyComposerAsyncExtracted(ctx: MobilePro
                     return suggestion ? `${suggestion.taskId}\u0000${suggestion.text}` : '';
                 },
                 summary.id,
+                { pinDocument: false },
             )
             : Disposable.NULL,
         onAttach: anchor => { void ctx.onTranscriptComposerAttach(project, anchor); },
