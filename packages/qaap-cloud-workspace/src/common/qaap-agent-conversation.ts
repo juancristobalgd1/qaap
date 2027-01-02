@@ -1054,8 +1054,14 @@ export function resolveBaselineCommit(conv: Pick<QaapAgentConversation, 'checkpo
 /** `turnAgentIds` for a summary: each harness that ran a user turn once, in first-run order; omitted when none ran. */
 function turnAgentIdsField(messages: ReadonlyArray<{ readonly role: string; readonly turnAgentId?: string }>): { turnAgentIds?: string[] } {
     const ids: string[] = [];
+    let previous: string | undefined;
     for (const message of messages) {
-        const id = message.role === 'user' ? message.turnAgentId?.trim() : undefined;
+        // Almost every turn ran with the harness of the one before: nothing new to trim or look up.
+        if (message.role !== 'user' || message.turnAgentId === previous) {
+            continue;
+        }
+        previous = message.turnAgentId;
+        const id = previous?.trim();
         if (id && !ids.includes(id)) {
             ids.push(id);
         }
@@ -1232,7 +1238,8 @@ export function toConversationSummary(conv: QaapAgentConversation): QaapAgentCon
             ...(conv.goalLoop.stopReason ? { goalLoopStopReason: conv.goalLoop.stopReason } : {}),
         } : {}),
     };
-    const metrics = buildConversationListMetrics({ status, messages: conv.messages });
+    // Every writer of the store replaces the message it changes: an earlier turn is not read again on each streamed event.
+    const metrics = buildConversationListMetrics({ status, messages: conv.messages }, true);
     const hasGitOperation = metrics.hasGitOperation || conv.linkedPullRequest
         ? true
         : undefined;

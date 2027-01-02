@@ -419,7 +419,8 @@ export function resolveRunAgentMessageId(
     conv: QaapAgentConversation,
     run: { readonly userMessageId: string; readonly agentMessageId?: string },
 ): string | undefined {
-    if (run.agentMessageId && conv.messages.some(message => message.id === run.agentMessageId)) {
+    // From the end, where a running reply is: this is asked on every streamed event.
+    if (run.agentMessageId && conv.messages.findLast(message => message.id === run.agentMessageId)) {
         return run.agentMessageId;
     }
     for (let index = conv.messages.length - 1; index >= 0; index--) {
