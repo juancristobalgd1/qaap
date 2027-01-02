@@ -31,6 +31,8 @@ class FakeProject {
     listings = 0;
     /** Holds listings until the test releases them: each one answers with the folder as it was when asked. */
     gate: Promise<void> | undefined;
+    /** With any path here, only listings of these paths wait at the gate. */
+    readonly gatedPaths = new Set<string>();
     protected pending = new FileChangeCollection();
 
     children(dir: string): [string, boolean][] {
@@ -102,6 +104,8 @@ interface Harness {
     rows(): string[];
     click(path: string): Promise<void>;
     filter(value: string): Promise<void>;
+    /** Clicks the Refresh button of the tree. */
+    refresh(): Promise<void>;
     hide(): void;
     show(): Promise<void>;
     settle(): Promise<void>;
@@ -171,7 +175,9 @@ describe('qaap-transcript-files-view refresh on file events', function (): void 
                     relativePath: path.slice(ROOT.length + 1),
                     isDirectory,
                 }));
-                await project.gate;
+                if (project.gate && (project.gatedPaths.size === 0 || project.gatedPaths.has(target))) {
+                    await project.gate;
+                }
                 return listing;
             },
             relativePathForResource: resource => resource.slice(rootUri.length + 1),
@@ -224,6 +230,10 @@ describe('qaap-transcript-files-view refresh on file events', function (): void 
                 const input = host.querySelector<HTMLInputElement>('.theia-mobile-transcript-files-filter')!;
                 input.value = value;
                 input.dispatchEvent(new window.Event('input'));
+                await tick();
+            },
+            refresh: async () => {
+                host.querySelector<HTMLButtonElement>('.theia-mobile-transcript-files-tree-refresh')!.click();
                 await tick();
             },
             hide: () => { hidden = true; },
@@ -418,6 +428,35 @@ describe('qaap-transcript-files-view refresh on file events', function (): void 
         view.project.nodes.set(`${ROOT}/src/a/other.ts`, false);
         view.deliver();
         await view.settle();
+        expect(view.rows()).to.deep.equal(view.project.expectedRows(view.expanded));
+        view.dispose();
+    });
+
+    it('Refresh reads every expanded folder again when no watcher event ever arrived', async () => {
+        const view = await openSample();
+        view.project.add(`${ROOT}/src/a/silent.ts`);
+        view.project.takeChanges();
+        await view.refresh();
+        await view.settle();
+        expect(view.rows()).to.include(`${ROOT}/src/a/silent.ts`);
+        expect(view.rows()).to.deep.equal(view.project.expectedRows(view.expanded));
+        view.dispose();
+    });
+
+    it('a second Refresh does not keep a listing of an expanded folder that was in flight before a change', async () => {
+        const view = await openSample();
+        let release = (): void => undefined;
+        view.project.gatedPaths.add(`${ROOT}/src/a`);
+        view.project.gate = new Promise<void>(resolve => release = resolve);
+        await view.refresh();
+        // The first listing of src/a answers with the folder as it was when asked, and waits at the gate.
+        view.project.add(`${ROOT}/src/a/late.ts`);
+        view.project.takeChanges();
+        await view.refresh();
+        view.project.gate = undefined;
+        release();
+        await view.settle();
+        expect(view.rows()).to.include(`${ROOT}/src/a/late.ts`);
         expect(view.rows()).to.deep.equal(view.project.expectedRows(view.expanded));
         view.dispose();
     });

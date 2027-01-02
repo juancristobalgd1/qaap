@@ -2053,8 +2053,9 @@ export function mountTranscriptFilesView(
     changedOnlyBtn.addEventListener('click', onChangedOnlyClick);
     disposables.push(Disposable.create(() => changedOnlyBtn.removeEventListener('click', onChangedOnlyClick)));
     const onRefreshTreeClick = (): void => {
-        state.childrenByPath.clear();
-        state.failedPaths.clear();
+        // As after lost events, without a watcher event: every shown folder is read again, and a listing still in
+        // flight is read again once it lands, instead of being kept from before the click.
+        treeRefresh.accept(undefined);
         void renderTree();
     };
     refreshTreeBtn.addEventListener('click', onRefreshTreeClick);
