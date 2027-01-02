@@ -17,6 +17,7 @@ import '../../src/browser/style/qaap-menus-narrow-viewport.css';
 import '../../src/browser/style/qaap-sidepanel.css';
 import '../../src/browser/style/qaap-sidepanel-narrow-viewport.css';
 import '../../src/browser/style/qaap-dialog-narrow-viewport.css';
+import '../../src/browser/style/qaap-workspace-trust-dialog.css';
 import '../../src/browser/style/qaap-watermark-narrow-viewport.css';
 import '../../src/browser/style/qaap-tabbar-narrow-viewport.css';
 import '../../src/browser/style/qaap-touch-targets-narrow-viewport.css';

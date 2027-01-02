@@ -208,6 +208,32 @@ jobs:
             test -s "${file}" || { echo "::error::Missing installer ${file}"; exit 1; }
           done
 
+      # Linux runs the window check under a virtual display.
+      - name: Install Xvfb
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash scripts/qaap-ci-apt-install.sh xvfb
+
+      # The unpacked app of this build (what the installer contains) must start its backend and load its main window
+      # before anything is uploaded: scripts/qaap-desktop-start-smoke.mjs fails on the startup failure, an early exit or
+      # a window that does not load from the backend within 90 s.
+      - name: Start the packaged app
+        shell: bash
+        run: |
+          case "${RUNNER_OS}" in
+            macOS) executable="$(find examples/electron/build/installers -path '*/Qaap.app/Contents/MacOS/Qaap' | head -n 1)" ;;
+            Windows) executable='examples/electron/build/installers/win-unpacked/Qaap.exe' ;;
+            Linux) executable='examples/electron/build/installers/linux-unpacked/qaap' ;;
+          esac
+          test -f "${executable}" || { echo "::error::No unpacked app to start under examples/electron/build/installers"; exit 1; }
+          if [[ "${RUNNER_OS}" == "Linux" ]]; then
+              # The CI runner has no setuid sandbox helper next to the unpacked app, and its user namespaces are not
+              # set up for Chromium's sandbox. This flag only affects this check: the installer is not changed.
+              xvfb-run -a node scripts/qaap-desktop-start-smoke.mjs --executable "${executable}" --no-sandbox
+          else
+              node scripts/qaap-desktop-start-smoke.mjs --executable "${executable}"
+          fi
+
       - name: Upload to the release
         shell: bash
         working-directory: examples/electron/build/installers

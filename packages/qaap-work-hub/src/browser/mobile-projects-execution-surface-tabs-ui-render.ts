@@ -140,7 +140,9 @@ export function restoreActiveExecutionSurfaceExtracted(ctx: MobileProjectsExecut
         ctx.mountExecutionSurfaceTabContent(project, activeSummary, activeTab);
     }
     ctx.syncExecutionSurfaceChrome(project);
-    if (activeSummary && activeTab !== 'messages') {
+    // Restoring a remembered view is not a request from the user. In the classic IDE the view has no
+    // right panel to dock in, so the drawer would be a body-level modal over the whole IDE.
+    if (activeSummary && activeTab !== 'messages' && !isClassicIdeForegroundExtracted()) {
         // Open after shell/header synchronization so a restored surface is not
         // immediately reattached to the inline transcript host.
         ctx.openExecutionSurfaceSidebar(activeTab, project, activeSummary, 'transcript');
@@ -615,6 +617,10 @@ export function openExecutionSurfaceSidebarWhenReadyExtracted(ctx: MobileProject
     origin: 'transcript' | 'project-detail',): void {
     // One pending loop per UI: a newer request (or a cancel/dismiss/dispose) supersedes this one.
     ctx.cancelExecutionSurfaceSidebarOpenRetry();
+    if (isClassicIdeForegroundExtracted()) {
+        // Automatic requests never mount the drawer over the classic IDE, not even once its host mounts late.
+        return;
+    }
     const retry: ExecutionSurfaceSidebarOpenRetry = { timer: undefined, clear: undefined };
     ctx.executionSurfaceSidebarOpenRetry = retry;
     let attempts = 0;
@@ -625,6 +631,8 @@ export function openExecutionSurfaceSidebarWhenReadyExtracted(ctx: MobileProject
             return;
         }
         const surfaceGone = typeof document === 'undefined' || typeof window === 'undefined'
+            // The classic IDE came to the front while this request waited for its host.
+            || isClassicIdeForegroundExtracted()
             // On a retry: the user went back to Chat, or another project took over the transcript.
             || (attempts > 0 && (ctx.executionSurfaceTabForProject(project) === 'messages'
                 || (!!ctx.host.transcriptOpenProject && ctx.host.transcriptOpenProject.id !== project.id)));
