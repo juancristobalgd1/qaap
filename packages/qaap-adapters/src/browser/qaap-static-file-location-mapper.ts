@@ -40,10 +40,12 @@ export class QaapStaticFileLocationMapper extends FileLocationMapper {
 
     override async map(location: string): Promise<string> {
         if (!this.isHostedRuntime()) {
+            await this.miniBrowserEnvironment?.hostPatternPromise;
             return super.map(location);
         }
         const claim = await this.claimIsolatedUrl(location);
         if (claim.kind === 'unavailable') {
+            await this.miniBrowserEnvironment?.hostPatternPromise;
             return super.map(location);
         }
         if (claim.kind === 'error') {

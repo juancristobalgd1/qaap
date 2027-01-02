@@ -140,20 +140,27 @@ describe('mobile-shell-landing-controller', () => {
         const onStartupReady = (): void => { startupReady++; };
         window.addEventListener('qaap-startup-ready', onStartupReady);
         document.documentElement.classList.add('theia-mobile-workhub-boot');
+        const splash = document.createElement('div');
+        splash.className = 'theia-preload';
+        document.body.appendChild(splash);
         try {
             controller.releaseMobileWorkHubBootGuard();
             expect(startupReady).to.equal(0);
             expect(document.documentElement.classList.contains('theia-mobile-workhub-boot')).to.equal(true);
+            expect(document.getElementsByClassName('theia-preload')).to.have.length(1);
             frames.shift()!(0);
             expect(startupReady).to.equal(0);
+            expect(document.getElementsByClassName('theia-preload')).to.have.length(1);
             document.body.appendChild(node);
             frames.shift()!(0);
             expect(startupReady).to.equal(1);
             expect(document.documentElement.classList.contains('theia-mobile-workhub-boot')).to.equal(false);
+            expect(document.getElementsByClassName('theia-preload')).to.have.length(0);
         } finally {
             window.removeEventListener('qaap-startup-ready', onStartupReady);
             window.requestAnimationFrame = originalRaf;
             node.remove();
+            splash.remove();
             document.documentElement.classList.remove('theia-mobile-workhub-boot');
         }
     });
