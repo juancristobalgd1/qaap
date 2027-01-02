@@ -71,6 +71,12 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
     protected readonly deletedIds = new Set<string>();
     protected readonly readIds = new Set<string>();
     protected readonly persistedHashes = new Map<string, string>();
+    /**
+     * Exact hot conversation snapshot matching `conv:<id>` on disk, used as the diff base for
+     * active-turn sidecar deltas (`delta:<id>`). Strictly bounded to hot entries (`markCold`,
+     * `delete`, and `clear` remove entries immediately so this map never defeats LRU eviction).
+     */
+    protected readonly persistedBases = new Map<string, QaapAgentConversation>();
     protected readonly allIds = new Set<string>();
     protected readonly coldIds = new Set<string>();
     protected readonly summariesById = new Map<string, QaapAgentConversationSummary>();
@@ -112,6 +118,11 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
     /** Number of conversations currently evicted to cold storage (summary resident only). */
     get coldSize(): number {
         return this.coldIds.size;
+    }
+
+    /** Number of hot entries currently retaining a persisted base reference (always `<= hotSize`). */
+    get persistedBaseSize(): number {
+        return this.persistedBases.size;
     }
 
     override get size(): number {
@@ -295,8 +306,11 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.summariesById.set(id, toConversationSummary(conversation));
         this.ownerById.set(id, conversation.ownerLogin);
         this.dirtyIds.add(id);
-        // Caller still holds `conversation`; re-check once on the next persist for in-place edits.
-        this.readIds.add(id);
+        // Dirty flush will serialize this value directly; clearing `readIds` avoids a redundant
+        // full stringify+hash on the subsequent persist and lets clean rows become LRU-evictable
+        // immediately after `acknowledge`. In-place edits after `get()` are still caught on the
+        // next persist, and unmarked edits after `set()` are caught by the periodic sweep.
+        this.readIds.delete(id);
         this.deletedIds.delete(id);
         this.evictColdIfOverCap();
         return this;
@@ -306,6 +320,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         const existedHot = super.delete(id);
         const existedCold = this.coldIds.delete(id);
         const hadPersisted = this.persistedHashes.delete(id);
+        this.persistedBases.delete(id);
         this.allIds.delete(id);
         this.summariesById.delete(id);
         this.ownerById.delete(id);
@@ -325,6 +340,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.dirtyIds.clear();
         this.readIds.clear();
         this.persistedHashes.clear();
+        this.persistedBases.clear();
         this.coldIds.clear();
         this.allIds.clear();
         this.summariesById.clear();
@@ -334,7 +350,12 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
     }
 
     /** Restores an already-persisted row without marking it dirty. */
-    load(id: string, conversation: QaapAgentConversation, persistedHash: string): void {
+    load(
+        id: string,
+        conversation: QaapAgentConversation,
+        persistedHash: string,
+        options?: { readonly hasPersistedBase?: boolean },
+    ): void {
         super.set(id, conversation);
         this.dirtyIds.delete(id);
         this.deletedIds.delete(id);
@@ -345,6 +366,11 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.summariesById.set(id, toConversationSummary(conversation));
         this.ownerById.set(id, conversation.ownerLogin);
         this.persistedHashes.set(id, persistedHash);
+        if (options?.hasPersistedBase === false) {
+            this.persistedBases.delete(id);
+        } else {
+            this.persistedBases.set(id, conversation);
+        }
     }
 
     markDirty(id: string): void {
@@ -368,6 +394,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         for (const [id, conversation] of writes.upserts) {
             if (super.get(id) === conversation) {
                 this.dirtyIds.delete(id);
+                this.readIds.delete(id);
             }
         }
         for (const id of writes.deletes) {
@@ -393,6 +420,23 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         if (conversation !== undefined ? super.get(id) === conversation : this.has(id)) {
             this.persistedHashes.set(id, hash);
         }
+    }
+
+    /** Returns the hot snapshot matching `conv:<id>` on disk, if known. */
+    persistedBase(id: string): QaapAgentConversation | undefined {
+        return this.persistedBases.get(id);
+    }
+
+    /** Records the hot snapshot just written to `conv:<id>` (ignored if cold or superseded). */
+    recordPersistedBase(id: string, conversation: QaapAgentConversation): void {
+        if (super.get(id) === conversation) {
+            this.persistedBases.set(id, conversation);
+        }
+    }
+
+    /** Drops any retained persisted base reference for `id`. */
+    clearPersistedBase(id: string): void {
+        this.persistedBases.delete(id);
     }
 
     hasPendingWrites(): boolean {
@@ -431,6 +475,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
 
     /** Records a row as cold and keeps its head, the only metadata {@link heads} can yield without loading it. */
     protected markCold(id: string, conversation: QaapAgentConversation): void {
+        this.persistedBases.delete(id);
         this.coldIds.add(id);
         const head = toConversationHead(conversation);
         this.headsById.set(id, head);
@@ -453,6 +498,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         const loaded = this.coldStorage.loadRow(id);
         if (loaded === undefined) {
             this.coldIds.delete(id);
+            this.persistedBases.delete(id);
             this.allIds.delete(id);
             this.summariesById.delete(id);
             this.ownerById.delete(id);
@@ -462,6 +508,7 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.coldIds.delete(id);
         this.headsById.delete(id);
         super.set(id, loaded);
+        this.persistedBases.set(id, loaded);
         this.summariesById.set(id, toConversationSummary(loaded));
         this.ownerById.set(id, loaded.ownerLogin);
         this.evictColdIfOverCap();

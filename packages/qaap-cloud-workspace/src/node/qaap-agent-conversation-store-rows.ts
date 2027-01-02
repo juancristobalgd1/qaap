@@ -4,7 +4,8 @@
 // *****************************************************************************
 
 // Row-per-conversation persistence (`agent-conversations.v2`): one SQLite row per conversation
-// (`conv:<id>`) plus `meta:worktreeOrdinalHighWater` and `meta:legacyObserved`.
+// (`conv:<id>`), active-turn sidecar deltas (`delta:<id>`) for streaming turns, plus
+// `meta:worktreeOrdinalHighWater` and `meta:legacyObserved`.
 // Legacy `agent-conversations` is read only on first import or rollback, never written here.
 
 import { createHash } from 'node:crypto';
@@ -32,6 +33,83 @@ const MIGRATION_FREE_SPACE_MARGIN_BYTES = 64 * 1024 * 1024;
 const LOAD_PAGE_ROWS = 100;
 const LEGACY_CONVERSATIONS_KEY = 'conversations';
 const CONVERSATION_ROW_PREFIX = 'conv:';
+export const QAAP_CONVERSATION_DELTA_ROW_PREFIX = 'delta:';
+export const QAAP_CONVERSATION_DELTA_VERSION = 1;
+export const QAAP_CONVERSATION_DELTA_MAX_CHANGED_MESSAGES = 4;
+
+/**
+ * Conversation header fields allowed to change on the `delta:<id>` streaming fast path.
+ * Any change outside this set (e.g. `title`, `checkpoints`, `linkedPullRequest`, `goalLoop`,
+ * `pendingUserMessages`, `contextCompaction`, or `status` leaving `'streaming'`) triggers immediate
+ * atomic compaction into `conv:<id>` + deletion of `delta:<id>`.
+ */
+const VOLATILE_STREAMING_HEADER_FIELDS: ReadonlySet<string> = new Set([
+    'status',
+    'updatedAt',
+    'contextWindowSize',
+    'contextUsageEstimated',
+    'providerRetry',
+    'turnPhase',
+    'totalMessageCount',
+]);
+
+export interface QaapConversationDeltaUpdatedMessage {
+    readonly index: number;
+    readonly message: QaapAgentMessage;
+}
+
+export interface QaapConversationDeltaPayload {
+    readonly version: 1;
+    readonly id: string;
+    readonly baseMessageCount: number;
+    readonly header?: Readonly<Record<string, unknown>>;
+    readonly unsetHeaderFields?: readonly string[];
+    readonly updatedMessages?: readonly QaapConversationDeltaUpdatedMessage[];
+    readonly appendedMessages?: readonly QaapAgentMessage[];
+}
+
+interface QaapBuiltConversationDelta {
+    readonly isEmpty: boolean;
+    readonly payload: QaapConversationDeltaPayload;
+}
+
+interface QaapActiveConversationDeltaState {
+    /** Hot base matching `conv:<id>` on disk, or `undefined` when loaded from a crash delta awaiting compaction. */
+    readonly base: QaapAgentConversation | undefined;
+    /** Fingerprint of the last `delta:<id>` JSON written to disk (`undefined` for crash-loaded deltas). */
+    readonly deltaHash: string | undefined;
+}
+
+/**
+ * Per-store tracking of conversations that currently have a live `delta:<id>` row in SQLite.
+ * Only actively streaming conversations (or crash-recovered rows awaiting post-restore compaction)
+ * appear here; entries are deleted on compaction, settle, delete, or clean shutdown.
+ */
+const activeConversationDeltasByStore = new WeakMap<QaapAgentConversationStoreContext, Map<string, QaapActiveConversationDeltaState>>();
+
+function getActiveConversationDeltas(ctx: QaapAgentConversationStoreContext): Map<string, QaapActiveConversationDeltaState> {
+    let map = activeConversationDeltasByStore.get(ctx);
+    if (!map) {
+        map = new Map();
+        activeConversationDeltasByStore.set(ctx, map);
+    }
+    return map;
+}
+
+/** Records that `id` had a `delta:<id>` sidecar folded on startup so the next persist compacts and deletes it. */
+export function markLoadedConversationDelta(ctx: QaapAgentConversationStoreContext, id: string): void {
+    getActiveConversationDeltas(ctx).set(id, { base: undefined, deltaHash: undefined });
+}
+
+/** Whether `id` currently has an active `delta:<id>` sidecar row tracked for this store. */
+export function hasActiveConversationDelta(ctx: QaapAgentConversationStoreContext, id: string): boolean {
+    return getActiveConversationDeltas(ctx).has(id);
+}
+
+/** Number of active `delta:<id>` sidecars currently tracked for this store. */
+export function activeConversationDeltaCount(ctx: QaapAgentConversationStoreContext): number {
+    return getActiveConversationDeltas(ctx).size;
+}
 
 export class QaapConversationMigrationError extends Error { }
 
@@ -52,6 +130,8 @@ export interface QaapConversationLegacySyncResult {
 export interface QaapLoadedConversationRow {
     readonly conversation: QaapAgentConversation;
     readonly hash: string;
+    /** True when a `delta:<id>` sidecar was folded onto `conv:<id>` during load (requires compaction). */
+    readonly hadDelta?: boolean;
 }
 
 interface QaapConversationLegacyObservation extends QaapSqliteRowStamp {
@@ -71,6 +151,218 @@ export function resolveQaapConversationSetting(raw: string | undefined, fallback
 
 export function conversationRowKey(id: string): string {
     return `${CONVERSATION_ROW_PREFIX}${id}`;
+}
+
+export function conversationDeltaRowKey(id: string): string {
+    return `${QAAP_CONVERSATION_DELTA_ROW_PREFIX}${id}`;
+}
+
+/**
+ * Computes a compact active-turn sidecar delta from `base` (the snapshot persisted in `conv:<id>`)
+ * to `next`, or returns `undefined` when a full atomic compaction into `conv:<id>` is required.
+ */
+export function buildConversationDelta(
+    base: QaapAgentConversation,
+    next: QaapAgentConversation,
+): QaapBuiltConversationDelta | undefined {
+    if (next.status !== 'streaming' || next.id !== base.id) {
+        return undefined;
+    }
+    if (!Array.isArray(base.messages) || !Array.isArray(next.messages)) {
+        return undefined;
+    }
+    const baseLen = base.messages.length;
+    const nextLen = next.messages.length;
+    if (nextLen < baseLen) {
+        return undefined;
+    }
+    const appendedCount = nextLen - baseLen;
+    if (appendedCount > QAAP_CONVERSATION_DELTA_MAX_CHANGED_MESSAGES) {
+        return undefined;
+    }
+    const baseRecord = base as unknown as Record<string, unknown>;
+    const nextRecord = next as unknown as Record<string, unknown>;
+    const header: Record<string, unknown> = {};
+    const unsetHeaderFields: string[] = [];
+    let hasHeaderChange = false;
+    for (const key of Object.keys(nextRecord)) {
+        if (key === 'messages') {
+            continue;
+        }
+        const nextVal = nextRecord[key];
+        const baseVal = baseRecord[key];
+        if (nextVal === baseVal) {
+            continue;
+        }
+        if (!VOLATILE_STREAMING_HEADER_FIELDS.has(key)) {
+            return undefined;
+        }
+        hasHeaderChange = true;
+        if (nextVal === undefined) {
+            unsetHeaderFields.push(key);
+        } else {
+            header[key] = nextVal;
+        }
+    }
+    for (const key of Object.keys(baseRecord)) {
+        if (key === 'messages') {
+            continue;
+        }
+        if (baseRecord[key] === undefined) {
+            continue;
+        }
+        if (!(key in nextRecord) || nextRecord[key] === undefined) {
+            if (!VOLATILE_STREAMING_HEADER_FIELDS.has(key)) {
+                return undefined;
+            }
+            if (!unsetHeaderFields.includes(key)) {
+                hasHeaderChange = true;
+                unsetHeaderFields.push(key);
+            }
+        }
+    }
+    const updatedMessages: QaapConversationDeltaUpdatedMessage[] = [];
+    const maxUpdates = QAAP_CONVERSATION_DELTA_MAX_CHANGED_MESSAGES - appendedCount;
+    for (let i = 0; i < baseLen; i++) {
+        const nextMsg = next.messages[i];
+        const baseMsg = base.messages[i];
+        if (nextMsg === baseMsg) {
+            continue;
+        }
+        if (!nextMsg || !baseMsg || nextMsg.id !== baseMsg.id) {
+            return undefined;
+        }
+        if (updatedMessages.length >= maxUpdates) {
+            return undefined;
+        }
+        updatedMessages.push({ index: i, message: nextMsg });
+    }
+    const appendedMessages = appendedCount > 0 ? next.messages.slice(baseLen) : [];
+    const isEmpty = !hasHeaderChange && updatedMessages.length === 0 && appendedMessages.length === 0;
+    const payload: QaapConversationDeltaPayload = {
+        version: QAAP_CONVERSATION_DELTA_VERSION,
+        id: next.id,
+        baseMessageCount: baseLen,
+        ...(Object.keys(header).length > 0 ? { header } : {}),
+        ...(unsetHeaderFields.length > 0 ? { unsetHeaderFields } : {}),
+        ...(updatedMessages.length > 0 ? { updatedMessages } : {}),
+        ...(appendedMessages.length > 0 ? { appendedMessages } : {}),
+    };
+    return { isEmpty, payload };
+}
+
+/**
+ * Deterministically folds a parsed `delta:<id>` payload onto its base `conv:<id>` conversation.
+ * Returns `undefined` when the payload is malformed or incompatible with `base`.
+ */
+export function applyConversationDelta(
+    base: QaapAgentConversation,
+    payload: unknown,
+): QaapAgentConversation | undefined {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+        return undefined;
+    }
+    const delta = payload as Partial<QaapConversationDeltaPayload>;
+    if (delta.version !== QAAP_CONVERSATION_DELTA_VERSION || delta.id !== base.id) {
+        return undefined;
+    }
+    if (!Array.isArray(base.messages) || delta.baseMessageCount !== base.messages.length) {
+        return undefined;
+    }
+    if (delta.header !== undefined && (!delta.header || typeof delta.header !== 'object' || Array.isArray(delta.header))) {
+        return undefined;
+    }
+    if (delta.unsetHeaderFields !== undefined && !Array.isArray(delta.unsetHeaderFields)) {
+        return undefined;
+    }
+    if (delta.updatedMessages !== undefined && !Array.isArray(delta.updatedMessages)) {
+        return undefined;
+    }
+    if (delta.appendedMessages !== undefined && !Array.isArray(delta.appendedMessages)) {
+        return undefined;
+    }
+    if (delta.header) {
+        for (const key of Object.keys(delta.header)) {
+            if (!VOLATILE_STREAMING_HEADER_FIELDS.has(key)) {
+                return undefined;
+            }
+        }
+    }
+    if (delta.unsetHeaderFields) {
+        for (const key of delta.unsetHeaderFields) {
+            if (typeof key !== 'string' || !VOLATILE_STREAMING_HEADER_FIELDS.has(key)) {
+                return undefined;
+            }
+        }
+    }
+    const messages = [...base.messages];
+    if (delta.updatedMessages) {
+        for (const entry of delta.updatedMessages) {
+            if (!entry || typeof entry !== 'object'
+                || !Number.isInteger(entry.index)
+                || entry.index < 0
+                || entry.index >= base.messages.length
+                || !entry.message
+                || typeof entry.message !== 'object'
+                || typeof entry.message.id !== 'string'
+                || base.messages[entry.index]?.id !== entry.message.id) {
+                return undefined;
+            }
+            messages[entry.index] = entry.message;
+        }
+    }
+    if (delta.appendedMessages) {
+        for (const msg of delta.appendedMessages) {
+            if (!msg || typeof msg !== 'object' || typeof msg.id !== 'string') {
+                return undefined;
+            }
+            messages.push(msg);
+        }
+    }
+    const merged: Record<string, unknown> = { ...base, messages };
+    if (delta.header) {
+        for (const [key, value] of Object.entries(delta.header)) {
+            merged[key] = value;
+        }
+    }
+    if (delta.unsetHeaderFields) {
+        for (const key of delta.unsetHeaderFields) {
+            delete merged[key];
+        }
+    }
+    return merged as unknown as QaapAgentConversation;
+}
+
+function tryFoldRawConversationDelta(
+    base: QaapAgentConversation,
+    deltaRaw: string,
+    id: string,
+): QaapAgentConversation | undefined {
+    try {
+        const parsed = JSON.parse(deltaRaw) as unknown;
+        const folded = applyConversationDelta(base, parsed);
+        if (!folded) {
+            console.warn(`[qaap-conversation-store] ignoring incompatible delta sidecar for conversation ${id}`);
+        }
+        return folded;
+    } catch (error) {
+        console.warn(`[qaap-conversation-store] ignoring corrupt delta sidecar for conversation ${id}:`, error);
+        return undefined;
+    }
+}
+
+/** Reads a single v2 conversation row by id, folding any uncompacted `delta:<id>` sidecar safely. */
+export function loadConversationRow(rows: QaapSqliteStore, id: string): QaapAgentConversation | undefined {
+    const raw = rows.getRaw(conversationRowKey(id));
+    if (raw === undefined) {
+        return undefined;
+    }
+    const base = JSON.parse(raw) as QaapAgentConversation;
+    const deltaRaw = rows.getRaw(conversationDeltaRowKey(id));
+    if (deltaRaw === undefined) {
+        return base;
+    }
+    return tryFoldRawConversationDelta(base, deltaRaw, id) ?? base;
 }
 
 /**
@@ -243,21 +535,52 @@ function mergeHighWater(legacy: unknown, current: unknown): Record<string, numbe
     return Object.fromEntries(merged);
 }
 
-/** Reads every v2 conversation row, ordered oldest-first by creation time. */
-export function loadConversationRows(rows: QaapSqliteStore): QaapLoadedConversationRow[] {
-    const loaded: QaapLoadedConversationRow[] = [];
+/**
+ * Reads every v2 conversation row, folding any surviving `delta:<id>` crash sidecars onto their
+ * base `conv:<id>` rows, ordered oldest-first by creation time. Orphan or corrupted `delta:<id>`
+ * keys are reported in `staleDeltaKeys` (when provided) and skipped safely without failing load.
+ */
+export function loadConversationRows(rows: QaapSqliteStore, staleDeltaKeys?: string[]): QaapLoadedConversationRow[] {
+    const loadedById = new Map<string, { conversation: QaapAgentConversation; hash: string; hadDelta?: boolean }>();
     let afterKey: string | undefined;
     for (;;) {
         const page = rows.listRawPage(CONVERSATION_ROW_PREFIX, afterKey, LOAD_PAGE_ROWS);
         for (const [, json] of page) {
-            loaded.push({ conversation: JSON.parse(json) as QaapAgentConversation, hash: hashConversationRow(json) });
+            const conversation = JSON.parse(json) as QaapAgentConversation;
+            loadedById.set(conversation.id, { conversation, hash: hashConversationRow(json) });
         }
         if (page.length < LOAD_PAGE_ROWS) {
             break;
         }
         afterKey = page[page.length - 1][0];
     }
-    return loaded.sort((a, b) => (a.conversation.createdAt ?? a.conversation.updatedAt) - (b.conversation.createdAt ?? b.conversation.updatedAt));
+    let afterDeltaKey: string | undefined;
+    for (;;) {
+        const page = rows.listRawPage(QAAP_CONVERSATION_DELTA_ROW_PREFIX, afterDeltaKey, LOAD_PAGE_ROWS);
+        for (const [deltaKey, deltaJson] of page) {
+            const id = deltaKey.slice(QAAP_CONVERSATION_DELTA_ROW_PREFIX.length);
+            const entry = loadedById.get(id);
+            if (!entry) {
+                console.warn(`[qaap-conversation-store] ignoring orphan delta sidecar ${deltaKey} (no matching conv row)`);
+                staleDeltaKeys?.push(deltaKey);
+                continue;
+            }
+            const folded = tryFoldRawConversationDelta(entry.conversation, deltaJson, id);
+            if (!folded) {
+                staleDeltaKeys?.push(deltaKey);
+                continue;
+            }
+            entry.conversation = folded;
+            entry.hadDelta = true;
+        }
+        if (page.length < LOAD_PAGE_ROWS) {
+            break;
+        }
+        afterDeltaKey = page[page.length - 1][0];
+    }
+    return [...loadedById.values()].sort(
+        (a, b) => (a.conversation.createdAt ?? a.conversation.updatedAt) - (b.conversation.createdAt ?? b.conversation.updatedAt),
+    );
 }
 
 function serializeCandidateRow(
@@ -292,21 +615,63 @@ function collectHighWaterUpdate(ctx: QaapAgentConversationStoreContext, upserts:
 
 /**
  * Writes pending changes, recently-read rows with in-place edits, and the high-water mark in one
- * transaction. Returns `undefined` when nothing changed.
+ * transaction. While a conversation is actively streaming with a known persisted `conv:<id>` base
+ * and only volatile header fields + at most 4 messages changed, writes only a small `delta:<id>`
+ * sidecar row; otherwise atomically compacts `conv:<id>` and deletes any active `delta:<id>`.
+ * Returns `undefined` when nothing changed.
  */
 export function writePendingConversationRows(
     ctx: QaapAgentConversationStoreContext,
     deadlineMs?: number,
+    forceCompact = false,
 ): QaapPersistWriteStats | undefined {
     const startedAt = performance.now();
     const map = ctx.conversations;
+    const activeDeltas = getActiveConversationDeltas(ctx);
     const writes = map.pendingWrites();
     const upserts: QaapSqliteRawEntry[] = [];
+    const deletes: string[] = [];
     const recorded: QaapSerializedRowEntry[] = [];
+    const nextDeltas: Array<readonly [string, QaapActiveConversationDeltaState]> = [];
+    const clearedDeltaIds: string[] = [];
     let chars = 0;
+
     for (const [id, conversation] of writes.upserts) {
+        const existingDelta = activeDeltas.get(id);
+        const base = !forceCompact && typeof map.persistedBase === 'function' ? map.persistedBase(id) : undefined;
+        const delta = base !== undefined ? buildConversationDelta(base, conversation) : undefined;
+        if (delta !== undefined) {
+            if (delta.isEmpty) {
+                if (existingDelta !== undefined) {
+                    deletes.push(conversationDeltaRowKey(id));
+                    clearedDeltaIds.push(id);
+                }
+            } else {
+                const deltaJson = JSON.stringify(delta.payload);
+                const deltaHash = hashConversationRow(deltaJson);
+                chars += deltaJson.length;
+                if (existingDelta?.deltaHash !== deltaHash) {
+                    upserts.push([conversationDeltaRowKey(id), deltaJson]);
+                    nextDeltas.push([id, { base, deltaHash }]);
+                }
+            }
+            continue;
+        }
         chars += serializeCandidateRow(ctx, id, conversation, upserts, recorded).chars;
+        if (existingDelta !== undefined) {
+            deletes.push(conversationDeltaRowKey(id));
+            clearedDeltaIds.push(id);
+        }
     }
+
+    for (const id of writes.deletes) {
+        deletes.push(conversationRowKey(id));
+        if (activeDeltas.has(id)) {
+            deletes.push(conversationDeltaRowKey(id));
+            clearedDeltaIds.push(id);
+        }
+    }
+
     const checkedReads: string[] = [];
     let readChars = 0;
     for (const id of map.readSinceLastCheck()) {
@@ -318,6 +683,39 @@ export function writePendingConversationRows(
         if (conversation === undefined) {
             continue;
         }
+        const existingDelta = activeDeltas.get(id);
+        if (existingDelta !== undefined) {
+            const delta = !forceCompact && existingDelta.base !== undefined
+                ? buildConversationDelta(existingDelta.base, conversation)
+                : undefined;
+            if (delta !== undefined && !delta.isEmpty) {
+                const deltaJson = JSON.stringify(delta.payload);
+                const deltaHash = hashConversationRow(deltaJson);
+                readChars += deltaJson.length;
+                chars += deltaJson.length;
+                if (deltaHash !== existingDelta.deltaHash) {
+                    upserts.push([conversationDeltaRowKey(id), deltaJson]);
+                    nextDeltas.push([id, { base: existingDelta.base, deltaHash }]);
+                    warnUnmarkedMutation('persist', [id]);
+                }
+                continue;
+            }
+            if (delta !== undefined && delta.isEmpty) {
+                deletes.push(conversationDeltaRowKey(id));
+                clearedDeltaIds.push(id);
+                warnUnmarkedMutation('persist', [id]);
+                continue;
+            }
+            const compactResult = serializeCandidateRow(ctx, id, conversation, upserts, recorded, true);
+            readChars += compactResult.chars;
+            chars += compactResult.chars;
+            deletes.push(conversationDeltaRowKey(id));
+            clearedDeltaIds.push(id);
+            if (compactResult.changed) {
+                warnUnmarkedMutation('persist', [id]);
+            }
+            continue;
+        }
         const result = serializeCandidateRow(ctx, id, conversation, upserts, recorded, true);
         readChars += result.chars;
         chars += result.chars;
@@ -327,25 +725,32 @@ export function writePendingConversationRows(
     }
     const stringifyMs = performance.now() - startedAt;
     const nextHighWater = collectHighWaterUpdate(ctx, upserts);
-    if (upserts.length > 0 || writes.deletes.length > 0) {
-        ctx.getSqliteStoreV2().applyRawBatch(upserts, writes.deletes.map(conversationRowKey));
+    if (upserts.length > 0 || deletes.length > 0) {
+        ctx.getSqliteStoreV2().applyRawBatch(upserts, deletes);
     }
-    map.acknowledge(writes);
+    for (const id of clearedDeltaIds) {
+        activeDeltas.delete(id);
+    }
+    for (const [id, deltaState] of nextDeltas) {
+        activeDeltas.set(id, deltaState);
+    }
     for (const entry of recorded) {
         map.recordPersistedHash(entry.id, entry.hash, entry.conversation);
+        map.recordPersistedBase?.(entry.id, entry.conversation);
     }
+    map.acknowledge(writes);
     for (const id of checkedReads) {
         map.forgetRead(id);
     }
     if (nextHighWater !== undefined) {
         ctx.persistedHighWaterJson = nextHighWater;
     }
-    if (upserts.length === 0 && writes.deletes.length === 0) {
+    if (upserts.length === 0 && deletes.length === 0) {
         return undefined;
     }
     return {
         namespace: QAAP_CONVERSATION_ROWS_NAMESPACE,
-        entries: upserts.length + writes.deletes.length,
+        entries: upserts.length + deletes.length,
         chars,
         stringifyMs,
         totalMs: performance.now() - startedAt,
@@ -359,6 +764,7 @@ export async function sweepConversationRows(
 ): Promise<number> {
     writePendingConversationRows(ctx);
     const map = ctx.conversations;
+    const activeDeltas = getActiveConversationDeltas(ctx);
     if (ctx.conversationSweepQueue.length === 0) {
         // Evicted cold rows are guaranteed clean on disk — only sweep hot resident rows.
         ctx.conversationSweepQueue = typeof map.hotKeys === 'function' ? map.hotKeys() : [...map.keys()];
@@ -367,38 +773,85 @@ export async function sweepConversationRows(
     let rewritten = 0;
     while (ctx.conversationSweepQueue.length > 0 && total < maxChars) {
         const upserts: QaapSqliteRawEntry[] = [];
+        const deletes: string[] = [];
         const recorded: QaapSerializedRowEntry[] = [];
+        const nextDeltas: Array<readonly [string, QaapActiveConversationDeltaState]> = [];
+        const clearedDeltaIds: string[] = [];
+        const warnedIds: string[] = [];
         const taken: string[] = [];
         let batchChars = 0;
         while (ctx.conversationSweepQueue.length > 0 && batchChars < QAAP_CONVERSATION_ROW_BATCH_CHARS && total + batchChars < maxChars) {
             const id = ctx.conversationSweepQueue.pop()!;
             taken.push(id);
             const conversation = map.peek(id);
-            if (conversation !== undefined) {
-                batchChars += serializeCandidateRow(ctx, id, conversation, upserts, recorded, true).chars;
+            if (conversation === undefined) {
+                continue;
+            }
+            const existingDelta = activeDeltas.get(id);
+            if (existingDelta !== undefined) {
+                const delta = existingDelta.base !== undefined ? buildConversationDelta(existingDelta.base, conversation) : undefined;
+                if (delta !== undefined && !delta.isEmpty) {
+                    const deltaJson = JSON.stringify(delta.payload);
+                    const deltaHash = hashConversationRow(deltaJson);
+                    batchChars += deltaJson.length;
+                    if (deltaHash !== existingDelta.deltaHash) {
+                        upserts.push([conversationDeltaRowKey(id), deltaJson]);
+                        nextDeltas.push([id, { base: existingDelta.base, deltaHash }]);
+                        warnedIds.push(id);
+                    }
+                    continue;
+                }
+                if (delta !== undefined && delta.isEmpty) {
+                    deletes.push(conversationDeltaRowKey(id));
+                    clearedDeltaIds.push(id);
+                    warnedIds.push(id);
+                    continue;
+                }
+                const compactResult = serializeCandidateRow(ctx, id, conversation, upserts, recorded, true);
+                batchChars += compactResult.chars;
+                deletes.push(conversationDeltaRowKey(id));
+                clearedDeltaIds.push(id);
+                if (compactResult.changed) {
+                    warnedIds.push(id);
+                }
+                continue;
+            }
+            const result = serializeCandidateRow(ctx, id, conversation, upserts, recorded, true);
+            batchChars += result.chars;
+            if (result.changed) {
+                warnedIds.push(id);
             }
         }
         total += batchChars;
-        if (upserts.length > 0) {
+        if (upserts.length > 0 || deletes.length > 0) {
             try {
-                ctx.getSqliteStoreV2().applyRawBatch(upserts, []);
+                ctx.getSqliteStoreV2().applyRawBatch(upserts, deletes);
             } catch (error) {
                 ctx.conversationSweepQueue.push(...taken.reverse());
                 throw error;
             }
+            for (const id of clearedDeltaIds) {
+                activeDeltas.delete(id);
+            }
+            for (const [id, deltaState] of nextDeltas) {
+                activeDeltas.set(id, deltaState);
+            }
             for (const entry of recorded) {
                 map.recordPersistedHash(entry.id, entry.hash, entry.conversation);
+                map.recordPersistedBase?.(entry.id, entry.conversation);
             }
             map.acknowledge({ upserts: recorded.map(e => [e.id, e.conversation] as const), deletes: [] });
             rewritten += upserts.length;
-            warnUnmarkedMutation('sweep', recorded.map(e => e.id));
+            if (warnedIds.length > 0) {
+                warnUnmarkedMutation('sweep', warnedIds);
+            }
         }
         await yieldToEventLoop();
     }
     return rewritten;
 }
 
-/** Synchronous shutdown flush: newest pending rows first, strictly bounded by `budgetMs`. */
+/** Synchronous shutdown flush: compacts pending and active-delta rows newest-first within `budgetMs`. */
 export function flushConversationRowsSync(
     ctx: QaapAgentConversationStoreContext,
     budgetMs: number = QAAP_CONVERSATION_STOP_BUDGET_MS,
@@ -408,35 +861,66 @@ export function flushConversationRowsSync(
     }
     const deadline = Date.now() + budgetMs;
     const map = ctx.conversations;
+    const activeDeltas = getActiveConversationDeltas(ctx);
     const store = ctx.getSqliteStoreV2();
     const { upserts: pending, deletes } = map.pendingWrites();
-    const queue = [...pending].sort(([, a], [, b]) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+    const pendingIds = new Set(pending.map(([id]) => id));
+    const queue: Array<readonly [string, QaapAgentConversation]> = [...pending];
+    for (const id of activeDeltas.keys()) {
+        if (!pendingIds.has(id)) {
+            const conv = map.peek(id);
+            if (conv !== undefined) {
+                queue.push([id, conv]);
+            }
+        }
+    }
+    queue.sort(([, a], [, b]) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
     if (deletes.length > 0) {
-        store.applyRawBatch([], deletes.map(conversationRowKey));
+        const deleteKeys: string[] = [];
+        for (const id of deletes) {
+            deleteKeys.push(conversationRowKey(id));
+            if (activeDeltas.has(id)) {
+                deleteKeys.push(conversationDeltaRowKey(id));
+            }
+        }
+        store.applyRawBatch([], deleteKeys);
+        for (const id of deletes) {
+            activeDeltas.delete(id);
+        }
         map.acknowledge({ upserts: [], deletes });
     }
     let index = 0;
     while (index < queue.length && Date.now() < deadline) {
         const batch: Array<readonly [string, QaapAgentConversation]> = [];
         const upserts: QaapSqliteRawEntry[] = [];
+        const deltaDeletes: string[] = [];
+        const clearedDeltaIds: string[] = [];
         const recorded: QaapSerializedRowEntry[] = [];
         let chars = 0;
         while (index < queue.length && chars < QAAP_CONVERSATION_ROW_BATCH_CHARS) {
             const entry = queue[index++];
             batch.push(entry);
             chars += serializeCandidateRow(ctx, entry[0], entry[1], upserts, recorded).chars;
+            if (activeDeltas.has(entry[0])) {
+                deltaDeletes.push(conversationDeltaRowKey(entry[0]));
+                clearedDeltaIds.push(entry[0]);
+            }
         }
-        if (upserts.length > 0) {
-            store.applyRawBatch(upserts, []);
+        if (upserts.length > 0 || deltaDeletes.length > 0) {
+            store.applyRawBatch(upserts, deltaDeletes);
         }
-        map.acknowledge({ upserts: batch, deletes: [] });
+        for (const id of clearedDeltaIds) {
+            activeDeltas.delete(id);
+        }
         for (const entry of recorded) {
             map.recordPersistedHash(entry.id, entry.hash, entry.conversation);
+            map.recordPersistedBase?.(entry.id, entry.conversation);
         }
+        map.acknowledge({ upserts: batch.filter(([id]) => pendingIds.has(id)), deletes: [] });
     }
     const unwritten = queue.length - index;
     if (unwritten === 0 && Date.now() < deadline) {
-        writePendingConversationRows(ctx, deadline);
+        writePendingConversationRows(ctx, deadline, true);
     } else if (unwritten > 0) {
         console.error(`[qaap-conversation-store] shutdown budget of ${budgetMs} ms ran out with ${unwritten} conversation row(s) unwritten; `
             + 'they keep the last persisted version.');
