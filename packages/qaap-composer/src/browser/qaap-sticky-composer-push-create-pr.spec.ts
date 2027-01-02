@@ -224,6 +224,31 @@ describe('qaap-sticky-composer-push-create-pr', () => {
             expect(ctx.composerPushCreatePrStateByConversationId.has('conv-1')).to.equal(false);
         });
 
+        it('offers a draft run only for Create PR, never for Push to #N', () => {
+            const created = streaming.resolvePublishCommittedWorkExtracted(createCtx(), github, summary, false, ahead);
+            expect(created?.label).to.equal('Create PR');
+            expect(created?.runDraft).to.be.a('function');
+
+            const linkedPullRequest = { number: 20, state: 'open', branch: 'task' };
+            const pushed = { ...ahead, pushed: { branch: 'task', unpushedCount: 1 } } as Parameters<typeof streaming.resolvePublishCommittedWorkExtracted>[4];
+            const openSummary = { ...summary, linkedPullRequest } as QaapAgentConversationSummaryDTO;
+            const pushedTo = streaming.resolvePublishCommittedWorkExtracted(createCtx(), github, openSummary, false, pushed);
+            expect(pushedTo?.label).to.equal('Push to #20');
+            expect(pushedTo).to.not.have.property('runDraft');
+        });
+
+        it('runs a draft with the task root and conversation id, then reads the state again', async () => {
+            const ctx = createCtx();
+            ctx.composerPushCreatePrStateByConversationId.set('conv-1', clean);
+            const created = streaming.resolvePublishCommittedWorkExtracted(ctx, github, summary, false, ahead);
+            void created!.runDraft!();
+            const push = requests.find(request => request.url.startsWith(QAAP_GIT_PUSH_PULL_REQUEST_API_PATH));
+            expect(push).to.exist;
+            expect(JSON.parse(String(push!.init?.body))).to.deep.equal({ root: worktree, conversationId: 'conv-1', draft: true });
+            await new Promise(resolve => setTimeout(resolve, 0));
+            expect(refreshes).to.be.greaterThan(0);
+        });
+
         it('reads the branch state again after publishing', async () => {
             const ctx = createCtx();
             ctx.composerPushCreatePrStateByConversationId.set('conv-1', clean);

@@ -14,6 +14,7 @@ import {
     latestConversationTurnHasError,
     looksLikeSelfReportedAgentStopFailure,
     cancelConversation,
+    optimisticStreamingSummary,
     preferQaapConversationSummary,
     postConversationMessage,
     registerConversationLiveCancel,
@@ -163,6 +164,35 @@ describe('preferQaapConversationSummary', () => {
 
         expect(result.status).to.equal('streaming');
         expect(result.messageCount).to.equal(5);
+    });
+});
+
+describe('optimisticStreamingSummary', () => {
+    it('is accepted over an idle summary with the same message count', () => {
+        const idle = summary({ status: 'idle', updatedAt: 42, messageCount: 4 });
+
+        const result = preferQaapConversationSummary(idle, optimisticStreamingSummary(idle));
+
+        expect(result.status).to.equal('streaming');
+        expect(result.updatedAt).to.equal(43);
+    });
+
+    it('lets a later server idle close the turn when the browser clock runs five minutes ahead', () => {
+        const serverNow = 1_000_000;
+        const clientClockLeadMs = 5 * 60 * 1000;
+        const idle = summary({ status: 'idle', updatedAt: serverNow - 10_000, messageCount: 4 });
+        const streaming = preferQaapConversationSummary(idle, optimisticStreamingSummary(idle));
+        // The browser clock is ahead, but the optimistic row carries server time, never the client clock.
+        expect(streaming.updatedAt).to.be.lessThan(serverNow + clientClockLeadMs);
+
+        const serverIdle = summary({ status: 'idle', updatedAt: serverNow, messageCount: 5 });
+        expect(preferQaapConversationSummary(streaming, serverIdle).status).to.equal('idle');
+    });
+
+    it('still leaves a failed row alone when a same-count optimistic stream is offered', () => {
+        const failed = summary({ status: 'failed', updatedAt: 42, messageCount: 4 });
+
+        expect(preferQaapConversationSummary(failed, optimisticStreamingSummary(failed)).status).to.equal('failed');
     });
 });
 

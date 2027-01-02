@@ -395,10 +395,10 @@ export function refreshSummaryFromLiveDeltaExtracted(ctx: MobileProjectsConversa
         const previewDelta = ctx.resolvePreviewDelta(payload.delta);
         const updated: QaapAgentConversationSummaryDTO = {
             ...existing,
-            // Only bump `updatedAt` to `Date.now()` while the summary is already streaming; bumping
-            // a stale `idle` summary to wall-clock `now` makes `preferQaapConversationSummary`
-            // reject subsequent server `updated(streaming)` events for the rest of the turn.
-            updatedAt: existing.status === 'streaming' ? Date.now() : existing.updatedAt,
+            // Keep the server's `updatedAt`. The browser clock can run ahead of the server, and a row stamped
+            // with it makes `preferQaapConversationSummary` reject the server's terminal `idle` update that
+            // closes the turn. The row's activity is still visible through `messageCount` and the preview.
+            updatedAt: existing.updatedAt,
             ...(previewDelta
                 ? { lastMessagePreview: excerpt(`${existing.lastMessagePreview ?? ''}${previewDelta}`) }
                 : {}),

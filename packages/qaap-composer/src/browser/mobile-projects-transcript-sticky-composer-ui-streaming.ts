@@ -387,18 +387,29 @@ export function resolvePublishCommittedWorkExtracted(ctx: MobileProjectsTranscri
     }
     const cwd = ctx.resolveComposerWorkspaceRoot(project, summary);
     return cwd ? publishCommittedWork(ctx, summary.id, open ? nls.localize('qaap/mobileProjects/pushToPullRequest', 'Push to #{0}', String(open.number))
-        : nls.localize('qaap/mobileProjects/createPullRequest', 'Create PR'), () => pushAndCreateQaapPullRequest(cwd, summary.id)) : undefined;
+        : nls.localize('qaap/mobileProjects/createPullRequest', 'Create PR'), () => pushAndCreateQaapPullRequest(cwd, summary.id),
+        open ? undefined : () => pushAndCreateQaapPullRequest(cwd, summary.id, undefined, { draft: true })) : undefined;
 }
 
-function publishCommittedWork(ctx: MobileProjectsTranscriptStickyComposerUiContext, conversationId: string, label: string, push: () => Promise<unknown>): QaapPublishCommittedWork {
+function publishCommittedWork(ctx: MobileProjectsTranscriptStickyComposerUiContext, conversationId: string, label: string, push: () => Promise<unknown>,
+    pushDraft?: () => Promise<unknown>): QaapPublishCommittedWork {
+    const settle = (): void => {
+        // What was read before the push would keep offering it for a minute.
+        invalidateComposerPushCreatePrState(ctx, conversationId);
+        ctx.refreshComposerActivityStack();
+    };
     return {
         label,
         run: async () => {
             await push();
-            // What was read before the push would keep offering it for a minute.
-            invalidateComposerPushCreatePrState(ctx, conversationId);
-            ctx.refreshComposerActivityStack();
+            settle();
         },
+        ...(pushDraft ? {
+            runDraft: async () => {
+                await pushDraft();
+                settle();
+            },
+        } : {}),
     };
 }
 

@@ -357,6 +357,31 @@ describe('qaap-sticky-composer-activity-stack', () => {
             expect(patchStickyComposerChangesPillHost(host, base)).to.equal(false);
         });
 
+        it('puts Create draft PR in a menu beside Create PR only when the publish action has a draft run', () => {
+            let drafts = 0;
+            const base = {
+                diffStats: { added: 4, removed: 2 }, onReview: () => undefined, onCommitAction: () => undefined, hasCommittableChanges: true, onUndoAll: () => undefined,
+            };
+            const plain = renderStickyComposerChangesPill({ ...base, pushCreatePr: { label: 'Create PR', run: async () => undefined } })!;
+            document.body.append(plain);
+            expect(plain.querySelector('.theia-mobile-sticky-composer-next-actions .theia-mod-push-create-pr')).to.exist;
+            expect(plain.querySelector('.theia-mobile-sticky-composer-next-actions .theia-mobile-sticky-composer-commit-menu')).to.equal(null);
+
+            const host = renderStickyComposerChangesPill({
+                ...base,
+                pushCreatePr: { label: 'Create PR', run: async () => undefined, runDraft: async () => { drafts++; } },
+            })!;
+            document.body.append(host);
+            const trigger = host.querySelector<HTMLButtonElement>('.theia-mobile-sticky-composer-next-actions .theia-mobile-sticky-composer-commit-menu')!;
+            expect(trigger.getAttribute('aria-label')).to.equal('Pull request options');
+            trigger.click();
+            const items = Array.from(document.querySelectorAll<HTMLButtonElement>(
+                '.theia-mobile-sticky-composer-commit-dropdown.theia-mod-portal:not([hidden]) .theia-mobile-sticky-composer-commit-dropdown-item'));
+            expect(items.map(item => item.textContent)).to.deep.equal(['Create draft PR']);
+            items[0].click();
+            expect(drafts).to.equal(1);
+        });
+
         it('hides Approve & Commit in Plan mode while preserving the existing commit options menu', () => {
             const host = renderStickyComposerChangesPill({
                 diffStats: { added: 4, removed: 2 },

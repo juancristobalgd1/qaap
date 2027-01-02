@@ -82,7 +82,7 @@ const GIT_COMMIT_MENU_OPTIONS: QaapGitCommitMenuOption[] = [
 ];
 
 /** Popup menus of the Agent Changes toolbar. */
-type QaapAgentChangesMenu = 'commit' | 'scope' | 'view';
+type QaapAgentChangesMenu = 'commit' | 'publish' | 'scope' | 'view';
 
 /** Keep browser/network pressure bounded when several review sections are expanded. */
 const AGENT_DIFF_CONCURRENCY = 3;
@@ -453,6 +453,20 @@ export class QaapDiffReviewWidget extends ReactWidget {
     }
 
     protected readonly onPublish = async (): Promise<void> => {
+        await this.runPublish(false);
+    };
+
+    protected readonly onPublishDraft = async (): Promise<void> => {
+        this.closeMenu();
+        await this.runPublish(true);
+    };
+
+    protected readonly onTogglePublishMenu = (event: React.MouseEvent): void => {
+        event.stopPropagation();
+        this.toggleMenu('publish');
+    };
+
+    protected async runPublish(draft: boolean): Promise<void> {
         const publish = this.resolvePublish();
         if (!publish || this.runningBulkAction) {
             return;
@@ -460,13 +474,13 @@ export class QaapDiffReviewWidget extends ReactWidget {
         this.runningBulkAction = true;
         this.update();
         try {
-            await publish.run();
+            await (draft && publish.runDraft ? publish.runDraft() : publish.run());
             await this.refresh();
         } finally {
             this.runningBulkAction = false;
             this.update();
         }
-    };
+    }
 
     protected readCommitReadiness(): VerifyCommitReadiness | undefined {
         if (!this.commitReadinessProvider) {
@@ -1384,6 +1398,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
     protected renderAgentCommitControls(disabled: boolean): React.ReactNode {
         const publish = this.resolvePublish();
         if (publish) {
+            const openPublish = this.openMenu === 'publish';
             return (
                 <div className='qaap-agent-changes-commit-group'>
                     <button
@@ -1395,6 +1410,40 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     >
                         {publish.label}
                     </button>
+                    {publish.runDraft && (
+                        <div className='qaap-agent-changes-menu-wrap qaap-agent-changes-commit-menu-wrap'>
+                            <button
+                                type='button'
+                                className={`qaap-agent-changes-commit-menu${openPublish ? ' qaap-mod-open' : ''}`}
+                                disabled={this.runningBulkAction}
+                                title={nls.localize('qaap/mobileProjects/pullRequestOptions', 'Pull request options')}
+                                aria-label={nls.localize('qaap/mobileProjects/pullRequestOptions', 'Pull request options')}
+                                aria-expanded={openPublish}
+                                aria-haspopup='menu'
+                                data-qaap-menu-trigger='publish'
+                                onClick={this.onTogglePublishMenu}
+                            >
+                                <i className={codicon('chevron-down')} aria-hidden='true' />
+                            </button>
+                            {openPublish && (
+                                <div
+                                    className='qaap-agent-changes-menu qaap-agent-changes-commit-dropdown'
+                                    role='menu'
+                                    aria-label={nls.localize('qaap/mobileProjects/pullRequestOptions', 'Pull request options')}
+                                    onKeyDown={this.onMenuKeyDown}
+                                >
+                                    <button
+                                        type='button'
+                                        role='menuitem'
+                                        className='qaap-agent-changes-menu-item'
+                                        onClick={this.onPublishDraft}
+                                    >
+                                        {nls.localize('qaap/mobileProjects/createDraftPullRequest', 'Create draft PR')}
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )}
                 </div>
             );
         }

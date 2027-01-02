@@ -490,6 +490,24 @@ describe('QaapAgentGitEndpoint', () => {
             expect(JSON.stringify(linkedPrs[0])).to.contain('"title":"First title"').and.to.contain('"draft":true');
         });
 
+        it('opens a draft pull request only when the body asks for draft: true, and says so in the response', async () => {
+            const { endpoint, linkedPrs } = userHarness();
+            const response = makeRes();
+            await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1', draft: true }), response.res);
+            expect(response.statusCode).to.equal(200);
+            expect(endpoint.prs[0].input).to.include({ draft: true });
+            expect(response.body).to.include({ number: 42, draft: true });
+            expect(linkedPrs[0]).to.include({ draft: true });
+        });
+
+        it('treats a missing or non-boolean draft as a normal pull request', async () => {
+            const { endpoint } = userHarness();
+            const response = makeRes();
+            await endpoint.callUserPr(userReq({ root, conversationId: 'conv-1', draft: 'true' }), response.res);
+            expect(endpoint.prs[0].input).to.include({ draft: false });
+            expect(response.body).to.not.have.property('draft');
+        });
+
         describe('with the open task pull request of the conversation', () => {
             const taskHead = 'b'.repeat(40);
 

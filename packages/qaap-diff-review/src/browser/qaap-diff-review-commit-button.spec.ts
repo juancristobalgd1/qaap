@@ -7,13 +7,36 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
+import * as React from '@theia/core/shared/react';
 import type { QaapGitChangedFile } from '@theia/qaap-shared-core/lib/common/qaap-git-review';
 import type { QaapPublishCommittedWork } from './qaap-git-push-pull-request';
 import { QaapDiffReviewWidget } from './qaap-diff-review-widget';
 
 disableJSDOM();
 
+/** Every React element below `node` (inclusive) that matches `predicate`; the tree is walked through `props.children`. */
+function findElements(node: React.ReactNode, predicate: (element: React.ReactElement<Record<string, unknown>>) => boolean): React.ReactElement<Record<string, unknown>>[] {
+    const found: React.ReactElement<Record<string, unknown>>[] = [];
+    const visit = (child: React.ReactNode): void => {
+        if (Array.isArray(child)) {
+            child.forEach(visit);
+            return;
+        }
+        if (!React.isValidElement<Record<string, unknown>>(child)) {
+            return;
+        }
+        if (predicate(child)) {
+            found.push(child);
+        }
+        visit(child.props.children as React.ReactNode);
+    };
+    visit(node);
+    return found;
+}
+
 interface CommitButtonProbe {
+    openMenu?: string;
+    renderAgentCommitControls(disabled: boolean): React.ReactNode;
     rootFsPath: string | undefined;
     bulkActionsEnabled: boolean;
     files: QaapGitChangedFile[];
@@ -63,6 +86,35 @@ describe('QaapDiffReviewWidget commit button', () => {
         expect(probe({ ...ready, prReadiness: undefined }).resolvePublish()).to.equal(undefined);
         expect(probe({ ...ready, publishProvider: () => undefined }).resolvePublish()).to.equal(undefined);
         expect(probe({ ...ready, publishProvider: undefined }).resolvePublish()).to.equal(undefined);
+    });
+
+    it('offers Create draft PR in a menu beside Create PR only when the publish action has a draft run', () => {
+        const ready = { uncommittedTaskFileCount: 0, prReadiness: { canCreatePr: true, aheadCount: 1 } };
+        const create: QaapPublishCommittedWork = { label: 'Create PR', run: async () => undefined };
+        const isPublishMenuTrigger = (element: React.ReactElement<Record<string, unknown>>): boolean => element.props['aria-label'] === 'Pull request options';
+
+        expect(findElements(probe({ ...ready, publishProvider: () => create }).renderAgentCommitControls(false), isPublishMenuTrigger)).to.have.length(0);
+
+        const drafted = { label: 'Create PR', run: async () => undefined, runDraft: async () => undefined };
+        expect(findElements(probe({ ...ready, publishProvider: () => drafted }).renderAgentCommitControls(false), isPublishMenuTrigger)).to.have.length(1);
+    });
+
+    it('never offers the draft menu for Push to #N, even when the pull request has commits to push', () => {
+        const pushTo = { label: 'Push to #12', run: async () => undefined };
+        const ready = { uncommittedTaskFileCount: 0, prReadiness: { canCreatePr: true, aheadCount: 1 }, publishProvider: () => pushTo };
+        expect(findElements(probe(ready).renderAgentCommitControls(false), element => element.props['aria-label'] === 'Pull request options')).to.have.length(0);
+    });
+
+    it('lists Create draft PR in the open menu of a draft-capable publish action', () => {
+        const drafted = { label: 'Create PR', run: async () => undefined, runDraft: async () => undefined };
+        const tree = probe({
+            uncommittedTaskFileCount: 0,
+            prReadiness: { canCreatePr: true, aheadCount: 1 },
+            publishProvider: () => drafted,
+            openMenu: 'publish',
+        }).renderAgentCommitControls(false);
+        const items = findElements(tree, element => element.props.className === 'qaap-agent-changes-menu-item');
+        expect(items.map(item => item.props.children)).to.deep.equal(['Create draft PR']);
     });
 
     it('keeps the commit label while the uncommitted count is unknown', () => {

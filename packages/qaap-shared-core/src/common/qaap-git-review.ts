@@ -22,6 +22,8 @@ export interface QaapGitPushPullRequestRequest {
     readonly conversationId?: string;
     /** Pull request body; defaults to the last commit's body. The title is always the last commit's subject. */
     readonly body?: string;
+    /** Open the pull request as a draft. Only `true` counts; an open pull request of the branch is reused as it is. */
+    readonly draft?: boolean;
 }
 
 /** Response of {@link QAAP_GIT_PUSH_PULL_REQUEST_API_PATH}. */
@@ -36,6 +38,8 @@ export interface QaapGitPushPullRequestResponse {
     readonly title: string;
     /** `true` when the branch already had an open pull request (it was pushed, and that one is returned). */
     readonly existing?: boolean;
+    /** `true` only when the returned pull request is a draft. */
+    readonly draft?: boolean;
 }
 
 /**

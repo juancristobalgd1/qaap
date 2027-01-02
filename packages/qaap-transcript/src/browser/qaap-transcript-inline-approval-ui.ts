@@ -78,6 +78,11 @@ export function clearTranscriptPendingApprovalBar(composerHost: HTMLElement | un
     removeTranscriptPendingApprovalHosts(composerHost);
 }
 
+/** True when the pending approval bar is really in the composer host: a mount can be a no-op (no column yet, or a secret card with no fields). */
+export function isTranscriptPendingApprovalBarMounted(composerHost: HTMLElement | undefined): boolean {
+    return composerHost?.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}`) instanceof HTMLElement;
+}
+
 /** Over a thread's card in the chat that opened it: which thread asks, and the way to it. */
 function createThreadSource(pending: QaapAgentApprovalRequestDTO): HTMLElement {
     const source = document.createElement('button');

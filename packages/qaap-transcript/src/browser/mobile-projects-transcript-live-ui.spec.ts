@@ -12,6 +12,7 @@ const disableImportJSDOM = enableJSDOM();
 import { expect } from 'chai';
 import { Event as TheiaEvent } from '@theia/core/lib/common/event';
 import type { QaapAgentApprovalRequestDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
+import { resetOptimisticallyResolvedApprovalsForTests } from '@theia/qaap-shared-core/lib/common/qaap-agent-approval-client';
 import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
 import type { MobileProjectEntry } from '@theia/qaap-shared-core/lib/browser/mobile-projects-types';
 import {
@@ -42,6 +43,7 @@ describe('MobileProjectsTranscriptLiveUi', () => {
     });
 
     afterEach(() => {
+        resetOptimisticallyResolvedApprovalsForTests();
         resetTranscriptRenderMetrics();
         enableTranscriptRenderMetrics(false);
     });
@@ -171,6 +173,72 @@ describe('MobileProjectsTranscriptLiveUi', () => {
         expect(metrics.approval_sync_skipped).to.equal(1);
         expect(tool.querySelector(`.${TRANSCRIPT_APPROVAL_CARD_CLASS}`)).to.equal(existingCard);
         expect(composerHost.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}`)).to.equal(mountedBar);
+    });
+
+    function createComposerColumn(): HTMLElement {
+        const column = document.createElement('div');
+        column.className = 'theia-mobile-projects-sticky-composer-column';
+        return column;
+    }
+
+    it('mounts a pending approval once the composer column appears later', () => {
+        const chatHost = document.createElement('div');
+        const composerHost = document.createElement('div');
+        document.body.append(chatHost, composerHost);
+
+        const liveUi = new MobileProjectsTranscriptLiveUi(createHost(chatHost, composerHost));
+        liveUi.syncTranscriptPendingApproval(conversation());
+        expect(composerHost.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}`)).to.equal(null);
+
+        composerHost.append(createComposerColumn());
+        liveUi.syncTranscriptPendingApproval(conversation());
+        expect(composerHost.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}`)).to.not.equal(null);
+    });
+
+    it('re-mounts a mounted pending approval when the composer is rebuilt around it', () => {
+        const chatHost = document.createElement('div');
+        const composerHost = document.createElement('div');
+        composerHost.append(createComposerColumn());
+        document.body.append(chatHost, composerHost);
+
+        const liveUi = new MobileProjectsTranscriptLiveUi(createHost(chatHost, composerHost));
+        liveUi.syncTranscriptPendingApproval(conversation());
+        expect(composerHost.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}`)).to.not.equal(null);
+
+        const rebuiltColumn = createComposerColumn();
+        composerHost.replaceChildren(rebuiltColumn);
+        liveUi.syncTranscriptPendingApproval(conversation());
+        expect(rebuiltColumn.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}`)).to.not.equal(null);
+    });
+
+    it('keeps the same DOM element for a mounted pending approval on later syncs', () => {
+        const chatHost = document.createElement('div');
+        const composerHost = document.createElement('div');
+        composerHost.append(createComposerColumn());
+        document.body.append(chatHost, composerHost);
+
+        const liveUi = new MobileProjectsTranscriptLiveUi(createHost(chatHost, composerHost));
+        liveUi.syncTranscriptPendingApproval(conversation());
+        const mounted = composerHost.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}`);
+        expect(mounted).to.not.equal(null);
+
+        liveUi.syncTranscriptPendingApproval(conversation());
+        expect(composerHost.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}`)).to.equal(mounted);
+    });
+
+    it('does not bring back a pending approval after the user decided on it', () => {
+        const chatHost = document.createElement('div');
+        const composerHost = document.createElement('div');
+        composerHost.append(createComposerColumn());
+        document.body.append(chatHost, composerHost);
+
+        const liveUi = new MobileProjectsTranscriptLiveUi(createHost(chatHost, composerHost));
+        liveUi.syncTranscriptPendingApproval(conversation());
+        expect(composerHost.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}`)).to.not.equal(null);
+
+        liveUi.optimisticallyDismissTranscriptApproval(approval());
+        liveUi.syncTranscriptPendingApproval(conversation());
+        expect(composerHost.querySelector(`.${TRANSCRIPT_PENDING_APPROVAL_HOST_CLASS}`)).to.equal(null);
     });
 
     it('visual verification poll force-refreshes once pending clears', async () => {
