@@ -153,21 +153,38 @@ export function mergeCwdConversationListsExtracted(ctx: MobileProjectsConversati
         return sortConversations([...byId.values()]);
 }
 
+function canUseSimpleBasenameLookup(project: {
+    readonly name: string;
+    readonly github?: { readonly owner: string; readonly name: string };
+}): boolean {
+    const nameKey = project.name.toLowerCase();
+    if (!nameKey || nameKey.includes('/') || nameKey.includes('\\')) {
+        return false;
+    }
+    if (!project.github) {
+        return true;
+    }
+    return project.github.name.toLowerCase() === nameKey;
+}
+
 export function findConversationsForProjectExtracted(ctx: MobileProjectsConversationsContext, project: {
-        readonly name: string;
-        readonly github?: { readonly owner: string; readonly name: string };
-    }): QaapAgentConversationSummaryDTO[] {
-        // Conversations of one clone share a cwd string: evaluate the predicate once per distinct cwd in this call.
-        const matchByCwd = new Map<string, boolean>();
-        const merged = ctx.threadStore.listAllSummaries().filter(summary => {
-            let matches = matchByCwd.get(summary.cwd);
-            if (matches === undefined) {
-                matches = cwdMatchesProject(summary.cwd, project);
-                matchByCwd.set(summary.cwd, matches);
-            }
-            return matches;
-        });
-        return sortConversations(merged);
+    readonly name: string;
+    readonly github?: { readonly owner: string; readonly name: string };
+}): QaapAgentConversationSummaryDTO[] {
+    if (canUseSimpleBasenameLookup(project) && typeof ctx.threadStore.listSummariesByCwdBasename === 'function') {
+        return ctx.threadStore.listSummariesByCwdBasename(project.name);
+    }
+    // Conversations of one clone share a cwd string: evaluate the predicate once per distinct cwd in this call.
+    const matchByCwd = new Map<string, boolean>();
+    const merged = ctx.threadStore.listAllSummaries().filter(summary => {
+        let matches = matchByCwd.get(summary.cwd);
+        if (matches === undefined) {
+            matches = cwdMatchesProject(summary.cwd, project);
+            matchByCwd.set(summary.cwd, matches);
+        }
+        return matches;
+    });
+    return sortConversations(merged);
 }
 
 export async function refreshTheiaChatSessionsForProjectsExtracted(ctx: MobileProjectsConversationsContext, _projects: ReadonlyArray<{

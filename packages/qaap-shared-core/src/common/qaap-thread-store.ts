@@ -32,6 +32,14 @@ function normalizeCwd(cwd: string): string {
     return normalized;
 }
 
+function normalizeCwdBasename(cwd: string): string {
+    const normalized = normalizeCwd(cwd).toLowerCase();
+    const lastSlash = normalized.lastIndexOf('/');
+    return lastSlash >= 0 ? normalized.slice(lastSlash + 1) : normalized;
+}
+
+const summariesByCwdBasenameCache = new WeakMap<QaapThreadSummaryIndex, Map<string, readonly QaapAgentConversationSummaryDTO[]>>();
+
 export interface QaapThreadStoreUpsertResult {
     readonly previous: QaapAgentConversationSummaryDTO | undefined;
     readonly next: QaapAgentConversationSummaryDTO;
@@ -309,6 +317,22 @@ export class QaapThreadStore {
         return [...this.summariesById.derived.sorted];
     }
 
+    /**
+     * Summaries whose normalized cwd basename matches `basename` (case-insensitive), in
+     * {@link listAllSummaries} order. Built lazily once per `summariesById.derived` generation
+     * so writes pay nothing and invalidation is automatic on every map mutation.
+     */
+    listSummariesByCwdBasename(basename: string): QaapAgentConversationSummaryDTO[] {
+        const derived = this.summariesById.derived;
+        let byBasename = summariesByCwdBasenameCache.get(derived);
+        if (!byBasename) {
+            byBasename = buildSummariesByCwdBasename(derived.sorted);
+            summariesByCwdBasenameCache.set(derived, byBasename);
+        }
+        const bucket = byBasename.get(basename.toLowerCase());
+        return bucket ? [...bucket] : [];
+    }
+
     listStreamingSummaries(): QaapAgentConversationSummaryDTO[] {
         return this.listAllSummaries().filter(summary => summary.status === 'streaming');
     }
@@ -492,6 +516,16 @@ function buildSummaryIndex(summariesById: ReadonlyMap<string, QaapAgentConversat
         bySourceCwd.set(cwd, sortConversationSummaries(variants));
     }
     return { sorted, bySourceCwd, helpersByParentId, rankById };
+}
+
+function buildSummariesByCwdBasename(
+    sorted: readonly QaapAgentConversationSummaryDTO[],
+): Map<string, readonly QaapAgentConversationSummaryDTO[]> {
+    const byBasename = new Map<string, QaapAgentConversationSummaryDTO[]>();
+    for (const summary of sorted) {
+        appendToBucket(byBasename, normalizeCwdBasename(summary.cwd), summary);
+    }
+    return byBasename;
 }
 
 function appendToBucket<T>(buckets: Map<string, T[]>, key: string, value: T): void {
