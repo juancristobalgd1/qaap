@@ -338,14 +338,14 @@ export class MobileShellWorkHubBootstrapController {
     }
 
     /**
-     * The mobile one-column Work Hub paints the Agents surface without waiting for the workspace:
-     * `QaapShellLayoutRestorer` strips the persisted IDE regions there, so no restored editor
-     * can land under the hub once the layout (which itself waits for the workspace) is inflated.
-     * Elsewhere the restored IDE main area must be collapsed after the workspace-scoped layout restore,
-     * so the wait stays.
+     * When landing on the Work Hub surface (desktop or mobile), paint the Agents surface without
+     * waiting for `workspaceService.ready`: `QaapShellLayoutRestorer` strips persisted IDE regions
+     * whenever `!peekPreferDesktopIde()`, so no restored editor can land under the hub once the
+     * workspace-scoped layout restore completes, and `finishAgentsSurfaceBootstrap` still awaits
+     * `workspaceService.ready` for workspace-scoped follow-ups.
      */
     protected canPaintAgentsSurfaceBeforeWorkspaceReady(): boolean {
-        return matchesMobileOneColumnLayout() && !peekPreferDesktopIde();
+        return !peekPreferDesktopIde();
     }
 
     /** Non-blocking chrome refresh after the composer is visible (TTI path). */

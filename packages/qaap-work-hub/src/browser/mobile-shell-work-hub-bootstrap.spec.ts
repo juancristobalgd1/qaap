@@ -388,17 +388,28 @@ describe('mobile-shell-work-hub-bootstrap', () => {
             expect(host.calls.filter(call => call === 'panel.show')).to.have.length(1);
         });
 
-        it('keeps waiting for the workspace before collapsing the restored IDE outside the mobile layout', async () => {
+        it('paints the restored Agents surface on desktop Work Hub too and defers only the workspace follow-up', async () => {
             stubOneColumnLayout(false);
             const { controller, host } = createController({ workspaceReady });
             expect(controller.tryBootstrapMobileAgentsChat()).to.equal(true);
             await flush();
-            expect(host.calls).to.not.include('panel.show');
-            expect(host.calls).to.not.include('releaseMobileWorkHubBootGuardWhenReady');
-            resolveWorkspaceReady();
-            await flush();
             expect(host.calls).to.include('panel.show');
             expect(host.calls).to.include('releaseMobileWorkHubBootGuardWhenReady');
+            expect(host.calls).to.not.include('refreshProjectBootstrapFromWorkspace');
+            resolveWorkspaceReady();
+            await flush();
+            expect(host.calls).to.include('refreshProjectBootstrapFromWorkspace');
+            expect(host.calls.filter(call => call === 'panel.show')).to.have.length(1);
+        });
+
+        it('does not bootstrap the Agents surface when the classic desktop IDE is preferred', async () => {
+            stubOneColumnLayout(false);
+            markPreferDesktopIde();
+            const { controller, host } = createController({ workspaceReady });
+            expect(controller.tryBootstrapMobileAgentsChat()).to.equal(false);
+            await flush();
+            expect(host.calls).to.not.include('panel.show');
+            expect(host.calls).to.not.include('releaseMobileWorkHubBootGuardWhenReady');
         });
 
         it('shows the Work Hub landing from bootstrapWorkHubSurfaceAfterLayout without awaiting the workspace', async () => {

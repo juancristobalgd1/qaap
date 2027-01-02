@@ -121,6 +121,10 @@ import { QaapAgentCliUpdateStatusChip } from '@theia/qaap-agents-ui/lib/browser/
 import { MobileOneColumnShellContribution } from './mobile-one-column-shell-contribution';
 import { QaapShellLayoutRestoreContribution } from './qaap-shell-layout-restore-contribution';
 import { QaapShellLayoutRestorer } from './qaap-shell-layout-restorer';
+import { environment } from '@theia/core/shared/@theia/application-package/lib/environment';
+import { MiniBrowserEnvironment } from '@theia/mini-browser/lib/browser/environment/mini-browser-environment';
+import { LocationMapper } from '@theia/mini-browser/lib/browser/location-mapper-service';
+import { QaapFileLocationMapper, QaapMiniBrowserEnvironment } from './qaap-mini-browser-environment';
 import { TerminalService } from '@theia/terminal/lib/browser/base/terminal-service';
 import { TerminalWatcher } from '@theia/terminal/lib/common/terminal-watcher';
 import { IShellTerminalServer } from '@theia/terminal/lib/common/shell-terminal-protocol';
@@ -360,6 +364,14 @@ export default new ContainerModule((bind, _unbind, isBound, rebind, _unbindAsync
     bind(FrontendApplicationContribution).toService(QaapAgentCliUpdateStatusChip);
     bind(CommandContribution).toService(MobileOneColumnShellContribution);
     rebind(ShellLayoutRestorer).to(QaapShellLayoutRestorer).inSingletonScope();
+    // Do not block browser startup on the MiniBrowser host-pattern backend RPC; Electron already
+    // resolves locally via ElectronMiniBrowserEnvironment.
+    if (!environment.electron.is()) {
+        if (isBound(MiniBrowserEnvironment)) {
+            rebind(MiniBrowserEnvironment).to(QaapMiniBrowserEnvironment).inSingletonScope();
+        }
+        bind(LocationMapper).to(QaapFileLocationMapper).inSingletonScope();
+    }
     // Work Hub terminal surface (desktop and mobile): bridge aliases of the upstream terminal services.
     bind(QaapIdeTerminalService).toService(TerminalService);
     bind(QaapIdeTerminalWatcher).toService(TerminalWatcher);

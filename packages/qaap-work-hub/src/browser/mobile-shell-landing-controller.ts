@@ -193,6 +193,13 @@ export class MobileShellLandingController {
                 return;
             }
             markQaapBootMilestone('landing-painted');
+            // Remove Theia's startup splash once the Work Hub is attached and styled so desktop
+            // Work Hub does not stay hidden behind `.theia-preload` until `initializeLayout`
+            // finishes awaiting `workspaceService.ready`. Later `revealShell()` finds no splash
+            // and returns immediately.
+            for (const el of Array.from(document.getElementsByClassName('theia-preload'))) {
+                el.remove();
+            }
             if (typeof window !== 'undefined') {
                 window.dispatchEvent(new window.Event('qaap-startup-ready'));
                 markQaapBootMilestone('startup-ready');
