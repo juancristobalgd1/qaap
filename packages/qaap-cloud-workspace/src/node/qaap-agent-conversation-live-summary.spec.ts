@@ -189,7 +189,9 @@ class RandomConversation {
 
     protected userMessage(): QaapAgentMessage {
         const content = this.below(5) === 0
-            ? createComposerGitActionDisplayMarker({ action: this.pick(['commit', 'commit-push', 'create-branch-commit']), label: 'Commit', status: this.pick(['completed', 'failed']) })
+            ? createComposerGitActionDisplayMarker({
+                action: this.pick(['commit', 'commit-push', 'create-branch-commit']), label: 'Commit', status: this.pick(['completed', 'failed']),
+            })
             : this.pick(TEXTS);
         return { id: `u${++this.counter}`, role: 'user', content, createdAt: this.counter, turnAgentId: this.pick(AGENTS) };
     }
@@ -364,7 +366,9 @@ describe('qaap-agent-conversation live summary', () => {
                 messages: [...messages, { id: 'user', role: 'user', content: 'go', createdAt: 9 }],
             });
             const run: Run = { userMessageId: 'user' };
-            const stream = (delta: string): void => void applyAgUiTranscriptEventExtracted(ctx, ID, { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm', delta }, run);
+            const stream = (delta: string): void => {
+                applyAgUiTranscriptEventExtracted(ctx, ID, { type: 'TEXT_MESSAGE_CONTENT', messageId: 'm', delta }, run);
+            };
             stream('first');
             expect(reads).to.be.greaterThan(0);
             reads = 0;
