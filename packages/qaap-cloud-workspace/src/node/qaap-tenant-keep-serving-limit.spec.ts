@@ -150,57 +150,68 @@ describe('Limit of a kept tenant backend under an open page', () => {
         expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
     });
 
-    it('cuts a backend at the image-age cap and resumes a recent persisted turn after restart', async () => {
-        const previousMaxTurnMinutes = process.env.QAAP_MAX_TURN_MINUTES;
-        let directory: string | undefined;
-        let writer: PersistedConversationStore | undefined;
-        let resumedStore: PersistedConversationStore | undefined;
-        try {
-            process.env.QAAP_MAX_TURN_MINUTES = '180';
-            const now = Date.now();
-            const conversation = streamingConversation('cap-recent-turn', now - 2 * MINUTE);
-            directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-keep-serving-turn-'));
-            const databasePath = path.join(directory, 'index.sqlite');
+    // The turn's own clock decides after the cut: a recent turn resumes, a turn past QAAP_MAX_TURN_MINUTES (180) never does.
+    const capCases: Array<[string, number, boolean]> = [
+        ['cuts a backend at the image-age cap and resumes a recent persisted turn after restart', 2 * MINUTE, true],
+        ['cuts a backend at the image-age cap and does not resume a turn past QAAP_MAX_TURN_MINUTES after restart', 4 * HOUR, false],
+    ];
+    for (const [title, turnAge, resumes] of capCases) {
+        it(title, async () => {
+            const previousMaxTurnMinutes = process.env.QAAP_MAX_TURN_MINUTES;
+            let directory: string | undefined;
+            let writer: PersistedConversationStore | undefined;
+            let resumedStore: PersistedConversationStore | undefined;
+            try {
+                process.env.QAAP_MAX_TURN_MINUTES = '180';
+                const now = Date.now();
+                const conversationId = `cap-turn-${turnAge}`;
+                const conversation = streamingConversation(conversationId, now - turnAge);
+                directory = fs.mkdtempSync(path.join(os.tmpdir(), 'qaap-keep-serving-turn-'));
+                const databasePath = path.join(directory, 'index.sqlite');
 
-            // Write the active turn through the current store implementation into its V2 rows.
-            writer = new PersistedConversationStore(databasePath, new ResumeTaskRunner());
-            await writer.restoreFromDisk();
-            writer.seed(conversation);
-            await writer.persist();
-            expect(writer.getSqliteStoreV2().getRaw(conversationRowKey(conversation.id))).to.be.a('string');
+                // Write the active turn through the current store implementation into its V2 rows.
+                writer = new PersistedConversationStore(databasePath, new ResumeTaskRunner());
+                await writer.restoreFromDisk();
+                writer.seed(conversation);
+                await writer.persist();
+                expect(writer.getSqliteStoreV2().getRaw(conversationRowKey(conversation.id))).to.be.a('string');
 
-            // staleImageSince is the image-age clock (13 h); the persisted turn has its own
-            // streaming clock (2 min), so the backend is capped while this turn remains resumable.
-            store.setState(OWNER, 'active', { staleImageSince: new Date(now - 13 * HOUR).toISOString() });
-            runningTasks = Number(writer.get(conversation.id)?.status === 'streaming');
-            await sweep();
-            expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
-            expect(docker.removed.some(name => name.includes('qaap-backend-'))).to.be.true;
-            expect(logs.some(line => line.includes('past the absolute cap: cutting 1 agent turn(s)'))).to.be.true;
+                // staleImageSince is the image-age clock (13 h); the persisted turn has its own streaming clock,
+                // so the backend is capped whatever the turn's age.
+                store.setState(OWNER, 'active', { staleImageSince: new Date(now - 13 * HOUR).toISOString() });
+                runningTasks = Number(writer.get(conversation.id)?.status === 'streaming');
+                await sweep();
+                expect(docker.created).to.deep.equal(['qaap:v1', 'qaap:v2']);
+                expect(docker.removed.some(name => name.includes('qaap-backend-'))).to.be.true;
+                expect(logs.some(line => line.includes('past the absolute cap: cutting 1 agent turn(s)'))).to.be.true;
 
-            // Model a new process: flush/close every old handle, then construct a fresh store.
-            writer.onStop();
-            writer = undefined;
-            QaapSqliteConnectionRegistry.shared.closeUnder(directory);
-            resumedStore = new PersistedConversationStore(databasePath, new ResumeTaskRunner());
-            await resumedStore.restoreFromDisk();
-            expect(resumedStore.runner.created).to.have.length(1);
-            expect(resumedStore.get('cap-recent-turn')?.status).to.equal('streaming');
-            expect(resumedStore.get('cap-recent-turn')?.messages.find(message => message.role === 'user')?.restartResumeCount).to.equal(1);
-        } finally {
-            if (previousMaxTurnMinutes === undefined) {
-                delete process.env.QAAP_MAX_TURN_MINUTES;
-            } else {
-                process.env.QAAP_MAX_TURN_MINUTES = previousMaxTurnMinutes;
-            }
-            writer?.onStop();
-            resumedStore?.onStop();
-            if (directory) {
+                // Model a new process: flush/close every old handle, then construct a fresh store.
+                writer.onStop();
+                writer = undefined;
                 QaapSqliteConnectionRegistry.shared.closeUnder(directory);
-                fs.rmSync(directory, { recursive: true, force: true });
+                resumedStore = new PersistedConversationStore(databasePath, new ResumeTaskRunner());
+                await resumedStore.restoreFromDisk();
+                expect(resumedStore.runner.created).to.have.length(resumes ? 1 : 0);
+                const resumedCount = resumedStore.get(conversationId)?.messages.find(message => message.role === 'user')?.restartResumeCount ?? 0;
+                expect(resumedCount).to.equal(resumes ? 1 : 0);
+                if (resumes) {
+                    expect(resumedStore.get(conversationId)?.status).to.equal('streaming');
+                }
+            } finally {
+                if (previousMaxTurnMinutes === undefined) {
+                    delete process.env.QAAP_MAX_TURN_MINUTES;
+                } else {
+                    process.env.QAAP_MAX_TURN_MINUTES = previousMaxTurnMinutes;
+                }
+                writer?.onStop();
+                resumedStore?.onStop();
+                if (directory) {
+                    QaapSqliteConnectionRegistry.shared.closeUnder(directory);
+                    fs.rmSync(directory, { recursive: true, force: true });
+                }
             }
-        }
-    });
+        });
+    }
 
     it('does not lock the user out of a backend that answers too slowly for its health check', async function (): Promise<void> {
         this.timeout(15_000);
