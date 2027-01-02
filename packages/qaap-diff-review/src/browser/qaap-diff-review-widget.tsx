@@ -1428,6 +1428,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                             {openPublish && (
                                 <div
                                     className='qaap-agent-changes-menu qaap-agent-changes-commit-dropdown'
+                                    ref={this.keepMenuInsidePanel}
                                     role='menu'
                                     aria-label={nls.localize('qaap/mobileProjects/pullRequestOptions', 'Pull request options')}
                                     onKeyDown={this.onMenuKeyDown}
@@ -1476,6 +1477,7 @@ export class QaapDiffReviewWidget extends ReactWidget {
                     {open && (
                         <div
                             className='qaap-agent-changes-menu qaap-agent-changes-commit-dropdown'
+                            ref={this.keepMenuInsidePanel}
                             role='menu'
                             aria-label={nls.localize('qaap/mobileProjects/commitOptions', 'Commit options')}
                             onKeyDown={this.onMenuKeyDown}
@@ -1595,6 +1597,14 @@ export class QaapDiffReviewWidget extends ReactWidget {
     }
 
     /** Arrow keys, Home/End move between items; Escape and Tab close the menu. */
+    /** The split buttons wrap to the left edge of a narrow panel, where a menu aligned to their right edge is cut off. */
+    protected readonly keepMenuInsidePanel = (menu: HTMLElement | null): void => { // eslint-disable-line no-null/no-null
+        const panel = menu?.closest('.qaap-agent-changes');
+        if (menu && panel && menu.getBoundingClientRect().left < panel.getBoundingClientRect().left) {
+            menu.classList.add('qaap-mod-start');
+        }
+    };
+
     protected readonly onMenuKeyDown = (event: React.KeyboardEvent): void => {
         const items = this.menuItems();
         const index = items.indexOf(document.activeElement as HTMLElement);
