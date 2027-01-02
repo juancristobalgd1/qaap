@@ -891,14 +891,24 @@ export class QaapTaskPullRequestService implements BackendApplicationContributio
         const users = conv.messages.filter(message => message.role === 'user');
         const startIndex = afterUserMessageId ? users.findIndex(message => message.id === afterUserMessageId) + 1 : 0;
         const checkpoints = conv.checkpoints ?? [];
+        const latestPostByMessage = new Map<string, QaapConversationCheckpoint>();
+        const latestPreByMessage = new Map<string, QaapConversationCheckpoint>();
+        for (const checkpoint of checkpoints) {
+            if (!checkpoint.commit) {
+                continue;
+            }
+            if (checkpoint.kind === 'pre-turn') {
+                latestPreByMessage.set(checkpoint.messageId, checkpoint);
+            } else if (!checkpoint.restoredFrom) {
+                latestPostByMessage.set(checkpoint.messageId, checkpoint);
+            }
+        }
         const all: QaapTaskTurn[] = [];
         let previousPost: QaapConversationCheckpoint | undefined;
         for (let index = 0; index < users.length; index++) {
             const user = users[index];
-            const post = [...checkpoints].reverse().find(checkpoint => checkpoint.messageId === user.id && checkpoint.kind !== 'pre-turn'
-                && !checkpoint.restoredFrom && !!checkpoint.commit);
-            const pre = [...checkpoints].reverse().find(checkpoint => checkpoint.messageId === user.id && checkpoint.kind === 'pre-turn' && !!checkpoint.commit)
-                ?? previousPost;
+            const post = latestPostByMessage.get(user.id);
+            const pre = latestPreByMessage.get(user.id) ?? previousPost;
             if (post && pre) {
                 all.push({ userMessage: user, pre, post, index });
             } else if (post && index >= startIndex) {
