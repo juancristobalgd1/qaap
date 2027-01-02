@@ -32,6 +32,8 @@ import { filterPostAgentPhaseChunk, parseStructuredLog as parseStructuredLogHelp
 
 import { recordGitAction as recordGitActionHelper } from './qaap-agent-conversation-store-helpers2';
 
+import { normalizeQaapAgUiEventType, type QaapAgUiEvent } from '@theia/qaap-shared-core/lib/common/qaap-ag-ui-transcript-adapter';
+
 import { type QaapConversationTaskRef } from './qaap-agent-conversation-store-constants';
 
 export async function recordVisualVerificationFlowExtracted(ctx: QaapAgentConversationStoreContext, conversationId: string,
@@ -485,6 +487,96 @@ export function applyTaskOutputExtracted(ctx: QaapAgentConversationStoreContext,
 /** AG-UI emitters (one per run) that have produced at least one transcript event. */
 const agUiEmittersWithEvents = new WeakSet<object>();
 
+interface CoalesceableAppendDescriptor {
+    readonly kind: 'TOOL_CALL_ARGS' | 'TEXT_MESSAGE_CONTENT' | 'REASONING_MESSAGE_CONTENT';
+    readonly id: string;
+    readonly delta: string;
+}
+
+function readEventString(event: QaapAgUiEvent, first: string, second: string): string | undefined {
+    const a = event[first];
+    if (typeof a === 'string') {
+        return a;
+    }
+    const b = event[second];
+    return typeof b === 'string' ? b : undefined;
+}
+
+function describeCoalesceableAppend(event: QaapAgUiEvent): CoalesceableAppendDescriptor | undefined {
+    const type = normalizeQaapAgUiEventType(event.type);
+    if (type === 'TOOL_CALL_ARGS') {
+        const id = readEventString(event, 'toolCallId', 'tool_call_id');
+        const delta = readEventString(event, 'delta', 'args');
+        return id && delta !== undefined ? { kind: 'TOOL_CALL_ARGS', id, delta } : undefined;
+    }
+    if (type === 'TEXT_MESSAGE_CONTENT') {
+        const id = readEventString(event, 'messageId', 'message_id');
+        const delta = readEventString(event, 'delta', 'content');
+        return id && delta !== undefined ? { kind: 'TEXT_MESSAGE_CONTENT', id, delta } : undefined;
+    }
+    if (type === 'REASONING_MESSAGE_CONTENT' || type === 'REASONING_MESSAGE_CHUNK') {
+        const id = readEventString(event, 'messageId', 'message_id');
+        const delta = readEventString(event, 'delta', 'content');
+        return id && delta !== undefined ? { kind: 'REASONING_MESSAGE_CONTENT', id, delta } : undefined;
+    }
+    return undefined;
+}
+
+function buildCoalescedAppendEvent(descriptor: CoalesceableAppendDescriptor, delta: string): QaapAgUiEvent {
+    if (descriptor.kind === 'TOOL_CALL_ARGS') {
+        return { type: 'TOOL_CALL_ARGS', toolCallId: descriptor.id, delta };
+    }
+    return { type: descriptor.kind, messageId: descriptor.id, delta };
+}
+
+/**
+ * Coalesces consecutive append-only AG-UI deltas for the same target id within a single stdout
+ * chunk so bursty chunks avoid redundant conversation updates and wire-delta emissions while
+ * preserving every start/end/result/activity boundary in exact order.
+ */
+export function coalesceAdjacentAgUiAppendEvents(events: readonly QaapAgUiEvent[]): readonly QaapAgUiEvent[] {
+    if (events.length <= 1) {
+        return events;
+    }
+    let out: QaapAgUiEvent[] | undefined;
+    let pending: CoalesceableAppendDescriptor | undefined;
+    let pendingDelta = '';
+    const flushPending = (): void => {
+        if (pending && out) {
+            out.push(buildCoalescedAppendEvent(pending, pendingDelta));
+        }
+        pending = undefined;
+        pendingDelta = '';
+    };
+    for (let index = 0; index < events.length; index++) {
+        const event = events[index];
+        const desc = describeCoalesceableAppend(event);
+        if (pending) {
+            if (desc && desc.kind === pending.kind && desc.id === pending.id) {
+                pendingDelta += desc.delta;
+                continue;
+            }
+            flushPending();
+        }
+        if (desc && index + 1 < events.length) {
+            const nextDesc = describeCoalesceableAppend(events[index + 1]);
+            if (nextDesc && nextDesc.kind === desc.kind && nextDesc.id === desc.id) {
+                if (!out) {
+                    out = events.slice(0, index);
+                }
+                pending = desc;
+                pendingDelta = desc.delta;
+                continue;
+            }
+        }
+        if (out) {
+            out.push(event);
+        }
+    }
+    flushPending();
+    return out ?? events;
+}
+
 export function applyAgUiTaskOutputExtracted(ctx: QaapAgentConversationStoreContext, taskId: string,
         ref: QaapConversationTaskRef,
         chunk: string,
@@ -497,8 +589,8 @@ export function applyAgUiTaskOutputExtracted(ctx: QaapAgentConversationStoreCont
             usageStream?.push(chunk);
         }
         const emitter = ctx.ensureAgUiStream(taskId, agentId);
-        const events = emitter.push(chunk);
-        if (events.length === 0) {
+        const rawEvents = emitter.push(chunk);
+        if (rawEvents.length === 0) {
             // QA-003 fallback: persist the accumulator snapshot only while the AG-UI mapping has
             // produced nothing for this run. Once it has, the trace is AG-UI-owned (`text-1`,
             // `text-2`…); rewriting it with the accumulator's ordinal ids (`text-0`…) on every
@@ -520,6 +612,7 @@ export function applyAgUiTaskOutputExtracted(ctx: QaapAgentConversationStoreCont
         if (!conv) {
             return;
         }
+        const events = coalesceAdjacentAgUiAppendEvents(rawEvents);
         const previousAgentMessageId = ref.agentMessageId;
         for (const event of events) {
             // `ref` is passed (not just its ids) so the event lands on THIS run's agent message

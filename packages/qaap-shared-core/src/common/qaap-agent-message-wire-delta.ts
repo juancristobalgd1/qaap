@@ -171,7 +171,12 @@ export function toAgentMessageWireSnapshot(
         ...(message.runUserMessageId ? { runUserMessageId: message.runUserMessageId } : {}),
     };
     if (message.traceEvents?.length) {
-        return { ...snapshot, traceEvents: [...message.traceEvents] };
+        return {
+            ...snapshot,
+            traceEvents: isTraceEventsArrayImmutable(message.traceEvents)
+                ? message.traceEvents
+                : [...message.traceEvents],
+        };
     }
     if (message.segments?.length) {
         return { ...snapshot, segments: [...message.segments] };
@@ -182,15 +187,40 @@ export function toAgentMessageWireSnapshot(
 /**
  * Turn provenance (which agent/model actually drove the turn) is sealed onto the USER message and
  * has no representation in any incremental delta kind — a change to it can only travel as a full
- * message. Fingerprinting it here is what keeps `computeAgentMessageWireDelta` from collapsing a
- * re-seal (fallback-model retry) into `noop`, which `fireAgentMessageWireUpdate` drops outright.
+ * message. Comparing it here keeps `computeAgentMessageWireDelta` from collapsing a re-seal
+ * (fallback-model retry) into `noop`, which `fireAgentMessageWireUpdate` drops outright.
  */
-function turnProvenanceFingerprint(
-    message: Pick<QaapAgentMessageDTO, 'turnAgentId' | 'turnAgentModel' | 'fallbackFromModel' | 'runActive' | 'runFinishedAt'>,
-): string {
-    const model = message.turnAgentModel;
-    const fallbackFrom = message.fallbackFromModel;
-    return `${message.runActive ?? false}|${message.runFinishedAt ?? ''}|${message.turnAgentId ?? ''}|${model ? `${model.provider}:${model.vendor}:${model.modelId}` : ''}|${fallbackFrom ? `${fallbackFrom.vendor}:${fallbackFrom.modelId}` : ''}`;
+function turnProvenanceEqual(
+    left: Pick<QaapAgentMessageDTO, 'turnAgentId' | 'turnAgentModel' | 'fallbackFromModel' | 'runActive' | 'runFinishedAt'>,
+    right: Pick<QaapAgentMessageDTO, 'turnAgentId' | 'turnAgentModel' | 'fallbackFromModel' | 'runActive' | 'runFinishedAt'>,
+): boolean {
+    if ((left.runActive ?? false) !== (right.runActive ?? false)
+        || left.runFinishedAt !== right.runFinishedAt
+        || (left.turnAgentId ?? '') !== (right.turnAgentId ?? '')) {
+        return false;
+    }
+    const leftModel = left.turnAgentModel;
+    const rightModel = right.turnAgentModel;
+    if (leftModel !== rightModel && (
+        !leftModel
+        || !rightModel
+        || leftModel.provider !== rightModel.provider
+        || leftModel.vendor !== rightModel.vendor
+        || leftModel.modelId !== rightModel.modelId
+    )) {
+        return false;
+    }
+    const leftFallback = left.fallbackFromModel;
+    const rightFallback = right.fallbackFromModel;
+    if (leftFallback !== rightFallback && (
+        !leftFallback
+        || !rightFallback
+        || leftFallback.vendor !== rightFallback.vendor
+        || leftFallback.modelId !== rightFallback.modelId
+    )) {
+        return false;
+    }
+    return true;
 }
 
 function segmentFingerprint(segment: QaapAgentMessageSegmentDTO): string {
@@ -216,6 +246,189 @@ function traceEventsEqual(
 }
 
 type TraceEventPatch = Extract<QaapAgentMessageWireDelta, { kind: 'patch_trace_event' }>;
+export type QaapTraceEventPatchWithoutMessageId = Omit<TraceEventPatch, 'messageId'>;
+
+interface TraceEventsArrayMeta {
+    readonly id: number;
+    readonly prevId: number;
+    readonly kind?: 'append' | 'patch_single';
+    readonly patch?: QaapTraceEventPatchWithoutMessageId;
+}
+
+interface TraceEventAppendMeta {
+    readonly id: number;
+    readonly prevId: number;
+    readonly field?: 'args' | 'content' | 'result';
+    readonly appended?: string;
+    readonly baseLength?: number;
+    readonly nextLength?: number;
+}
+
+const TRACE_EVENTS_META_SYMBOL = Symbol('qaapTraceEventsMeta');
+const TRACE_EVENT_META_SYMBOL = Symbol('qaapTraceEventMeta');
+const MAX_EVENT_APPEND_TRANSITION_HOPS = 64;
+const APPEND_STEP_RING_MASK = 255;
+
+let nextTraceArrayMetaId = 1;
+let nextTraceEventMetaId = 1;
+/**
+ * Fixed-size ring buffer of recent append steps (primitives + small delta strings only, no object
+ * references) for bounded multi-hop lookup when intermediate snapshots were skipped.
+ */
+const recentEventAppendSteps: Array<TraceEventAppendMeta | undefined> = new Array(APPEND_STEP_RING_MASK + 1);
+
+function readTraceArrayMeta(events: readonly QaapTranscriptTraceEventDTO[]): TraceEventsArrayMeta | undefined {
+    return (events as unknown as Record<symbol, TraceEventsArrayMeta | undefined>)[TRACE_EVENTS_META_SYMBOL];
+}
+
+function writeTraceArrayMeta(events: readonly QaapTranscriptTraceEventDTO[], meta: TraceEventsArrayMeta): void {
+    Object.defineProperty(events, TRACE_EVENTS_META_SYMBOL, {
+        value: meta,
+        enumerable: false,
+        configurable: true,
+        writable: true,
+    });
+}
+
+function readTraceEventMeta(event: QaapTranscriptTraceEventDTO): TraceEventAppendMeta | undefined {
+    return (event as unknown as Record<symbol, TraceEventAppendMeta | undefined>)[TRACE_EVENT_META_SYMBOL];
+}
+
+function writeTraceEventMeta(event: QaapTranscriptTraceEventDTO, meta: TraceEventAppendMeta): void {
+    Object.defineProperty(event, TRACE_EVENT_META_SYMBOL, {
+        value: meta,
+        enumerable: false,
+        configurable: true,
+        writable: true,
+    });
+}
+
+function ensureTraceArrayMetaId(events: readonly QaapTranscriptTraceEventDTO[]): number {
+    const existing = readTraceArrayMeta(events);
+    if (existing) {
+        return existing.id;
+    }
+    const id = nextTraceArrayMetaId++;
+    writeTraceArrayMeta(events, { id, prevId: 0 });
+    return id;
+}
+
+function ensureTraceEventMetaId(event: QaapTranscriptTraceEventDTO): number {
+    const existing = readTraceEventMeta(event);
+    if (existing) {
+        return existing.id;
+    }
+    const id = nextTraceEventMetaId++;
+    writeTraceEventMeta(event, { id, prevId: 0 });
+    return id;
+}
+
+/** Mark an owned immutable `traceEvents` array so snapshots can reuse it without defensive cloning. */
+export function markTraceEventsArrayImmutable(events: readonly QaapTranscriptTraceEventDTO[]): void {
+    if (!readTraceArrayMeta(events)) {
+        writeTraceArrayMeta(events, { id: nextTraceArrayMetaId++, prevId: 0 });
+    }
+}
+
+/** True when `events` is an immutable reducer-owned array that callers will not mutate in place. */
+export function isTraceEventsArrayImmutable(events: readonly QaapTranscriptTraceEventDTO[]): boolean {
+    return readTraceArrayMeta(events) !== undefined;
+}
+
+/** Record an O(1) append transition from `prevEvents` to `nextEvents` (`nextEvents = [...prevEvents, event]`). */
+export function recordTraceEventsAppendTransition(
+    prevEvents: readonly QaapTranscriptTraceEventDTO[],
+    nextEvents: readonly QaapTranscriptTraceEventDTO[],
+): void {
+    const prevId = ensureTraceArrayMetaId(prevEvents);
+    writeTraceArrayMeta(nextEvents, {
+        id: nextTraceArrayMetaId++,
+        prevId,
+        kind: 'append',
+    });
+}
+
+/** Record an O(1) single-element patch transition from `prevEvents` to `nextEvents`. */
+export function recordTraceEventsPatchTransition(
+    prevEvents: readonly QaapTranscriptTraceEventDTO[],
+    nextEvents: readonly QaapTranscriptTraceEventDTO[],
+    patch: QaapTraceEventPatchWithoutMessageId,
+): void {
+    const prevId = ensureTraceArrayMetaId(prevEvents);
+    writeTraceArrayMeta(nextEvents, {
+        id: nextTraceArrayMetaId++,
+        prevId,
+        kind: 'patch_single',
+        patch,
+    });
+}
+
+/** Record an append-only field transition from `prevEvent` to `nextEvent` to avoid `startsWith` string flattening. */
+export function recordTraceEventAppendTransition(
+    prevEvent: QaapTranscriptTraceEventDTO,
+    nextEvent: QaapTranscriptTraceEventDTO,
+    field: 'args' | 'content' | 'result',
+    appended: string,
+    baseLength: number,
+    nextLength: number,
+): void {
+    const prevId = ensureTraceEventMetaId(prevEvent);
+    const id = nextTraceEventMetaId++;
+    const meta: TraceEventAppendMeta = {
+        id,
+        prevId,
+        field,
+        appended,
+        baseLength,
+        nextLength,
+    };
+    writeTraceEventMeta(nextEvent, meta);
+    recentEventAppendSteps[id & APPEND_STEP_RING_MASK] = meta;
+}
+
+function resolveRecordedFieldAppend(
+    previous: QaapTranscriptTraceEventDTO,
+    incoming: QaapTranscriptTraceEventDTO,
+    field: 'args' | 'content' | 'result',
+    previousLength: number,
+    incomingLength: number,
+): { readonly appended: string; readonly baseLength: number } | undefined {
+    const first = readTraceEventMeta(incoming);
+    if (!first || first.field !== field || first.nextLength !== incomingLength || first.appended === undefined || first.baseLength === undefined) {
+        return undefined;
+    }
+    const prevMeta = readTraceEventMeta(previous);
+    if (!prevMeta) {
+        return undefined;
+    }
+    if (first.prevId === prevMeta.id) {
+        if (first.baseLength !== previousLength) {
+            return undefined;
+        }
+        return { appended: first.appended, baseLength: first.baseLength };
+    }
+    const chunks: string[] = [first.appended];
+    let currentPrevId = first.prevId;
+    let expectedLength = first.baseLength;
+    for (let hop = 1; hop < MAX_EVENT_APPEND_TRANSITION_HOPS && currentPrevId !== 0; hop++) {
+        const step = recentEventAppendSteps[currentPrevId & APPEND_STEP_RING_MASK];
+        if (!step || step.id !== currentPrevId || step.field !== field || step.nextLength !== expectedLength
+            || step.appended === undefined || step.baseLength === undefined) {
+            return undefined;
+        }
+        chunks.push(step.appended);
+        expectedLength = step.baseLength;
+        if (step.prevId === prevMeta.id) {
+            if (expectedLength !== previousLength) {
+                return undefined;
+            }
+            chunks.reverse();
+            return { appended: chunks.join(''), baseLength: expectedLength };
+        }
+        currentPrevId = step.prevId;
+    }
+    return undefined;
+}
 
 function computeTraceEventPatch(
     previous: QaapTranscriptTraceEventDTO,
@@ -238,12 +451,24 @@ function computeTraceEventPatch(
         const incomingArgs = incoming.args ?? '';
         const previousResult = previous.result ?? '';
         const incomingResult = incoming.result ?? '';
-        const argsAppend = incomingArgs.startsWith(previousArgs) && incomingArgs.length > previousArgs.length
-            ? incomingArgs.slice(previousArgs.length)
-            : undefined;
-        const resultAppend = incomingResult.startsWith(previousResult) && incomingResult.length > previousResult.length
-            ? incomingResult.slice(previousResult.length)
-            : undefined;
+        let argsAppend: string | undefined;
+        if (previousArgs !== incomingArgs) {
+            const recordedArgs = resolveRecordedFieldAppend(previous, incoming, 'args', previousArgs.length, incomingArgs.length);
+            if (recordedArgs) {
+                argsAppend = recordedArgs.appended.length > 0 ? recordedArgs.appended : undefined;
+            } else if (incomingArgs.length > previousArgs.length && incomingArgs.startsWith(previousArgs)) {
+                argsAppend = incomingArgs.slice(previousArgs.length);
+            }
+        }
+        let resultAppend: string | undefined;
+        if (previousResult !== incomingResult) {
+            const recordedResult = resolveRecordedFieldAppend(previous, incoming, 'result', previousResult.length, incomingResult.length);
+            if (recordedResult) {
+                resultAppend = recordedResult.appended.length > 0 ? recordedResult.appended : undefined;
+            } else if (incomingResult.length > previousResult.length && incomingResult.startsWith(previousResult)) {
+                resultAppend = incomingResult.slice(previousResult.length);
+            }
+        }
         const status = previous.status !== incoming.status ? incoming.status : undefined;
         if (!argsAppend && !resultAppend && status === undefined) {
             return undefined;
@@ -261,9 +486,15 @@ function computeTraceEventPatch(
         && (incoming.type === 'thought' || incoming.type === 'assistant_text')) {
         const previousContent = previous.content ?? '';
         const incomingContent = incoming.content ?? '';
-        const contentAppend = incomingContent.startsWith(previousContent) && incomingContent.length > previousContent.length
-            ? incomingContent.slice(previousContent.length)
-            : undefined;
+        let contentAppend: string | undefined;
+        if (previousContent !== incomingContent) {
+            const recordedContent = resolveRecordedFieldAppend(previous, incoming, 'content', previousContent.length, incomingContent.length);
+            if (recordedContent) {
+                contentAppend = recordedContent.appended.length > 0 ? recordedContent.appended : undefined;
+            } else if (incomingContent.length > previousContent.length && incomingContent.startsWith(previousContent)) {
+                contentAppend = incomingContent.slice(previousContent.length);
+            }
+        }
         const status = previous.status !== incoming.status ? incoming.status : undefined;
         if (!contentAppend && status === undefined) {
             return undefined;
@@ -285,8 +516,27 @@ function computeTraceEventsWireDelta(
 ): QaapAgentMessageWireDelta | undefined {
     const prevEvents = previous.traceEvents ?? [];
     const nextEvents = next.traceEvents ?? [];
-    if (prevEvents.length === nextEvents.length && prevEvents.every((event, index) => traceEventsEqual(event, nextEvents[index]))) {
+    if (prevEvents === nextEvents) {
         return { kind: 'noop' };
+    }
+    const recorded = readTraceArrayMeta(nextEvents);
+    if (recorded && recorded.prevId !== 0) {
+        const prevMeta = readTraceArrayMeta(prevEvents);
+        if (prevMeta && prevMeta.id === recorded.prevId) {
+            if (recorded.kind === 'append') {
+                return {
+                    kind: 'append_trace_event',
+                    messageId: next.id,
+                    event: nextEvents[nextEvents.length - 1],
+                };
+            }
+            if (recorded.kind === 'patch_single' && recorded.patch) {
+                return {
+                    ...recorded.patch,
+                    messageId: next.id,
+                };
+            }
+        }
     }
     if (prevEvents.length === 0 && nextEvents.length === 1) {
         return {
@@ -312,22 +562,24 @@ function computeTraceEventsWireDelta(
     }
 
     let tracePatch: TraceEventPatch | undefined;
+    let changed = false;
     for (let index = 0; index < prevEvents.length; index++) {
         const prev = prevEvents[index];
         const incoming = nextEvents[index];
         if (traceEventsEqual(prev, incoming)) {
             continue;
         }
+        changed = true;
+        if (tracePatch) {
+            return undefined;
+        }
         const candidate = computeTraceEventPatch(prev, incoming, next.id);
         if (!candidate) {
             return undefined;
         }
-        if (tracePatch) {
-            return undefined;
-        }
         tracePatch = candidate;
     }
-    return tracePatch;
+    return changed ? tracePatch : { kind: 'noop' };
 }
 
 /** Gap-checked append for one trace-event field; `''` when there is nothing left to add. */
@@ -421,7 +673,7 @@ export function computeAgentMessageWireDelta(
     if (previous.id !== next.id || previous.role !== next.role) {
         return { kind: 'replace', message: toWireMessage(next) };
     }
-    if (turnProvenanceFingerprint(previous) !== turnProvenanceFingerprint(next)) {
+    if (!turnProvenanceEqual(previous, next)) {
         return { kind: 'replace', message: toWireMessage(next) };
     }
 
