@@ -25,6 +25,25 @@ interface Scenario {
     readonly before?: Setup;
     readonly task: Setup;
     readonly selections?: readonly Selection[];
+    /** Checked on the batch alone, instead of compared with the loop (see {@link DirectCheck}). */
+    readonly direct?: readonly DirectCheck[];
+    /** Why the scenario cannot run on Windows; it is then reported as skipped there. */
+    readonly windowsSkip?: string;
+}
+
+/**
+ * A run whose loop outcome depends on git itself (its refusals, its error messages, its glob matching), so it is not
+ * compared: the batch is checked against what it must do. `before` and `after` are the captured states.
+ */
+interface DirectCheck {
+    readonly label: string;
+    readonly reason: string;
+    readonly check: (before: readonly string[], after: readonly string[], status: number) => void;
+}
+
+/** Index entries that the run added or changed, as paths. */
+function indexChangedPaths(before: readonly string[], after: readonly string[]): string[] {
+    return after.filter(line => line.startsWith('index ') && !before.includes(line)).map(line => line.split('\t')[1]);
 }
 
 interface RepoContext {
@@ -80,6 +99,23 @@ const RENAME_SELECTIONS: readonly Selection[] = [
     ['rename-old.ts', 'mod.ts'],
 ];
 const SYMLINK_SELECTIONS: readonly Selection[] = ['changed', ['d', 'd/a', 'd/b'], ['d/a'], ['d']];
+
+/** A request for a path below a link it does not name is refused whole: nothing changes. What the loop did there is git's own. */
+const refusedBelowLink = (label: string): DirectCheck => ({
+    label,
+    reason: 'the link is not named, so the batch refuses the request (400) before git runs; the loop restored or staged '
+        + 'below the link with git\'s own behaviour, which differs between git versions',
+    check: (before, after, status) => {
+        expect(status).to.equal(400);
+        expect(after).to.deep.equal(before);
+    },
+});
+
+const SYMLINK_FIELDS: Pick<Scenario, 'selections' | 'direct' | 'windowsSkip'> = {
+    selections: SYMLINK_SELECTIONS,
+    direct: [refusedBelowLink('stage [d/a]'), refusedBelowLink('discard [d/a]'), refusedBelowLink('discard+baseCommit [d/a]')],
+    windowsSkip: 'creating a symbolic link needs a privilege on Windows',
+};
 
 /** Fixed commit dates: the same commands then give the same ids in both repositories (a gitlink records one). */
 const COMMIT_DATE = '2026-01-01T00:00:00Z';
@@ -341,10 +377,43 @@ async function compare(scenario: Scenario, op: 'stage' | 'discard', withBaseline
     }
 }
 
+/** Runs one stage or discard through the batch alone, and returns the state before and after it. */
+async function runBatchOnly(scenario: Scenario, op: 'stage' | 'discard', withBaseline: boolean, selection: Selection): Promise<{
+    before: string[];
+    after: string[];
+    status: number;
+}> {
+    const context = createRepo(!!scenario.unborn);
+    try {
+        const endpoint = new DifferentialEndpoint();
+        const baseCommit = await prepare(context, scenario, withBaseline);
+        const files = selection === 'changed' ? await endpoint.listChanged(context.repo, baseCommit) : [...selection];
+        const before = captureState(context);
+        const status = op === 'stage'
+            ? await endpoint.batchStage(context.repo, files)
+            : await endpoint.batchDiscard(context.repo, files, baseCommit);
+        return { before, after: captureState(context), status };
+    } finally {
+        fs.rmSync(context.base, { recursive: true, force: true });
+    }
+}
+
 const SCENARIOS: readonly Scenario[] = [
     { name: 'modified', task: repo => write(repo, 'mod.ts', 'changed\n') },
     { name: 'deleted unstaged', task: repo => fs.rmSync(path.join(repo, 'del-unstaged.ts')) },
-    { name: 'deleted staged', task: repo => git(repo, ['rm', '-q', 'del-staged.ts']) },
+    {
+        name: 'deleted staged',
+        task: repo => git(repo, ['rm', '-q', 'del-staged.ts']),
+        direct: [{
+            label: 'stage [changed list]',
+            reason: 'the loop fails on the already-staged deletion ("did not match", git\'s message); the batch skips that path',
+            check: (before, after, status) => {
+                // The deletion is already staged before the request, so the batch has nothing left to stage.
+                expect(status).to.equal(200);
+                expect(after).to.deep.equal(before);
+            },
+        }],
+    },
     {
         name: 'partially staged',
         task: repo => {
@@ -367,6 +436,14 @@ const SCENARIOS: readonly Scenario[] = [
             git(repo, ['add', 'new-am.ts']);
             write(repo, 'new-am.ts', 'two\n');
         },
+        direct: [{
+            label: 'discard+baseCommit [changed list]',
+            reason: 'the loop runs git rm --cached without -f, which refuses a file whose index differs from both HEAD and the worktree',
+            check: (_before, after, status) => {
+                expect(status).to.equal(200);
+                expect(after.filter(line => line.includes('new-am.ts'))).to.deep.equal([]);
+            },
+        }],
     },
     { name: 'renamed staged', task: repo => git(repo, ['mv', 'rename-old.ts', 'rename-new.ts']), selections: RENAME_SELECTIONS },
     {
@@ -431,6 +508,28 @@ const SCENARIOS: readonly Scenario[] = [
             write(repo, 'app/i/page.tsx', 'neighbour\n');
         },
         selections: [['app/[id]/page.tsx'], ['star*.ts'], 'changed'],
+        // '*' is not a valid file name character on Windows.
+        windowsSkip: '"*" is not allowed in a file name on Windows',
+        direct: [
+            {
+                label: 'stage [app/[id]/page.tsx]',
+                // The loop's git add takes the path as a glob (no --literal-pathspecs), so `[id]` also matches the
+                // neighbour app/i/page.tsx. Whether git does that depends on its version, so the batch is checked directly.
+                reason: 'the loop stages the path as a glob, and whether git matches the neighbour app/i/page.tsx depends on its version; the batch stages only the requested path',
+                check: (before, after, status) => {
+                    expect(status).to.equal(200);
+                    expect(indexChangedPaths(before, after)).to.deep.equal(['app/[id]/page.tsx']);
+                },
+            },
+            {
+                label: 'stage [star*.ts]',
+                reason: 'the batch stages only the requested path, as the glob form would for this name',
+                check: (before, after, status) => {
+                    expect(status).to.equal(200);
+                    expect(indexChangedPaths(before, after)).to.deep.equal(['star*.ts']);
+                },
+            },
+        ],
     },
     {
         name: 'nested repository',
@@ -460,6 +559,14 @@ const SCENARIOS: readonly Scenario[] = [
             git(repo, ['add', 'c.ts']);
             write(repo, 'c.ts', 'c2\n');
         },
+        direct: [{
+            label: 'discard [changed list]',
+            reason: 'the loop stops at the AM file (git rm --cached without -f) and leaves the files after it',
+            check: (_before, after, status) => {
+                expect(status).to.equal(200);
+                expect(after.filter(line => !line.startsWith('head-tree') && !line.startsWith('outside '))).to.deep.equal([]);
+            },
+        }],
     },
     {
         name: 'symlink replaces directory',
@@ -467,7 +574,7 @@ const SCENARIOS: readonly Scenario[] = [
             fs.rmSync(path.join(repo, 'd'), { recursive: true });
             fs.symlinkSync('../outside', path.join(repo, 'd'), 'dir');
         },
-        selections: SYMLINK_SELECTIONS,
+        ...SYMLINK_FIELDS,
     },
     {
         name: 'symlink staged replaces directory',
@@ -476,7 +583,7 @@ const SCENARIOS: readonly Scenario[] = [
             fs.symlinkSync('../outside', path.join(repo, 'd'), 'dir');
             git(repo, ['add', '--', 'd']);
         },
-        selections: SYMLINK_SELECTIONS,
+        ...SYMLINK_FIELDS,
     },
 ];
 
@@ -485,19 +592,6 @@ const SCENARIOS: readonly Scenario[] = [
  * batch is stricter where one invalid path refuses the whole request, and otherwise finishes what the loop left undone.
  */
 const KNOWN_DIFFERENCES: Readonly<Record<string, { readonly reason: string; readonly differences: readonly string[] }>> = {
-    'deleted staged': {
-        reason: 'git add refuses an already-staged deletion ("did not match"); the loop stopped there with 500, the batch skips that path',
-        differences: ['stage [changed list]: response: legacy 500, batch 200'],
-    },
-    'added then modified': {
-        reason: 'the loop runs git rm --cached without -f, which refuses a file whose index differs from HEAD and the worktree (AM); the batch removes it',
-        differences: [
-            'discard+baseCommit [changed list]: response: legacy 500, batch 200',
-            'discard+baseCommit [changed list]: legacy only: status AM new-am.ts',
-            'discard+baseCommit [changed list]: legacy only: index 100644 5626abf0f72e58d7a153368ba57db4c673c0e171 0\tnew-am.ts',
-            'discard+baseCommit [changed list]: legacy only: worktree new-am.ts 7bbef45b3bc70855010e02460717643125c3beca',
-        ],
-    },
     'renamed staged': {
         reason: 'the loop stops with 500 on the second side of a rename the first one restored (no changes left); '
             + 'the batch restores the pair once. [old, mod.ts]: mod.ts has no change, so the batch is stricter and '
@@ -542,63 +636,17 @@ const KNOWN_DIFFERENCES: Readonly<Record<string, { readonly reason: string; read
             'discard+baseCommit [changed list]: batch only: worktree mod.ts 6fcf9dfbd479ed82697fee719b9f8c610a11ff2a',
         ],
     },
-    'unborn repository': {
-        reason: 'the loop stops at the AM file (git rm --cached without -f) and leaves the files after it; the batch removes every file the task added',
-        differences: [
-            'discard [changed list]: response: legacy 500, batch 200',
-            'discard [changed list]: legacy only: status AM c.ts',
-            'discard [changed list]: legacy only: status ?? a.ts',
-            'discard [changed list]: legacy only: index 100644 f2ad6c76f0115a6ba5b00456a849810e7ec0af20 0\tc.ts',
-            'discard [changed list]: legacy only: worktree a.ts 3f786850e387550fdab836ed7e6dc881de23001b',
-            'discard [changed list]: legacy only: worktree c.ts 4cdac4d8b084d0b599525cf732437fb337d422a8',
-        ],
-    },
-    'symlink replaces directory': {
-        reason: 'batch is stricter: d/a is below a link that the request does not name, so it is refused (400) with nothing changed; the loop restored d/a by replacing the link',
-        differences: [
-            'stage [d/a]: response: legacy 500, batch 400',
-            'discard [d/a]: response: legacy 200, batch 400',
-            'discard [d/a]: legacy only: worktree d/',
-            'discard [d/a]: legacy only: worktree d/a 7d157d7c000ae27db146575c08ce30df893d3a64',
-            'discard [d/a]: batch only: status  D d/a',
-            'discard [d/a]: batch only: status ?? d',
-            'discard [d/a]: batch only: worktree d -> ../outside',
-            'discard+baseCommit [d/a]: response: legacy 200, batch 400',
-            'discard+baseCommit [d/a]: legacy only: worktree d/',
-            'discard+baseCommit [d/a]: legacy only: worktree d/a 7d157d7c000ae27db146575c08ce30df893d3a64',
-            'discard+baseCommit [d/a]: batch only: status  D d/a',
-            'discard+baseCommit [d/a]: batch only: status ?? d',
-            'discard+baseCommit [d/a]: batch only: worktree d -> ../outside',
-        ],
-    },
-    'symlink staged replaces directory': {
-        reason: 'as for the unstaged link: a request that does not name the link is refused (400); the loop staged or restored what it could',
-        differences: [
-            'stage [d/a]: response: legacy 500, batch 400',
-            'discard [d/a]: response: legacy 200, batch 400',
-            'discard [d/a]: legacy only: index 100644 f70f10e4db19068f79bc43844b49f3eece45c4e8 0\td/a',
-            'discard [d/a]: legacy only: worktree d/',
-            'discard [d/a]: legacy only: worktree d/a 7d157d7c000ae27db146575c08ce30df893d3a64',
-            'discard [d/a]: batch only: status A  d',
-            'discard [d/a]: batch only: status D  d/a',
-            'discard [d/a]: batch only: index 120000 d09b80733baa4f6b198f2cf2d62bbfc5b6cbf1f0 0\td',
-            'discard [d/a]: batch only: worktree d -> ../outside',
-            'discard+baseCommit [d/a]: response: legacy 200, batch 400',
-            'discard+baseCommit [d/a]: legacy only: status AD d',
-            'discard+baseCommit [d/a]: legacy only: status ?? d/a',
-            'discard+baseCommit [d/a]: legacy only: worktree d/',
-            'discard+baseCommit [d/a]: legacy only: worktree d/a 7d157d7c000ae27db146575c08ce30df893d3a64',
-            'discard+baseCommit [d/a]: batch only: status A  d',
-            'discard+baseCommit [d/a]: batch only: worktree d -> ../outside',
-        ],
-    },
 };
 
 describe('qaap-git-review-endpoint differential: batch stage/discard against the origin/master per-file loop', function (): void {
     this.timeout(120_000);
 
     for (const scenario of SCENARIOS) {
-        it(`${scenario.name}: ends in the same state as the per-file loop`, async () => {
+        const skipped = process.platform === 'win32' ? scenario.windowsSkip : undefined;
+        it(`${scenario.name}: ends in the same state as the per-file loop${skipped ? ` (skipped on Windows: ${skipped})` : ''}`, async function (): Promise<void> {
+            if (skipped) {
+                this.skip();
+            }
             const selections = scenario.selections ?? ['changed'];
             const runs: Array<{ op: 'stage' | 'discard'; withBaseline: boolean }> = [{ op: 'stage', withBaseline: false }, { op: 'discard', withBaseline: false }];
             if (!scenario.unborn) {
@@ -608,6 +656,12 @@ describe('qaap-git-review-endpoint differential: batch stage/discard against the
             for (const run of runs) {
                 for (const selection of selections) {
                     const label = `${run.op}${run.withBaseline ? '+baseCommit' : ''} [${selection === 'changed' ? 'changed list' : selection.join(', ')}]`;
+                    const direct = scenario.direct?.find(candidate => candidate.label === label);
+                    if (direct) {
+                        const result = await runBatchOnly(scenario, run.op, run.withBaseline, selection);
+                        direct.check(result.before, result.after, result.status);
+                        continue;
+                    }
                     for (const line of await compare(scenario, run.op, run.withBaseline, selection)) {
                         differences.push(`${label}: ${line}`);
                     }
@@ -623,7 +677,12 @@ describe('qaap-git-review-endpoint: symlink parents and batches', function (): v
 
     for (const scenario of SCENARIOS.filter(candidate => candidate.name.startsWith('symlink'))) {
         for (const withBaseline of [false, true]) {
-            it(`${scenario.name}${withBaseline ? ', with baseCommit' : ''}: discards nothing outside the repository`, async () => {
+            const skipped = process.platform === 'win32' ? scenario.windowsSkip : undefined;
+            const title = `${scenario.name}${withBaseline ? ', with baseCommit' : ''}: discards nothing outside the repository`;
+            it(`${title}${skipped ? ` (skipped on Windows: ${skipped})` : ''}`, async function (): Promise<void> {
+                if (skipped) {
+                    this.skip();
+                }
                 const context = createRepo(false);
                 try {
                     const endpoint = new DifferentialEndpoint();
