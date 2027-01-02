@@ -19,6 +19,8 @@ export interface QaapConversationColdStorageOptions {
     readonly maxHotEntries?: number;
     /** Returns true when a hot row must not be evicted (e.g., active streaming task or goal loop). */
     readonly isPinned?: (id: string, conversation: QaapAgentConversation) => boolean;
+    /** Returns true when the row last loaded by `loadRow` still has a `delta:<id>` sidecar to compact (its value is not on disk). */
+    readonly hasPendingDelta?: (id: string) => boolean;
 }
 
 /** Pending SQLite writes: current dirty values to upsert and ids to delete. */
@@ -306,11 +308,8 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.summariesById.set(id, toConversationSummary(conversation));
         this.ownerById.set(id, conversation.ownerLogin);
         this.dirtyIds.add(id);
-        // Dirty flush will serialize this value directly; clearing `readIds` avoids a redundant
-        // full stringify+hash on the subsequent persist and lets clean rows become LRU-evictable
-        // immediately after `acknowledge`. In-place edits after `get()` are still caught on the
-        // next persist, and unmarked edits after `set()` are caught by the periodic sweep.
-        this.readIds.delete(id);
+        // Caller still holds `conversation`; re-check once on the next persist for in-place edits.
+        this.readIds.add(id);
         this.deletedIds.delete(id);
         this.evictColdIfOverCap();
         return this;
@@ -394,7 +393,6 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         for (const [id, conversation] of writes.upserts) {
             if (super.get(id) === conversation) {
                 this.dirtyIds.delete(id);
-                this.readIds.delete(id);
             }
         }
         for (const id of writes.deletes) {
@@ -416,27 +414,28 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         return this.persistedHashes.get(id);
     }
 
+    /**
+     * Records the fingerprint of the row just written to `conv:<id>`. With `conversation`, that object also becomes the
+     * persisted base: the hash and the base are always set as one pair, so a delta never pairs a base with another row's hash.
+     * Without it the base is unknown, so it is dropped.
+     */
     recordPersistedHash(id: string, hash: string, conversation?: QaapAgentConversation): void {
-        if (conversation !== undefined ? super.get(id) === conversation : this.has(id)) {
+        if (conversation === undefined) {
+            if (this.has(id)) {
+                this.persistedHashes.set(id, hash);
+                this.persistedBases.delete(id);
+            }
+            return;
+        }
+        if (super.get(id) === conversation) {
             this.persistedHashes.set(id, hash);
+            this.persistedBases.set(id, conversation);
         }
     }
 
     /** Returns the hot snapshot matching `conv:<id>` on disk, if known. */
     persistedBase(id: string): QaapAgentConversation | undefined {
         return this.persistedBases.get(id);
-    }
-
-    /** Records the hot snapshot just written to `conv:<id>` (ignored if cold or superseded). */
-    recordPersistedBase(id: string, conversation: QaapAgentConversation): void {
-        if (super.get(id) === conversation) {
-            this.persistedBases.set(id, conversation);
-        }
-    }
-
-    /** Drops any retained persisted base reference for `id`. */
-    clearPersistedBase(id: string): void {
-        this.persistedBases.delete(id);
     }
 
     hasPendingWrites(): boolean {
@@ -508,7 +507,13 @@ export class QaapTrackedConversationMap extends Map<string, QaapAgentConversatio
         this.coldIds.delete(id);
         this.headsById.delete(id);
         super.set(id, loaded);
-        this.persistedBases.set(id, loaded);
+        // A clean evicted row's retained hash is the fingerprint of the `conv:<id>` on disk, so `loaded` pairs with it.
+        // A folded delta sidecar makes `loaded` differ from that row: record no base, so the next write compacts.
+        if (this.persistedHashes.has(id) && !this.coldStorage.hasPendingDelta?.(id)) {
+            this.persistedBases.set(id, loaded);
+        } else {
+            this.persistedBases.delete(id);
+        }
         this.summariesById.set(id, toConversationSummary(loaded));
         this.ownerById.set(id, loaded.ownerLogin);
         this.evictColdIfOverCap();

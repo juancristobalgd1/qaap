@@ -34,7 +34,7 @@ const LOAD_PAGE_ROWS = 100;
 const LEGACY_CONVERSATIONS_KEY = 'conversations';
 const CONVERSATION_ROW_PREFIX = 'conv:';
 export const QAAP_CONVERSATION_DELTA_ROW_PREFIX = 'delta:';
-export const QAAP_CONVERSATION_DELTA_VERSION = 1;
+export const QAAP_CONVERSATION_DELTA_VERSION = 2;
 export const QAAP_CONVERSATION_DELTA_MAX_CHANGED_MESSAGES = 4;
 
 /**
@@ -59,9 +59,11 @@ export interface QaapConversationDeltaUpdatedMessage {
 }
 
 export interface QaapConversationDeltaPayload {
-    readonly version: 1;
+    readonly version: typeof QAAP_CONVERSATION_DELTA_VERSION;
     readonly id: string;
     readonly baseMessageCount: number;
+    /** `hashConversationRow` of the `conv:<id>` JSON the delta was computed from; a delta folds only onto that exact row. */
+    readonly baseHash: string;
     readonly header?: Readonly<Record<string, unknown>>;
     readonly unsetHeaderFields?: readonly string[];
     readonly updatedMessages?: readonly QaapConversationDeltaUpdatedMessage[];
@@ -76,6 +78,8 @@ interface QaapBuiltConversationDelta {
 interface QaapActiveConversationDeltaState {
     /** Hot base matching `conv:<id>` on disk, or `undefined` when loaded from a crash delta awaiting compaction. */
     readonly base: QaapAgentConversation | undefined;
+    /** Fingerprint of the row `base` was written as; recorded with `base` and never set without it. */
+    readonly baseHash: string | undefined;
     /** Fingerprint of the last `delta:<id>` JSON written to disk (`undefined` for crash-loaded deltas). */
     readonly deltaHash: string | undefined;
 }
@@ -98,7 +102,7 @@ function getActiveConversationDeltas(ctx: QaapAgentConversationStoreContext): Ma
 
 /** Records that `id` had a `delta:<id>` sidecar folded on startup so the next persist compacts and deletes it. */
 export function markLoadedConversationDelta(ctx: QaapAgentConversationStoreContext, id: string): void {
-    getActiveConversationDeltas(ctx).set(id, { base: undefined, deltaHash: undefined });
+    getActiveConversationDeltas(ctx).set(id, { base: undefined, baseHash: undefined, deltaHash: undefined });
 }
 
 /** Whether `id` currently has an active `delta:<id>` sidecar row tracked for this store. */
@@ -159,13 +163,15 @@ export function conversationDeltaRowKey(id: string): string {
 
 /**
  * Computes a compact active-turn sidecar delta from `base` (the snapshot persisted in `conv:<id>`)
- * to `next`, or returns `undefined` when a full atomic compaction into `conv:<id>` is required.
+ * to `next`, or returns `undefined` when a full atomic compaction into `conv:<id>` is required
+ * (including when the persisted hash of `base` is unknown).
  */
 export function buildConversationDelta(
     base: QaapAgentConversation,
     next: QaapAgentConversation,
+    baseHash: string | undefined,
 ): QaapBuiltConversationDelta | undefined {
-    if (next.status !== 'streaming' || next.id !== base.id) {
+    if (baseHash === undefined || next.status !== 'streaming' || next.id !== base.id) {
         return undefined;
     }
     if (!Array.isArray(base.messages) || !Array.isArray(next.messages)) {
@@ -243,6 +249,7 @@ export function buildConversationDelta(
         version: QAAP_CONVERSATION_DELTA_VERSION,
         id: next.id,
         baseMessageCount: baseLen,
+        baseHash,
         ...(Object.keys(header).length > 0 ? { header } : {}),
         ...(unsetHeaderFields.length > 0 ? { unsetHeaderFields } : {}),
         ...(updatedMessages.length > 0 ? { updatedMessages } : {}),
@@ -253,17 +260,19 @@ export function buildConversationDelta(
 
 /**
  * Deterministically folds a parsed `delta:<id>` payload onto its base `conv:<id>` conversation.
- * Returns `undefined` when the payload is malformed or incompatible with `base`.
+ * Returns `undefined` when the payload is malformed, was computed from another row than `baseHash`
+ * (the `conv:<id>` JSON that `base` was parsed from), or is incompatible with `base`.
  */
 export function applyConversationDelta(
     base: QaapAgentConversation,
     payload: unknown,
+    baseHash: string,
 ): QaapAgentConversation | undefined {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
         return undefined;
     }
     const delta = payload as Partial<QaapConversationDeltaPayload>;
-    if (delta.version !== QAAP_CONVERSATION_DELTA_VERSION || delta.id !== base.id) {
+    if (delta.version !== QAAP_CONVERSATION_DELTA_VERSION || delta.id !== base.id || delta.baseHash !== baseHash) {
         return undefined;
     }
     if (!Array.isArray(base.messages) || delta.baseMessageCount !== base.messages.length) {
@@ -337,10 +346,11 @@ function tryFoldRawConversationDelta(
     base: QaapAgentConversation,
     deltaRaw: string,
     id: string,
+    baseHash: string,
 ): QaapAgentConversation | undefined {
     try {
         const parsed = JSON.parse(deltaRaw) as unknown;
-        const folded = applyConversationDelta(base, parsed);
+        const folded = applyConversationDelta(base, parsed, baseHash);
         if (!folded) {
             console.warn(`[qaap-conversation-store] ignoring incompatible delta sidecar for conversation ${id}`);
         }
@@ -351,18 +361,33 @@ function tryFoldRawConversationDelta(
     }
 }
 
-/** Reads a single v2 conversation row by id, folding any uncompacted `delta:<id>` sidecar safely. */
-export function loadConversationRow(rows: QaapSqliteStore, id: string): QaapAgentConversation | undefined {
+/** A v2 conversation row as read from disk, with its `delta:<id>` sidecar folded in when it applies. */
+export interface QaapConversationRowState {
+    readonly conversation: QaapAgentConversation;
+    /** `hashConversationRow` of the `conv:<id>` JSON on disk (the base hash of any delta). */
+    readonly hash: string;
+    /** True when a `delta:<id>` row exists, whether it folded or was ignored as stale. */
+    readonly deltaRowFound: boolean;
+}
+
+/** Reads a single v2 conversation row by id and folds its `delta:<id>` sidecar only when it was computed from this row. */
+export function readConversationRowState(rows: QaapSqliteStore, id: string): QaapConversationRowState | undefined {
     const raw = rows.getRaw(conversationRowKey(id));
     if (raw === undefined) {
         return undefined;
     }
     const base = JSON.parse(raw) as QaapAgentConversation;
+    const hash = hashConversationRow(raw);
     const deltaRaw = rows.getRaw(conversationDeltaRowKey(id));
     if (deltaRaw === undefined) {
-        return base;
+        return { conversation: base, hash, deltaRowFound: false };
     }
-    return tryFoldRawConversationDelta(base, deltaRaw, id) ?? base;
+    return { conversation: tryFoldRawConversationDelta(base, deltaRaw, id, hash) ?? base, hash, deltaRowFound: true };
+}
+
+/** Reads a single v2 conversation row by id, folding any uncompacted `delta:<id>` sidecar safely. */
+export function loadConversationRow(rows: QaapSqliteStore, id: string): QaapAgentConversation | undefined {
+    return readConversationRowState(rows, id)?.conversation;
 }
 
 /**
@@ -565,7 +590,7 @@ export function loadConversationRows(rows: QaapSqliteStore, staleDeltaKeys?: str
                 staleDeltaKeys?.push(deltaKey);
                 continue;
             }
-            const folded = tryFoldRawConversationDelta(entry.conversation, deltaJson, id);
+            const folded = tryFoldRawConversationDelta(entry.conversation, deltaJson, id, entry.hash);
             if (!folded) {
                 staleDeltaKeys?.push(deltaKey);
                 continue;
@@ -639,7 +664,7 @@ export function writePendingConversationRows(
     for (const [id, conversation] of writes.upserts) {
         const existingDelta = activeDeltas.get(id);
         const base = !forceCompact && typeof map.persistedBase === 'function' ? map.persistedBase(id) : undefined;
-        const delta = base !== undefined ? buildConversationDelta(base, conversation) : undefined;
+        const delta = base !== undefined ? buildConversationDelta(base, conversation, map.persistedHash(id)) : undefined;
         if (delta !== undefined) {
             if (delta.isEmpty) {
                 if (existingDelta !== undefined) {
@@ -652,7 +677,7 @@ export function writePendingConversationRows(
                 chars += deltaJson.length;
                 if (existingDelta?.deltaHash !== deltaHash) {
                     upserts.push([conversationDeltaRowKey(id), deltaJson]);
-                    nextDeltas.push([id, { base, deltaHash }]);
+                    nextDeltas.push([id, { base, baseHash: delta.payload.baseHash, deltaHash }]);
                 }
             }
             continue;
@@ -686,7 +711,7 @@ export function writePendingConversationRows(
         const existingDelta = activeDeltas.get(id);
         if (existingDelta !== undefined) {
             const delta = !forceCompact && existingDelta.base !== undefined
-                ? buildConversationDelta(existingDelta.base, conversation)
+                ? buildConversationDelta(existingDelta.base, conversation, existingDelta.baseHash)
                 : undefined;
             if (delta !== undefined && !delta.isEmpty) {
                 const deltaJson = JSON.stringify(delta.payload);
@@ -695,7 +720,7 @@ export function writePendingConversationRows(
                 chars += deltaJson.length;
                 if (deltaHash !== existingDelta.deltaHash) {
                     upserts.push([conversationDeltaRowKey(id), deltaJson]);
-                    nextDeltas.push([id, { base: existingDelta.base, deltaHash }]);
+                    nextDeltas.push([id, { base: existingDelta.base, baseHash: existingDelta.baseHash, deltaHash }]);
                     warnUnmarkedMutation('persist', [id]);
                 }
                 continue;
@@ -736,7 +761,6 @@ export function writePendingConversationRows(
     }
     for (const entry of recorded) {
         map.recordPersistedHash(entry.id, entry.hash, entry.conversation);
-        map.recordPersistedBase?.(entry.id, entry.conversation);
     }
     map.acknowledge(writes);
     for (const id of checkedReads) {
@@ -789,14 +813,16 @@ export async function sweepConversationRows(
             }
             const existingDelta = activeDeltas.get(id);
             if (existingDelta !== undefined) {
-                const delta = existingDelta.base !== undefined ? buildConversationDelta(existingDelta.base, conversation) : undefined;
+                const delta = existingDelta.base !== undefined
+                    ? buildConversationDelta(existingDelta.base, conversation, existingDelta.baseHash)
+                    : undefined;
                 if (delta !== undefined && !delta.isEmpty) {
                     const deltaJson = JSON.stringify(delta.payload);
                     const deltaHash = hashConversationRow(deltaJson);
                     batchChars += deltaJson.length;
                     if (deltaHash !== existingDelta.deltaHash) {
                         upserts.push([conversationDeltaRowKey(id), deltaJson]);
-                        nextDeltas.push([id, { base: existingDelta.base, deltaHash }]);
+                        nextDeltas.push([id, { base: existingDelta.base, baseHash: existingDelta.baseHash, deltaHash }]);
                         warnedIds.push(id);
                     }
                     continue;
@@ -838,7 +864,6 @@ export async function sweepConversationRows(
             }
             for (const entry of recorded) {
                 map.recordPersistedHash(entry.id, entry.hash, entry.conversation);
-                map.recordPersistedBase?.(entry.id, entry.conversation);
             }
             map.acknowledge({ upserts: recorded.map(e => [e.id, e.conversation] as const), deletes: [] });
             rewritten += upserts.length;
@@ -914,7 +939,6 @@ export function flushConversationRowsSync(
         }
         for (const entry of recorded) {
             map.recordPersistedHash(entry.id, entry.hash, entry.conversation);
-            map.recordPersistedBase?.(entry.id, entry.conversation);
         }
         map.acknowledge({ upserts: batch.filter(([id]) => pendingIds.has(id)), deletes: [] });
     }

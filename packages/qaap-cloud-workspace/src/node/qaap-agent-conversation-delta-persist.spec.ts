@@ -18,11 +18,13 @@ import {
     QAAP_CONVERSATION_LEGACY_NAMESPACE,
     QAAP_CONVERSATION_ROWS_NAMESPACE,
     activeConversationDeltaCount,
+    QAAP_CONVERSATION_DELTA_VERSION,
     applyConversationDelta,
     buildConversationDelta,
     conversationDeltaRowKey,
     conversationRowKey,
     hasActiveConversationDelta,
+    hashConversationRow,
     loadConversationRow,
     loadConversationRows,
     sweepConversationRows,
@@ -315,14 +317,16 @@ describe('QaapAgentConversationStore active-turn sidecar delta persistence', fun
         expect(store.conversations.has('orphan-missing')).to.equal(false);
         expect(rawV2Rows(databasePath).filter(r => r.key.startsWith('delta:'))).to.deep.equal([]);
 
-        // Also validate applyConversationDelta rejects prototype/non-volatile keys and bad indices.
-        expect(applyConversationDelta(base, { version: 1, id: 'good-1', baseMessageCount: 10, header: { title: 'forged' } })).to.equal(undefined);
-        expect(applyConversationDelta(base, { version: 1, id: 'good-1', baseMessageCount: 10, header: { ['__proto__']: {} } })).to.equal(undefined);
-        expect(applyConversationDelta(base, { version: 1, id: 'good-1', baseMessageCount: 99 })).to.equal(undefined);
+        // Also validate applyConversationDelta rejects prototype/non-volatile keys and bad indices (each with the right base hash).
+        const baseHash = hashConversationRow(JSON.stringify(base));
+        const version = QAAP_CONVERSATION_DELTA_VERSION;
+        expect(applyConversationDelta(base, { version, id: 'good-1', baseMessageCount: 10, baseHash, header: { title: 'forged' } }, baseHash)).to.equal(undefined);
+        expect(applyConversationDelta(base, { version, id: 'good-1', baseMessageCount: 10, baseHash, header: { ['__proto__']: {} } }, baseHash)).to.equal(undefined);
+        expect(applyConversationDelta(base, { version, id: 'good-1', baseMessageCount: 99, baseHash }, baseHash)).to.equal(undefined);
         expect(applyConversationDelta(base, {
-            version: 1, id: 'good-1', baseMessageCount: 10,
+            version, id: 'good-1', baseMessageCount: 10, baseHash,
             updatedMessages: [{ index: 0, message: { id: 'wrong-id', role: 'user', content: 'x', createdAt: 1 } }],
-        })).to.equal(undefined);
+        }, baseHash)).to.equal(undefined);
     });
 
     it('triggers immediate atomic compaction on rewind, checkpoint/title change, or >4 changed messages mid-streaming', async () => {
@@ -400,7 +404,7 @@ describe('QaapAgentConversationStore active-turn sidecar delta persistence', fun
                 { id: 'x4', role: 'agent', content: '4', createdAt: 4 },
                 { id: 'x5', role: 'agent', content: '5', createdAt: 5 },
             ],
-        })).to.equal(undefined);
+        }, 'hash-unused')).to.equal(undefined);
     });
 
     it('deletes both conv:<id> and delta:<id> atomically when deleting a conversation mid-streaming', async () => {
@@ -483,11 +487,12 @@ describe('QaapAgentConversationStore active-turn sidecar delta persistence', fun
         await store.persist();
         expect(hasActiveConversationDelta(store, 'lru-0')).to.equal(true);
 
-        // Settle lru-0 -> compacted, delta cleared, readIds cleared -> evictable immediately!
+        // Settle lru-0 -> compacted and delta cleared. The clean set is re-checked once by the next persist, which releases it.
         const settled = { ...store.conversations.peek('lru-0')!, status: 'idle' as const, updatedAt: 9002 };
         store.conversations.set('lru-0', settled);
         await store.persist();
         expect(hasActiveConversationDelta(store, 'lru-0')).to.equal(false);
+        await store.persist();
         expect(store.conversations.readSinceLastCheck()).to.deep.equal([]);
 
         // Create and persist 55 more idle conversations -> hotSize and persistedBaseSize stay strictly <= 48!
@@ -609,5 +614,178 @@ describe('QaapAgentConversationStore active-turn sidecar delta persistence', fun
         const finalStore = await restoreStore();
         expect(finalStore.conversations.peek('crash-loop')!.messages.length).to.equal(30 + ITERATIONS);
         expect(rawV2Rows(databasePath).filter(r => r.key.startsWith('delta:'))).to.deep.equal([]);
+    });
+
+    /** Simulates a process crash: the store is not stopped, so its pending state is never flushed. */
+    function simulateCrash(store: DeltaTestStore): void {
+        stores.splice(stores.indexOf(store), 1);
+        QaapSqliteConnectionRegistry.shared.closeUnder(directory);
+    }
+
+    it('ignores a crash delta after an older build rewrote the row with the same message count (rollback)', async () => {
+        const base = makeLargeConversation('rollback-1', 16 * 1024, 10);
+        seedV2([base]);
+        const store = await restoreStore();
+        const partial = store.conversations.peek('rollback-1')!;
+        const tail = partial.messages[9];
+        store.conversations.set('rollback-1', {
+            ...partial,
+            status: 'streaming',
+            updatedAt: 7001,
+            messages: [...partial.messages.slice(0, 9), { ...tail, content: `${tail.content} and more streamed text` }],
+        });
+        await store.persist();
+        expect(rawV2Rows(databasePath).some(r => r.key === conversationDeltaRowKey('rollback-1'))).to.equal(true);
+        simulateCrash(store);
+
+        // The older build ignores delta:<id> and finishes the reply in place: same count, the delta row is left untouched.
+        const finished: QaapAgentConversation = {
+            ...partial,
+            status: 'idle',
+            updatedAt: 8000,
+            messages: [...partial.messages.slice(0, 9), { ...tail, content: 'the finished reply' }],
+        };
+        const olderBuild = new QaapSqliteStore({ databasePath, namespace: QAAP_CONVERSATION_ROWS_NAMESPACE });
+        olderBuild.applyRawBatch([[conversationRowKey('rollback-1'), JSON.stringify(finished)]], []);
+        QaapSqliteConnectionRegistry.shared.closeUnder(directory);
+
+        const restored = await restoreStore();
+        expect(restored.conversations.peek('rollback-1')).to.deep.equal(JSON.parse(JSON.stringify(finished)));
+        expect(rawV2Rows(databasePath).some(r => r.key === conversationDeltaRowKey('rollback-1'))).to.equal(false);
+    });
+
+    it('ignores a delta without a base hash on load, and never delta-encodes a base whose hash is unknown', async () => {
+        const base = makeLargeConversation('nohash-1', 16 * 1024, 10);
+        seedV2([base]);
+        const next: QaapAgentConversation = {
+            ...base,
+            status: 'streaming',
+            updatedAt: 7100,
+            messages: [...base.messages, { id: 'nh-a', role: 'agent', content: 'streamed', createdAt: 7100 }],
+        };
+        expect(buildConversationDelta(base, next, undefined), 'unknown base hash must compact').to.equal(undefined);
+
+        const payload = buildConversationDelta(base, next, 'some-other-row-hash')!.payload;
+        const withoutHash: Record<string, unknown> = { ...payload, baseHash: undefined };
+        const rows = new QaapSqliteStore({ databasePath, namespace: QAAP_CONVERSATION_ROWS_NAMESPACE });
+        rows.applyRawBatch([[conversationDeltaRowKey('nohash-1'), JSON.stringify(withoutHash)]], []);
+
+        expect(loadConversationRow(rows, 'nohash-1')).to.deep.equal(base);
+        const store = await restoreStore();
+        expect(store.conversations.peek('nohash-1')).to.deep.equal(base);
+        expect(rawV2Rows(databasePath).some(r => r.key === conversationDeltaRowKey('nohash-1'))).to.equal(false);
+    });
+
+    it('hydrating a cold row whose delta sidecar folds records no persisted base and compacts on the next write', async () => {
+        const convs = Array.from({ length: 70 }, (_, i) => makeLargeConversation(`hyd-${i}`, 8 * 1024, 4));
+        seedV2(convs);
+        const store = await restoreStore();
+        expect(store.conversations.peek('hyd-0'), 'hyd-0 must be cold').to.equal(undefined);
+
+        // A sidecar for a cold row cannot arise in normal flow (only streaming rows get one, and those stay hot).
+        const rows = store.getSqliteStoreV2();
+        const diskBase = loadConversationRow(rows, 'hyd-0')!;
+        const next: QaapAgentConversation = {
+            ...diskBase,
+            status: 'streaming',
+            updatedAt: 9100,
+            messages: [...diskBase.messages, { id: 'hyd-a', role: 'agent', content: 'sidecar', createdAt: 9100 }],
+        };
+        const payload = buildConversationDelta(diskBase, next, hashConversationRow(rows.getRaw(conversationRowKey('hyd-0'))!))!.payload;
+        rows.applyRawBatch([[conversationDeltaRowKey('hyd-0'), JSON.stringify(payload)]], []);
+
+        const hydrated = store.conversations.get('hyd-0')!;
+        expect(hydrated.messages.map(m => m.id)).to.include('hyd-a');
+        expect(store.conversations.persistedBase('hyd-0'), 'a folded hydrate is not the row on disk').to.equal(undefined);
+        expect(hasActiveConversationDelta(store, 'hyd-0')).to.equal(true);
+
+        await store.persist();
+        expect(rawV2Rows(databasePath).some(r => r.key === conversationDeltaRowKey('hyd-0'))).to.equal(false);
+        const onDisk = rawV2Rows(databasePath).find(r => r.key === conversationRowKey('hyd-0'))!.value;
+        expect(JSON.parse(onDisk)).to.deep.equal(JSON.parse(JSON.stringify(hydrated)));
+    });
+
+    it('recovers the latest streamed state after two consecutive crashes', async () => {
+        const base = makeLargeConversation('twice-1', 64 * 1024, 10);
+        seedV2([base]);
+        let store = await restoreStore();
+
+        const streamTicks = async (target: DeltaTestStore, from: number, to: number): Promise<QaapAgentConversation> => {
+            let current = target.conversations.peek('twice-1')!;
+            for (let tick = from; tick <= to; tick++) {
+                current = {
+                    ...current,
+                    status: 'streaming',
+                    updatedAt: 9000 + tick,
+                    messages: [
+                        ...current.messages.filter(m => m.id !== 'twice-a'),
+                        { id: 'twice-a', role: 'agent', content: `tick ${tick}: ${'y'.repeat(tick * 50)}`, createdAt: 9000 },
+                    ],
+                };
+                target.conversations.set('twice-1', current);
+                await target.persist();
+            }
+            return current;
+        };
+        const recoveredOnDisk = (): unknown => loadConversationRow(
+            new QaapSqliteStore({ databasePath, namespace: QAAP_CONVERSATION_ROWS_NAMESPACE }),
+            'twice-1',
+        );
+
+        const afterFirst = await streamTicks(store, 1, 3);
+        // Every sidecar names the exact conv:<id> row it was computed from.
+        const deltaRow = rawV2Rows(databasePath).find(r => r.key === conversationDeltaRowKey('twice-1'))!.value;
+        const convRow = rawV2Rows(databasePath).find(r => r.key === conversationRowKey('twice-1'))!.value;
+        expect(JSON.parse(deltaRow).baseHash).to.equal(hashConversationRow(convRow));
+        simulateCrash(store);
+        expect(recoveredOnDisk()).to.deep.equal(JSON.parse(JSON.stringify(afterFirst)));
+
+        store = await restoreStore();
+        const afterSecond = await streamTicks(store, 4, 6);
+        simulateCrash(store);
+        expect(recoveredOnDisk()).to.deep.equal(JSON.parse(JSON.stringify(afterSecond)));
+
+        store = await restoreStore();
+        expect(store.conversations.peek('twice-1')!.messages.find(m => m.id === 'twice-a')!.content).to.equal(afterSecond.messages.at(-1)!.content);
+        expect(rawV2Rows(databasePath).filter(r => r.key.startsWith('delta:'))).to.deep.equal([]);
+    });
+
+    it('an in-place edit of a stored message during streaming reaches disk at settle and on clean shutdown, not per tick', async () => {
+        const base = makeLargeConversation('edit-1', 64 * 1024, 10);
+        seedV2([base]);
+        const store = await restoreStore();
+        const cur = store.conversations.peek('edit-1')!;
+        store.conversations.set('edit-1', {
+            ...cur,
+            status: 'streaming',
+            updatedAt: 9500,
+            messages: [...cur.messages, { id: 'edit-a', role: 'agent', content: 'stream', createdAt: 9500 }],
+        });
+        await store.persist();
+        expect(hasActiveConversationDelta(store, 'edit-1')).to.equal(true);
+
+        // The delta compares stored messages by reference: an edit in place to a shared message is not in the sidecar.
+        (store.conversations.peek('edit-1')!.messages[0] as { content: string }).content = 'edited in place while streaming';
+        store.conversations.set('edit-1', { ...store.conversations.peek('edit-1')!, updatedAt: 9501 });
+        await store.persist();
+        const tickDelta = rawV2Rows(databasePath).find(r => r.key === conversationDeltaRowKey('edit-1'))!.value;
+        expect(JSON.parse(tickDelta).updatedMessages ?? []).to.deep.equal([]);
+        expect(JSON.parse(rawV2Rows(databasePath).find(r => r.key === conversationRowKey('edit-1'))!.value).messages[0].content)
+            .to.not.equal('edited in place while streaming');
+
+        // Settling compacts the whole row, so the edit reaches conv:<id>.
+        store.conversations.set('edit-1', { ...store.conversations.peek('edit-1')!, status: 'idle', updatedAt: 9502 });
+        await store.persist();
+        expect(JSON.parse(rawV2Rows(databasePath).find(r => r.key === conversationRowKey('edit-1'))!.value).messages[0].content)
+            .to.equal('edited in place while streaming');
+
+        // The same on a clean shutdown while a turn is still streaming.
+        store.conversations.set('edit-1', { ...store.conversations.peek('edit-1')!, status: 'streaming', updatedAt: 9503 });
+        await store.persist();
+        (store.conversations.peek('edit-1')!.messages[0] as { content: string }).content = 'edited before clean shutdown';
+        store.onStop();
+        expect(JSON.parse(rawV2Rows(databasePath).find(r => r.key === conversationRowKey('edit-1'))!.value).messages[0].content)
+            .to.equal('edited before clean shutdown');
+        expect(rawV2Rows(databasePath).some(r => r.key === conversationDeltaRowKey('edit-1'))).to.equal(false);
     });
 });

@@ -48,9 +48,10 @@ import { readProjectVerifyConfigSyncForCwd } from './qaap-agent-task-runner-util
 import { isConversationalOnlyMessage } from '../common/qaap-agent-conversational-turn';
 import {
     QAAP_CONVERSATION_HIGH_WATER_ROW_KEY,
-    loadConversationRow,
+    hasActiveConversationDelta,
     loadConversationRows,
     markLoadedConversationDelta,
+    readConversationRowState,
     resolveQaapConversationSetting,
     startFullConversationSweep,
     syncConversationRowsWithLegacy,
@@ -461,9 +462,14 @@ export async function restoreFromDiskExtracted(ctx: QaapAgentConversationStoreCo
         );
         ctx.conversations.attachColdStorage({
             maxHotEntries,
+            hasPendingDelta: id => hasActiveConversationDelta(ctx, id),
             loadRow: id => {
                 try {
-                    return loadConversationRow(ctx.getSqliteStoreV2(), id);
+                    const state = readConversationRowState(ctx.getSqliteStoreV2(), id);
+                    if (state?.deltaRowFound) {
+                        markLoadedConversationDelta(ctx, id);
+                    }
+                    return state?.conversation;
                 } catch (parseError) {
                     console.warn(`[qaap-conversation-store] failed to hydrate cold conversation ${id}:`, parseError);
                     return undefined;

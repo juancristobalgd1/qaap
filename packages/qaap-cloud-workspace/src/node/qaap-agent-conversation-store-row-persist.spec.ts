@@ -548,26 +548,15 @@ describe('QaapAgentConversationStore row-per-conversation persistence', () => {
         expect(applyBatch.firstCall.args[1]).to.deep.equal([conversationRowKey('a')]);
     });
 
-    it('does not re-stringify a clean set row on the next persist, and still catches post-set in-place edits on sweep', async () => {
+    it('catches an in-place change of an object just passed to set at the next persist', async () => {
         seedLegacyAggregate(databasePath, [conversation('a', 1)]);
         const store = await restoreStore();
         const next = { ...store.conversations.peek('a')!, title: 'set' };
         store.conversations.set('a', next);
         await store.persist();
 
-        // Clean flush clears readIds so the next persist does zero redundant stringify+hash work.
-        expect(store.conversations.readSinceLastCheck()).to.deep.equal([]);
-        const stringify = sinon.spy(JSON, 'stringify');
-        try {
-            await store.persist();
-            expect(stringify.callCount).to.equal(0);
-        } finally {
-            stringify.restore();
-        }
-
-        // Unmarked in-place mutations after set() are still caught by the periodic sweep.
         (next as { title: string }).title = 'changed after set';
-        await sweepConversationRows(store);
+        await store.persist();
 
         const row = rawRows(databasePath, QAAP_CONVERSATION_ROWS_NAMESPACE).find(entry => entry.key === conversationRowKey('a'))!;
         expect(JSON.parse(row.value).title).to.equal('changed after set');
