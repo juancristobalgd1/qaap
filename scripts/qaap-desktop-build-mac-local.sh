@@ -7,8 +7,9 @@
 #
 # It builds in a throwaway git worktree at the tag (your checkout and node_modules are not touched) and removes it
 # afterwards. Needs: macOS on arm64 (with Rosetta for x64), Node 24 (npm 11), gh logged in with write access and ~10 GB of
-# free disk (~5 GB when your checkout has the lockfile and dependency patches of the tag); it stops by itself when less than 1 GB is left. Nothing is signed (same as CI). It never opens a window: the
-# checks run the app as plain Node.
+# free disk (~5 GB when your checkout has the lockfile and dependency patches of the tag); it stops by itself when less than 1 GB is left. Nothing is signed (same as CI). It opens no window by default: the
+# checks run the app as plain Node. With QAAP_DESKTOP_START_SMOKE=1 the verify step also starts the packaged app
+# (scripts/qaap-desktop-start-smoke.mjs), which opens its window on this Mac, for the start-up check that CI runs too.
 set -euo pipefail
 
 TAG="${1:-}"
@@ -195,8 +196,15 @@ verify() {
         console.log('native modules load:', process.versions.electron, process.arch);") )"
     [[ "${loaded}" == "native modules load: ${expected_electron} ${arch}" ]] \
         || fail "The packaged app does not run Electron ${expected_electron} for ${arch}: got '${loaded}'."
+    # The start-up check opens the app's window, so it runs only when asked for. It runs before the volume is detached.
+    local smoke=0
+    if [[ "${QAAP_DESKTOP_START_SMOKE:-0}" == 1 ]]; then
+        step "Starting the packaged app (start-up check, opens its window)"
+        node scripts/qaap-desktop-start-smoke.mjs --executable "${app}/Contents/MacOS/Qaap" || smoke=$?
+    fi
     for _ in 1 2 3 4 5; do hdiutil detach "${MOUNT}" >/dev/null 2>&1 && break; sleep 2; done
     MOUNT=""
+    (( smoke == 0 )) || fail "The packaged app did not start its backend and load its window (exit ${smoke})."
 }
 
 for arch in "${ARCHS[@]}"; do

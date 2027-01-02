@@ -304,6 +304,10 @@ export async function openDesktopIdeExtracted(ctx: MobileOneColumnShellContribut
         ?? projectsPanel?.getAgentsHubSelectedProjectId();
     // Read before the surface switches: the chat is no longer on screen afterwards.
     const conversation = projectsPanel?.resolveVisibleConversation();
+    // The Work Hub right panel is hidden below. Hand its docked view back through the dismiss path first:
+    // hiding the panel alone would record a docked Browser as closed by the user, and would leave the
+    // view's host in a detached panel.
+    projectsPanel?.executionSurfaceTabsUi.dismissExecutionSurfaceSidebar();
     ctx.ideFallback.openDesktopIde();
     ctx.sideSheetController.releaseSidePanelsToIde();
     let reloading = false;

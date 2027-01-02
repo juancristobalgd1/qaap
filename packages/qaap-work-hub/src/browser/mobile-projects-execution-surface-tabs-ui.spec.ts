@@ -1636,6 +1636,74 @@ describe('mobile-projects-execution-surface-tabs-ui', () => {
         });
     });
 
+    describe('automatic drawers while the classic IDE is in front', () => {
+        const project = { id: 'p-ide-auto', name: 'IdeAuto' } as MobileProjectEntry;
+        const summary = { id: 'conv-ide-auto', cwd: '/srv/ide-auto' } as QaapAgentConversationSummaryDTO;
+        /** Every Work Hub view that can sit in the right panel, with the tab and host class it mounts into. */
+        const views: { tab: 'preview' | 'terminal' | 'files' | 'review'; hostClass: string; field: 'transcriptPreviewHost' | 'transcriptTerminalHost' | 'transcriptFilesHost' }[] = [
+            { tab: 'preview', hostClass: 'theia-mobile-transcript-preview', field: 'transcriptPreviewHost' },
+            { tab: 'terminal', hostClass: 'theia-mobile-transcript-terminal-host', field: 'transcriptTerminalHost' },
+            { tab: 'files', hostClass: 'theia-mobile-transcript-files-host', field: 'transcriptFilesHost' },
+            { tab: 'review', hostClass: 'theia-mobile-transcript-files-host', field: 'transcriptFilesHost' },
+        ];
+        let root: HTMLElement;
+
+        beforeEach(() => {
+            root = document.createElement('div');
+            document.body.append(root);
+        });
+
+        afterEach(() => {
+            clearPreferDesktopIde();
+            root.remove();
+            document.querySelectorAll('.theia-mobile-execution-surface-sidebar, .theia-mobile-execution-surface-sidebar-backdrop').forEach(element => element.remove());
+        });
+
+        function drawersOnScreen(): number {
+            return document.querySelectorAll('.theia-mobile-execution-surface-sidebar').length;
+        }
+
+        for (const view of views) {
+            it(`does not mount a ${view.tab} drawer when the IDE restores a remembered ${view.tab} tab`, () => {
+                markPreferDesktopIde();
+                const viewHost = document.createElement('div');
+                viewHost.className = view.hostClass;
+                viewHost.textContent = 'live surface';
+                root.append(viewHost);
+                const host = createHost({ root, transcriptOpenProject: project, transcriptOpenSummary: summary, [view.field]: viewHost });
+                host.executionSurfaceTabByProjectId.set(project.id, view.tab);
+                const ui = createUi(host);
+
+                ui.restoreActiveExecutionSurface(project, summary);
+
+                expect(drawersOnScreen(), 'drawers on screen').to.equal(0);
+                expect(host.executionSurfaceSidebar).to.equal(undefined);
+            });
+
+            it(`does not mount a ${view.tab} drawer when its host appears after the switch to the IDE`, async () => {
+                // Armed in the Work Hub: the view's host is not mounted yet, so the request waits for it.
+                clearPreferDesktopIde();
+                const host = createHost({ root, transcriptOpenProject: project, transcriptOpenSummary: summary });
+                host.executionSurfaceTabByProjectId.set(project.id, view.tab);
+                const ui = createUi(host);
+                ui.openExecutionSurfaceSidebarWhenReady(view.tab, project, summary, 'transcript');
+
+                // The user switches to the IDE, then the view's host finishes mounting (an async mount).
+                markPreferDesktopIde();
+                const viewHost = document.createElement('div');
+                viewHost.className = view.hostClass;
+                viewHost.append(document.createElement('div'));
+                root.append(viewHost);
+                host[view.field] = viewHost;
+                await new Promise(resolve => setTimeout(resolve, 400));
+
+                expect(drawersOnScreen(), 'drawers on screen').to.equal(0);
+                expect(host.executionSurfaceSidebar).to.equal(undefined);
+                expect(ui.executionSurfaceSidebarOpenRetry).to.equal(undefined);
+            });
+        }
+    });
+
     describe('desktop Work Hub right panel', () => {
         let originalMatchMedia: typeof window.matchMedia | undefined;
 

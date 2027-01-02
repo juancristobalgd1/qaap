@@ -10,7 +10,12 @@ const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
 import { Emitter } from '@theia/core/lib/common/event';
-import { QaapTerminalWidget } from './qaap-terminal-widget';
+import {
+    QaapTerminalWidget,
+    silenceDisposedXtermViewport,
+    type TerminalWithXtermCore,
+    type XtermViewportFrameTarget,
+} from './qaap-terminal-widget';
 import { QAAP_PREVIEW_TERMINAL_KIND } from './qaap-preview-terminal-lifecycle';
 import { hasQaapUnrenderedOutput } from './qaap-terminal-unrendered-output';
 
@@ -77,5 +82,100 @@ describe('QaapTerminalWidget', () => {
         expect(outputs).to.deep.equal([]);
         expect(widget.written).to.deep.equal(['ready']);
         expect(widget.qaapUnrenderedOutput).to.equal('');
+    });
+});
+
+/**
+ * An xterm viewport as the frames see it: its constructor requests a frame that calls `syncScrollArea`,
+ * which requests a second frame calling `_innerRefresh`, which reads the renderer (gone once disposed).
+ */
+interface FakeXterm {
+    readonly term: TerminalWithXtermCore;
+    readonly viewport: XtermViewportFrameTarget;
+    readonly frames: (() => void)[];
+    readonly errors: unknown[];
+    readonly refreshes: number;
+    dispose(): void;
+}
+
+function xtermWithViewport(): FakeXterm {
+    const frames: (() => void)[] = [];
+    const errors: unknown[] = [];
+    let renderer: { dimensions: number } | undefined = { dimensions: 1 };
+    let refreshes = 0;
+    const viewport: XtermViewportFrameTarget = {
+        syncScrollArea: () => {
+            frames.push(() => viewport._innerRefresh());
+        },
+        _innerRefresh: () => {
+            refreshes++;
+            if (!renderer) {
+                throw new TypeError('Cannot read properties of undefined (reading \'dimensions\')');
+            }
+        },
+        _smoothScroll: () => undefined,
+    };
+    frames.push(() => viewport.syncScrollArea());
+    const core: { _isDisposed: boolean; viewport: XtermViewportFrameTarget } = { _isDisposed: false, viewport };
+    return {
+        term: { term: { _core: core } },
+        viewport,
+        frames,
+        errors,
+        get refreshes(): number {
+            return refreshes;
+        },
+        dispose(): void {
+            renderer = undefined;
+            core._isDisposed = true;
+        },
+    };
+}
+
+/** Runs the requested frames one after another, as the browser does, and records what they throw. */
+function runFrames(frames: (() => void)[], errors: unknown[]): void {
+    while (frames.length > 0) {
+        const frame = frames.shift()!;
+        try {
+            frame();
+        } catch (error) {
+            errors.push(error);
+        }
+    }
+}
+
+describe('silenceDisposedXtermViewport', () => {
+
+    it('a terminal disposed before its first frame runs does not throw from the frame it requested', () => {
+        const xterm = xtermWithViewport();
+        // Disposed between creation and the first frame: the widget silences the viewport on dispose.
+        xterm.dispose();
+        silenceDisposedXtermViewport(xterm.term);
+
+        runFrames(xterm.frames, xterm.errors);
+
+        expect(xterm.errors).to.deep.equal([]);
+    });
+
+    it('a terminal disposed before its first frame throws from the second frame without the silence', () => {
+        const xterm = xtermWithViewport();
+        xterm.dispose();
+
+        runFrames(xterm.frames, xterm.errors);
+
+        expect(xterm.errors).to.have.length(1);
+        expect(String(xterm.errors[0])).to.contain('dimensions');
+    });
+
+    it('a live terminal is not silenced and keeps refreshing', () => {
+        const xterm = xtermWithViewport();
+        const original = xterm.viewport._innerRefresh;
+
+        silenceDisposedXtermViewport(xterm.term);
+        runFrames(xterm.frames, xterm.errors);
+
+        expect(xterm.errors).to.deep.equal([]);
+        expect(xterm.refreshes).to.equal(1);
+        expect(xterm.viewport._innerRefresh).to.equal(original);
     });
 });
