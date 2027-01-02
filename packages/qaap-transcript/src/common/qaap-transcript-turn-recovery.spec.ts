@@ -4,7 +4,8 @@
 // *****************************************************************************
 
 import { expect } from 'chai';
-import type { QaapAgentConversationDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { conversationToSummary, type QaapAgentConversationDTO, type QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import { QaapThreadStore } from '@theia/qaap-shared-core/lib/common/qaap-thread-store';
 import { markTranscriptConversationRetryOptimistic, resolveTranscriptDiscardCheckpointId, resolveTranscriptTurnRetryAttempt } from './qaap-transcript-turn-recovery';
 import { resolveTranscriptStreamingActivityFromSegments, resolveTranscriptVerifyingActivity } from './qaap-transcript-streaming-activity';
 import { resolveTranscriptStreamHealth, TRANSCRIPT_STREAM_FIRST_OUTPUT_TIMEOUT_MS } from './qaap-transcript-stream-health';
@@ -83,5 +84,36 @@ describe('qaap-transcript verifying activity', () => {
         const verifying = resolveTranscriptStreamHealth({ ...input, verifying: true });
         expect(verifying.timedOut).to.equal(false);
         expect(verifying.stalled).to.equal(false);
+    });
+});
+
+/** The summary carries the DTO's own status here: the status derived from the messages is not the point of these tests. */
+function summaryOf(conv: QaapAgentConversationDTO): QaapAgentConversationSummaryDTO {
+    return { ...conversationToSummary(conv), status: conv.status };
+}
+
+describe('qaap-transcript-turn-recovery optimistic clock', () => {
+    let savedNow: typeof Date.now;
+
+    beforeEach(() => {
+        savedNow = Date.now;
+    });
+
+    afterEach(() => {
+        Date.now = savedNow;
+    });
+
+    it('the optimistic retry row keeps the server clock, so the next server idle still settles it', () => {
+        Date.now = () => 1000 + 5 * 60_000;
+        const store = new QaapThreadStore();
+        const base = conversation({ status: 'idle', updatedAt: 1000 });
+        store.upsertSummary(summaryOf(base));
+
+        const retried = markTranscriptConversationRetryOptimistic(base, Date.now());
+        store.upsertSummary(summaryOf(retried));
+        expect(store.findSummaryById(base.id)?.status).to.equal('streaming');
+
+        store.upsertSummary(summaryOf({ ...base, status: 'idle', updatedAt: base.updatedAt + 2 }));
+        expect(store.findSummaryById(base.id)?.status).to.equal('idle');
     });
 });

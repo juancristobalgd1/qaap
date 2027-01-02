@@ -77,7 +77,6 @@ export function appendRunningGitActionToTranscriptExtracted(ctx: MobileProjectsT
     }
     const next: QaapAgentConversationDTO = {
         ...base,
-        updatedAt: Date.now(),
         messages: [...base.messages, message],
     };
     ctx.applyGitActionTranscriptConversation(summary, next);
@@ -96,7 +95,6 @@ export function markPendingGitActionFailedExtracted(ctx: MobileProjectsTranscrip
     const metadata = ctx.buildGitActionMetadata(action, 'failed', { error });
     const next: QaapAgentConversationDTO = {
         ...base,
-        updatedAt: Date.now(),
         messages: base.messages.map(message => message.id === pendingId
             ? { ...message, content: createComposerGitActionDisplayMarker(metadata) }
             : message),
@@ -146,7 +144,6 @@ export async function recordComposerGitActionInTranscriptExtracted(
                 const metadata = ctx.buildGitActionMetadata(action, 'completed', options);
                 const next: QaapAgentConversationDTO = {
                     ...ctx.host.transcriptLastConv,
-                    updatedAt: Date.now(),
                     messages: ctx.host.transcriptLastConv.messages.map(message => message.id === options.replaceMessageId
                         ? { ...message, content: createComposerGitActionDisplayMarker(metadata) }
                         : message),
@@ -161,7 +158,6 @@ export async function recordComposerGitActionInTranscriptExtracted(
             const metadata = ctx.buildGitActionMetadata(action, 'completed', options);
             const next: QaapAgentConversationDTO = {
                 ...ctx.host.transcriptLastConv,
-                updatedAt: Date.now(),
                 messages: ctx.host.transcriptLastConv.messages.map(message => message.id === options.replaceMessageId
                     ? { ...message, content: createComposerGitActionDisplayMarker(metadata) }
                     : message),
