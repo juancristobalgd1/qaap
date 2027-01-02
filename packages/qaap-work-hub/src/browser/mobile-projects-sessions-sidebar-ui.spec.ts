@@ -10,7 +10,14 @@ import { enableJSDOM } from '@theia/core/lib/browser/test/jsdom';
 const disableImportJSDOM = enableJSDOM();
 
 import { expect } from 'chai';
-import { renderWorkHubSessionsSidebarListExtracted } from './mobile-projects-sessions-sidebar-ui-streaming';
+import { Disposable } from '@theia/core/lib/common/disposable';
+import { Emitter } from '@theia/core/lib/common/event';
+import { QaapThreadStore } from '@theia/qaap-shared-core/lib/common/qaap-thread-store';
+import type { QaapAgentConversationDTO, QaapAgentConversationSummaryDTO } from '@theia/qaap-shared-core/lib/common/qaap-agent-conversation-client';
+import {
+    bindSessionsSidebarThreadStoreSubscriptionsExtracted,
+    renderWorkHubSessionsSidebarListExtracted,
+} from './mobile-projects-sessions-sidebar-ui-streaming';
 import { mergeSessionsSidebarProjectsExtracted } from './mobile-projects-sessions-sidebar-ui-render';
 import { createSessionsSidebarProjectGroupExtracted, createSessionsSidebarProjectRowHeadExtracted } from './mobile-projects-sessions-sidebar-ui-timeline';
 
@@ -1392,6 +1399,155 @@ describe('mobile-projects-sessions-sidebar-ui', () => {
         resultBtn!.click();
 
         expect(calls).to.deep.equal(['closeAutomations', 'closeIssues', 'closePR', 'hideForMobileOverlay', 'openConversation']);
+    });
+
+    it('sidebar subscriptions do not pin documents past DOCUMENT_CACHE_LIMIT, avoid initial refresh loop, and clean up buckets on dispose', () => {
+        const threadStore = new QaapThreadStore();
+        const onDidChangeEmitter = new Emitter<void>();
+        const project = {
+            id: 'ws:file:///workspace/demo',
+            name: 'demo',
+            uri: { toString: () => 'file:///workspace/demo', path: { toString: () => '/workspace/demo' } },
+            status: 'working',
+            color: '#3B6FA0',
+            isCurrent: true,
+        } as unknown as MobileProjectEntry;
+        const summaries: QaapAgentConversationSummaryDTO[] = [];
+        for (let i = 0; i < 60; i++) {
+            const entry: QaapAgentConversationSummaryDTO = {
+                id: `conv-${i}`,
+                cwd: '/workspace/demo',
+                agentId: 'qaiq',
+                title: `Task ${i}`,
+                status: 'idle',
+                createdAt: i + 1,
+                updatedAt: i + 1,
+                messageCount: 1,
+                lastMessagePreview: `preview-${i}`,
+                source: 'qaap-agent',
+            };
+            summaries.push(entry);
+            threadStore.upsertSummary(entry);
+        }
+
+        let scheduledRefreshes = 0;
+        let bindCalls = 0;
+        const host = {
+            projects: [project],
+            query: '',
+            transcriptOpenSummaryId: 'conv-0',
+            sessionsSidebarExpandedProjectIds: new Set<string>([project.id]),
+            sessionsSidebarVisibleConversationCountByProjectId: new Map<string, number>([[project.id, 60]]),
+            sessionsSidebarAccordionDefaultsApplied: true,
+            conversationIndexUi: {
+                conversationsForProject: () => summaries,
+                compareConversationOrder: (a: QaapAgentConversationSummaryDTO, b: QaapAgentConversationSummaryDTO) => b.updatedAt - a.updatedAt,
+                countRunningTasks: () => 0,
+                countFailedTasks: () => 0,
+                resolveConversationFlags: () => ({ priority: false, paused: false }),
+                summaryToTaskView: (s: QaapAgentConversationSummaryDTO) => ({ id: s.id, title: s.title, status: s.status }),
+                activeInfoForProject: () => undefined,
+            },
+            hubQueryUi: {
+                conversationMatchesQuery: () => true,
+                projectsForCurrentHubList: () => [project],
+            },
+            projectRowsUi: {
+                createTaskItem: (_project: MobileProjectEntry, _task: unknown, _active: unknown, s: QaapAgentConversationSummaryDTO) => {
+                    const row = document.createElement('div');
+                    row.dataset.qaapConversationId = s.id;
+                    return row;
+                },
+            },
+            compareChatInboxProjectOrder: () => 0,
+            cardMenuUi: {
+                buildProjectOptionsMenu: () => document.createElement('div'),
+            },
+            delegate: {
+                onProjectOpenInIde: undefined,
+            },
+            projectsService: {
+                getProjectCwd: () => '/workspace/demo',
+                resolveCurrentWorkspaceProject: () => project,
+                peekCachedProjects: () => [project],
+            },
+            conversations: {
+                prefetchDocuments: () => undefined,
+                onDidChange: onDidChangeEmitter.event,
+                threadStore,
+            },
+            sessionsSidebar: {
+                isVisible: () => true,
+                hideForMobileOverlay: () => undefined,
+                scheduleRefreshList: () => { scheduledRefreshes++; },
+            },
+        } as unknown as MobileProjectsSessionsSidebarHost;
+
+        const ui = new MobileProjectsSessionsSidebarUi(host);
+        ui.readQaapSignedIn = () => true;
+        const originalBind = ui.bindSessionsSidebarThreadStoreSubscriptions.bind(ui);
+        ui.bindSessionsSidebarThreadStoreSubscriptions = (): void => {
+            bindCalls++;
+            originalBind();
+        };
+
+        const hostEl = document.createElement('div');
+        renderWorkHubSessionsSidebarListExtracted(ui as unknown as MobileProjectsSessionsSidebarUiContext, hostEl);
+
+        // Render binds subscriptions once (not twice) and triggers zero redundant initial refreshes.
+        expect(bindCalls).to.equal(1);
+        expect(scheduledRefreshes).to.equal(0);
+
+        // Active transcript viewer pins conv-0; all 60 sidebar rows have summary-only subscriptions.
+        const openTranscriptDispose = threadStore.subscribe(
+            () => undefined,
+            snapshot => snapshot.document,
+            'conv-0',
+        );
+
+        for (let i = 0; i < 60; i++) {
+            const doc: QaapAgentConversationDTO = {
+                id: `conv-${i}`,
+                cwd: '/workspace/demo',
+                agentId: 'qaiq',
+                title: `Task ${i}`,
+                status: 'idle',
+                createdAt: i + 1,
+                updatedAt: i + 1,
+                messages: [{ id: `m-${i}`, role: 'agent', content: `doc-${i}`, createdAt: i + 1 }],
+            };
+            threadStore.setDocument(doc);
+        }
+
+        const internalDocs = (threadStore as unknown as { documents: Map<string, QaapAgentConversationDTO> }).documents;
+        const internalBuckets = (threadStore as unknown as { threadSubscribers: Map<string, Set<unknown>> }).threadSubscribers;
+        expect(internalDocs.size).to.equal(16);
+        expect(threadStore.getDocument('conv-0')).to.not.equal(undefined);
+        expect(threadStore.getDocument('conv-1')).to.equal(undefined);
+
+        // Live summary status/preview updates still refresh the sidebar.
+        threadStore.upsertSummary({
+            ...summaries[10],
+            status: 'streaming',
+            lastMessagePreview: 'working now',
+            updatedAt: 999,
+        });
+        expect(scheduledRefreshes).to.equal(1);
+
+        // Disposing sidebar + open transcript subscriptions leaves zero empty buckets in threadSubscribers.
+        ui.sessionsSidebarThreadStoreDispose.dispose();
+        openTranscriptDispose.dispose();
+        expect(internalBuckets.size).to.equal(0);
+
+        // Re-binding directly when hidden disposes cleanly and leaves zero subscriptions.
+        ui.sessionsSidebarThreadStoreDispose = Disposable.NULL;
+        bindSessionsSidebarThreadStoreSubscriptionsExtracted({
+            ...ui,
+            isWorkHubSessionsSidebarVisible: () => false,
+            host,
+        } as unknown as MobileProjectsSessionsSidebarUiContext);
+        expect(internalBuckets.size).to.equal(0);
+        onDidChangeEmitter.dispose();
     });
 
 });

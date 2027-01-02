@@ -55,11 +55,27 @@ export interface QaapThreadSummaryIndex {
     readonly rankById: ReadonlyMap<string, number>;
 }
 
+export interface QaapThreadSubscribeOptions {
+    /**
+     * Whether this thread subscription pins the conversation's full document in cache,
+     * exempting it from `DOCUMENT_CACHE_LIMIT` eviction. Defaults to `true` for active
+     * document/transcript viewers; pass `false` for summary-only listeners (e.g. sidebar rows).
+     */
+    readonly pinDocument?: boolean;
+    /**
+     * Whether to invoke `listener` synchronously with the initial selector value upon subscribing.
+     * Defaults to `true` for backward compatibility; pass `false` to seed `lastValue` without
+     * firing an immediate initial callback.
+     */
+    readonly emitInitial?: boolean;
+}
+
 type QaapThreadSelector<T> = (snapshot: QaapThreadStoreSnapshot) => T;
 
 interface QaapThreadSubscriber<T> {
     readonly selector: QaapThreadSelector<T>;
     readonly listener: (value: T, previous: T) => void;
+    readonly pinDocument: boolean;
     lastValue: T | undefined;
     initialized: boolean;
 }
@@ -317,6 +333,9 @@ export class QaapThreadStore {
     protected static readonly DOCUMENT_CACHE_LIMIT = 16;
 
     setDocument(document: QaapAgentConversationDTO): void {
+        if (this.documents.has(document.id)) {
+            this.documents.delete(document.id);
+        }
         this.documents.set(document.id, document);
         this.evictDocumentsIfOverCap();
         this.notifyThread(document.id);
@@ -324,8 +343,9 @@ export class QaapThreadStore {
 
     /**
      * Evict least-recently-inserted cached documents once past the cap so a long session across
-     * many conversations doesn't grow client memory without bound. Documents with a live thread
-     * subscriber (the open transcript) are kept; an evicted document simply refetches on reopen.
+     * many conversations doesn't grow client memory without bound. Only documents with at least one
+     * document-pinning thread subscriber (`pinDocument !== false`, e.g. the open transcript) are
+     * kept; summary-only subscribers never block eviction, and an evicted document refetches on reopen.
      */
     protected evictDocumentsIfOverCap(): void {
         if (this.documents.size <= QaapThreadStore.DOCUMENT_CACHE_LIMIT) {
@@ -335,12 +355,25 @@ export class QaapThreadStore {
             if (this.documents.size <= QaapThreadStore.DOCUMENT_CACHE_LIMIT) {
                 break;
             }
-            if ((this.threadSubscribers.get(id)?.size ?? 0) > 0) {
+            if (this.hasPinnedDocumentSubscriber(id)) {
                 continue;
             }
             this.documents.delete(id);
             this.liveReducers.delete(id);
         }
+    }
+
+    protected hasPinnedDocumentSubscriber(conversationId: string): boolean {
+        const bucket = this.threadSubscribers.get(conversationId);
+        if (!bucket || bucket.size === 0) {
+            return false;
+        }
+        for (const subscriber of bucket) {
+            if (subscriber.pinDocument) {
+                return true;
+            }
+        }
+        return false;
     }
 
     getDocument(id: string): QaapAgentConversationDTO | undefined {
@@ -416,10 +449,12 @@ export class QaapThreadStore {
         listener: (value: T, previous: T) => void,
         selector: QaapThreadSelector<T>,
         conversationId?: string,
+        options?: QaapThreadSubscribeOptions,
     ): Disposable {
         const subscriber: QaapThreadSubscriber<T> = {
             selector,
             listener,
+            pinDocument: options?.pinDocument ?? true,
             lastValue: undefined,
             initialized: false,
         };
@@ -430,9 +465,20 @@ export class QaapThreadStore {
             this.threadSubscribers.set(conversationId, bucket);
         }
         bucket.add(subscriber as QaapThreadSubscriber<unknown>);
-        this.dispatchSubscriber(subscriber, conversationId);
+        if (options?.emitInitial === false) {
+            subscriber.lastValue = subscriber.selector(this.buildSnapshot(conversationId));
+            subscriber.initialized = true;
+        } else {
+            this.dispatchSubscriber(subscriber, conversationId);
+        }
         return Disposable.create(() => {
             bucket.delete(subscriber as QaapThreadSubscriber<unknown>);
+            if (conversationId && bucket.size === 0 && this.threadSubscribers.get(conversationId) === bucket) {
+                this.threadSubscribers.delete(conversationId);
+            }
+            if (conversationId && subscriber.pinDocument && !this.hasPinnedDocumentSubscriber(conversationId)) {
+                this.evictDocumentsIfOverCap();
+            }
         });
     }
 
@@ -445,9 +491,7 @@ export class QaapThreadStore {
         const previous = subscriber.lastValue as T;
         subscriber.lastValue = nextValue;
         subscriber.initialized = true;
-        if (subscriber.initialized && previous !== undefined || subscriber.initialized) {
-            subscriber.listener(nextValue, previous as T);
-        }
+        subscriber.listener(nextValue, previous);
     }
 
     protected notifyThread(conversationId: string): void {

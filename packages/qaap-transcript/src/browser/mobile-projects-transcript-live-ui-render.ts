@@ -598,6 +598,7 @@ export function bindOpenTranscriptThreadStoreExtracted(ctx: MobileProjectsTransc
             },
             snapshot => snapshot.summariesById.get(conversationId),
             conversationId,
+            { pinDocument: false },
         );
         const documentDispose = conversations.threadStore.subscribe<QaapAgentConversationDTO | undefined>(
             stored => {

@@ -375,9 +375,7 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         if (ctx.host.projectsService) {
             ctx.seedSessionsSidebarProjectsForPaint?.();
         }
-        if (ctx.host.conversations?.onDidChange) {
-            ctx.bindSessionsSidebarThreadStoreSubscriptions?.();
-        }
+        try {
         const ideChatMode = isIdeChatSessionsSidebarExtracted(ctx);
         const snapshotState = ctx.host.conversations?.snapshotState;
         const projects = sortSessionsSidebarProjectsExtracted(ctx, ctx.host.projects);
@@ -511,7 +509,6 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
             if (focusedConversations.length > 0) {
                 ctx.prefetchVisibleSidebarDocuments();
             }
-            ctx.bindSessionsSidebarThreadStoreSubscriptions();
             return;
         }
         const pinnedGroups = ctx.collectSessionsSidebarPinnedGroups(projects, query);
@@ -522,7 +519,6 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         const sectionHead = createSessionsSidebarProjectsHeadExtracted(ctx, Boolean(controlTowerSection));
         if (controlTowerSection) {
             host.append(sectionHead, controlTowerSection);
-            ctx.bindSessionsSidebarThreadStoreSubscriptions?.();
             return;
         }
         const list = document.createElement('div');
@@ -554,7 +550,11 @@ export function renderWorkHubSessionsSidebarListExtracted(ctx: MobileProjectsSes
         }
         ctx.syncSessionsSidebarAnimatedListHeights(host);
         ctx.prefetchVisibleSidebarDocuments();
-        ctx.bindSessionsSidebarThreadStoreSubscriptions();
+        } finally {
+            if (ctx.host.conversations) {
+                ctx.bindSessionsSidebarThreadStoreSubscriptions?.();
+            }
+        }
 }
 
 export function bindSessionsSidebarThreadStoreSubscriptionsExtracted(ctx: MobileProjectsSessionsSidebarUiContext): void {
@@ -566,15 +566,22 @@ export function bindSessionsSidebarThreadStoreSubscriptionsExtracted(ctx: Mobile
         }
         const disposables = new DisposableCollection();
         // Existing-row subscriptions cannot discover the first/new conversation.
-        disposables.push(conversations.onDidChange(() => {
-            ctx.seedSessionsSidebarProjectsForPaint();
-            ctx.scheduleWorkHubSessionsSidebarRefresh();
-        }));
+        if (typeof conversations.onDidChange === 'function') {
+            disposables.push(conversations.onDidChange(() => {
+                ctx.seedSessionsSidebarProjectsForPaint();
+                ctx.scheduleWorkHubSessionsSidebarRefresh();
+            }));
+        }
+        const subscribedIds = new Set<string>();
         for (const entry of ctx.collectSessionsSidebarConversationEntries()) {
             if (entry.summary.source === 'theia-chat') {
                 continue;
             }
             const conversationId = entry.summary.id;
+            if (subscribedIds.has(conversationId)) {
+                continue;
+            }
+            subscribedIds.add(conversationId);
             disposables.push(conversations.threadStore.subscribe(
                 () => { ctx.scheduleWorkHubSessionsSidebarRefresh(); },
                 snapshot => {
@@ -592,6 +599,7 @@ export function bindSessionsSidebarThreadStoreSubscriptionsExtracted(ctx: Mobile
                     ].join(':');
                 },
                 conversationId,
+                { pinDocument: false, emitInitial: false },
             ));
         }
         ctx.sessionsSidebarThreadStoreDispose = disposables;
